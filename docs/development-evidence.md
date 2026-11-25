@@ -173,3 +173,32 @@ The clean `f791516` package is an optimized arm64 development build with an ad h
 - The package records the directly verified SQLite archive and the pinned NumPy and OpenCV archive hashes with staged wheel records. The detached post-sign catalog SHA-256 is `6e7d3cd51d6d3dcb5c11fa7915205aa964761416f9eb2bb3c09cee776131b020`. The original CPython archive digest and complete redistribution review remain pending, along with the live editor and distribution checks above.
 
 The optimized package preserved all 72 frames during concurrent global-grade UHD preview and ProRes export. Preview processing p95 was 440.9 ms. The concurrent interval took 27.706 seconds and peak resident memory was 775,127,040 bytes. Cancelling the follow-up export after frame processing started left the output destination empty. That run measured one synthetic 3-second clip and completed preview images. The extended spatial-grade, repeated throughput, memory-pressure and display-presentation gates remain open. The raw run is `p4-native/uhd-concurrent.log`.
+
+
+### Spatial rendering on Apple Silicon
+
+The Release CMake benchmark at `21a5517` ran on the Apple M2 Pro Mac14,9 with 12 CPU cores, 19 GPU cores, 16 GiB memory, APFS storage, macOS 27.0.1 build 26A434 and AC power. For each case, five repeats each used 20 warm-up frames and 200 measured frames. Results use nearest-rank percentiles. The render call includes lock preflight, CPU preparation, transfers and command completion. GPU time comes from completed command buffers. Fixture generation and the two pre-clamp baseline renders are outside the timed call. Some runs overlapped development builds. Raw results, hardware and toolchain information, artifact hashes and thermal snapshots are in `.build/evidence/p4-spatial/` in the integration checkout.
+
+| Source size | Four moving local layers ABI / GPU p95 (ms) | Eight moving local layers ABI / GPU p95 (ms) | Two distinct, disjoint appearance locks ABI / GPU p95 (ms) |
+|---|---:|---:|---:|
+| 1280 × 720 | 9.654 / 1.678 | 16.767 / 2.648 | 19.012 / 0.757 |
+| 1920 × 1080 | 18.619 / 3.924 | 16.994 / 5.470 | 46.836 / 2.132 |
+| 3840 × 2160 | 63.959 / 15.001 | 60.073 / 20.179 | 165.705 / 8.647 |
+| 2160 × 3840 | 75.484 / 15.445 | 59.933 / 20.492 | 136.905 / 9.074 |
+
+The 720p matrix also covered identity, the creative global recipe and the 33-grid LUT. All 15 measured cases produced 1,000 ABI times and 1,000 completed GPU times. In the two short alternating pairs, limiting conflict validation to shared bilinear support reduced UHD two-lock ABI p95 from 1,333.4 to 331.9 ms and from 698.0 to 281.7 ms. Final-frame checksums matched before and after in both UHD and both 720p pairs. Reusing the bounds during composition also preserved the checked frame hashes. The follow-up short 720p run was noisy at p95, so it does not establish an additional speedup. Native CTest exercised the bilinear-overlap regression and bit-identical results within each backend for repeated, reordered and simultaneous full-frame and tile requests across two independent render streams.
+
+These are synthetic renderer measurements. End-to-end locked and multilayer viewer latency, repeated spatial export throughput, sustained thermal behavior, memory pressure and a companion-editor run remain open.
+
+
+### Paused integration checkpoint
+
+The optimized Apple Silicon development package built from clean `92a770d` is at `../colourGrade-p0-p4/.build/p4-workflow-verified/ThemeGrade.app`. Strict deep signature and detached package verification passed. The catalog SHA-256 is `af5853a653a06b95328a1d05cd0e9bf3d73d5cc62ac39606739842707a765d8c`. The full Swift run passed 111 XCTest and 23 Swift Testing cases with the local fixtures enabled. The worker passed 40 tests and the provenance verifier passed both tests. Logs and the archived replay command are in `.build/evidence/p4-workflow/` in the integration worktree.
+
+- The packaged sandboxed tracker assembled two independently approved chunks into one five-frame rotated VFR mask, restored the approved revision from a portable bundle and rendered its local grade into a five-frame ProRes master. The checks retained exact presentation intervals and the source hash. In the main video inspector, assembly requires authentic constituent review and an agreeing shared sample. A cancelled commit, gap or conflicting seam leaves the prior grades and proposals intact.
+- The packaged still comparison ran with the frozen `tg-pref-features-1` inputs. Skip wrote no judgment, a second offer was distinct, and the turn stopped after two offers. Equal, Neither, pinned rules, stale context rejection, Preview, Apply and separate offline replay passed. The result covers global still candidates in the existing comparison tray. The held-out and user evaluations remain open.
+- Both archived schema-1 development apps wrote disposable fixture libraries. The new package reproduced their recipe and pixel hashes after migration to schema 2. The older apps reproduced those hashes from their respective restored schema-1 backups and rejected the migrated copies. Both backup database hashes and all 96 artifact hashes and lengths were verified independently. Existing export stages, populated recovery journals and injected rollback were covered in the migration tests. [Migration and recovery evidence](tg-067-migration-recovery.md)
+- The authorized portable-copy regression rejected a nested symbolic link and verified a regular file copied beneath the chosen directory. The linked and included-source bundle round trips, oversized catalog and tampered object regressions passed.
+- The appearance-lock smoke on a 1600 × 960 fixture measured a maximum CPU–Metal channel difference of `6.556511e-07`. Native preview and the reopened ProRes master retained the protected RGB. The diagnostics report, exact Final Cut XML timing and recovery, and sandboxed still replay also passed. The package was tested headlessly using disposable library copies. The existing ThemeGrade window stayed open.
+
+P4 remains open. Live Final Cut last reached the subscription screen. The rechecked application and signing inventories still showed no installed Resolve and no Developer ID Application identity. Clean-machine installation and production signing and notarization remain open. The user asked to pause after this checkpoint. The unfinished evaluation worktree is described in the canonical handoff.
