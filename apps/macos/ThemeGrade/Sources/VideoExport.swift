@@ -64,42 +64,92 @@ extension VideoStudio {
                 imageQuality: nil, video: videoSettings, audio: audio, frameRate: conversion ? rate : .null,
                 platform: .object(["pixel_format": .number(Double(preset.outputPixelFormat)), "colour_tags": .string("BT.709")]),
                 sourceRange: try RationalRange(start: RationalTime(start), end: RationalTime(end)))
+            let token = UUIDv7.make()
             let snapshot = try NativeExportSnapshot.freeze(state: state, project: project, clip: clip, asset: record,
-                                                            recipe: recipe, output: output)
-            let job = try state.beginJob(projectID: project.id, expectedRevision: project.revision, method: "export", input: snapshot)
-            operationJob = job
-            status = "Rendering frozen \(preset == .masterProRes422HQ ? "master" : "review") export…"
-            let staged = target.deletingLastPathComponent().appendingPathComponent(
-                ".themegrade-stage-" + job.jobID.uuidString.lowercased() + "." + preset.fileExtension)
-            let task = Task.detached(priority: .userInitiated) {
-                try Self.encodeVideo(source: source, recipe: recipe, renderer: renderer, lut: lut,
-                                     destination: staged, options: options, geometry: geometry)
+                                                            recipe: recipe, output: output, destinationToken: token)
+            let job = try state.beginVideoExport(projectID: project.id, expectedRevision: project.revision,
+                                                 snapshot: snapshot, destination: target, destinationToken: token)
+            do {
+                let stage = try state.reserveVideoStage(job)
+                runReservedVideoExport(source: source, recipe: recipe, renderer: renderer, lut: lut, options: options,
+                                       geometry: geometry, job: job, stage: stage, state: state)
+            } catch {
+                try? state.failVideoExport(job, reason: error.localizedDescription)
+                throw error
             }
+        } catch { issue = error.localizedDescription }
+    }
+
+    func retryVideoExport(_ previous: JobTicket) {
+        guard operation == nil, let state = studio.coordinator, let renderer = studio.renderer,
+              previous.projectID == project?.id else { return }
+        stop()
+        do {
+            let frozen = try FrozenVideoRetry(state: state, ticket: previous)
+            let recipe = try state.recipe(gradeID: frozen.gradeID)
+            guard recipe.sourceAssetID == frozen.asset.id, recipe.clipInstanceID == frozen.clipID,
+                  ContentDigest.sha256(try CanonicalJSON.encode(recipe)) == frozen.recipeDigest else {
+                throw VideoMediaError.read("The frozen export recipe could not be verified.")
+            }
+            let lut = try studio.lut(for: recipe)
+            let stageInput = try state.sourceURL(assetID: frozen.asset.id)
+            let inspect = Task.detached(priority: .userInitiated) { try await VideoMedia.inspect(stageInput) }
+            status = "Verifying the original source for export retry…"
             operation = Task { [weak self] in
-                defer { try? FileManager.default.removeItem(at: staged) }
                 guard let self else { return }
-                defer {
-                    if self.operationJob?.jobID == job.jobID { self.operation = nil; self.operationJob = nil }
-                }
                 do {
-                    let output = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+                    let source = try await withTaskCancellationHandler { try await inspect.value } onCancel: { inspect.cancel() }
                     try Task.checkCancellation()
-                    guard try state.jobState(job) == .running else { throw CancellationError() }
-                    guard Darwin.renamex_np(staged.path, target.path, UInt32(RENAME_EXCL)) == 0 else {
-                        throw VideoMediaError.read("Unable to publish to this destination. Choose a new filename.")
+                    guard self.project?.id == previous.projectID else { throw CancellationError() }
+                    let plan = try frozen.rebuild(source)
+                    let next = try state.retryVideoExport(previous)
+                    do {
+                        let stage = try state.reserveVideoStage(next)
+                        self.runReservedVideoExport(source: source, recipe: recipe, renderer: renderer, lut: lut,
+                            options: plan.options, geometry: plan.geometry, job: next, stage: stage, state: state)
+                    } catch {
+                        try? state.failVideoExport(next, reason: error.localizedDescription)
+                        throw error
                     }
-                    let receipt = try CanonicalJSON.encode(JSONValue.object([
-                        "output_sha256": .string(output.outputSHA256), "frame_count": .number(Double(output.frameCount)),
-                        "audio_samples": output.audio.map { .string(String($0.samplesAppended)) } ?? .null
-                    ]))
-                    _ = try state.finishJob(job, output: receipt)
-                    self.status = "Exported \(target.lastPathComponent)"
                 } catch {
-                    _ = try? state.finishJob(job, error: error.localizedDescription)
+                    self.operation = nil
                     if !(error is CancellationError) { self.issue = error.localizedDescription }
                 }
             }
         } catch { issue = error.localizedDescription }
+    }
+
+    private func runReservedVideoExport(
+        source: VideoSource, recipe: RecipeV1, renderer: ColorRenderer, lut: CubeLUT?, options: VideoEncodeOptions,
+        geometry: VideoOutputGeometry, job: JobTicket, stage: ReservedVideoStage, state: ProjectCoordinator
+    ) {
+        operationJob = job
+        status = "Rendering frozen \(options.preset == .masterProRes422HQ ? "master" : "review") export…"
+        let render = Task.detached(priority: .userInitiated) {
+            let access = stage.parent.startAccessingSecurityScopedResource()
+            defer { if access { stage.parent.stopAccessingSecurityScopedResource() } }
+            return try Self.encodeVideo(source: source, recipe: recipe, renderer: renderer, lut: lut,
+                                        destination: stage.output, options: options, geometry: geometry)
+        }
+        operation = Task { [weak self] in
+            defer {
+                if self?.operationJob?.jobID == job.jobID { self?.operation = nil; self?.operationJob = nil }
+            }
+            do {
+                let output = try await withTaskCancellationHandler { try await render.value } onCancel: { render.cancel() }
+                try Task.checkCancellation()
+                let receipt = try CanonicalJSON.encode(JSONValue.object([
+                    "output_sha256": .string(output.outputSHA256), "frame_count": .number(Double(output.frameCount)),
+                    "audio_samples": output.audio.map { .string(String($0.samplesAppended)) } ?? .null
+                ]))
+                try state.completeVideoExport(job, outputSHA256: output.outputSHA256, receipt: receipt)
+                try? state.discardVideoStage(job)
+                self?.status = "Exported \(stage.filename)"
+            } catch {
+                try? state.failVideoExport(job, reason: error.localizedDescription)
+                if !(error is CancellationError) { self?.issue = error.localizedDescription }
+            }
+        }
     }
 
     private func exactEncoderRate(_ source: VideoSource) -> (Int32, Int32) {

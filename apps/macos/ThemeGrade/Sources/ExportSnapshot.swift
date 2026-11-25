@@ -27,7 +27,7 @@ struct OutputBinding {
 enum NativeExportSnapshot {
     static func freeze(
         state: ProjectCoordinator, project: ProjectRecord, clip: ClipRecord, asset: AssetRecord, recipe: RecipeV1,
-        output: OutputBinding
+        output: OutputBinding, destinationToken: UUID = UUIDv7.make()
     ) throws -> Data {
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "developer"
         let capabilityID = UUIDv7.make()
@@ -108,7 +108,7 @@ enum NativeExportSnapshot {
                 ? "preserve_source_timing" : "cfr_sample_hold"),
             "frame_rate": output.frameRate, "audio_policy": .string(output.audio == .null ? "omit" : "preserve_programme"),
             "handle_duration": try CanonicalJSON.value(output.handles ?? RationalTime(ticks: 0, timescale: 1)),
-            "encoder_capability_id": .uuid(capabilityID), "destination_token": .uuid(UUIDv7.make())
+            "encoder_capability_id": .uuid(capabilityID), "destination_token": .uuid(destinationToken)
         ])
         let result = try CanonicalJSON.encode(snapshot)
         _ = try state.putArtifact(result, mediaType: "application/json", role: "export_snapshot",

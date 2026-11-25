@@ -15,7 +15,8 @@ extension ProjectCoordinator {
         try createJob(projectID: projectID, expectedRevision: expectedRevision, method: method, input: input, start: false)
     }
 
-    private func createJob(projectID: UUID?, expectedRevision: Int64?, method: String, input: Data, start: Bool) throws -> JobTicket {
+    func createJob(projectID: UUID?, expectedRevision: Int64?, method: String, input: Data, start: Bool,
+                   reserve: ((JobTicket) throws -> Void)? = nil) throws -> JobTicket {
         guard Self.jobMethods.contains(method), input.count <= 8 * 1024 * 1024 else {
             throw PersistenceError.invalid("Unsupported job method or oversized job input")
         }
@@ -40,7 +41,10 @@ extension ProjectCoordinator {
                     """, [.uuid(id), .uuid(projectID), .text(method), .text(state.rawValue), .uuid(attempt),
                           .text(manifest), .text(now), .text(now)])
                 try insertAttempt(attempt, jobID: id, number: 1, start: start, at: now)
-                return JobTicket(jobID: id, attemptID: attempt, projectID: projectID, projectRevision: expectedRevision, method: method)
+                let ticket = JobTicket(jobID: id, attemptID: attempt, projectID: projectID,
+                                       projectRevision: expectedRevision, method: method)
+                try reserve?(ticket)
+                return ticket
             }
         }
     }

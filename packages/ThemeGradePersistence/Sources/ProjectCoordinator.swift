@@ -6,6 +6,7 @@ public enum PersistenceCheckpoint: Sendable, Equatable {
     case installedBlob
     case beforeCommandCommit
     case afterThemeStep(Int)
+    case afterVideoPublication
 }
 
 struct Mutation {
@@ -54,6 +55,7 @@ public final class ProjectCoordinator {
         try connection.verify()
         db = connection
         store = try ContentStore(root: self.root)
+        try initializeVideoExportRecovery()
         try recoverInterruptedJobs()
     }
 
