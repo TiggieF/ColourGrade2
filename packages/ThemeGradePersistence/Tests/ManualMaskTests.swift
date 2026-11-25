@@ -202,6 +202,43 @@ final class ManualMaskTests: XCTestCase {
         }
     }
 
+    func testAppearanceBaselineDepthAdmitsSixteenAndRejectsSeventeen() throws {
+        try withVideo { _, state, project, frame, _ in
+            _ = try state.saveManualMask(projectID: project.id, expectedRevision: 2, frame: frame,
+                label: "Protected", edits: [topLeftBox], viewport: MaskViewRect(x: 0, y: 0, width: 100, height: 100))
+            let proposed = try XCTUnwrap(state.manualMasks(projectID: project.id, frame: frame).only)
+            _ = try state.reviewMaskRevision(projectID: project.id, expectedRevision: 3, frame: frame,
+                regionID: proposed.id, priorManifestDigest: proposed.manifestDigest, sourceRange: proposed.sourceRange)
+            let mask = try XCTUnwrap(state.manualMasks(projectID: project.id, frame: frame).only)
+            let track = try MaskBundle.decode(state.artifact(digest: mask.manifestDigest)).maskTrackID
+            var working = try state.clip(id: frame.clipID).workingGradeID
+            var ancestor = working
+            var revision: Int64 = 3
+            for depth in 1...16 {
+                let pinned = try state.pinAppearance(projectID: project.id, expectedRevision: revision, clipID: frame.clipID,
+                    baseGradeID: working, maskTrackID: track, maskRevisionDigest: mask.manifestDigest,
+                    sourceRange: mask.sourceRange, baselineGradeVersionID: ancestor)
+                ancestor = try XCTUnwrap(pinned.gradeID)
+                revision += 1
+                if depth == 16 {
+                    let frozen = try state.freezeLocalGrade(gradeID: ancestor, sourceRange: mask.sourceRange)
+                    XCTAssertEqual(try frozen.frame(at: frame.pts, sampleIndex: frame.sampleIndex).nodes.count, 17)
+                }
+                let unlocked = try state.unlockAppearance(projectID: project.id, expectedRevision: revision,
+                    clipID: frame.clipID, baseGradeID: ancestor, lockIDs: [try XCTUnwrap(pinned.appearanceLockID)])
+                working = try XCTUnwrap(unlocked.gradeID)
+                revision += 1
+            }
+            XCTAssertThrowsError(try state.pinAppearance(projectID: project.id, expectedRevision: revision, clipID: frame.clipID,
+                baseGradeID: working, maskTrackID: track, maskRevisionDigest: mask.manifestDigest, sourceRange: mask.sourceRange,
+                baselineGradeVersionID: ancestor)) {
+                XCTAssertEqual($0 as? AppearanceLockError, .resourceLimit("Appearance baseline depth exceeds 16."))
+            }
+            XCTAssertEqual(try state.project(id: project.id).revision, revision)
+            XCTAssertEqual(try state.clip(id: frame.clipID).workingGradeID, working)
+        }
+    }
+
     func testSavedLocalGradeFreezesOnlyReviewedOccurrenceCoverage() throws {
         try withVideo { root, state, project, frame, _ in
             _ = try state.saveManualMask(projectID: project.id, expectedRevision: 2, frame: frame,
