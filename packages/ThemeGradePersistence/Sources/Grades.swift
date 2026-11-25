@@ -1,0 +1,332 @@
+import Foundation
+import ThemeGradeContracts
+
+extension ProjectCoordinator {
+    func decodeClip(_ row: SQLRow) throws -> ClipRecord {
+        try ClipRecord(id: row.id("id"), projectID: row.id("project_id"), sourceAssetID: row.id("source_asset_id"),
+                       mappingID: row.id("current_mapping_version_id"), workingGradeID: row.id("working_grade_version_id"),
+                       acceptedGradeID: row["accepted_grade_version_id"].id, acceptedFeedbackID: row["accepted_feedback_id"].id)
+    }
+
+    public func clip(id: UUID) throws -> ClipRecord {
+        try locked { try decodeClip(required("SELECT * FROM clip_instances WHERE id=?", [.uuid(id)], label: "Clip occurrence")) }
+    }
+
+    public func clips(projectID: UUID) throws -> [ClipRecord] {
+        try locked { try db.query("SELECT * FROM clip_instances WHERE project_id=? ORDER BY created_at,id", [.uuid(projectID)]).map(decodeClip) }
+    }
+
+    func requireClip(_ clipID: UUID, projectID: UUID, baseGradeID: UUID? = nil) throws -> ClipRecord {
+        let clip = try self.clip(id: clipID)
+        guard clip.projectID == projectID else { throw PersistenceError.invalid("Occurrence does not belong to the project") }
+        if let baseGradeID, clip.workingGradeID != baseGradeID {
+            throw PersistenceError.conflict("The working grade changed")
+        }
+        return clip
+    }
+
+    func decodeGrade(_ row: SQLRow) throws -> GradeRecord {
+        let digest = try row.text("provenance_sha256")
+        guard let manifest = try jsonArtifact(digest).objectValue,
+              let label = manifest["label"]?.stringValue,
+              let provenance = manifest["provenance"]?.stringValue else {
+            throw PersistenceError.corrupt("Invalid grade provenance")
+        }
+        return try GradeRecord(id: row.id("id"), clipID: row.id("clip_instance_id"), sourceAssetID: row.id("source_asset_id"),
+                               mappingID: row.id("clip_mapping_version_id"), parentID: row["parent_id"].id,
+                               themeID: row.id("theme_id"), themeVersionID: row.id("theme_version_id"),
+                               recipeDigest: row.text("recipe_sha256"), technicalFingerprint: row.text("technical_fingerprint"),
+                               label: label, provenance: provenance, createdAt: row.text("created_at"))
+    }
+
+    public func grade(id: UUID) throws -> GradeRecord {
+        try locked { try decodeGrade(required("SELECT * FROM grade_versions WHERE id=?", [.uuid(id)], label: "Grade version")) }
+    }
+
+    public func grades(clipID: UUID) throws -> [GradeRecord] {
+        try locked {
+            try db.query("SELECT * FROM grade_versions WHERE clip_instance_id=? ORDER BY created_at DESC,id DESC", [.uuid(clipID)])
+                .map(decodeGrade)
+        }
+    }
+
+    public func recipe(gradeID: UUID) throws -> RecipeV1 {
+        try locked {
+            let grade = try grade(id: gradeID)
+            let recipe = try CanonicalJSON.decode(RecipeV1.self, from: artifact(digest: grade.recipeDigest))
+            try recipe.validated()
+            guard recipe.sourceAssetID == grade.sourceAssetID, recipe.clipInstanceID == grade.clipID,
+                  recipe.inputProfileID == (try asset(id: grade.sourceAssetID).profile) else {
+                throw PersistenceError.corrupt("Saved recipe no longer matches its bound source/profile")
+            }
+            try verifyLUT(recipe)
+            return recipe
+        }
+    }
+
+    private func verifyLUT(_ recipe: RecipeV1) throws {
+        guard let lut = recipe.globalLUT else { return }
+        guard let manifest = try jsonArtifact(lut.sha256).objectValue,
+              manifest["artifact_type"]?.stringValue == "lut3d",
+              manifest["size"]?.intValue == Int64(lut.size),
+              let vertices = manifest["vertex_blob_sha256"]?.stringValue else {
+            throw PersistenceError.invalid("Missing or incompatible LUT manifest")
+        }
+        let bytes = try artifact(digest: vertices)
+        guard bytes.count == lut.size * lut.size * lut.size * 12 else {
+            throw PersistenceError.invalid("LUT vertex buffer does not match manifest dimensions")
+        }
+        let binding = try db.query("SELECT child_sha256 FROM blob_edges WHERE parent_sha256=? AND child_sha256=?",
+                                   [.text(lut.sha256), .text(vertices)])
+        guard !binding.isEmpty else { throw PersistenceError.invalid("LUT vertex blob is not retained by its manifest") }
+    }
+
+    func insertGrade(id: UUID, parentID: UUID?, mappingID: UUID, project: ProjectRecord, recipe: RecipeV1,
+                     provenance: String, label: String, now: String) throws {
+        try recipe.validated()
+        try verifyLUT(recipe)
+        let source = try asset(id: recipe.sourceAssetID)
+        guard source.profile == recipe.inputProfileID else {
+            throw PersistenceError.invalid("Recipe input profile differs from the source interpretation")
+        }
+        let recipeDigest = try registerJSON(recipe, role: "recipe", at: now)
+        if let lut = recipe.globalLUT { try edge(recipeDigest, lut.sha256, role: "global_lut") }
+        try edge(recipeDigest, source.probeDigest, role: "source_interpretation")
+        let technical: WireValue = .object([
+            "schema_version": "1.0.0", "input_profile_id": .string(recipe.inputProfileID.rawValue),
+            "clip_mapping_version_id": .uuid(mappingID), "values": .object([
+                "/global_ops/0/params/ev": .number(recipe.globalOps.exposureEV),
+                "/global_ops/1/params/tint": .number(recipe.globalOps.tint),
+                "/global_ops/1/params/warmth": .number(recipe.globalOps.warmth)
+            ])
+        ])
+        let technicalDigest = ContentDigest.sha256(try CanonicalJSON.encode(technical))
+        let provenanceDigest = try registerJSON([
+            "schema_version": "1.0.0", "provenance": .string(provenance), "label": .string(label),
+            "theme_version_id": .uuid(project.themeVersionID), "technical_fingerprint": .string(technicalDigest)
+        ] as [String: WireValue], role: "grade_provenance", at: now)
+        try db.execute("""
+            INSERT INTO grade_versions(id,clip_instance_id,source_asset_id,clip_mapping_version_id,parent_id,theme_id,
+                theme_version_id,recipe_sha256,provenance_sha256,technical_fingerprint,engine_version,created_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,'tg-color-1',?)
+            """, [.uuid(id), .uuid(recipe.clipInstanceID), .uuid(recipe.sourceAssetID), .uuid(mappingID), .uuid(parentID),
+                  .uuid(project.themeID), .uuid(project.themeVersionID), .text(recipeDigest), .text(provenanceDigest),
+                  .text(technicalDigest), .text(now)])
+    }
+
+    private func requireSourceBinding(_ recipe: RecipeV1, clip: ClipRecord) throws {
+        guard recipe.clipInstanceID == clip.id, recipe.sourceAssetID == clip.sourceAssetID else {
+            throw PersistenceError.invalid("Recipe targets another source or occurrence")
+        }
+    }
+
+    public func commitManualGrade(projectID: UUID, expectedRevision: Int64, clipID: UUID,
+                                  baseGradeID: UUID, recipe: RecipeV1, label: String = "Manual adjustment",
+                                  commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
+        let label = try Self.validatedName(label, max: 120)
+        return try mutation(commandID: commandID, type: "CommitManualGrade", projectID: projectID,
+                            expectedRevision: expectedRevision, payload: ["clip_instance_id": .uuid(clipID),
+                                "base_grade_version_id": .uuid(baseGradeID), "recipe": WireValue.encode(recipe),
+                                "label": .string(label)]) { project, now in
+            guard let project else { throw PersistenceError.missing("Project") }
+            let clip = try requireClip(clipID, projectID: projectID, baseGradeID: baseGradeID)
+            try requireSourceBinding(recipe, clip: clip)
+            let newID = Self.newID()
+            try insertGrade(id: newID, parentID: baseGradeID, mappingID: clip.mappingID, project: project, recipe: recipe,
+                            provenance: "manual", label: label, now: now)
+            try setWorking(newID, clip: clip)
+            return Mutation(bindings: ["clip": clipID, "grade": newID, "previous_grade": baseGradeID], semantic: true)
+        }
+    }
+
+    func setWorking(_ id: UUID, clip: ClipRecord) throws {
+        let target = try grade(id: id)
+        guard target.clipID == clip.id, target.sourceAssetID == clip.sourceAssetID, target.mappingID == clip.mappingID else {
+            throw PersistenceError.invalid("Grade does not belong to this source occurrence and mapping")
+        }
+        _ = try recipe(gradeID: id)
+        try db.execute("UPDATE clip_instances SET working_grade_version_id=? WHERE id=?", [.uuid(id), .uuid(clip.id)])
+    }
+
+    public func selectGrade(projectID: UUID, expectedRevision: Int64, clipID: UUID, gradeID: UUID,
+                            commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
+        try navigateGrade(projectID: projectID, expectedRevision: expectedRevision, clipID: clipID, explicit: gradeID,
+                          reason: "restore", commandID: commandID)
+    }
+
+    public func undoGrade(projectID: UUID, expectedRevision: Int64, clipID: UUID,
+                          commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
+        try navigateGrade(projectID: projectID, expectedRevision: expectedRevision, clipID: clipID, explicit: nil,
+                          reason: "undo", commandID: commandID)
+    }
+
+    public func redoGrade(projectID: UUID, expectedRevision: Int64, clipID: UUID,
+                          commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
+        try navigateGrade(projectID: projectID, expectedRevision: expectedRevision, clipID: clipID, explicit: nil,
+                          reason: "redo", commandID: commandID)
+    }
+
+    private func redoTrail(_ clip: ClipRecord) throws -> [UUID] {
+        var history: [UUID] = []
+        for row in try db.query("""
+            SELECT event_type,payload_sha256 FROM project_events WHERE project_id=? AND semantic_change=1 AND
+                event_type IN ('SelectGradeVersion','CommitManualGrade','ApplyGradeProposal')
+            ORDER BY project_revision
+            """, [.uuid(clip.projectID)]) {
+            let receipt = try JSONDecoder().decode(CommandReceipt.self, from: artifact(digest: row.text("payload_sha256")))
+            guard receipt.clipID == clip.id else { continue }
+            if receipt.bindings["undo"] != nil, let previous = receipt.bindings["previous_grade"] {
+                history.append(previous)
+            } else if receipt.bindings["redo"] != nil, receipt.gradeID == history.last {
+                _ = history.popLast()
+            } else {
+                history.removeAll()
+            }
+        }
+        return history
+    }
+
+    public func canRedoGrade(clipID: UUID) throws -> Bool {
+        try locked { try !redoTrail(clip(id: clipID)).isEmpty }
+    }
+
+    private func navigateGrade(projectID: UUID, expectedRevision: Int64, clipID: UUID, explicit: UUID?,
+                               reason: String, commandID: UUID) throws -> CommandReceipt {
+        try mutation(commandID: commandID, type: "SelectGradeVersion", projectID: projectID,
+                     expectedRevision: expectedRevision, payload: ["clip_instance_id": .uuid(clipID),
+                         "target_grade_version_id": .uuid(explicit), "reason": .string(reason)]) { _, _ in
+            let clip = try requireClip(clipID, projectID: projectID)
+            let chosen: UUID?
+            switch reason {
+            case "undo": chosen = try grade(id: clip.workingGradeID).parentID
+            case "redo": chosen = try redoTrail(clip).last
+            default: chosen = explicit
+            }
+            guard let chosen else { throw PersistenceError.missing("There is no \(reason) version") }
+            let changed = chosen != clip.workingGradeID
+            if changed { try setWorking(chosen, clip: clip) }
+            return Mutation(bindings: ["clip": clipID, "grade": chosen, "previous_grade": clip.workingGradeID,
+                                        reason: chosen], semantic: changed)
+        }
+    }
+
+    public func materializeCandidates(projectID: UUID, expectedRevision: Int64, clipID: UUID, baseGradeID: UUID,
+                                      candidates: [ProposedGrade], provenance: String = "recorded_mock_v1",
+                                      commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
+        guard (1...3).contains(candidates.count), Set(candidates.map(\.id)).count == candidates.count else {
+            throw PersistenceError.invalid("A proposal needs one to three unique candidate IDs")
+        }
+        let provenance = try Self.validatedName(provenance, max: 120)
+        let values: [WireValue] = try candidates.map {
+            try Self.validateID($0.id)
+            return try .object(["id": .uuid($0.id), "recipe": WireValue.encode($0.recipe),
+                                "label": .string(Self.validatedName($0.label, max: 120))])
+        }
+        return try mutation(commandID: commandID, type: "MaterializeProposalCandidates", projectID: projectID,
+                            expectedRevision: expectedRevision, payload: ["clip_instance_id": .uuid(clipID),
+                                "base_grade_version_id": .uuid(baseGradeID), "planner": .string(provenance),
+                                "candidates": .array(values)]) { project, now in
+            guard let project else { throw PersistenceError.missing("Project") }
+            let clip = try requireClip(clipID, projectID: projectID, baseGradeID: baseGradeID)
+            let contextID = Self.newID()
+            let context = try registerJSON([
+                "schema_version": "1.0.0", "context_id": .uuid(contextID),
+                "project_id": .uuid(projectID), "project_revision": .string(String(project.revision)),
+                "clip_instance_id": .uuid(clipID), "source_asset_id": .uuid(clip.sourceAssetID),
+                "clip_mapping_version_id": .uuid(clip.mappingID), "base_grade_version_id": .uuid(baseGradeID),
+                "theme_id": .uuid(project.themeID), "theme_version_id": .uuid(project.themeVersionID),
+                "reference_selection_version_id": .uuid(project.activeReferenceSelectionID)
+            ] as [String: WireValue], role: "planner_context", at: now)
+            try db.execute("""
+                INSERT INTO planner_contexts(id,project_id,project_revision,base_grade_version_id,theme_id,theme_version_id,
+                    manifest_sha256,created_at) VALUES(?,?,?,?,?,?,?,?)
+                """, [.uuid(contextID), .uuid(projectID), .int(project.revision), .uuid(baseGradeID), .uuid(project.themeID),
+                      .uuid(project.themeVersionID), .text(context), .text(now)])
+            let proposalID = commandID
+            let proposal = try registerJSON([
+                "schema_version": "1.0.0", "proposal_id": .uuid(proposalID), "context_id": .uuid(contextID),
+                "candidates": .array(values), "planner": .string(provenance)
+            ] as [String: WireValue], role: "grade_proposal", at: now)
+            try edge(proposal, context, role: "planner_context")
+            try db.execute("INSERT INTO grade_proposals(id,context_id,project_id,manifest_sha256,created_at) VALUES(?,?,?,?,?)",
+                           [.uuid(proposalID), .uuid(contextID), .uuid(projectID), .text(proposal), .text(now)])
+            var result: [String: UUID] = [:]
+            for candidate in candidates {
+                try requireSourceBinding(candidate.recipe, clip: clip)
+                let gradeID = Self.newID()
+                try insertGrade(id: gradeID, parentID: baseGradeID, mappingID: clip.mappingID, project: project, recipe: candidate.recipe,
+                                provenance: provenance, label: Self.validatedName(candidate.label, max: 120), now: now)
+                try db.execute("INSERT INTO proposal_candidates(proposal_id,candidate_id,grade_version_id) VALUES(?,?,?)",
+                               [.uuid(proposalID), .uuid(candidate.id), .uuid(gradeID)])
+                result[candidate.id.uuidString.lowercased()] = gradeID
+            }
+            return Mutation(bindings: ["clip": clipID, "proposal": proposalID, "context": contextID], candidates: result)
+        }
+    }
+
+    public func applyCandidate(projectID: UUID, expectedRevision: Int64, clipID: UUID, baseGradeID: UUID, gradeID: UUID,
+                               commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
+        try mutation(commandID: commandID, type: "ApplyGradeProposal", projectID: projectID, expectedRevision: expectedRevision,
+                     payload: ["clip_instance_id": .uuid(clipID), "base_grade_version_id": .uuid(baseGradeID),
+                               "grade_version_id": .uuid(gradeID)]) { project, _ in
+            guard let project else { throw PersistenceError.missing("Project") }
+            let clip = try requireClip(clipID, projectID: projectID, baseGradeID: baseGradeID)
+            let context = try required("""
+                SELECT p.* FROM proposal_candidates c JOIN grade_proposals g ON g.id=c.proposal_id
+                JOIN planner_contexts p ON p.id=g.context_id WHERE c.grade_version_id=? AND p.project_id=?
+                """, [.uuid(gradeID), .uuid(projectID)], label: "Materialized candidate")
+            guard try context.int("project_revision") == project.revision,
+                  context["base_grade_version_id"].id == baseGradeID,
+                  context["theme_id"].id == project.themeID, context["theme_version_id"].id == project.themeVersionID else {
+                throw PersistenceError.conflict("E_STALE_CONTEXT")
+            }
+            try setWorking(gradeID, clip: clip)
+            return Mutation(bindings: ["clip": clipID, "grade": gradeID, "previous_grade": baseGradeID], semantic: true)
+        }
+    }
+
+    public func recordComparison(projectID: UUID, expectedRevision: Int64, clipID: UUID, leftGradeID: UUID,
+                                 rightGradeID: UUID, choice: ComparisonChoice, scope: FeedbackScope = .shot,
+                                 reason: String? = nil, presentationOrderSeed: Int64 = 1729,
+                                 commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
+        guard leftGradeID != rightGradeID, scope != .region, (reason?.utf8.count ?? 0) <= 8192 else {
+            throw PersistenceError.invalid("Comparison requires two grades, a still scope and a concise reason")
+        }
+        let request: [String: WireValue] = [
+            "schema_version": "1.0.0", "kind": "pairwise_judgment",
+            "left_grade_version_id": .uuid(leftGradeID), "right_grade_version_id": .uuid(rightGradeID),
+            "choice": .string(choice.rawValue), "reason_text": .text(reason), "comparison_domain": "whole_frame",
+            "presentation_order_seed": .int(presentationOrderSeed)
+        ]
+        return try mutation(commandID: commandID, type: "RecordFeedback", projectID: projectID, expectedRevision: expectedRevision,
+                            payload: ["clip_instance_id": .uuid(clipID), "scope": .string(scope.rawValue), "feedback": .object(request)]) {
+            project, now in
+            guard let project else { throw PersistenceError.missing("Project") }
+            _ = try requireClip(clipID, projectID: projectID)
+            let left = try grade(id: leftGradeID)
+            let right = try grade(id: rightGradeID)
+            guard left.clipID == clipID, right.clipID == clipID, left.sourceAssetID == right.sourceAssetID,
+                  left.mappingID == right.mappingID, left.themeID == project.themeID, right.themeID == project.themeID,
+                  try recipe(gradeID: leftGradeID).outputProfileID == recipe(gradeID: rightGradeID).outputProfileID else {
+                throw PersistenceError.invalid("Candidates must share an occurrence, mapping, output profile and theme")
+            }
+            let fingerprint: String
+            if left.technicalFingerprint == right.technicalFingerprint {
+                fingerprint = left.technicalFingerprint
+            } else {
+                fingerprint = ContentDigest.sha256(try CanonicalJSON.encode([left.technicalFingerprint, right.technicalFingerprint]))
+            }
+            var payload = request
+            payload["technical_fingerprint"] = .string(fingerprint)
+            payload["source_range"] = Self.stillRange
+            let id = try insertFeedback(kind: "pairwise_judgment", scope: scope, project: project,
+                                        clipID: clipID, gradeID: nil, payload: payload, now: now)
+            try db.execute("""
+                INSERT INTO comparisons(feedback_event_id,left_grade_version_id,right_grade_version_id,choice,
+                    comparison_domain,technical_fingerprint,presentation_order_seed) VALUES(?,?,?,?,'whole_frame',?,?)
+                """, [.uuid(id), .uuid(leftGradeID), .uuid(rightGradeID), .text(choice.rawValue),
+                      .text(fingerprint), .int(presentationOrderSeed)])
+            return Mutation(bindings: ["clip": clipID, "feedback": id])
+        }
+    }
+}

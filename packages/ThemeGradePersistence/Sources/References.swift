@@ -1,0 +1,120 @@
+import Foundation
+import ImageIO
+import ThemeGradeContracts
+import UniformTypeIdentifiers
+
+extension ProjectCoordinator {
+    static func pngDimensions(_ bytes: Data) throws -> (width: Int, height: Int) {
+        guard bytes.count <= 64 * 1024 * 1024,
+              let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+              CGImageSourceGetType(source) == UTType.png.identifier as CFString,
+              CGImageSourceGetCount(source) == 1,
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any],
+              let width = props[kCGImagePropertyPixelWidth as String] as? Int,
+              let height = props[kCGImagePropertyPixelHeight as String] as? Int,
+              width > 0, height > 0, max(width, height) <= 4096,
+              (props[kCGImagePropertyOrientation as String] as? Int ?? 1) == 1,
+              CGImageSourceCreateImageAtIndex(source, 0, nil) != nil else {
+            throw PersistenceError.invalid("Expected a bounded, orientation-normalized PNG preview")
+        }
+        return (width, height)
+    }
+
+    public func setReferenceSelection(projectID: UUID, expectedRevision: Int64, references: [ReferenceInput],
+                                      commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
+        guard references.count <= 3, Set(references.map(\.id)).count == references.count else {
+            throw PersistenceError.invalid("Choose at most three distinct reference frames")
+        }
+        let items: [[String: WireValue]] = try references.map { item in
+            try Self.validateID(item.id)
+            try Self.validateID(item.sourceAssetID)
+            let geometry = try Self.pngDimensions(item.imagePNG)
+            guard geometry.width == item.width, geometry.height == item.height,
+                  !item.facets.isEmpty, Set(item.facets).count == item.facets.count,
+                  Set(item.facets).isSubset(of: Set(ReferenceInput.allFacets)),
+                  (0...1).contains(item.strength) else {
+                throw PersistenceError.invalid("Invalid reference options, dimensions or unsupported facet")
+            }
+            return [
+                "reference_id": .uuid(item.id), "source_asset_id": .uuid(item.sourceAssetID),
+                "image_sha256": .string(ContentDigest.sha256(item.imagePNG)),
+                "width": .int(Int64(item.width)), "height": .int(Int64(item.height)),
+                "options": .object(["allowed_facets": .array(item.facets.map(WireValue.string)),
+                                    "strength": .number(item.strength)])
+            ]
+        }
+        return try mutation(commandID: commandID, type: "SetReferenceSelection", projectID: projectID,
+                            expectedRevision: expectedRevision,
+                            payload: ["selected_references": .array(items.map(WireValue.object))]) { project, now in
+            guard let project else { throw PersistenceError.missing("Project") }
+            var manifestItems: [WireValue] = []
+            var dependencies: [String] = []
+            for (input, fields) in zip(references, items) {
+                _ = try required("""
+                    SELECT source_asset_id FROM reference_asset_members WHERE project_id=? AND source_asset_id=?
+                    """, [.uuid(projectID), .uuid(input.sourceAssetID)], label: "Reference source in this project")
+                let asset = try self.asset(id: input.sourceAssetID)
+                let image = try register(input.imagePNG, mediaType: "image/png", role: "reference", at: now)
+                let provenance: [String: WireValue] = [
+                    "origin": "manual_reference", "source_sha256": .string(asset.sha256), "media_kind": "still",
+                    "interpretation_digest": .string(asset.probeDigest), "source_profile_id": .string(asset.profile.rawValue),
+                    "source_time": .null, "sample_index": .null, "frame_index_digest": .null,
+                    "analysis_profile_id": .string(ColorProfile.sRGB.rawValue)
+                ]
+                manifestItems.append(.object(fields.merging(provenance) { current, _ in current }))
+                dependencies.append(contentsOf: [image, asset.probeDigest])
+            }
+            let selectionID = Self.newID()
+            let manifest = try registerJSON([
+                "schema_version": "1.0.0", "id": .uuid(selectionID), "project_id": .uuid(projectID),
+                "parent_id": .uuid(project.activeReferenceSelectionID), "selected_references": .array(manifestItems),
+                "created_at": .string(now)
+            ] as [String: WireValue], role: "reference_selection", at: now)
+            for dependency in dependencies { try edge(manifest, dependency, role: "reference_input") }
+            try db.execute("""
+                INSERT INTO reference_selection_versions(id,project_id,parent_id,manifest_sha256,created_at) VALUES(?,?,?,?,?)
+                """, [.uuid(selectionID), .uuid(projectID), .uuid(project.activeReferenceSelectionID), .text(manifest), .text(now)])
+            for input in references {
+                try db.execute("""
+                    INSERT INTO reference_selection_members(selection_version_id,project_id,reference_id,source_asset_id) VALUES(?,?,?,?)
+                    """, [.uuid(selectionID), .uuid(projectID), .uuid(input.id), .uuid(input.sourceAssetID)])
+            }
+            try db.execute("UPDATE projects SET active_reference_selection_version_id=? WHERE id=?",
+                           [.uuid(selectionID), .uuid(projectID)])
+            return Mutation(bindings: ["reference_selection": selectionID], semantic: true)
+        }
+    }
+
+    public func referenceSelection(projectID: UUID) throws -> [SelectedReferenceRecord] {
+        try locked {
+            guard let id = try project(id: projectID).activeReferenceSelectionID else { return [] }
+            return try referenceSelection(projectID: projectID, versionID: id)
+        }
+    }
+
+    public func referenceSelection(projectID: UUID, versionID: UUID) throws -> [SelectedReferenceRecord] {
+        try locked {
+            let row = try required("SELECT manifest_sha256 FROM reference_selection_versions WHERE id=? AND project_id=?",
+                                   [.uuid(versionID), .uuid(projectID)], label: "Reference selection version")
+            let manifest = try jsonArtifact(row.text("manifest_sha256"))
+            guard let list = manifest.objectValue?["selected_references"]?.arrayValue else {
+                throw PersistenceError.corrupt("Invalid reference selection manifest")
+            }
+            return try list.map { item in
+                guard let facts = item.objectValue, let id = facts["reference_id"]?.uuidValue,
+                      let assetID = facts["source_asset_id"]?.uuidValue, let image = facts["image_sha256"]?.stringValue,
+                      let width = facts["width"]?.intValue, let height = facts["height"]?.intValue,
+                      let options = facts["options"]?.objectValue, let facets = options["allowed_facets"]?.arrayValue,
+                      let strength = options["strength"]?.doubleValue else {
+                    throw PersistenceError.corrupt("Invalid reference selection member")
+                }
+                _ = try required("""
+                    SELECT reference_id FROM reference_selection_members WHERE project_id=? AND selection_version_id=?
+                        AND reference_id=? AND source_asset_id=?
+                    """, [.uuid(projectID), .uuid(versionID), .uuid(id), .uuid(assetID)], label: "Reference selection membership")
+                return SelectedReferenceRecord(id: id, sourceAssetID: assetID, imageDigest: image, width: Int(width),
+                                               height: Int(height), facets: facets.compactMap(\.stringValue), strength: strength)
+            }
+        }
+    }
+}

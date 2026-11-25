@@ -1,0 +1,252 @@
+import Darwin
+import Foundation
+import ThemeGradeContracts
+
+extension ProjectCoordinator {
+    func readFile(_ url: URL, maximumBytes: Int64 = 1_073_741_824) throws -> Data {
+        guard url.isFileURL else { throw PersistenceError.invalid("Source must be a local file") }
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { throw PersistenceError.missing("Original media \(url.lastPathComponent)") }
+        defer { close(fd) }
+        return try ContentStore.readRegular(fd, limit: maximumBytes)
+    }
+
+    func sourceLocationURL(row: SQLRow) throws -> URL {
+        if row["locator_kind"].string == "managed" {
+            guard let path = row["managed_relative_path"].string,
+                  let digest = path.split(separator: "/").last.map(String.init),
+                  path == "objects/sha256/\(digest.prefix(2))/\(digest.dropFirst(2).prefix(2))/\(digest)" else {
+                throw PersistenceError.corrupt("Invalid managed source locator")
+            }
+            return try store.objectURL(digest)
+        }
+        guard let bookmark = row["bookmark"].data else { throw PersistenceError.corrupt("Missing source bookmark") }
+        var stale = false
+        if let scoped = try? URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope, .withoutUI, .withoutMounting],
+                                  relativeTo: nil, bookmarkDataIsStale: &stale), !stale {
+            return scoped
+        }
+        let normal = try URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting],
+                             relativeTo: nil, bookmarkDataIsStale: &stale)
+        guard !stale else { throw PersistenceError.missing("Source bookmark needs relinking") }
+        return normal
+    }
+
+    func bookmarkForSource(_ url: URL) throws -> Data {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        if let scoped = try? url.bookmarkData(options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
+                                              includingResourceValuesForKeys: nil, relativeTo: nil) {
+            return scoped
+        }
+        return try url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
+    }
+
+    public func asset(id: UUID) throws -> AssetRecord {
+        try locked {
+            let row = try required("SELECT * FROM source_assets WHERE id=?", [.uuid(id)], label: "Source asset")
+            let digest = try row.text("probe_sha256")
+            guard let manifest = try jsonArtifact(digest).objectValue,
+                  let filename = manifest["name"]?.stringValue,
+                  let profileRaw = manifest["source_profile_id"]?.stringValue,
+                  let profile = ColorProfile(rawValue: profileRaw),
+                  let width = manifest["width"]?.intValue,
+                  let height = manifest["height"]?.intValue,
+                  let orientation = manifest["orientation"]?.intValue else {
+                throw PersistenceError.corrupt("Invalid still probe manifest")
+            }
+            return try AssetRecord(id: id, sha256: row.text("source_sha256"), byteLength: row.int("byte_length"),
+                                   probeDigest: digest, name: filename, profile: profile, width: Int(width),
+                                   height: Int(height), orientation: Int(orientation))
+        }
+    }
+
+    public func sourceURL(assetID: UUID) throws -> URL {
+        try resolvedSource(assetID: assetID).url
+    }
+
+    public func sourceData(assetID: UUID) throws -> Data {
+        try resolvedSource(assetID: assetID).bytes
+    }
+
+    private func resolvedSource(assetID: UUID) throws -> (url: URL, bytes: Data) {
+        try locked {
+            let original = try asset(id: assetID)
+            let locations = try db.query("SELECT * FROM source_locations WHERE source_asset_id=? ORDER BY last_verified_at DESC,id DESC",
+                                         [.uuid(assetID)])
+            for location in locations {
+                guard let url = try? sourceLocationURL(row: location) else { continue }
+                let bytes: Data?
+                if location["locator_kind"].string == "managed" {
+                    bytes = try? store.get(original.sha256, maxBytes: original.byteLength)
+                } else {
+                    bytes = try? readFile(url, maximumBytes: original.byteLength)
+                }
+                if let bytes, bytes.count == original.byteLength, ContentDigest.sha256(bytes) == original.sha256 {
+                    return (url, bytes)
+                }
+            }
+            throw PersistenceError.missing("Relink \(original.name) to a file matching its original SHA-256")
+        }
+    }
+
+    private func admitAsset(_ asset: StillAssetInput) throws -> (digest: String, bytes: Data, bookmark: Data?) {
+        try Self.validateID(asset.id)
+        let (pixels, overflow) = asset.width.multipliedReportingOverflow(by: asset.height)
+        guard (1...32_768).contains(asset.width), (1...32_768).contains(asset.height),
+              !overflow, pixels <= 100_000_000, (1...8).contains(asset.orientation) else {
+            throw PersistenceError.invalid("Still dimensions or orientation exceed supported limits")
+        }
+        if let depth = asset.bitDepth, ![8, 16].contains(depth) {
+            throw PersistenceError.invalid("Only 8- and 16-bit still images are supported")
+        }
+        if let digest = asset.iccDigest, !ContentStore.isDigest(digest) {
+            throw PersistenceError.invalid("Invalid ICC profile digest")
+        }
+        let bytes = try readFile(asset.url)
+        guard !bytes.isEmpty else { throw PersistenceError.invalid("Empty source file") }
+        let bookmark = asset.managed ? nil : try bookmarkForSource(asset.url)
+        return (ContentDigest.sha256(bytes), bytes, bookmark)
+    }
+
+    private func probe(_ asset: StillAssetInput, digest: String, length: Int) -> [String: WireValue] {
+        [
+            "schema_version": "1.0.0",
+            "source_sha256": .string(digest),
+            "byte_length": .string(String(length)),
+            "media_kind": "still",
+            "name": .string(asset.url.lastPathComponent),
+            "container": .text(asset.typeIdentifier),
+            "bit_depth": asset.bitDepth.map { .int(Int64($0)) } ?? .null,
+            "icc_profile_sha256": .text(asset.iccDigest),
+            "width": .int(Int64(asset.width)),
+            "height": .int(Int64(asset.height)),
+            "orientation": .int(Int64(asset.orientation)),
+            "source_profile_id": .string(asset.profile.rawValue),
+            "profile_provenance": asset.declaredProfile ? "user_declared" : "verified_media",
+            "frame_index_sha256": .null,
+            "audio": .null
+        ]
+    }
+
+    private func insertAsset(_ asset: StillAssetInput, probe: [String: WireValue], bytes: Data, digest: String,
+                             bookmark: Data?, now: String) throws {
+        let probeDigest = try registerJSON(probe, role: "import_manifest", at: now)
+        if let row = try db.query("SELECT source_sha256,byte_length,probe_sha256 FROM source_assets WHERE id=?", [.uuid(asset.id)]).first {
+            guard try row.text("source_sha256") == digest, try row.int("byte_length") == bytes.count,
+                  try row.text("probe_sha256") == probeDigest else {
+                throw PersistenceError.conflict("Source ID already belongs to different source facts")
+            }
+        } else {
+            try db.execute("""
+                INSERT INTO source_assets(id,source_sha256,media_kind,byte_length,probe_sha256,created_at)
+                VALUES(?,?,'still',?,?,?)
+                """, [.uuid(asset.id), .text(digest), .int(Int64(bytes.count)), .text(probeDigest), .text(now)])
+        }
+        if asset.managed {
+            guard try register(bytes, mediaType: "application/octet-stream", role: "source", at: now) == digest else {
+                throw PersistenceError.corrupt("Managed source changed before publication")
+            }
+            try edge(probeDigest, digest, role: "managed_original")
+        }
+        try insertLocator(assetID: asset.id, digest: digest, bookmark: bookmark, at: now)
+    }
+
+    private func insertLocator(assetID: UUID, digest: String, bookmark: Data?, at time: String) throws {
+        let path = "objects/sha256/\(digest.prefix(2))/\(digest.dropFirst(2).prefix(2))/\(digest)"
+        try db.execute("""
+            INSERT INTO source_locations(id,source_asset_id,locator_kind,bookmark,managed_relative_path,verified_sha256,last_verified_at)
+            VALUES(?,?,?,?,?,?,?)
+            """, [.uuid(Self.newID()), .uuid(assetID), .text(bookmark == nil ? "managed" : "external_bookmark"),
+                  bookmark.map(SQLValue.blob) ?? .null, bookmark == nil ? .text(path) : .null, .text(digest), .text(time)])
+    }
+
+    public func importStill(projectID: UUID, expectedRevision: Int64, asset: StillAssetInput, recipe: RecipeV1,
+                            commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
+        try Self.validateID(asset.clipID)
+        _ = try recipe.validated()
+        guard recipe.sourceAssetID == asset.id, recipe.clipInstanceID == asset.clipID,
+              recipe.inputProfileID == asset.profile, recipe.globalOps == .identity, recipe.globalLUT == nil else {
+            throw PersistenceError.invalid("Import must bind an identity recipe to the probed source and occurrence")
+        }
+        let admitted = try admitAsset(asset)
+        let manifest = probe(asset, digest: admitted.digest, length: admitted.bytes.count)
+        return try mutation(commandID: commandID, type: "ImportAsset", projectID: projectID, expectedRevision: expectedRevision,
+                            payload: ["source_asset_id": .uuid(asset.id), "clip_instance_id": .uuid(asset.clipID),
+                                      "import_manifest": .object(manifest), "locator": asset.managed ? "managed" : "external_bookmark",
+                                      "location": .string(asset.url.absoluteString), "recipe": WireValue.encode(recipe)]) { project, now in
+            guard let project else { throw PersistenceError.missing("Project") }
+            try insertAsset(asset, probe: manifest, bytes: admitted.bytes, digest: admitted.digest,
+                            bookmark: admitted.bookmark, now: now)
+            let mappingID = Self.newID()
+            let shotID = Self.newID()
+            let gradeID = Self.newID()
+            let range: WireValue = .object(["start": .object(["ticks": "0", "timescale": 1]),
+                                            "end": .object(["ticks": "1", "timescale": 1])])
+            let mapping = try registerJSON(["schema_version": "1.0.0", "kind": "still", "source_range": range],
+                                           role: "clip_mapping", at: now)
+            let segmentation = try registerJSON(["schema_version": "1.0.0", "kind": "still", "source_range": range],
+                                                role: "shot_segmentation", at: now)
+            try db.execute("INSERT INTO clip_instances(id,project_id,source_asset_id,created_at) VALUES(?,?,?,?)",
+                           [.uuid(asset.clipID), .uuid(projectID), .uuid(asset.id), .text(now)])
+            try db.execute("""
+                INSERT INTO clip_mapping_versions(id,clip_instance_id,source_start_ticks,source_end_ticks,source_timescale,mapping_sha256,created_at)
+                VALUES(?,?,0,1,1,?,?)
+                """, [.uuid(mappingID), .uuid(asset.clipID), .text(mapping), .text(now)])
+            try db.execute("INSERT INTO shots(id,source_asset_id,start_ticks,end_ticks,timescale,segmentation_sha256) VALUES(?,?,0,1,1,?)",
+                           [.uuid(shotID), .uuid(asset.id), .text(segmentation)])
+            try insertGrade(id: gradeID, parentID: nil, mappingID: mappingID, project: project, recipe: recipe,
+                            provenance: "import_identity", label: "Original", now: now)
+            try db.execute("UPDATE clip_instances SET current_mapping_version_id=?,working_grade_version_id=? WHERE id=?",
+                           [.uuid(mappingID), .uuid(gradeID), .uuid(asset.clipID)])
+            return Mutation(bindings: ["clip": asset.clipID, "source_asset": asset.id, "grade": gradeID], semantic: true)
+        }
+    }
+
+    public func importReference(projectID: UUID, expectedRevision: Int64, asset: StillAssetInput,
+                                commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
+        let admitted = try admitAsset(asset)
+        let manifest = probe(asset, digest: admitted.digest, length: admitted.bytes.count)
+        return try mutation(commandID: commandID, type: "ImportReferenceAsset", projectID: projectID,
+                            expectedRevision: expectedRevision, payload: ["source_asset_id": .uuid(asset.id),
+                                "import_manifest": .object(manifest), "location": .string(asset.url.absoluteString),
+                                "managed": .bool(asset.managed)]) { _, now in
+            try insertAsset(asset, probe: manifest, bytes: admitted.bytes, digest: admitted.digest,
+                            bookmark: admitted.bookmark, now: now)
+            try db.execute("INSERT OR IGNORE INTO reference_asset_members(project_id,source_asset_id,imported_at) VALUES(?,?,?)",
+                           [.uuid(projectID), .uuid(asset.id), .text(now)])
+            return Mutation(bindings: ["source_asset": asset.id])
+        }
+    }
+
+    public func referenceAssets(projectID: UUID) throws -> [AssetRecord] {
+        try locked {
+            _ = try project(id: projectID)
+            return try db.query("SELECT source_asset_id FROM reference_asset_members WHERE project_id=? ORDER BY imported_at,source_asset_id",
+                                [.uuid(projectID)]).map { try asset(id: $0.id("source_asset_id")) }
+        }
+    }
+
+    public func relinkAsset(projectID: UUID, expectedRevision: Int64, assetID: UUID, url: URL,
+                            commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
+        let original = try asset(id: assetID)
+        let data = try readFile(url, maximumBytes: original.byteLength)
+        let digest = ContentDigest.sha256(data)
+        guard data.count == original.byteLength, digest == original.sha256 else {
+            throw PersistenceError.conflict("Relink candidate differs from the original media")
+        }
+        let bookmark = try bookmarkForSource(url)
+        return try mutation(commandID: commandID, type: "RelinkAsset", projectID: projectID, expectedRevision: expectedRevision,
+                            payload: ["source_asset_id": .uuid(assetID), "sha256": .string(digest),
+                                      "location": .string(url.absoluteString)]) { _, now in
+            _ = try required("""
+                SELECT source_asset_id FROM clip_instances WHERE project_id=? AND source_asset_id=?
+                UNION SELECT source_asset_id FROM reference_asset_members WHERE project_id=? AND source_asset_id=?
+                """, [.uuid(projectID), .uuid(assetID), .uuid(projectID), .uuid(assetID)], label: "Source in this project")
+            try insertLocator(assetID: assetID, digest: digest, bookmark: bookmark, at: now)
+            return Mutation(bindings: ["source_asset": assetID])
+        }
+    }
+}
