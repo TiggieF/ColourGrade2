@@ -30,6 +30,8 @@ Rename and Archive use the theme's metadata-revision guard, separate from its ac
 
 At a reference window size of 1440 × 900 points, use a 56-point top toolbar, approximately 240-point left browser, flexible central viewer, approximately 340-point right panel and resizable bottom timeline. These are layout targets, not fixed dimensions. At narrower sizes the browser and right panel collapse into drawers; the viewer remains usable. Minimum supported window size is 1024 × 700 points, with scrollable inspectors.
 
+The macOS app uses one workspace window. Selecting a still or video switches the viewer and controls beside the same project browser. Settings open in the workspace and return to the selected clip. File prompts and focused dialogs attach to the workspace as sheets.
+
 | Area | Components and behaviour |
 |---|---|
 | Toolbar | Project title; theme selector with version; undo/redo; Compare; Export; local job indicator. Theme changes are explicit operations, not transient dropdown hover effects. |
