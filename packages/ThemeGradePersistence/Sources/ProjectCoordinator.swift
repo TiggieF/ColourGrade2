@@ -7,6 +7,7 @@ public enum PersistenceCheckpoint: Sendable, Equatable {
     case beforeCommandCommit
     case afterThemeStep(Int)
     case afterVideoPublication
+    case afterTrackingCapture
 }
 
 struct Mutation {

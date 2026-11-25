@@ -99,3 +99,187 @@ final class TrackedMaskCaptureTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: attempt.path))
     }
 }
+
+extension TrackedMaskCaptureTests {
+    func testTrackingPublishesOneImmutableProposalThatReopensWithItsPlanes() throws {
+        try withTrackingProject { root, state, worker, projectID, clipID, regionID, priorDigest, range, proxies in
+            let original = try state.clip(id: clipID)
+            let revisionID = UUIDv7.make()
+            let saved = try state.trackMaskChunk(worker: worker, projectID: projectID, expectedRevision: 3,
+                clipID: clipID, regionID: regionID, priorManifestDigest: priorDigest, revisionID: revisionID,
+                sourceRange: range, workingLinearProxies: proxies)
+            XCTAssertEqual(saved.revisionID, revisionID)
+            XCTAssertEqual(saved.priorManifestDigest, priorDigest)
+            XCTAssertEqual(try state.jobState(saved.job), .succeeded)
+            XCTAssertEqual(try state.project(id: projectID).revision, 3)
+            XCTAssertEqual(try state.clip(id: clipID), original)
+
+            let reopened = try ProjectCoordinator(root: root)
+            let record = try XCTUnwrap(reopened.trackedMaskChunk(projectID: projectID, clipID: clipID,
+                                                                regionID: regionID, revisionID: revisionID))
+            XCTAssertEqual(record, saved)
+            let bundle = try MaskBundle.decode(reopened.artifact(digest: record.manifestDigest))
+            XCTAssertEqual(bundle.samples.map(\.sampleIndex), [0, 1])
+            XCTAssertEqual(bundle.samples.map(\.pts), [range.start, try RationalTime(ticks: 23, timescale: 1000)])
+            XCTAssertEqual(bundle.reviewState, .proposed)
+            for sample in bundle.samples {
+                let planes = try bundle.loadPlanes(for: sample.frame, forFinalExport: false, read: reopened.artifact)
+                XCTAssertEqual(planes.coverage.littleEndianBytes.count, 32 * 24 * 2)
+            }
+            XCTAssertEqual(try MaskBundle.decode(reopened.artifact(digest: priorDigest)).samples.count, 1)
+            try reopened.verifyIntegrity()
+
+            let portable = root.appending(path: "tracked.themegrade")
+            _ = try reopened.exportProjectBundle(projectID: projectID, to: portable)
+            let imported = try ProjectCoordinator(root: root.appending(path: "Imported"))
+            _ = try imported.importBundle(from: portable)
+            XCTAssertEqual(try imported.trackedMaskChunk(projectID: projectID, clipID: clipID, regionID: regionID,
+                                                         revisionID: revisionID), saved)
+            try imported.verifyIntegrity()
+        }
+    }
+
+    func testTrackingRetriesExactlyAndRejectsChangedOrDuplicateRequests() throws {
+        try withTrackingProject { _, state, worker, projectID, clipID, regionID, priorDigest, range, proxies in
+            let revisionID = UUIDv7.make()
+            func track(_ id: UUID, _ bytes: [Data]) throws -> SavedTrackedMask {
+                try state.trackMaskChunk(worker: worker, projectID: projectID, expectedRevision: 3, clipID: clipID,
+                    regionID: regionID, priorManifestDigest: priorDigest, revisionID: id,
+                    sourceRange: range, workingLinearProxies: bytes)
+            }
+            let saved = try track(revisionID, proxies)
+            XCTAssertEqual(try track(revisionID, proxies), saved)
+            var changed = proxies
+            changed[1][0] ^= 1
+            XCTAssertThrowsError(try track(revisionID, changed))
+            XCTAssertThrowsError(try track(UUIDv7.make(), proxies))
+        }
+    }
+
+    func testTrackingDiscardsVerifiedOutputWhenTheOccurrenceContextChanges() throws {
+        var changeContext: (() throws -> Void)?
+        try withTrackingProject(fault: { checkpoint in
+            if checkpoint == .afterTrackingCapture { try changeContext?() }
+        }) { _, state, worker, projectID, clipID, regionID, priorDigest, range, proxies in
+            changeContext = {
+                _ = try state.addVideoOccurrence(projectID: projectID, expectedRevision: 3, from: clipID)
+            }
+            defer { changeContext = nil }
+            let revisionID = UUIDv7.make()
+            XCTAssertThrowsError(try state.trackMaskChunk(worker: worker, projectID: projectID, expectedRevision: 3,
+                clipID: clipID, regionID: regionID, priorManifestDigest: priorDigest, revisionID: revisionID,
+                sourceRange: range, workingLinearProxies: proxies))
+            XCTAssertEqual(try state.project(id: projectID).revision, 4)
+            XCTAssertNil(try state.trackedMaskChunk(projectID: projectID, clipID: clipID, regionID: regionID,
+                                                   revisionID: revisionID))
+            try state.verifyIntegrity()
+        }
+    }
+
+    func testTrackingRollsBackTheRevisionAndCanRetryAfterACommitFailure() throws {
+        enum Injected: Error { case stop }
+        var failCommit = false
+        try withTrackingProject(fault: { checkpoint in
+            if failCommit && checkpoint == .beforeCommandCommit { throw Injected.stop }
+        }) { _, state, worker, projectID, clipID, regionID, priorDigest, range, proxies in
+            let revisionID = UUIDv7.make()
+            func track() throws -> SavedTrackedMask {
+                try state.trackMaskChunk(worker: worker, projectID: projectID, expectedRevision: 3, clipID: clipID,
+                    regionID: regionID, priorManifestDigest: priorDigest, revisionID: revisionID,
+                    sourceRange: range, workingLinearProxies: proxies)
+            }
+            failCommit = true
+            XCTAssertThrowsError(try track()) { XCTAssertTrue($0 is Injected) }
+            XCTAssertNil(try state.trackedMaskChunk(projectID: projectID, clipID: clipID, regionID: regionID,
+                                                   revisionID: revisionID))
+            XCTAssertEqual(try state.project(id: projectID).revision, 3)
+            failCommit = false
+            let saved = try track()
+            XCTAssertEqual(try state.jobState(saved.job), .succeeded)
+            try state.verifyIntegrity()
+        }
+    }
+
+    func testTrackingPersistsLowConfidenceReviewSpansAtExactSourceTime() throws {
+        try withTrackingProject { root, state, worker, projectID, clipID, regionID, priorDigest, range, proxies in
+            let opaqueBlack = [[Float]](repeating: [0, 0, 0, 1], count: 32 * 24).flatMap { $0 }
+            let occluded = opaqueBlack.withUnsafeBytes { Data($0) }
+            let saved = try state.trackMaskChunk(worker: worker, projectID: projectID, expectedRevision: 3,
+                clipID: clipID, regionID: regionID, priorManifestDigest: priorDigest, revisionID: UUIDv7.make(),
+                sourceRange: range, workingLinearProxies: [proxies[0], occluded])
+            XCTAssertEqual(saved.reviewState, .needsReview)
+            XCTAssertEqual(saved.reviewSpans.count, 1)
+            XCTAssertEqual(saved.reviewSpans.first?["first_sample_index"], .number(1))
+            XCTAssertEqual(saved.reviewSpans.first?["source_range"], try CanonicalJSON.value(RationalRange(
+                start: RationalTime(ticks: 23, timescale: 1000), end: range.end)))
+            let reopened = try ProjectCoordinator(root: root)
+            XCTAssertEqual(try reopened.trackedMaskChunk(projectID: projectID, clipID: clipID, regionID: regionID,
+                                                         revisionID: saved.revisionID), saved)
+        }
+    }
+
+    func testTrackingRejectsAnAnchorWithoutNativeReview() throws {
+        try withTrackingProject(approved: false) { _, state, worker, projectID, clipID, regionID, priorDigest, range, proxies in
+            XCTAssertThrowsError(try state.trackMaskChunk(worker: worker, projectID: projectID, expectedRevision: 3,
+                clipID: clipID, regionID: regionID, priorManifestDigest: priorDigest, revisionID: UUIDv7.make(),
+                sourceRange: range, workingLinearProxies: proxies))
+        }
+    }
+
+    private func withTrackingProject(
+        approved: Bool = true,
+        fault: ((PersistenceCheckpoint) throws -> Void)? = nil,
+        _ run: (URL, ProjectCoordinator, WorkerClient, UUID, UUID, UUID, String, RationalRange, [Data]) throws -> Void
+    ) throws {
+        guard let path = ProcessInfo.processInfo.environment["THEMEGRADE_TEST_TRACKING_RESOURCES"] else {
+            throw XCTSkip("Set THEMEGRADE_TEST_TRACKING_RESOURCES to the pinned OpenCV worker resources")
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let state = try ProjectCoordinator(root: root, faultInjector: fault)
+        let worker = WorkerClient(root: root.appending(path: "worker"), resources: URL(filePath: path))
+        let theme = try state.createTheme(name: "Tracking")
+        let project = try state.createProject(name: "Tracking", themeID: theme.id)
+        let url = root.appending(path: "Fixture.mov")
+        try Data("Stable VFR coordinator source".utf8).write(to: url)
+        let start = try RationalTime(ticks: 3, timescale: 1000)
+        let end = try RationalTime(ticks: 63, timescale: 1000)
+        let index = Data("""
+            {"schema_version":"1.0.0","samples":[
+                {"sample_index":0,"pts":{"ticks":"3","timescale":1000},"duration":{"ticks":"1","timescale":50},
+                 "decode_sample_reference":0,"is_sync_sample":true},
+                {"sample_index":1,"pts":{"ticks":"23","timescale":1000},"duration":{"ticks":"1","timescale":25},
+                 "decode_sample_reference":1,"is_sync_sample":false}
+            ]}
+            """.utf8)
+        let input = VideoAssetInput(url: url, width: 32, height: 24, sourceStart: start, sourceEnd: end,
+                                    frameIndex: index, codec: "h264", bitDepth: 8)
+        let recipe = RecipeV1(sourceAssetID: input.id, clipInstanceID: input.clipID, inputProfileID: .rec709)
+        _ = try state.importVideo(projectID: project.id, expectedRevision: 1, asset: input, recipe: recipe)
+        let clip = try state.clip(id: input.clipID)
+        let asset = try state.asset(id: input.id)
+        let frame = try ManualMaskFrame(clipID: clip.id, mappingID: clip.mappingID, sourceAssetID: asset.id,
+            sourceMediaDigest: asset.sha256, frameIndexDigest: XCTUnwrap(asset.frameIndexDigest), orientation: 1,
+            orientedWidth: 32, orientedHeight: 24, sampleIndex: 0, pts: start)
+        _ = try state.saveManualMask(projectID: project.id, expectedRevision: 2, frame: frame, label: "Window",
+            edits: [ManualMaskEdit(operation: .add, shape: .box(from: MaskPoint(x: 0.25, y: 0.25),
+                                                               to: MaskPoint(x: 0.65, y: 0.75)))],
+            viewport: MaskViewRect(x: 0, y: 0, width: 32, height: 24))
+        let drawn = try XCTUnwrap(state.manualMasks(projectID: project.id, frame: frame).first)
+        if approved {
+            _ = try state.reviewMaskRevision(projectID: project.id, expectedRevision: 3, frame: frame, regionID: drawn.id,
+                                              priorManifestDigest: drawn.manifestDigest, sourceRange: drawn.sourceRange)
+        }
+        let prior = try XCTUnwrap(state.manualMasks(projectID: project.id, frame: frame).first)
+        var pixels: [Float] = []
+        for y in 0..<24 {
+            for x in 0..<32 {
+                let value: Float = (8..<21).contains(x) && (6..<18).contains(y) ? 0.25 + Float((x + y) % 5) / 10 : 0.05
+                pixels.append(contentsOf: [value, value, value, 1])
+            }
+        }
+        let proxy = pixels.withUnsafeBytes { Data($0) }
+        try run(root, state, worker, project.id, clip.id, prior.id, prior.manifestDigest,
+                RationalRange(start: start, end: end), [proxy, proxy])
+    }
+}
