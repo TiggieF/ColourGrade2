@@ -38,6 +38,12 @@ final class VideoStudio {
     var rangeEnd: Int?
     var operationJob: JobTicket?
     var focusGeneration = UUID()
+    var preparingPreview = false
+    private var operationGeneration: UUID?
+    private var selectionDeferred = false
+    private var playGeneration: UUID?
+    private var pendingPreview: PreviewRequest?
+    private let viewportDecoder = VideoViewportDecoder()
 
     enum VideoEditScope: String, CaseIterable { case shot = "This Shot", project = "This Clip" }
 
@@ -46,6 +52,10 @@ final class VideoStudio {
     var project: ProjectRecord? { studio.project }
     var previewing: CGImage? { showOriginal ? sourceFrameImage : image }
     var frameCount: Int { source?.frameIndex.samples.count ?? 0 }
+    var selectionMatches: Bool {
+        guard let clip else { return false }
+        return studio.clip?.id == clip.id && studio.project?.id == clip.projectID
+    }
     var currentTimeLabel: String {
         guard let source, source.frameIndex.samples.indices.contains(sample) else { return "—" }
         let frame = source.frameIndex.samples[sample]
@@ -61,53 +71,87 @@ final class VideoStudio {
     }
 
     func open(_ url: URL) {
+        let selectedProject = studio.project
         stop()
-        cancel()
-        operation = Task { [weak self] in
-            guard let self else { return }
-            self.status = "Reading video samples…"
-            defer { self.operation = nil }
-            do {
-                let imported = try await Task.detached(priority: .userInitiated) { try await VideoMedia.inspect(url) }.value
-                try Task.checkCancellation()
-                if self.studio.project == nil {
-                    self.studio.createProject(url.deletingPathExtension().lastPathComponent)
-                }
-                guard let coordinator = self.studio.coordinator, let project = self.studio.project else { return }
-                let range = imported.frameIndex.coverage
-                let input = try VideoAssetInput(url: url, width: imported.orientedWidth, height: imported.orientedHeight,
-                    sourceStart: RationalTime(range.start), sourceEnd: RationalTime(range.end),
-                    frameIndex: CanonicalJSON.encode(imported.frameIndex), codec: imported.codec, bitDepth: imported.bitDepth,
-                    orientation: imported.orientation, expectedSourceDigest: imported.sha256, expectedByteLength: imported.byteLength)
-                let identity = RecipeV1(sourceAssetID: input.id, clipInstanceID: input.clipID, inputProfileID: .rec709)
-                _ = try coordinator.importVideo(projectID: project.id, expectedRevision: project.revision, asset: input, recipe: identity)
-                try self.studio.refreshProject(choose: input.clipID)
-                try self.activate(imported)
-            } catch { self.issue = error.localizedDescription }
+        launchOperation(status: "Reading video samples…") { scoped, id in
+            let work = Task.detached(priority: .userInitiated) { try await VideoMedia.inspect(url) }
+            let imported = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+            try scoped.checkOperation(id)
+            guard scoped.studio.project?.id == selectedProject?.id else {
+                throw VideoMediaError.read("Select the original project before importing this video.")
+            }
+            if selectedProject == nil {
+                scoped.studio.createProject(url.deletingPathExtension().lastPathComponent)
+            }
+            guard let coordinator = scoped.studio.coordinator,
+                  let project = selectedProject ?? scoped.studio.project else { return }
+            let range = imported.frameIndex.coverage
+            let input = try VideoAssetInput(url: url, width: imported.orientedWidth, height: imported.orientedHeight,
+                sourceStart: RationalTime(range.start), sourceEnd: RationalTime(range.end),
+                frameIndex: CanonicalJSON.encode(imported.frameIndex), codec: imported.codec, bitDepth: imported.bitDepth,
+                orientation: imported.orientation, expectedSourceDigest: imported.sha256, expectedByteLength: imported.byteLength)
+            let identity = RecipeV1(sourceAssetID: input.id, clipInstanceID: input.clipID, inputProfileID: .rec709)
+            _ = try coordinator.importVideo(projectID: project.id, expectedRevision: project.revision, asset: input, recipe: identity)
+            try scoped.studio.refreshProject(choose: input.clipID)
+            try scoped.activate(imported)
         }
     }
 
-    func reopenSelected() {
-        guard let item = studio.clip, let asset = studio.asset, asset.mediaKind == .video,
-              let coordinator = studio.coordinator else { return }
+    func synchronizeSelection() {
+        guard studio.clip?.id != clip?.id else { selectionDeferred = false; return }
+        selectionDeferred = operationJob?.method == "export"
+        if !selectionDeferred { reopenSelected() }
+    }
+
+    func resumeDeferredSelection() {
+        if selectionDeferred && operation == nil { synchronizeSelection() }
+    }
+
+    func close() {
         stop()
+        invalidatePreview()
         cancel()
-        operation = Task { [weak self] in
-            guard let self else { return }
-            defer { self.operation = nil }
-            do {
-                let url = try coordinator.sourceURL(assetID: item.sourceAssetID)
-                let inspected = try await Task.detached { try await VideoMedia.inspect(url) }.value
-                guard inspected.sha256 == asset.sha256, self.studio.clip?.id == item.id,
-                      ContentDigest.sha256(try CanonicalJSON.encode(inspected.frameIndex)) == asset.frameIndexDigest else {
-                    throw VideoMediaError.read("The saved source or exact frame index cannot be verified.")
-                }
-                try self.activate(inspected)
-            } catch { self.issue = error.localizedDescription }
+    }
+
+    func reopenSelected() {
+        stop()
+        invalidatePreview()
+        guard let item = studio.clip, let asset = studio.asset, asset.mediaKind == .video,
+              let coordinator = studio.coordinator else {
+            cancel()
+            source = nil
+            clip = nil
+            recipe = nil
+            image = nil
+            sourceFrameImage = nil
+            sourcePreview = nil
+            cuts = []
+            shotMapDigest = nil
+            sample = 0
+            diagnostics = ""
+            status = ""
+            return
+        }
+        launchOperation(status: "Reading saved video…") { scoped, id in
+            let url = try coordinator.sourceURL(assetID: item.sourceAssetID)
+            let work = Task.detached { try await VideoMedia.inspect(url) }
+            let inspected = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+            try scoped.checkOperation(id)
+            guard inspected.sha256 == asset.sha256, scoped.studio.clip?.id == item.id,
+                  ContentDigest.sha256(try CanonicalJSON.encode(inspected.frameIndex)) == asset.frameIndexDigest else {
+                throw VideoMediaError.read("The saved source or exact frame index cannot be verified.")
+            }
+            try scoped.activate(inspected)
         }
     }
 
     private func activate(_ inspected: VideoSource) throws {
+        if inspected.sha256 != source?.sha256 {
+            image = nil
+            sourceFrameImage = nil
+            sourcePreview = nil
+            diagnostics = ""
+        }
         source = inspected
         clip = studio.clip
         recipe = studio.recipe
@@ -125,83 +169,123 @@ final class VideoStudio {
     }
 
     func seek(_ target: Int) {
-        guard let source, let recipe, let renderer = studio.renderer, source.frameIndex.samples.indices.contains(target) else { return }
+        guard selectionMatches, let source, let recipe, let renderer = studio.renderer,
+              source.frameIndex.samples.indices.contains(target) else { return }
+        let previousPlayback = playTask
         stop()
-        frameTask?.cancel()
-        let frozen = source.frameIndex.samples[target]
+        let frame = source.frameIndex.samples[target]
         let generation = UUID()
         focusGeneration = generation
         sample = target
-        updateControls(frozen)
-        let lookup = try? studio.lut(for: recipe)
-        let work = Task.detached(priority: .userInitiated) {
-            let frames = try await VideoMedia.openFrameSource(source, startingAt: frozen.time)
-            while let frame = try frames.frame() {
-                if frame.pts < frozen.time { continue }
-                guard frame.pts == frozen.time else { throw VideoMediaError.read("The exact requested sample was not decoded.") }
-                return try Self.renderPreview(frame.rgba, source: source, recipe: recipe.resolved(at: frozen.pts),
-                                              renderer: renderer, lut: lookup)
-            }
-            throw VideoMediaError.read("The selected presentation sample is missing.")
+        updateControls(frame)
+        do {
+            pendingPreview = try PreviewRequest(generation: generation, source: source, frame: frame,
+                recipe: recipe.resolved(at: frame.pts), renderer: renderer, lut: studio.lut(for: recipe))
+            preparingPreview = true
+            drainPreviews(after: previousPlayback)
+        } catch {
+            pendingPreview = nil
+            preparingPreview = false
+            issue = error.localizedDescription
         }
+    }
+
+    private func drainPreviews(after previousPlayback: Task<Void, Never>? = nil) {
+        guard frameTask == nil else { return }
         frameTask = Task { [weak self] in
-            do {
-                let result = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
-                guard let self, !Task.isCancelled, generation == self.focusGeneration else { return }
-                self.image = result.graded
-                self.sourceFrameImage = result.original
-                self.sourcePreview = result.proxy
-                self.diagnostics = Self.stats(result.diagnostics)
-            } catch is CancellationError {
-            } catch { self?.issue = error.localizedDescription }
+            guard let self else { return }
+            defer {
+                self.frameTask = nil
+                if self.pendingPreview != nil {
+                    self.drainPreviews()
+                } else {
+                    self.preparingPreview = false
+                }
+            }
+            await previousPlayback?.value
+            while !Task.isCancelled, let request = self.pendingPreview {
+                self.pendingPreview = nil
+                do {
+                    let result = try await self.viewportDecoder.preview(request)
+                    guard !Task.isCancelled, request.generation == self.focusGeneration,
+                          self.selectionMatches else { continue }
+                    self.display(result)
+                } catch is CancellationError {
+                    return
+                } catch {
+                    guard !Task.isCancelled, request.generation == self.focusGeneration,
+                          self.selectionMatches else { continue }
+                    self.issue = error.localizedDescription
+                }
+            }
         }
     }
 
     func play() {
         if playing { stop(); return }
-        guard let source, let recipe, let renderer = studio.renderer else { return }
-        frameTask?.cancel()
+        guard selectionMatches, let source, let recipe, let renderer = studio.renderer else { return }
+        let previousPreview = frameTask
+        let previousPlayback = playTask
+        invalidatePreview()
         let from = source.frameIndex.samples[sample]
-        let lut = try? studio.lut(for: recipe)
+        let lut: CubeLUT?
+        do { lut = try studio.lut(for: recipe) }
+        catch { issue = error.localizedDescription; return }
+        let generation = UUID()
+        playGeneration = generation
         playing = true
         playTask = Task { [weak self] in
             guard let self else { return }
-            defer { self.playing = false }
+            await previousPreview?.value
+            await previousPlayback?.value
             do {
-                let frames = try await VideoMedia.openFrameSource(source, startingAt: from.time)
+                try Task.checkCancellation()
+                try await self.viewportDecoder.startPlayback(generation, source: source, at: from.time)
                 let start = ContinuousClock.now
-                while !Task.isCancelled, let frame = try frames.frame() {
-                    guard let entry = source.frameIndex.containing(frame.pts), entry.time == frame.pts else {
-                        throw VideoMediaError.read("Playback decode differs from the presentation index.")
-                    }
-                    let render = Task.detached(priority: .userInitiated) {
-                        try Self.renderPreview(frame.rgba, source: source, recipe: recipe.resolved(at: entry.pts),
-                                               renderer: renderer, lut: lut)
-                    }
-                    let result = try await render.value
+                while let frame = try await self.viewportDecoder.nextPlayback(generation, source: source,
+                                                                              recipe: recipe, renderer: renderer, lut: lut) {
                     try Task.checkCancellation()
-                    let position = CMTimeGetSeconds(CMTimeSubtract(entry.time, from.time))
+                    let position = CMTimeGetSeconds(CMTimeSubtract(frame.sample.time, from.time))
                     try await ContinuousClock().sleep(until: start + .milliseconds(Int(position * 1000)))
-                    self.sample = entry.sampleIndex
-                    self.image = result.graded
-                    self.sourceFrameImage = result.original
-                    self.sourcePreview = result.proxy
-                self.diagnostics = Self.stats(result.diagnostics)
-                    self.updateControls(entry)
+                    guard self.playGeneration == generation, self.playing, self.selectionMatches else { break }
+                    self.sample = frame.sample.sampleIndex
+                    self.display(frame.preview)
+                    self.updateControls(frame.sample)
                 }
             } catch is CancellationError {
-            } catch { self.issue = error.localizedDescription }
+            } catch {
+                if self.playGeneration == generation, self.selectionMatches { self.issue = error.localizedDescription }
+            }
+            await self.viewportDecoder.endPlayback(generation)
+            if self.playGeneration == generation {
+                self.playGeneration = nil
+                self.playTask = nil
+                self.playing = false
+            }
         }
     }
 
     func stop() {
         playTask?.cancel()
-        playTask = nil
         playing = false
     }
 
+    private func invalidatePreview() {
+        focusGeneration = UUID()
+        pendingPreview = nil
+        frameTask?.cancel()
+        preparingPreview = false
+    }
+
+    private func display(_ result: RenderedPreview) {
+        image = result.graded
+        sourceFrameImage = result.original
+        sourcePreview = result.proxy
+        diagnostics = Self.stats(result.diagnostics)
+    }
+
     func setCut() {
-        guard sample > 0, let project, let clip, let state = studio.coordinator else { return }
+        guard selectionMatches, sample > 0, let project, let clip, let state = studio.coordinator else { return }
         var next = cuts
         if next.contains(sample) { next.remove(sample) } else { next.insert(sample) }
         do {
@@ -217,7 +301,7 @@ final class VideoStudio {
     func setRangeEnd() { if sample >= rangeStart { rangeEnd = sample + 1 } }
 
     func applyGrade() {
-        guard let source, let recipe, let clip, let project, let state = studio.coordinator else { return }
+        guard selectionMatches, let source, let recipe, let clip, let project, let state = studio.coordinator else { return }
         stop()
         do {
             let samples = source.frameIndex.samples
@@ -245,9 +329,9 @@ final class VideoStudio {
     }
 
     func analyze() {
-        guard let source, let clip, let project, let state = studio.coordinator, let worker = studio.worker else { return }
+        guard selectionMatches, let source, let clip, let project,
+              let state = studio.coordinator, let worker = studio.worker else { return }
         stop()
-        cancel()
         do {
             let bytes = try CanonicalJSON.encode(source.frameIndex)
             let digest = ContentDigest.sha256(bytes)
@@ -260,38 +344,75 @@ final class VideoStudio {
                 sourceDigest: source.sha256, clipInstanceID: clip.id, mappingID: clip.mappingID,
                 gradeID: clip.workingGradeID, themeID: project.themeID, themeVersionID: project.themeVersionID,
                 sourceRange: range)
-            status = "Analyzing shot boundaries…"
-            operationJob = ticket
-            let run = Task.detached(priority: .userInitiated) {
-                try await Self.shotAnalysis(source: source, scope: input, digest: digest, worker: worker)
-            }
-            operation = Task { [weak self] in
-                guard let self else { return }
-                defer { self.operation = nil; self.operationJob = nil }
-                do {
-                    let result = try await withTaskCancellationHandler { try await run.value } onCancel: { run.cancel() }
-                    guard !Task.isCancelled, try state.finishJob(ticket, output: CanonicalJSON.encode(result)) == .succeeded else {
-                        return
-                    }
-                    self.cuts = Set(result["cuts"]?.arrayValue?.compactMap {
-                        guard case let .number(index) = $0["sample_index"] else { return nil }
-                        return Int(exactly: index)
-                    } ?? [])
-                    _ = try state.setShotMap(projectID: project.id, expectedRevision: project.revision, clipID: clip.id,
-                                             cutSamples: self.cuts.sorted(), analysisManifest: CanonicalJSON.encode(result))
-                    self.shotMapDigest = try state.currentShotMap(projectID: project.id, clipID: clip.id)?.digest
-                    try self.studio.refreshProject(choose: clip.id)
-                    self.status = "\(self.cuts.count + 1) proposed shots · review cuts"
-                } catch {
-                    _ = try? state.finishJob(ticket, error: error.localizedDescription)
-                    if !(error is CancellationError) { self.issue = error.localizedDescription }
+            launchOperation(status: "Analyzing shot boundaries…", ticket: ticket) { scoped, id in
+                let run = Task.detached(priority: .userInitiated) {
+                    try await Self.shotAnalysis(source: source, scope: input, digest: digest, worker: worker)
                 }
+                let result = try await withTaskCancellationHandler { try await run.value } onCancel: { run.cancel() }
+                try scoped.checkOperation(id)
+                guard scoped.selectionMatches else { throw CancellationError() }
+                let manifest = try CanonicalJSON.encode(result)
+                guard try state.finishJob(ticket, output: manifest) == .succeeded else {
+                    throw VideoMediaError.read("The shot analysis is outdated. Detect shots again to review this edit.")
+                }
+                let detected = Set((result["cuts"]?.arrayValue ?? []).compactMap { cut -> Int? in
+                    guard case let .number(index) = cut["sample_index"] else { return nil }
+                    return Int(exactly: index)
+                })
+                _ = try state.setShotMap(projectID: project.id, expectedRevision: project.revision, clipID: clip.id,
+                                         cutSamples: detected.sorted(), analysisManifest: manifest)
+                scoped.cuts = detected
+                scoped.shotMapDigest = try state.currentShotMap(projectID: project.id, clipID: clip.id)?.digest
+                try scoped.studio.refreshProject(choose: clip.id)
+                scoped.status = "\(detected.count + 1) proposed shots · review cuts"
             }
         } catch { issue = error.localizedDescription }
     }
 
+    func launchOperation(status: String, ticket: JobTicket? = nil,
+                         action: @escaping @MainActor (VideoStudio, UUID) async throws -> Void) {
+        let previous = operation
+        cancel()
+        let state = studio.coordinator
+        let generation = UUID()
+        operationGeneration = generation
+        operationJob = ticket
+        self.status = status
+        operation = Task { [weak self] in
+            defer {
+                if let self, self.operationGeneration == generation {
+                    self.operation = nil
+                    self.operationJob = nil
+                    self.operationGeneration = nil
+                }
+            }
+            do {
+                await previous?.value
+                guard let self else { throw CancellationError() }
+                try self.checkOperation(generation)
+                try await action(self, generation)
+            } catch {
+                let cancelled = Task.isCancelled || error is CancellationError
+                if let ticket, let state {
+                    if cancelled { _ = try? state.cancelJob(ticket) }
+                    _ = try? state.finishJob(ticket, error: error.localizedDescription)
+                }
+                if !cancelled, let self, self.operationGeneration == generation {
+                    self.issue = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func checkOperation(_ generation: UUID) throws {
+        try Task.checkCancellation()
+        guard operationGeneration == generation else { throw CancellationError() }
+    }
+
     func cancel() {
         if let operationJob { _ = try? studio.coordinator?.cancelJob(operationJob) }
+        if operation != nil { status = "Cancelled" }
+        operationGeneration = nil
         operation?.cancel()
         operation = nil
         operationJob = nil
@@ -366,5 +487,56 @@ final class VideoStudio {
         return try worker.run(method: "analysis.shots", scope: scope, payload: .object([
             "frame_index_digest": .string(digest), "histogram_artifacts": .array(histogramInputs.map(\.reference))
         ]), inputs: histogramInputs)
+    }
+}
+
+
+private struct PreviewRequest: Sendable {
+    let generation: UUID
+    let source: VideoSource
+    let frame: VideoFrameSample
+    let recipe: RecipeV1
+    let renderer: ColorRenderer
+    let lut: CubeLUT?
+}
+
+private actor VideoViewportDecoder {
+    private var playback: (generation: UUID, reader: VideoFrameSource)?
+
+    func preview(_ request: PreviewRequest) async throws -> VideoStudio.RenderedPreview {
+        try Task.checkCancellation()
+        let reader = try await VideoMedia.openFrameSource(request.source, startingAt: request.frame.time)
+        while let frame = try reader.frame() {
+            try Task.checkCancellation()
+            if frame.pts < request.frame.time { continue }
+            guard frame.pts == request.frame.time else {
+                throw VideoMediaError.read("The exact requested sample was not decoded.")
+            }
+            return try VideoStudio.renderPreview(frame.rgba, source: request.source, recipe: request.recipe,
+                                                 renderer: request.renderer, lut: request.lut)
+        }
+        throw VideoMediaError.read("The selected presentation sample is missing.")
+    }
+
+    func startPlayback(_ generation: UUID, source: VideoSource, at time: CMTime) async throws {
+        let reader = try await VideoMedia.openFrameSource(source, startingAt: time)
+        try Task.checkCancellation()
+        playback = (generation, reader)
+    }
+
+    func nextPlayback(_ generation: UUID, source: VideoSource, recipe: RecipeV1, renderer: ColorRenderer, lut: CubeLUT?)
+        throws -> (sample: VideoFrameSample, preview: VideoStudio.RenderedPreview)? {
+        try Task.checkCancellation()
+        guard playback?.generation == generation, let frame = try playback?.reader.frame() else { return nil }
+        guard let entry = source.frameIndex.containing(frame.pts), entry.time == frame.pts else {
+            throw VideoMediaError.read("Playback decode differs from the presentation index.")
+        }
+        let result = try VideoStudio.renderPreview(frame.rgba, source: source, recipe: recipe.resolved(at: entry.pts),
+                                                   renderer: renderer, lut: lut)
+        return (entry, result)
+    }
+
+    func endPlayback(_ generation: UUID) {
+        if playback?.generation == generation { playback = nil }
     }
 }

@@ -3,6 +3,7 @@ import ThemeGradePersistence
 
 struct VideoWorkspace: View {
     @State private var model: VideoStudio
+    @State private var sceneMatch: SceneMatchSelection?
     #if THEMEGRADE_PROVIDER_UI
     let cloud: CloudSettingsModel
 
@@ -26,7 +27,7 @@ struct VideoWorkspace: View {
                 }
                 Spacer()
                 Button("Import Video…") { video.pick() }
-                if video.source != nil {
+                if video.source != nil && video.selectionMatches {
                     Button("Detect Shots") { video.analyze() }.disabled(video.operation != nil)
                     Menu("Export") {
                         Button("ProRes 422 HQ Master…") { video.exportVideo(.masterProRes422HQ) }
@@ -41,9 +42,18 @@ struct VideoWorkspace: View {
                         Color.black
                         if let image = video.previewing {
                             Image(decorative: image, scale: 1).resizable().scaledToFit()
-                        } else {
+                        } else if !video.preparingPreview && video.operation == nil {
                             Button("Import a Rec.709 Clip…") { video.pick() }
                                 .buttonStyle(.borderedProminent)
+                        }
+                        if video.preparingPreview || (video.previewing != nil && !video.selectionMatches) {
+                            Label(video.previewing == nil ? "Preparing preview…" : "Showing previous preview",
+                                  systemImage: "clock")
+                                .padding(8)
+                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                                .padding(12)
+                                .allowsHitTesting(false)
                         }
                     }
                     HStack {
@@ -58,7 +68,7 @@ struct VideoWorkspace: View {
                             .accessibilityLabel("Presentation frame")
                         Text(video.currentTimeLabel).monospacedDigit()
                         Toggle("Original", isOn: $video.showOriginal).toggleStyle(.button)
-                    }.padding(12).disabled(video.source == nil)
+                    }.padding(12).disabled(video.source == nil || !video.selectionMatches)
                     if video.frameCount > 0 { timeline }
                 }.frame(minWidth: 560)
                 ScrollView {
@@ -72,7 +82,7 @@ struct VideoWorkspace: View {
                         Slider(value: $video.saturation, in: 0...2).accessibilityLabel("Video saturation")
                         Button("Save Scoped Grade") { video.applyGrade() }.buttonStyle(.borderedProminent)
                         if !video.cuts.isEmpty {
-                            Button("Match Exposure Across Shots…") { video.matchSceneExposure() }
+                            Button("Match Exposure Across Shots…") { sceneMatch = video.prepareSceneMatch() }
                                 .disabled(video.operation != nil)
                         }
                         Divider()
@@ -94,7 +104,7 @@ struct VideoWorkspace: View {
                         #endif
                     }.padding(14)
                 }.frame(minWidth: 250, idealWidth: 300, maxWidth: 360)
-                    .disabled(video.source == nil)
+                    .disabled(video.source == nil || !video.selectionMatches)
             }
             Divider()
             HStack {
@@ -110,9 +120,11 @@ struct VideoWorkspace: View {
         }
         .frame(minWidth: 1024, minHeight: 700)
         .onAppear { if model.source == nil { model.reopenSelected() } }
-        .onDisappear { model.stop(); model.cancel() }
-        .onChange(of: video.studio.clip?.id) {
-            if video.studio.clip?.id != video.clip?.id && video.operation == nil { video.reopenSelected() }
+        .onDisappear { model.close() }
+        .onChange(of: video.studio.clip?.id) { video.synchronizeSelection() }
+        .onChange(of: video.operation == nil) { video.resumeDeferredSelection() }
+        .sheet(item: $sceneMatch) { selection in
+            SceneMatchSheet(selection: selection, confirm: video.matchSceneExposure)
         }
         .alert("Video Grading", isPresented: Binding(get: { video.issue != nil }, set: { if !$0 { video.issue = nil } })) {
             Button("OK", role: .cancel) {}
