@@ -88,6 +88,10 @@ enum VideoTrackingVerification {
         try sourceHandle.truncate(atOffset: originalLength)
         try sourceHandle.synchronize()
 
+        let cancelled = request(range)
+        let cancelOnCapture = try ProjectCoordinator(root: root, faultInjector: cancelCurrentTracking)
+        try await verifyCancelled(cancelled, state: cancelOnCapture, worker: worker)
+
         let accepted = request(range)
         let published = try await VideoMaskTracking.run(accepted, state: state, worker: worker)
         let reopened = try ProjectCoordinator(root: root)
@@ -110,6 +114,25 @@ enum VideoTrackingVerification {
         try reopened.verifyIntegrity()
         print("native tracking passed: 3 exact VFR samples, \(bundle.size.width)×\(bundle.size.height), orientation \(source.orientation), \(published.reviewState.rawValue), \(published.reviewSpans.count) review spans")
         print("native tracking rejected an off-index range, stale project revision, unavailable worker and changed source")
+        print("cancellation after worker capture left no published revision")
+    }
+
+    private nonisolated static func cancelCurrentTracking(_ checkpoint: PersistenceCheckpoint) {
+        if checkpoint == .afterTrackingCapture { withUnsafeCurrentTask { $0?.cancel() } }
+    }
+
+    private static func verifyCancelled(_ request: VideoMaskTracking.Request, state: ProjectCoordinator,
+                                        worker: WorkerClient) async throws {
+        do {
+            _ = try await VideoMaskTracking.run(request, state: state, worker: worker)
+        } catch is CancellationError {
+            guard try state.trackedMaskChunk(projectID: request.projectID, clipID: request.clip.id,
+                                             regionID: request.regionID, revisionID: request.revisionID) == nil else {
+                throw ContractError.invalid("Cancellation left a published tracking revision.")
+            }
+            return
+        }
+        throw ContractError.invalid("A cancelled worker result was published.")
     }
 
     private static func verifyRejected(_ request: VideoMaskTracking.Request, state: ProjectCoordinator,

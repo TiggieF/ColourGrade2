@@ -28,6 +28,6 @@ trial="$(mktemp -d .build/video-tracking.XXXXXX)"
   .build/video-fixtures/rotated-vfr.mp4 "$TRACKING_RESOURCES"
 ```
 
-The check imports a generated rotated H.264 VFR source, reviews a manual anchor, and publishes frames 2–4 at exact PTS 1/30, 2/15 and 1/6 seconds. It reopens the library, verifies the original anchor and both propagation directions, and reads all coverage and confidence planes at 288 × 512. It also verifies rejection of off-index boundaries, stale project context, changed source bytes and unavailable worker resources.
+The check imports a generated rotated H.264 VFR source, reviews a manual anchor, and publishes frames 2–4 at exact PTS 1/30, 2/15 and 1/6 seconds. It reopens the library, verifies the original anchor and both propagation directions, and reads all coverage and confidence planes at 288 × 512. It also verifies rejection of off-index boundaries, stale project context, changed source bytes and unavailable worker resources. Cancellation after worker capture leaves no published revision.
 
 Multi-chunk assembly, tracked-span review and correction, local mask rendering, final export and desktop acceptance remain open.
