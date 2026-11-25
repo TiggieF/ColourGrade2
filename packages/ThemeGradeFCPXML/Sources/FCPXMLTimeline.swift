@@ -37,7 +37,7 @@ public struct FCPXMLConnectedAudio: Sendable {
     public let xmlSourceRange: RationalRange
 }
 
-public struct FCPXMLSourceTimecode: Sendable {
+public struct FCPXMLSourceTimecode: Codable, Equatable, Sendable {
     /// Timecode coordinates at the first and last picture PTS, expressed as elapsed frame time.
     public let first: RationalTime
     public let last: RationalTime
