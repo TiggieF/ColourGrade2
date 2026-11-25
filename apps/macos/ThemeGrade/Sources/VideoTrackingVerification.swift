@@ -15,8 +15,17 @@ enum VideoTrackingVerification {
                 guard arguments.count == 5 else {
                     throw ContractError.invalid("Supply a new library directory, a rotated VFR fixture and either --bundled or pinned worker resources.")
                 }
+                let resources: URL?
+                if arguments[4] == "--bundled" {
+                    resources = nil
+                } else {
+                    guard Bundle.main.bundleURL.pathExtension != "app" else {
+                        throw ContractError.invalid("Use --bundled to verify tracking with the packaged app.")
+                    }
+                    resources = URL(filePath: arguments[4])
+                }
                 try await verify(root: URL(filePath: arguments[2]), fixture: URL(filePath: arguments[3]),
-                                 resources: arguments[4] == "--bundled" ? nil : URL(filePath: arguments[4]))
+                                 resources: resources)
                 exit(EXIT_SUCCESS)
             } catch {
                 FileHandle.standardError.write(Data(("Video tracking verification failed: " + error.localizedDescription + "\n").utf8))
