@@ -105,13 +105,32 @@ public extension RationalTime {
 }
 
 public enum VideoMedia {
-    public static func inspect(_ url: URL) async throws -> VideoSource {
+    /// The managed object store addresses already-admitted MOV/MP4 files by content digest.
+    public static func sourceAsset(_ url: URL, preciseTiming: Bool = true) -> AVURLAsset {
+        var options: [String: Any] = [
+            AVURLAssetPreferPreciseDurationAndTimingKey: preciseTiming,
+            AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue
+        ]
+        if url.isFileURL, url.pathExtension.isEmpty, ContentDigest.isValid(url.lastPathComponent) {
+            options[AVURLAssetOverrideMIMETypeKey] = "video/quicktime"
+        }
+        return AVURLAsset(url: url, options: options)
+    }
+
+    public static func inspect(_ url: URL, expectedManagedDigest: String? = nil) async throws -> VideoSource {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard ["mov", "mp4", "m4v"].contains(url.pathExtension.lowercased()) else {
+        let fileExtension = url.pathExtension.lowercased()
+        let isManagedOriginal = fileExtension.isEmpty && expectedManagedDigest == url.lastPathComponent &&
+            ContentDigest.isValid(url.lastPathComponent)
+        guard ["mov", "mp4", "m4v"].contains(fileExtension) || isManagedOriginal else {
             throw VideoMediaError.unsupported("Use a MOV or MP4 SDR video.")
         }
-        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        let managedIdentity = try isManagedOriginal ? sourceIdentity(url) : nil
+        if let managedIdentity, managedIdentity.digest != expectedManagedDigest {
+            throw VideoMediaError.read("The managed video does not match its saved source digest.")
+        }
+        let asset = sourceAsset(url)
         let tracks = try await asset.loadTracks(withMediaType: .video)
         guard tracks.count == 1, let track = tracks.first else {
             throw VideoMediaError.unsupported("Use a video with one progressive picture track.")
@@ -162,6 +181,9 @@ public enum VideoMedia {
             audio = VideoAudioInfo(sampleRate: 0, channels: 0, supported: false)
         }
         let identity = try sourceIdentity(url)
+        if let managedIdentity, managedIdentity.digest != identity.digest || managedIdentity.length != identity.length {
+            throw VideoMediaError.read("The managed video changed during native inspection.")
+        }
         return VideoSource(url: url, sha256: identity.digest, byteLength: identity.length, width: w, height: h,
                            orientation: orientation, codec: codec, bitDepth: depth, fullRange: fullRange, nominalRate: rate, frameIndex: index, audio: audio)
     }
@@ -279,7 +301,7 @@ public enum VideoMedia {
 
     public static func openFrameSource(_ source: VideoSource, startingAt time: CMTime? = nil,
                                        endingAt end: CMTime? = nil) async throws -> sending VideoFrameSource {
-        let asset = AVURLAsset(url: source.url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        let asset = sourceAsset(source.url)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
             throw VideoMediaError.read("No video track is available.")
         }

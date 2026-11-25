@@ -9,11 +9,12 @@ enum FCPXMLNativePicture {
         try await inspect(url, validating: { _ in })
     }
 
-    static func inspect(_ url: URL, validating: (VideoSource) async throws -> Void) async throws -> FCPXMLPictureEvidence {
+    static func inspect(_ url: URL, expectedManagedDigest: String? = nil,
+                        validating: (VideoSource) async throws -> Void) async throws -> FCPXMLPictureEvidence {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         try checkLocalFile(url)
-        let source = try await VideoMedia.inspect(url)
+        let source = try await VideoMedia.inspect(url, expectedManagedDigest: expectedManagedDigest)
         guard let first = source.frameIndex.samples.first, let last = source.frameIndex.samples.last else {
             throw VideoMediaError.read("There are no indexed picture samples.")
         }
@@ -46,7 +47,7 @@ enum FCPXMLNativePicture {
 
     private static func sourceTimecode(in url: URL, first: VideoFrameSample,
                                        last: VideoFrameSample) async throws -> FCPXMLSourceTimecode? {
-        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        let asset = VideoMedia.sourceAsset(url)
         let timecodeTracks = try await asset.loadTracks(withMediaType: .timecode)
         guard !timecodeTracks.isEmpty else { return nil }
         guard timecodeTracks.count == 1, let timecodeTrack = timecodeTracks.first,

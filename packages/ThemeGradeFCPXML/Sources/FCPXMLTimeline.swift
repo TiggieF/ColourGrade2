@@ -97,14 +97,17 @@ public enum FCPXMLTimelineMapper {
     }
 
     /// Revalidates timing and media while reusing every archived picture occurrence ID.
-    public static func restore(_ document: FCPXMLDocument, occurrenceIDsByPath: [String: UUID]) async throws -> FCPXMLTimeline {
+    public static func restore(_ document: FCPXMLDocument, occurrenceIDsByPath: [String: UUID],
+                               expectedManagedDigests: [URL: String]) async throws -> FCPXMLTimeline {
         let picturePaths = Set(document.sequence.spine.filter { $0.kind == .assetClip }.map(\.elementPath))
         guard Set(occurrenceIDsByPath.keys) == picturePaths,
               Set(occurrenceIDsByPath.values).count == picturePaths.count,
               occurrenceIDsByPath.values.allSatisfy(UUIDv7.isValid) else {
             throw diagnostic(.schema, "The saved Final Cut occurrence IDs must correspond to every picture element.")
         }
-        return try await map(document, probe: FCPXMLNativePicture.inspect, archivedIDs: occurrenceIDsByPath)
+        return try await map(document, probe: { url in
+            try await FCPXMLNativePicture.inspect(url, expectedManagedDigest: expectedManagedDigests[url], validating: { _ in })
+        }, archivedIDs: occurrenceIDsByPath)
     }
 
     private static func map(_ document: FCPXMLDocument, probe: PictureProbe,

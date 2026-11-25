@@ -168,6 +168,16 @@ final class FCPXMLProjectImportTests: XCTestCase {
         } catch let error as PersistenceError {
             guard case .missing = error else { throw error }
         }
+
+        let includedBundle = folder.appendingPathComponent("Cuts with originals.themegrade")
+        _ = try state.exportProjectBundle(projectID: project.id, to: includedBundle, mediaPolicy: .includeSources)
+        let included = try ProjectCoordinator(root: folder.appendingPathComponent("Portable with originals"))
+        _ = try included.importBundle(from: includedBundle)
+        try FileManager.default.removeItem(at: movie)
+        let managed = try await included.rehydrateFCPXMLTimeline(projectID: project.id, validatingWith: dtd)
+        XCTAssertEqual(managed.spine.map { $0.picture?.clipInstanceID }, [firstID, nil, lastID])
+        XCTAssertEqual(managed.spine.compactMap { $0.picture?.sourceFrames }, [1..<3, 4..<6])
+        XCTAssertEqual(managed.pictureSources["r2"]?.nativeSource?.url.lastPathComponent, ContentDigest.sha256(originalMovie))
     }
 
     private func makeMovie(ffmpeg executable: String, at path: URL) throws {

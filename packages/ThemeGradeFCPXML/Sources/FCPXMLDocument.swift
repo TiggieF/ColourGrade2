@@ -69,9 +69,10 @@ public struct FCPXMLDocument: Sendable {
             switch asset.originalMedia {
             case let .requiresRelink(reference), let .authorizedLocal(reference, _): original = reference
             }
+            let local = selection == canonical ? selection : canonical
             bound[id] = FCPXMLAsset(id: asset.id, start: asset.start, duration: asset.duration,
                 formatID: asset.formatID, hasVideo: asset.hasVideo, audioChannels: asset.audioChannels,
-                audioRate: asset.audioRate, originalMedia: .authorizedLocal(original: original, url: canonical),
+                audioRate: asset.audioRate, originalMedia: .authorizedLocal(original: original, url: local),
                 attributes: asset.attributes)
         }
         return FCPXMLDocument(version: version, originalXML: originalXML, validatedDTDSHA256: validatedDTDSHA256,

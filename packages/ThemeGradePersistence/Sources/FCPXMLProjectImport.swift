@@ -193,7 +193,14 @@ extension ProjectCoordinator {
         }
 
         let resolved = try document.authorizingMedia(locations)
-        let timeline = try await FCPXMLTimelineMapper.restore(resolved, occurrenceIDsByPath: identities)
+        var managedDigests = [URL: String]()
+        for (xmlID, original) in records {
+            if case let .authorizedLocal(_, url) = resolved.assets[xmlID]?.originalMedia, url.pathExtension.isEmpty {
+                managedDigests[url] = original.sha256
+            }
+        }
+        let timeline = try await FCPXMLTimelineMapper.restore(resolved, occurrenceIDsByPath: identities,
+                                                            expectedManagedDigests: managedDigests)
         guard timeline.originalXMLSHA256 == saved.originalXMLSHA256, timeline.duration == saved.duration,
               timeline.hasConnectedAudio == saved.hasConnectedAudio, timeline.spine.count == saved.items.count else {
             throw PersistenceError.corrupt("The revalidated Final Cut timeline differs from the saved timeline.")
