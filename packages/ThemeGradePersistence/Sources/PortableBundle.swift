@@ -186,10 +186,13 @@ extension ProjectCoordinator {
             guard rootFacts.isDirectory == true, rootFacts.isSymbolicLink != true else {
                 throw PersistenceError.invalid("Only a verified .themegrade directory bundle is supported")
             }
-            // macOS may return paths below /private/var for a /var input.
+            let directory = try ContentStore.openAuthorizedDirectory(selected)
+            defer { close(directory) }
+            // Directory enumeration uses normalized paths. Actual reads and copies
+            // stay anchored to the selected directory descriptor.
             let resolved = selected.resolvingSymlinksInPath()
             func read(_ path: String, limit: Int64) throws -> Data {
-                try ContentStore.readAuthorizedJobFile(root: resolved, relativePath: path, limit: min(maxBytes, limit))
+                try ContentStore.readAuthorizedFile(directory: directory, relativePath: path, limit: min(maxBytes, limit))
             }
             func object(_ bytes: Data) throws -> [String: WireValue] {
                 let canonical = try CanonicalJSON.canonicalize(bytes)
@@ -285,9 +288,9 @@ extension ProjectCoordinator {
                   expectedObjects.allSatisfy({ fileSizes[Self.objectPath($0.key)] == $0.value }) else {
                 throw PersistenceError.corrupt("Bundle object count or byte length differs from its entity closure")
             }
-            let incoming = try ContentStore(root: resolved)
             for (digest, length) in expectedObjects {
-                try incoming.copyObject(digest, length: length, to: store)
+                try store.copyAuthorizedFile(directory: directory, relativePath: Self.objectPath(digest),
+                                             digest: digest, length: length)
             }
             try db.transaction {
                 try db.script("PRAGMA defer_foreign_keys=ON")
