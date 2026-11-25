@@ -12,19 +12,7 @@ private struct FrozenFCPXMLReturn: Codable {
 }
 
 extension ProjectCoordinator {
-    func initializeFCPXMLReturnRecovery() throws {
-        try db.script("""
-            CREATE TABLE IF NOT EXISTS fcpxml_return_publications(
-                job_id TEXT PRIMARY KEY REFERENCES jobs(id),
-                attempt_id TEXT NOT NULL UNIQUE REFERENCES job_attempts(id),
-                parent_bookmark BLOB NOT NULL,
-                output_name TEXT NOT NULL,
-                stage_name TEXT NOT NULL,
-                stage_device INTEGER NOT NULL,
-                stage_inode TEXT NOT NULL,
-                manifest_sha256 TEXT REFERENCES blob_records(sha256)
-            ) STRICT;
-            """)
+    func recoverFCPXMLReturns() throws {
         let publications = try db.query("""
             SELECT p.*,j.project_id,j.state FROM fcpxml_return_publications p JOIN jobs j ON j.id=p.job_id
             WHERE j.state IN ('running','cancel_requested','interrupted') AND j.latest_attempt_id=p.attempt_id
@@ -144,6 +132,7 @@ extension ProjectCoordinator {
     }
 
     private func recoverFCPXMLReturn(_ row: SQLRow) throws {
+        guard try !detachedExportAttempts.contains(row.id("attempt_id")) else { return }
         let parent = try editorReturnParent(row)
         let scoped = parent.startAccessingSecurityScopedResource()
         defer { if scoped { parent.stopAccessingSecurityScopedResource() } }

@@ -6,10 +6,12 @@ import ThemeGradeContracts
 struct ContentStore: Sendable {
     let root: URL
 
-    init(root: URL) throws {
+    init(root: URL, create: Bool = true) throws {
         self.root = root.appending(path: "objects/sha256", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: self.root, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        if create {
+            try FileManager.default.createDirectory(at: self.root, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+        }
     }
 
     static func isDigest(_ value: String) -> Bool {

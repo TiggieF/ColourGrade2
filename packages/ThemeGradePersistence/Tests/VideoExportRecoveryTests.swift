@@ -91,6 +91,50 @@ final class VideoExportRecoveryTests: XCTestCase {
         }
     }
 
+    func testOpeningABackupLeavesTheSourceStageAndRecoversNewAttempts() throws {
+        try inFolder { root in
+            let library = root.appendingPathComponent("Library")
+            let original = try makeReservation(library: library, destination: root.appendingPathComponent("Original.mov"))
+            let originalStage = try original.state.reserveVideoStage(original.ticket)
+            let originalBytes = Data("the live writer still owns these bytes".utf8)
+            try originalBytes.write(to: originalStage.output)
+            let backup = root.appendingPathComponent("Backup")
+            try original.state.makeBackup(to: backup)
+
+            let openedBackup = try ProjectCoordinator(root: backup)
+            XCTAssertEqual(try openedBackup.jobState(original.ticket), .interrupted)
+            XCTAssertEqual(try Data(contentsOf: originalStage.output), originalBytes)
+            XCTAssertEqual(try original.state.jobState(original.ticket), .running)
+
+            let fresh = try makeReservation(library: backup, destination: root.appendingPathComponent("Backup.mov"))
+            let freshStage = try fresh.state.reserveVideoStage(fresh.ticket)
+            try Data("unfinished export created inside the backup".utf8).write(to: freshStage.output)
+            let reopened = try ProjectCoordinator(root: backup)
+            XCTAssertEqual(try reopened.jobState(fresh.ticket), .interrupted)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: freshStage.output.path))
+            XCTAssertEqual(try Data(contentsOf: originalStage.output), originalBytes)
+        }
+    }
+
+    func testAStageWithAMissingFrozenSnapshotCannotBlockCommittedProjects() throws {
+        try inFolder { root in
+            let library = root.appendingPathComponent("Library")
+            let started = try makeReservation(library: library, destination: root.appendingPathComponent("Master.mov"))
+            let stage = try started.state.reserveVideoStage(started.ticket)
+            let bytes = Data("unverifiable partial output".utf8)
+            try bytes.write(to: stage.output)
+            let digest = ContentDigest.sha256(started.snapshot)
+            let blob = library.appending(path: "objects/sha256/\(digest.prefix(2))/\(digest.dropFirst(2).prefix(2))/\(digest)")
+            try FileManager.default.removeItem(at: blob)
+
+            let reopened = try ProjectCoordinator(root: library)
+            XCTAssertEqual(try reopened.project(id: started.project.id), started.project)
+            XCTAssertEqual(try reopened.jobState(started.ticket), .interrupted)
+            XCTAssertThrowsError(try reopened.jobInput(started.ticket))
+            XCTAssertEqual(try Data(contentsOf: stage.output), bytes)
+        }
+    }
+
     private func makeReservation(library: URL, destination: URL,
         fault: ((PersistenceCheckpoint) throws -> Void)? = nil) throws
         -> (state: ProjectCoordinator, ticket: JobTicket, snapshot: Data, project: ProjectRecord) {

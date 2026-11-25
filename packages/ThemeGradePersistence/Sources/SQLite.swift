@@ -1,4 +1,5 @@
 import CSQLite
+import Darwin
 import Foundation
 
 enum SQLValue {
@@ -58,7 +59,12 @@ final class SQLiteConnection {
     init(url: URL, readOnly: Bool = false) throws {
         var connection: OpaquePointer?
         let mode = readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE
-        let status = sqlite3_open_v2(url.path, &connection, mode | SQLITE_OPEN_FULLMUTEX, nil)
+        guard let parent = realpath(url.deletingLastPathComponent().path, nil) else {
+            throw PersistenceError.database("The database directory is unavailable")
+        }
+        defer { free(parent) }
+        let path = String(cString: parent) + "/" + url.lastPathComponent
+        let status = sqlite3_open_v2(path, &connection, mode | SQLITE_OPEN_FULLMUTEX | SQLITE_OPEN_NOFOLLOW, nil)
         guard status == SQLITE_OK, let connection else {
             let description = connection.map { String(cString: sqlite3_errmsg($0)) } ?? "Unable to open SQLite"
             if let connection { sqlite3_close_v2(connection) }

@@ -16,26 +16,7 @@ public struct ReservedVideoStage: Sendable {
 }
 
 extension ProjectCoordinator {
-    func initializeVideoExportRecovery() throws {
-        try db.script("""
-            CREATE TABLE IF NOT EXISTS native_export_reservations(
-                destination_token TEXT PRIMARY KEY,
-                job_id TEXT NOT NULL UNIQUE REFERENCES jobs(id),
-                bookmark BLOB NOT NULL,
-                filename TEXT NOT NULL,
-                parent_device INTEGER NOT NULL,
-                parent_inode TEXT NOT NULL
-            ) STRICT;
-            CREATE TABLE IF NOT EXISTS native_export_stages(
-                attempt_id TEXT PRIMARY KEY REFERENCES job_attempts(id),
-                stage_device INTEGER NOT NULL,
-                stage_inode TEXT NOT NULL,
-                output_device INTEGER,
-                output_inode TEXT,
-                output_sha256 TEXT,
-                receipt BLOB
-            ) STRICT;
-            """)
+    func recoverVideoExports() throws {
         let rows = try db.query("""
             SELECT j.id,j.latest_attempt_id,j.project_id,j.input_sha256,j.state FROM jobs j
             JOIN native_export_reservations r ON r.job_id=j.id
@@ -43,8 +24,8 @@ extension ProjectCoordinator {
                           ON a.id=s.attempt_id WHERE a.job_id=j.id)
             """)
         for row in rows {
-            let ticket = try exportTicket(row)
-            // A moved or unavailable destination does not prevent opening the project.
+            // An unavailable input or destination does not prevent opening the project.
+            guard let ticket = try? exportTicket(row) else { continue }
             do { _ = try reconcilePublishedVideo(ticket) }
             catch { continue }
             let attempts = try db.query("""
@@ -197,7 +178,8 @@ extension ProjectCoordinator {
 
     public func discardVideoStage(_ ticket: JobTicket) throws {
         try locked {
-            guard let row = try db.query("SELECT * FROM native_export_stages WHERE attempt_id=?",
+            guard !detachedExportAttempts.contains(ticket.attemptID),
+                  let row = try db.query("SELECT * FROM native_export_stages WHERE attempt_id=?",
                                          [.uuid(ticket.attemptID)]).first else { return }
             try withReservedExportParent(ticket) { parent, parentFD, name in
                 let stageName = Self.videoStageName(ticket)
@@ -230,6 +212,7 @@ extension ProjectCoordinator {
     }
 
     private func reconcilePublishedVideo(_ ticket: JobTicket) throws -> Bool {
+        guard !detachedExportAttempts.contains(ticket.attemptID) else { return false }
         let state = try jobState(ticket)
         guard state == .running || state == .interrupted,
               let row = try db.query("SELECT * FROM native_export_stages WHERE attempt_id=?",
