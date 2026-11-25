@@ -33,6 +33,7 @@ private func document(story: String = """
     let xml = Data(document().utf8)
     let report = try FCPXMLPreflight.read(xml)
     #expect(report.originalXML == xml)
+    #expect(report.validatedDTDSHA256 == nil)
     #expect(report.version == "1.10")
     #expect(report.projectName == "Cut & Gap")
     #expect(report.elementCount == 11)
@@ -44,6 +45,51 @@ private func document(story: String = """
     #expect(report.sequence.spine[1].duration.ticks == 1001)
     #expect(report.sequence.spine[1].duration.timescale == 15000)
     #expect(report.assets["r2"]?.start.ticks == 3600)
+}
+
+private let appleDTDPath = ProcessInfo.processInfo.environment["THEMEGRADE_TEST_FCPXML_DTD"]
+
+@Test(.enabled(if: appleDTDPath != nil, "Set THEMEGRADE_TEST_FCPXML_DTD to the reviewed Apple schema."))
+func validatesCutsWithReviewedAppleDTD() throws {
+    let path = try #require(appleDTDPath)
+    let bytes = try Data(contentsOf: URL(fileURLWithPath: path))
+    let dtd = try FCPXMLDTD(bytes: bytes)
+    let original = Data(document().utf8)
+    let validated = try FCPXMLPreflight.read(original, validatingWith: dtd)
+    #expect(validated.validatedDTDSHA256 == dtd.sha256)
+    #expect(validated.originalXML == original)
+
+    let withoutDoctype = document().replacingOccurrences(of: "<!DOCTYPE fcpxml>\n", with: "")
+    #expect(try FCPXMLPreflight.read(Data(withoutDoctype.utf8), validatingWith: dtd).validatedDTDSHA256 == dtd.sha256)
+
+    let rejectedByApple = document().replacingOccurrences(of: "<gap ", with: "<gap colourGradeTest=\"1\" ")
+    let invalid = Data(rejectedByApple.utf8)
+    do {
+        _ = try FCPXMLPreflight.read(invalid, validatingWith: dtd)
+        Issue.record("Expected Apple DTD to reject the unknown gap attribute.")
+    } catch let failure as FCPXMLDiagnostic {
+        #expect(failure.kind == .schema)
+        #expect(failure.detail.contains("DTD validation failed") && failure.detail.contains("colourGradeTest"))
+    }
+
+    let externalDeclaration = document().replacingOccurrences(of: "<!DOCTYPE fcpxml>",
+        with: "<!DOCTYPE fcpxml SYSTEM \"https://example.invalid/local-check.dtd\">")
+    do {
+        _ = try FCPXMLPreflight.read(Data(externalDeclaration.utf8), validatingWith: dtd)
+        Issue.record("Expected the declaration screen to reject an external DTD.")
+    } catch let failure as FCPXMLDiagnostic {
+        #expect(failure.kind == .unsafeXML)
+    }
+}
+
+@Test func rejectsUnreviewedDTDBytes() throws {
+    let unreviewed = Data(repeating: 32, count: 40_480)
+    do {
+        _ = try FCPXMLDTD(bytes: unreviewed)
+        Issue.record("Expected the unreviewed DTD to be rejected before parsing.")
+    } catch let failure as FCPXMLDiagnostic {
+        #expect(failure.kind == .unsupportedVersion)
+    }
 }
 
 @Test func opensBundleInfoAndResolvesItsRelativeMedia() throws {
