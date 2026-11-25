@@ -7,21 +7,25 @@ public enum FCPXMLPreflight {
 
     /// Checks the portable cuts profile and keeps the original XML for provenance.
     /// Roots may be supplied by a caller holding native file-access authorization.
-    /// This is application grammar validation. FCPXML DTD review, media admission
-    /// and host conformance are separate capabilities.
-    public static func read(_ xml: Data, authorizedMediaRoots: [URL] = []) throws -> FCPXMLDocument {
-        try read(xml, local: FCPXMLLocalInput(authorizedRoots: authorizedMediaRoots))
+    /// Provide the reviewed Apple DTD to validate the XML before applying the cuts profile.
+    public static func read(_ xml: Data, authorizedMediaRoots: [URL] = [],
+                            validatingWith dtd: FCPXMLDTD? = nil) throws -> FCPXMLDocument {
+        try read(xml, local: FCPXMLLocalInput(authorizedRoots: authorizedMediaRoots), dtd: dtd)
     }
 
     /// Reads a selected .fcpxml document or the fixed Info.fcpxml in a selected .fcpxmld bundle.
-    public static func read(contentsOf url: URL, authorizedMediaRoots: [URL] = []) throws -> FCPXMLDocument {
+    public static func read(contentsOf url: URL, authorizedMediaRoots: [URL] = [],
+                            validatingWith dtd: FCPXMLDTD? = nil) throws -> FCPXMLDocument {
         let (data, bundle) = try FCPXMLLocalInput.document(at: url)
-        return try read(data, local: FCPXMLLocalInput(authorizedRoots: authorizedMediaRoots, bundle: bundle))
+        return try read(data, local: FCPXMLLocalInput(authorizedRoots: authorizedMediaRoots, bundle: bundle), dtd: dtd)
     }
 
-    private static func read(_ xml: Data, local: FCPXMLLocalInput) throws -> FCPXMLDocument {
+    private static func read(_ xml: Data, local: FCPXMLLocalInput, dtd: FCPXMLDTD?) throws -> FCPXMLDocument {
         let (root, elementCount) = try BoundedXML.parse(xml)
-        return try CutsGrammar(local: local).document(root, xml: xml, count: elementCount)
+        let applicableDTD = root.name == "fcpxml" && root.attributes["version"] == FCPXMLDTD.version ? dtd : nil
+        try applicableDTD?.validateScreened(xml)
+        return try CutsGrammar(local: local).document(root, xml: xml, count: elementCount,
+                                                      validatedDTDSHA256: applicableDTD?.sha256)
     }
 }
 
@@ -29,7 +33,7 @@ private struct CutsGrammar {
     let local: FCPXMLLocalInput
     private let zero = try! RationalTime(ticks: 0, timescale: 1)
 
-    func document(_ root: XMLElement, xml: Data, count: Int) throws -> FCPXMLDocument {
+    func document(_ root: XMLElement, xml: Data, count: Int, validatedDTDSHA256: String?) throws -> FCPXMLDocument {
         guard root.name == "fcpxml" else { throw invalid("Expected the fcpxml root element.", root) }
         let version = try required("version", root)
         guard FCPXMLPreflight.supportedVersions.contains(version) else {
@@ -66,7 +70,7 @@ private struct CutsGrammar {
         if let extra = resources.children.first(where: { $0.name != "asset" && $0.name != "format" }) {
             throw unsupported(extra)
         }
-        return FCPXMLDocument(version: version, originalXML: xml, elementCount: count,
+        return FCPXMLDocument(version: version, originalXML: xml, validatedDTDSHA256: validatedDTDSHA256, elementCount: count,
                               libraryAttributes: library?.attributes, eventAttributes: event?.attributes,
                               projectAttributes: project.attributes, formats: formats, assets: assets,
                               sequence: timeline)
