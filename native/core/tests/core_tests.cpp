@@ -246,6 +246,19 @@ void appearanceLockFixtures(TGEngine *engine) {
     close(result[4], 0.4);
     expect(result[12] == 0 && result[13] == baseline[13] && result[14] == 1, "Disjoint right lock failed");
 
+    // Different nonzero texels can still share a source pixel after interpolation.
+    const std::array<uint8_t, 4> oppositeTexel{255, 255, 0, 0};
+    locks[0].mask_uint16le = rightMask.data();
+    locks[0].mask_byte_length = rightMask.size();
+    locks[0].mask_width = 2;
+    locks[1].mask_uint16le = oppositeTexel.data();
+    locks[1].mask_byte_length = oppositeTexel.size();
+    locks[1].mask_width = 2;
+    result.fill(-123.0f);
+    expect(render(output) == TG_E_LOCK_CONFLICT, "Bilinear support of adjacent lock texels must overlap");
+    expect(std::all_of(result.begin(), result.end(), [](float sample) { return sample == -123.0f; }),
+           "Bilinear lock conflict wrote output");
+
     // A single UNORM16 count fades to zero at x=0.75. The other mask starts at x=0.7421875.
     // At source column 95 the first coverage is 0.0078125 / 65535, below the conflict threshold.
     const std::array<uint8_t, 4> tinyMask{1, 0, 0, 0};

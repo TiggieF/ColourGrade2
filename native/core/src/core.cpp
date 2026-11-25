@@ -517,14 +517,70 @@ std::string describeLock(const TGResolvedAppearanceLockV1 &lock) {
         std::to_string(lock.end_ticks) + "/" + std::to_string(lock.end_timescale) + ")";
 }
 
+struct LockSupport {
+    size_t left, top, right, bottom;
+
+    bool empty() const { return left >= right || top >= bottom; }
+};
+
+LockSupport maskSupport(const TGResolvedAppearanceLock &lock, const TGFrameView &input) {
+    const size_t width = lock.binding->mask_width;
+    const size_t height = lock.binding->mask_height;
+    size_t left = width, top = height, right = 0, bottom = 0;
+    for (size_t y = 0; y < height; ++y) {
+        for (size_t x = 0; x < width; ++x) {
+            const auto offset = 2 * (y * width + x);
+            if (lock.mask[offset] == 0 && lock.mask[offset + 1] == 0) continue;
+            left = std::min(left, x);
+            top = std::min(top, y);
+            right = std::max(right, x + 1);
+            bottom = std::max(bottom, y + 1);
+        }
+    }
+    // Prepared locks have at least one nonzero texel. Each texel contributes
+    // within one texel of its center. Round outwards on the full source grid.
+    auto start = [](size_t first, size_t maskSize, size_t sourceSize) {
+        const double edge = std::max(0.0, static_cast<double>(first) - 0.5);
+        return static_cast<size_t>(std::floor(edge * sourceSize / maskSize));
+    };
+    auto end = [](size_t afterLast, size_t maskSize, size_t sourceSize) {
+        const double edge = std::min(static_cast<double>(maskSize), static_cast<double>(afterLast) + 0.5);
+        return static_cast<size_t>(std::ceil(edge * sourceSize / maskSize));
+    };
+    return {start(left, width, input.width), start(top, height, input.height),
+            end(right, width, input.width), end(bottom, height, input.height)};
+}
+
 void validateLockOverlap(std::span<const TGResolvedAppearanceLock> locks, const TGFrameView &input,
                          const TGRenderRequest &request) {
     // Sorted by baseline digest. One group uses the maximum and cannot conflict.
     if (locks.empty() || locks.front().baseline == locks.back().baseline) return;
-    for (size_t y = 0; y < input.height; ++y) {
+    std::array<LockSupport, TG_MAX_APPEARANCE_LOCKS_V1> supports;
+    for (size_t i = 0; i < locks.size(); ++i) {
+        tg_check_cancelled(request);
+        supports[i] = maskSupport(locks[i], input);
+    }
+    LockSupport possible{input.width, input.height, 0, 0};
+    for (size_t i = 0; i < locks.size(); ++i) {
+        for (size_t j = i + 1; j < locks.size(); ++j) {
+            if (locks[i].baseline == locks[j].baseline) continue;
+            const auto &a = supports[i];
+            const auto &b = supports[j];
+            const LockSupport shared{std::max(a.left, b.left), std::max(a.top, b.top),
+                                     std::min(a.right, b.right), std::min(a.bottom, b.bottom)};
+            if (shared.empty()) continue;
+            possible.left = std::min(possible.left, shared.left);
+            possible.top = std::min(possible.top, shared.top);
+            possible.right = std::max(possible.right, shared.right);
+            possible.bottom = std::max(possible.bottom, shared.bottom);
+        }
+    }
+    // Check the remaining pixels in the original scan order so the first
+    // reported conflict stays deterministic, even for an independently requested tile.
+    for (size_t y = possible.top; y < possible.bottom; ++y) {
         tg_check_cancelled(request);
         double sourceY = (static_cast<double>(y) + 0.5) / input.height;
-        for (size_t x = 0; x < input.width; ++x) {
+        for (size_t x = possible.left; x < possible.right; ++x) {
             double sourceX = (static_cast<double>(x) + 0.5) / input.width;
             const TGResolvedAppearanceLock *first = nullptr;
             for (const auto &lock : locks) {
