@@ -113,9 +113,25 @@ public struct WorkerClient: Sendable {
     public let python: URL
     public let moduleDirectory: URL
     public let dependenciesDirectory: URL
+    private let resources: URL
+    private let bundledHost: URL?
 
+    /// A direct subprocess for trusted development fixtures and tests.
     public init(root: URL, resources: URL) {
+        self.init(root: root, resources: resources, bundledHost: nil)
+    }
+
+    /// The packaged application uses only its embedded AnalysisHost service.
+    public init(root: URL, appBundle: Bundle) {
+        let host = appBundle.bundleURL.appending(path: "Contents/XPCServices/AnalysisHost.xpc/Contents")
+        self.init(root: root, resources: host.appending(path: "Resources"),
+                  bundledHost: host.appending(path: "MacOS/AnalysisHost"))
+    }
+
+    private init(root: URL, resources: URL, bundledHost: URL?) {
         self.root = root
+        self.resources = resources
+        self.bundledHost = bundledHost
         python = resources.appendingPathComponent("Python/bin/python3.11")
         moduleDirectory = resources.appendingPathComponent("Analysis")
         dependenciesDirectory = resources.appendingPathComponent("AnalysisDependencies")
@@ -124,11 +140,17 @@ public struct WorkerClient: Sendable {
     /// A packaging preflight. The worker handshake and adapter load confirm the runtime can run tracking.
     public var hasMaskTrackingRuntime: Bool {
         let files = FileManager.default
-        return files.isExecutableFile(atPath: python.path)
+        return runtimePresent
             && files.isReadableFile(atPath: moduleDirectory.appending(path: "themegrade_worker/__main__.py").path)
             && files.isReadableFile(atPath: dependenciesDirectory.appending(path: "cv2/__init__.py").path)
             && files.isReadableFile(atPath: dependenciesDirectory
                 .appending(path: "opencv_python_headless-4.10.0.84.dist-info/METADATA").path)
+    }
+
+    private var runtimePresent: Bool {
+        let files = FileManager.default
+        return files.isExecutableFile(atPath: python.path)
+            && (bundledHost.map { files.isExecutableFile(atPath: $0.path) } ?? true)
     }
 
     public func run(
@@ -178,13 +200,18 @@ public struct WorkerClient: Sendable {
         method: String, jobID: UUID, attemptID: UUID, scope: JSONValue,
         payload: JSONValue, inputs: [WorkerInput], consume: (JSONValue, URL) throws -> Result
     ) throws -> Result {
-        guard FileManager.default.isExecutableFile(atPath: python.path) else { throw WorkerError.unavailable }
+        guard runtimePresent else { throw WorkerError.unavailable }
         try Task.checkCancellation()
         guard Self.workerSlot.wait(timeout: .now()) == .success else { throw WorkerError.busy }
         defer { Self.workerSlot.signal() }
-        var remainingBytes = 4 * 1024 * 1024 * 1024
+        guard inputs.count <= AnalysisHostWire.inputLimit else { throw WorkerError.resourceLimit }
+        var remainingBytes = AnalysisHostWire.stagingLimit
+        var names = Set<String>()
         for item in inputs {
-            guard item.bytes.count <= 512 * 1024 * 1024, item.bytes.count <= remainingBytes else {
+            guard AnalysisHostWire.inputName(item.filename), names.insert(item.filename).inserted else {
+                throw WorkerError.protocolFailure
+            }
+            guard (1...AnalysisHostWire.derivativeLimit).contains(item.bytes.count), item.bytes.count <= remainingBytes else {
                 throw WorkerError.resourceLimit
             }
             remainingBytes -= item.bytes.count
@@ -197,15 +224,6 @@ public struct WorkerClient: Sendable {
         defer { try? fm.removeItem(at: attempt) }
         try fm.createDirectory(at: attempt.appendingPathComponent("outputs"), withIntermediateDirectories: false,
                                attributes: [.posixPermissions: 0o700])
-        for item in inputs {
-            guard !item.filename.isEmpty, ![".", ".."].contains(item.filename),
-                  item.filename.utf8.allSatisfy({ (45...46).contains($0) || (48...57).contains($0)
-                      || (65...90).contains($0) || $0 == 95 || (97...122).contains($0) }) else {
-                throw WorkerError.protocolFailure
-            }
-            try Task.checkCancellation()
-            try item.bytes.write(to: inputPath.appendingPathComponent(item.filename), options: .withoutOverwriting)
-        }
         let references = try inputs.map { input in
             try Task.checkCancellation()
             return input.reference
@@ -214,32 +232,37 @@ public struct WorkerClient: Sendable {
             "schema_version": .string("1.0.0"), "readable_artifacts": .array(references),
             "writable_subtree": .string("outputs")
         ])
-        try CanonicalJSON.encode(capabilities).write(
-            to: attempt.appendingPathComponent("capability.json"), options: .withoutOverwriting
-        )
+        let manifest = try CanonicalJSON.encode(capabilities)
+        guard manifest.count <= AnalysisHostWire.manifestLimit else { throw WorkerError.resourceLimit }
 
-        let worker = Process()
-        let requests = Pipe()
-        let responses = Pipe()
-        worker.executableURL = python
-        worker.arguments = ["-s", "-B", "-m", "themegrade_worker", "--staging-root", root.path]
-        worker.environment = [
-            "PYTHONPATH": moduleDirectory.path + ":" + dependenciesDirectory.path,
-            "PYTHONNOUSERSITE": "1", "OPENBLAS_NUM_THREADS": "1", "LC_ALL": "C"
-        ]
-        worker.currentDirectoryURL = attempt
-        worker.standardInput = requests
-        worker.standardOutput = responses
-        worker.standardError = FileHandle.nullDevice
-        try worker.run()
-        let writer = requests.fileHandleForWriting
-        let reader = responses.fileHandleForReading
-        defer {
-            try? writer.close()
-            if worker.isRunning { worker.terminate() }
-            try? reader.close()
+        let host: BundledAnalysisHost?
+        let developmentWorker: WorkerProcess?
+        var transport: RPCTransport
+        if bundledHost != nil {
+            let service = BundledAnalysisHost()
+            host = service
+            developmentWorker = nil
+            transport = try service.launch(jobID: jobID, attemptID: attemptID, manifest: manifest, inputs: inputs, at: attempt)
+        } else {
+            host = nil
+            for item in inputs {
+                try Task.checkCancellation()
+                try item.bytes.write(to: inputPath.appendingPathComponent(item.filename), options: .withoutOverwriting)
+            }
+            try manifest.write(to: attempt.appending(path: "capability.json"), options: .withoutOverwriting)
+            let process = try WorkerProcess(resources: resources, root: root, attempt: attempt)
+            developmentWorker = process
+            do {
+                transport = try RPCTransport(writer: process.writer, reader: process.reader)
+            } catch {
+                process.stop()
+                throw error
+            }
         }
-        var transport = try RPCTransport(writer: writer, reader: reader)
+        defer {
+            developmentWorker?.stop()
+            withExtendedLifetime(host) {}
+        }
         let hello = try transport.call("worker.hello", params: .object([
             "protocol_version": .string("1.0.0"), "app_build": .string("0.1.0-dev"),
             "supported_schema_versions": .array([.string("1.0.0")]),
@@ -272,6 +295,11 @@ public struct WorkerClient: Sendable {
             ]), before: ProcessInfo.processInfo.systemUptime + 0.025, checkTask: false)
             throw CancellationError()
         }
+        try Task.checkCancellation()
+        if method == "mask.track", let host {
+            try host.collectTrackingOutputs(at: attempt, inputBytes: AnalysisHostWire.stagingLimit - remainingBytes)
+        }
+        try host?.complete()
         try Task.checkCancellation()
         return try consume(result, attempt)
     }

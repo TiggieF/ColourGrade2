@@ -20,7 +20,7 @@ tools/themegrade package
 open dist/ThemeGrade.app
 ```
 
-Bootstrap creates a local Python environment, resolves the locked dependencies and verifies the SQLite amalgamation. The development bundle includes its own Python and NumPy runtime. The package is locally ad-hoc signed.
+Bootstrap creates a local Python environment, resolves the locked dependencies and verifies the SQLite amalgamation. The development bundle places its Python and NumPy runtime inside the sandboxed `AnalysisHost.xpc` service. The app passes read-only handles for staged derivatives. The service owns Python's process and pipes. The bundle is locally ad-hoc signed. Production signing, notarization, and shipped-entitlement checks are separate release gates.
 
 For synthetic end-to-end checks:
 

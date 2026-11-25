@@ -13,10 +13,19 @@ enum VideoTrackingVerification {
         Task {
             do {
                 guard arguments.count == 5 else {
-                    throw ContractError.invalid("Supply a new library directory, a rotated VFR fixture and pinned worker resources.")
+                    throw ContractError.invalid("Supply a new library directory, a rotated VFR fixture and either --bundled or pinned worker resources.")
+                }
+                let resources: URL?
+                if arguments[4] == "--bundled" {
+                    resources = nil
+                } else {
+                    guard Bundle.main.bundleURL.pathExtension != "app" else {
+                        throw ContractError.invalid("Use --bundled to verify tracking with the packaged app.")
+                    }
+                    resources = URL(filePath: arguments[4])
                 }
                 try await verify(root: URL(filePath: arguments[2]), fixture: URL(filePath: arguments[3]),
-                                 resources: URL(filePath: arguments[4]))
+                                 resources: resources)
                 exit(EXIT_SUCCESS)
             } catch {
                 FileHandle.standardError.write(Data(("Video tracking verification failed: " + error.localizedDescription + "\n").utf8))
@@ -27,9 +36,11 @@ enum VideoTrackingVerification {
         fatalError("Video tracking verification run loop exited.")
     }
 
-    private static func verify(root: URL, fixture: URL, resources: URL) async throws {
+    private static func verify(root: URL, fixture: URL, resources: URL?) async throws {
         let state = try ProjectCoordinator(root: root)
-        let worker = WorkerClient(root: root.appending(path: "WorkerStaging"), resources: resources)
+        let staging = root.appending(path: "WorkerStaging")
+        let worker = resources.map { WorkerClient(root: staging, resources: $0) }
+            ?? WorkerClient(root: staging, appBundle: .main)
         let sourceURL = root.appending(path: "TrackingSource." + fixture.pathExtension)
         try FileManager.default.copyItem(at: fixture, to: sourceURL)
         let source = try await VideoMedia.inspect(sourceURL)

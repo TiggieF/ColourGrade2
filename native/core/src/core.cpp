@@ -171,32 +171,40 @@ void applyLUT(const TGCompiledRecipe &recipe, RGB &rgb, TGRenderDiagnostics &dia
     checkWorking(rgb);
 }
 
+double sampleMask(std::span<const uint8_t> mask, uint32_t width, uint32_t height, double x, double y) {
+    auto texel = [&](size_t column, size_t row) {
+        size_t offset = 2 * (row * width + column);
+        return mask[offset] | (uint16_t(mask[offset + 1]) << 8);
+    };
+    if (width == 1 && height == 1) return texel(0, 0) / 65535.0;
+    double u = x * width - 0.5;
+    double v = y * height - 0.5;
+    int left = static_cast<int>(std::floor(u));
+    int top = static_cast<int>(std::floor(v));
+    double tx = u - left;
+    double ty = v - top;
+    int rightEdge = static_cast<int>(width) - 1;
+    int bottomEdge = static_cast<int>(height) - 1;
+    size_t x0 = std::clamp(left, 0, rightEdge);
+    size_t x1 = std::clamp(left + 1, 0, rightEdge);
+    size_t y0 = std::clamp(top, 0, bottomEdge);
+    size_t y1 = std::clamp(top + 1, 0, bottomEdge);
+    double upper = std::lerp(texel(x0, y0), texel(x1, y0), tx);
+    double lower = std::lerp(texel(x0, y1), texel(x1, y1), tx);
+    return std::clamp(std::lerp(upper, lower, ty) / 65535, 0.0, 1.0);
+}
+
+double lockCoverage(const TGResolvedAppearanceLock &lock, double x, double y) {
+    return sampleMask(lock.mask, lock.binding->mask_width, lock.binding->mask_height, x, y);
+}
+
 struct PreparedLocalLayer {
     const TGResolvedLocalLayer &layer;
     PreparedOps operations;
 
-    double texel(size_t x, size_t y) const {
-        size_t offset = 2 * (y * layer.width + x);
-        return layer.mask[offset] | (uint16_t(layer.mask[offset + 1]) << 8);
-    }
-
     void apply(RGB &rgb, double x, double y) const {
         if (layer.opacity == 0) return;
-        double u = x * layer.width - 0.5;
-        double v = y * layer.height - 0.5;
-        int left = static_cast<int>(std::floor(u));
-        int top = static_cast<int>(std::floor(v));
-        double tx = u - left;
-        double ty = v - top;
-        int rightEdge = static_cast<int>(layer.width) - 1;
-        int bottomEdge = static_cast<int>(layer.height) - 1;
-        size_t x0 = std::clamp(left, 0, rightEdge);
-        size_t x1 = std::clamp(left + 1, 0, rightEdge);
-        size_t y0 = std::clamp(top, 0, bottomEdge);
-        size_t y1 = std::clamp(top + 1, 0, bottomEdge);
-        double upper = std::lerp(texel(x0, y0), texel(x1, y0), tx);
-        double lower = std::lerp(texel(x0, y1), texel(x1, y1), tx);
-        double coverage = std::clamp(std::lerp(upper, lower, ty) / 65535, 0.0, 1.0);
+        double coverage = sampleMask(layer.mask, layer.width, layer.height, x, y);
         double weight = coverage * layer.opacity;
         if (weight == 0) return;
 
@@ -218,7 +226,7 @@ public:
     void render(const TGCompiledRecipe &recipe, const TGFrameView &input,
                 TGFrameView &output, const TGRenderRequest &request,
                 const TGPreparedFrame &frame, std::span<const TGResolvedLocalLayer> layers,
-                TGRenderDiagnostics &diagnostics) override {
+                std::span<const TGResolvedAppearanceLock> locks, TGRenderDiagnostics &diagnostics) override {
         const PreparedOps operations(recipe.ops);
         std::vector<PreparedLocalLayer> preparedLayers;
         preparedLayers.reserve(layers.size());
@@ -256,13 +264,23 @@ public:
                     double sourceY = (static_cast<double>(frame.sourceY + y) + 0.5) / input.height;
                     for (const auto &layer : preparedLayers) layer.apply(rgb, sourceX, sourceY);
                 }
+                if (!locks.empty()) {
+                    const auto lock = tg_appearance_lock_pixel(locks, input, frame.sourceX + x, frame.sourceY + y);
+                    if (lock.baseline) {
+                        for (size_t c = 0; c < rgb.size(); ++c) {
+                            rgb[c] = lock.coverage == 1 ? lock.baseline[c] :
+                                std::lerp(rgb[c], double(lock.baseline[c]), lock.coverage);
+                        }
+                        checkWorking(rgb);
+                    }
+                }
                 bool pixelClipped = false;
                 for (size_t c = 0; c < rgb.size(); ++c) {
                     diagnostics.negative_channels += rgb[c] < 0;
                     diagnostics.above_one_channels += rgb[c] > 1;
                     double bounded = std::clamp(rgb[c], 0.0, 1.0);
                     pixelClipped |= bounded != rgb[c];
-                    destination[c] = static_cast<float>(encode(bounded, frame.outputProfile));
+                    destination[c] = static_cast<float>(frame.preClamp ? rgb[c] : encode(bounded, frame.outputProfile));
                 }
                 diagnostics.pixels_clipped += pixelClipped;
             }
@@ -312,7 +330,12 @@ TGProfile inputProfile(const TGCompiledRecipe &recipe, const TGFrameView &input,
     return input.profile;
 }
 
-TGProfile outputProfile(const TGCompiledRecipe &recipe, const TGRenderRequest &request) {
+TGProfile outputProfile(const TGCompiledRecipe &recipe, const TGRenderRequest &request, bool allowsPreClamp) {
+    if (request.output_stage == TG_PRE_CLAMP_WORKING_LINEAR) {
+        require(allowsPreClamp && request.purpose == TG_ANALYSIS && request.view_profile == TG_PROFILE_DEFAULT,
+                TG_E_SCHEMA, "Pre-clamp working output is available only for baseline analysis");
+        return TG_PROFILE_LINEAR;
+    }
     if (request.output_stage == TG_WORKING_LINEAR) {
         require(request.view_profile == TG_PROFILE_DEFAULT, TG_E_SCHEMA,
                 "Working-linear output cannot have a display profile");
@@ -326,7 +349,7 @@ TGProfile outputProfile(const TGCompiledRecipe &recipe, const TGRenderRequest &r
 }
 
 TGPreparedFrame prepareFrame(const TGCompiledRecipe &recipe, const TGFrameView &input,
-                             const TGFrameView &output, const TGRenderRequest &request) {
+                             const TGFrameView &output, const TGRenderRequest &request, bool allowsPreClamp) {
     require(request.struct_size >= sizeof(TGRenderRequest) && request.source_timescale > 0 &&
             (request.purpose == TG_PREVIEW || request.purpose == TG_ANALYSIS || request.purpose == TG_EXPORT),
             TG_E_SCHEMA, "Invalid render request");
@@ -343,30 +366,51 @@ TGPreparedFrame prepareFrame(const TGCompiledRecipe &recipe, const TGFrameView &
     require(request.region_x < input.width && request.region_y < input.height &&
             width <= input.width - request.region_x && height <= input.height - request.region_y &&
             width == output.width && height == output.height, TG_E_SCHEMA, "Invalid render region");
-    auto encodedOutput = outputProfile(recipe, request);
+    auto encodedOutput = outputProfile(recipe, request, allowsPreClamp);
     require(output.profile == encodedOutput, TG_E_COLOR_PROFILE_UNKNOWN, "Output profile mismatch");
-    return {width, height, request.region_x, request.region_y, inputProfile(recipe, input, request), encodedOutput};
+    return {width, height, request.region_x, request.region_y, inputProfile(recipe, input, request), encodedOutput,
+            request.output_stage == TG_PRE_CLAMP_WORKING_LINEAR};
 }
 
-bool matchesSourceTime(const TGResolvedLocalLayersV1 &local, const TGRenderRequest &request) {
-    int64_t lhsScale = local.source_timescale;
+bool sameSourceTime(int64_t ticks, int32_t scale, const TGRenderRequest &request) {
     int64_t rhsScale = request.source_timescale;
     // Products of remainders fit int64 even when cross-multiplying the ticks would overflow.
-    return lhsScale > 0 &&
-        local.source_ticks / lhsScale == request.source_ticks / rhsScale &&
-        (local.source_ticks % lhsScale) * rhsScale == (request.source_ticks % rhsScale) * lhsScale;
+    return scale > 0 && ticks / scale == request.source_ticks / rhsScale &&
+        (ticks % scale) * rhsScale == (request.source_ticks % rhsScale) * scale;
+}
+
+bool beforeTime(int64_t lhsTicks, int32_t lhsScale, int64_t rhsTicks, int32_t rhsScale) {
+    int64_t lhsWhole = lhsTicks / lhsScale;
+    int64_t rhsWhole = rhsTicks / rhsScale;
+    if (lhsWhole != rhsWhole) return lhsWhole < rhsWhole;
+    return (lhsTicks % lhsScale) * rhsScale < (rhsTicks % rhsScale) * lhsScale;
+}
+
+std::span<const uint8_t> checkedMask(const uint8_t *mask, size_t byteLength, uint32_t width, uint32_t height,
+                                     const TGFrameView &output, size_t outputExtent) {
+    require(width > 0 && height > 0, TG_E_SCHEMA, "Invalid mask dimensions");
+    require(width <= TG_MAX_MASK_DIMENSION_V1 && height <= TG_MAX_MASK_DIMENSION_V1,
+            TG_E_RESOURCE_LIMIT, "Mask dimensions exceed the baseline profile");
+    size_t expectedBytes = size_t{2} * width * height;
+    uintptr_t maskAddress = reinterpret_cast<uintptr_t>(mask);
+    uintptr_t outputAddress = reinterpret_cast<uintptr_t>(output.rgba);
+    require(mask && byteLength == expectedBytes &&
+            expectedBytes <= std::numeric_limits<uintptr_t>::max() - maskAddress,
+            TG_E_SCHEMA, "Mask byte length does not match its dimensions");
+    require(maskAddress + expectedBytes <= outputAddress || outputAddress + outputExtent <= maskAddress,
+            TG_E_SCHEMA, "Mask and output buffers must not alias");
+    return {mask, expectedBytes};
 }
 
 std::vector<TGResolvedLocalLayer> prepareLocalLayers(const TGResolvedLocalLayersV1 *local,
                                                       const TGRenderRequest &request,
                                                       const TGFrameView &output) {
     if (!local) return {};
-    require(local->struct_size >= sizeof(TGResolvedLocalLayersV1) && matchesSourceTime(*local, request),
+    require(local->struct_size >= sizeof(TGResolvedLocalLayersV1) && sameSourceTime(local->source_ticks, local->source_timescale, request),
             TG_E_SCHEMA, "Local layers are not bound to the requested source time");
     require(local->layer_count <= TG_MAX_LOCAL_LAYERS_V1, TG_E_RESOURCE_LIMIT,
             "At most eight local layers are supported");
     require(local->layer_count == 0 || local->layers, TG_E_SCHEMA, "Missing local layer descriptors");
-    uintptr_t outputAddress = reinterpret_cast<uintptr_t>(output.rgba);
     size_t outputExtent = checkedExtent(output);
 
     std::vector<TGResolvedLocalLayer> prepared;
@@ -376,27 +420,136 @@ std::vector<TGResolvedLocalLayer> prepareLocalLayers(const TGResolvedLocalLayers
         require(layer.struct_size == sizeof(TGResolvedLocalLayerV1) && layer.ops_json &&
                 std::isfinite(layer.opacity) && layer.opacity >= 0 && layer.opacity <= 1,
                 TG_E_SCHEMA, "Invalid local layer descriptor");
-        require(layer.mask_width > 0 && layer.mask_height > 0, TG_E_SCHEMA, "Invalid mask dimensions");
-        require(layer.mask_width <= TG_MAX_MASK_DIMENSION_V1 && layer.mask_height <= TG_MAX_MASK_DIMENSION_V1,
-                TG_E_RESOURCE_LIMIT, "Mask dimensions exceed the baseline profile");
-        size_t expectedBytes = size_t{2} * layer.mask_width * layer.mask_height;
-        uintptr_t maskAddress = reinterpret_cast<uintptr_t>(layer.mask_uint16le);
-        require(layer.mask_uint16le && layer.mask_byte_length == expectedBytes &&
-                expectedBytes <= std::numeric_limits<uintptr_t>::max() - maskAddress,
-                TG_E_SCHEMA, "Mask byte length does not match its dimensions");
-        require(maskAddress + expectedBytes <= outputAddress || outputAddress + outputExtent <= maskAddress,
-                TG_E_SCHEMA, "Mask and output buffers must not alias");
+        auto mask = checkedMask(layer.mask_uint16le, layer.mask_byte_length, layer.mask_width,
+                                layer.mask_height, output, outputExtent);
         prepared.push_back({tg_parse_operations(layer.ops_json, layer.ops_json_length), layer.opacity,
-                            {layer.mask_uint16le, expectedBytes}, layer.mask_width, layer.mask_height});
+                            mask, layer.mask_width, layer.mask_height});
     }
     return prepared;
 }
 
+bool validLockID(std::string_view id) {
+    if (id.size() != 36 || id[14] != '7' || std::string_view("89ab").find(id[19]) == std::string_view::npos) {
+        return false;
+    }
+    for (size_t i = 0; i < id.size(); ++i) {
+        bool separator = i == 8 || i == 13 || i == 18 || i == 23;
+        char c = id[i];
+        bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+        if (separator ? c != '-' : !hex) return false;
+    }
+    return true;
+}
+
+std::vector<TGResolvedAppearanceLock> prepareAppearanceLocks(const TGResolvedAppearanceLocksV1 *appearance,
+                                                              const TGRenderRequest &request,
+                                                              const TGFrameView &input,
+                                                              const TGFrameView &output) {
+    if (!appearance) return {};
+    require(appearance->struct_size >= sizeof(TGResolvedAppearanceLocksV1) &&
+            sameSourceTime(appearance->source_ticks, appearance->source_timescale, request),
+            TG_E_SCHEMA, "Appearance locks are not bound to the requested source time");
+    require(appearance->lock_count <= TG_MAX_APPEARANCE_LOCKS_V1, TG_E_RESOURCE_LIMIT,
+            "At most four appearance locks are supported");
+    require(appearance->baseline_count <= appearance->lock_count &&
+            (appearance->lock_count == 0 || appearance->locks) &&
+            (appearance->baseline_count == 0 || appearance->baselines), TG_E_SCHEMA,
+            "Invalid appearance lock and baseline counts");
+    if (appearance->lock_count == 0) return {};
+    size_t outputExtent = checkedExtent(output);
+    uintptr_t outputAddress = reinterpret_cast<uintptr_t>(output.rgba);
+    std::span baselines(appearance->baselines, appearance->baseline_count);
+    for (size_t i = 0; i < baselines.size(); ++i) {
+        const auto &baseline = baselines[i];
+        require(baseline.struct_size == sizeof(TGResolvedAppearanceBaselineV1) &&
+                baseline.recipe_sha256 && tg_valid_sha256(baseline.recipe_sha256),
+                TG_E_SCHEMA, "Invalid appearance baseline descriptor");
+        for (const auto &other : baselines.first(i)) {
+            require(std::string_view(other.recipe_sha256) != baseline.recipe_sha256, TG_E_SCHEMA,
+                    "Duplicate appearance baseline digest");
+        }
+        const auto &frame = baseline.working_linear;
+        size_t extent = checkedExtent(frame);
+        require(frame.width == input.width && frame.height == input.height && frame.profile == TG_PROFILE_LINEAR,
+                TG_E_SCHEMA, "Appearance baseline must match the full source dimensions and use working RGB");
+        uintptr_t address = reinterpret_cast<uintptr_t>(frame.rgba);
+        require(address + extent <= outputAddress || outputAddress + outputExtent <= address,
+                TG_E_SCHEMA, "Appearance baseline and output buffers must not alias");
+    }
+    std::vector<TGResolvedAppearanceLock> prepared;
+    prepared.reserve(appearance->lock_count);
+    for (size_t i = 0; i < appearance->lock_count; ++i) {
+        const auto &binding = appearance->locks[i];
+        require(binding.struct_size == sizeof(TGResolvedAppearanceLockV1) &&
+                binding.lock_id && validLockID(binding.lock_id) &&
+                binding.baseline_recipe_sha256 && tg_valid_sha256(binding.baseline_recipe_sha256),
+                TG_E_SCHEMA, "Invalid appearance lock descriptor");
+        require(binding.start_timescale > 0 && binding.end_timescale > 0 &&
+                !beforeTime(request.source_ticks, request.source_timescale, binding.start_ticks, binding.start_timescale) &&
+                beforeTime(request.source_ticks, request.source_timescale, binding.end_ticks, binding.end_timescale),
+                TG_E_SCHEMA, "Appearance lock range does not cover the requested source time");
+        for (size_t j = 0; j < i; ++j) {
+            require(std::string_view(appearance->locks[j].lock_id) != binding.lock_id,
+                    TG_E_SCHEMA, "Duplicate appearance lock ID");
+        }
+        auto baseline = std::find_if(baselines.begin(), baselines.end(), [&](const auto &candidate) {
+            return std::string_view(candidate.recipe_sha256) == binding.baseline_recipe_sha256;
+        });
+        require(baseline != baselines.end(), TG_E_ARTIFACT_MISSING, "Missing resolved appearance baseline");
+        auto mask = checkedMask(binding.mask_uint16le, binding.mask_byte_length, binding.mask_width,
+                                binding.mask_height, output, outputExtent);
+        if (std::any_of(mask.begin(), mask.end(), [](auto byte) { return byte != 0; })) {
+            prepared.push_back({&binding, &*baseline, mask});
+        }
+    }
+    std::sort(prepared.begin(), prepared.end(), [](const auto &lhs, const auto &rhs) {
+        auto leftDigest = std::string_view(lhs.baseline->recipe_sha256);
+        auto rightDigest = std::string_view(rhs.baseline->recipe_sha256);
+        if (leftDigest != rightDigest) return leftDigest < rightDigest;
+        return std::string_view(lhs.binding->lock_id) < rhs.binding->lock_id;
+    });
+    return prepared;
+}
+
+std::string describeLock(const TGResolvedAppearanceLockV1 &lock) {
+    return std::string(lock.lock_id) + " [" +
+        std::to_string(lock.start_ticks) + "/" + std::to_string(lock.start_timescale) + "," +
+        std::to_string(lock.end_ticks) + "/" + std::to_string(lock.end_timescale) + ")";
+}
+
+void validateLockOverlap(std::span<const TGResolvedAppearanceLock> locks, const TGFrameView &input,
+                         const TGRenderRequest &request) {
+    // Sorted by baseline digest. One group uses the maximum and cannot conflict.
+    if (locks.empty() || locks.front().baseline == locks.back().baseline) return;
+    for (size_t y = 0; y < input.height; ++y) {
+        tg_check_cancelled(request);
+        double sourceY = (static_cast<double>(y) + 0.5) / input.height;
+        for (size_t x = 0; x < input.width; ++x) {
+            double sourceX = (static_cast<double>(x) + 0.5) / input.width;
+            const TGResolvedAppearanceLock *first = nullptr;
+            for (const auto &lock : locks) {
+                if (first && first->baseline == lock.baseline) continue;
+                if (lockCoverage(lock, sourceX, sourceY) <= 1e-6) continue;
+                if (first) {
+                    auto details = "E_LOCK_CONFLICT " + describeLock(*first->binding) + " overlaps " +
+                        describeLock(*lock.binding);
+                    throw TGCoreError(TG_E_LOCK_CONFLICT, details.c_str());
+                }
+                first = &lock;
+            }
+        }
+    }
+}
+
 void renderFrame(TGEngine *engine, const TGCompiledRecipe *recipe, const TGFrameView *input,
-                 TGFrameView *output, const TGRenderRequest *request, const TGResolvedLocalLayersV1 *local) {
+                 TGFrameView *output, const TGRenderRequest *request, const TGResolvedLocalLayersV1 *local,
+                 const TGResolvedAppearanceLocksV1 *appearance) {
     require(engine && recipe && input && output && request, TG_E_SCHEMA, "Missing render argument");
-    TGPreparedFrame frame = prepareFrame(*recipe, *input, *output, *request);
+    TGPreparedFrame frame = prepareFrame(*recipe, *input, *output, *request, appearance != nullptr);
     auto layers = prepareLocalLayers(local, *request, *output);
+    if (appearance) tg_check_cancelled(*request);
+    auto locks = prepareAppearanceLocks(appearance, *request, *input, *output);
+    validateLockOverlap(locks, *input, *request);
     require(recipe->lutSize == 0 || !recipe->lut.empty(), TG_E_ARTIFACT_MISSING,
             "Pinned LUT artifact is unavailable");
     size_t diagnosticBytes = request->diagnostics ? request->diagnostics->struct_size : 0;
@@ -405,13 +558,36 @@ void renderFrame(TGEngine *engine, const TGCompiledRecipe *recipe, const TGFrame
     TGRenderDiagnostics diagnostics{};
     diagnostics.struct_size = sizeof(diagnostics);
     diagnostics.pixel_count = frame.width * frame.height;
-    engine->backend->render(*recipe, *input, *output, *request, frame, layers, diagnostics);
+    engine->backend->render(*recipe, *input, *output, *request, frame, layers, locks, diagnostics);
     if (request->diagnostics) {
         diagnosticBytes = std::min(diagnosticBytes, sizeof(TGRenderDiagnostics));
         diagnostics.struct_size = static_cast<uint32_t>(diagnosticBytes);
         std::memcpy(request->diagnostics, &diagnostics, diagnosticBytes);
     }
 }
+}
+
+TGAppearanceLockPixel tg_appearance_lock_pixel(std::span<const TGResolvedAppearanceLock> locks,
+                                                const TGFrameView &input, size_t x, size_t y) {
+    TGAppearanceLockPixel selected;
+    double sourceX = (static_cast<double>(x) + 0.5) / input.width;
+    double sourceY = (static_cast<double>(y) + 0.5) / input.height;
+    for (const auto &lock : locks) {
+        double coverage = lockCoverage(lock, sourceX, sourceY);
+        if (coverage <= selected.coverage) continue;
+        const auto &baseline = lock.baseline->working_linear;
+        selected = {baseline.rgba + y * (baseline.stride_bytes / sizeof(float)) + 4 * x, coverage};
+        if (coverage == 1) break;
+    }
+    // For tolerated overlaps, use the strongest mask. Sorting by digest resolves an exact
+    // tie consistently and lets weight 1 restore the baseline without interference.
+    if (selected.baseline) {
+        for (size_t channel = 0; channel < 3; ++channel) {
+            require(std::isfinite(selected.baseline[channel]), TG_E_SCHEMA, "Nonfinite appearance baseline RGB");
+            require(std::abs(selected.baseline[channel]) <= 1e6f, TG_E_RESOURCE_LIMIT, "NUMERICAL_RANGE_EXCEEDED");
+        }
+    }
+    return selected;
 }
 
 #ifndef __APPLE__
@@ -471,7 +647,7 @@ extern "C" int tg_render(TGEngine *engine, const TGCompiledRecipe *recipe,
                          const TGFrameView *input, TGFrameView *output,
                          const TGRenderRequest *request, TGError *error) {
     return checkABI(error, [&] {
-        renderFrame(engine, recipe, input, output, request, nullptr);
+        renderFrame(engine, recipe, input, output, request, nullptr, nullptr);
     });
 }
 
@@ -481,7 +657,18 @@ extern "C" int tg_render_with_local_layers_v1(TGEngine *engine, const TGCompiled
                                              const TGResolvedLocalLayersV1 *local_layers, TGError *error) {
     return checkABI(error, [&] {
         require(local_layers, TG_E_SCHEMA, "Missing resolved local layers");
-        renderFrame(engine, recipe, input, output, request, local_layers);
+        renderFrame(engine, recipe, input, output, request, local_layers, nullptr);
+    });
+}
+
+extern "C" int tg_render_with_appearance_locks_v1(TGEngine *engine, const TGCompiledRecipe *recipe,
+                                                 const TGFrameView *input, TGFrameView *output,
+                                                 const TGRenderRequest *request,
+                                                 const TGResolvedLocalLayersV1 *local_layers,
+                                                 const TGResolvedAppearanceLocksV1 *appearance_locks, TGError *error) {
+    return checkABI(error, [&] {
+        require(appearance_locks, TG_E_SCHEMA, "Missing resolved appearance locks");
+        renderFrame(engine, recipe, input, output, request, local_layers, appearance_locks);
     });
 }
 

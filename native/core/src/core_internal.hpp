@@ -45,6 +45,7 @@ struct TGPreparedFrame {
     size_t sourceY;
     TGProfile inputProfile;
     TGProfile outputProfile;
+    bool preClamp;
 };
 
 struct TGResolvedLocalLayer {
@@ -55,12 +56,26 @@ struct TGResolvedLocalLayer {
     uint32_t height;
 };
 
+struct TGResolvedAppearanceLock {
+    const TGResolvedAppearanceLockV1 *binding;
+    const TGResolvedAppearanceBaselineV1 *baseline;
+    std::span<const uint8_t> mask;
+};
+
+struct TGAppearanceLockPixel {
+    const float *baseline = nullptr;
+    double coverage = 0;
+};
+
+TGAppearanceLockPixel tg_appearance_lock_pixel(std::span<const TGResolvedAppearanceLock> locks,
+                                                const TGFrameView &input, size_t x, size_t y);
 class TGBackend {
 public:
     virtual ~TGBackend() = default;
     virtual void render(const TGCompiledRecipe &recipe, const TGFrameView &input,
                         TGFrameView &output, const TGRenderRequest &request,
                         const TGPreparedFrame &frame, std::span<const TGResolvedLocalLayer> layers,
+                        std::span<const TGResolvedAppearanceLock> locks,
                         TGRenderDiagnostics &diagnostics) = 0;
 };
 
