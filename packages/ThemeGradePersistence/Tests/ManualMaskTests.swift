@@ -5,6 +5,46 @@ import ThemeGradePersistence
 import XCTest
 
 final class ManualMaskTests: XCTestCase {
+    func testRegionPlannerPublishesOnlyAnAuthorizedReviewedMaskRevision() throws {
+        try withVideo { _, state, project, frame, _ in
+            let clip = try state.clip(id: frame.clipID)
+            _ = try state.saveManualMask(projectID: project.id, expectedRevision: 2, frame: frame,
+                label: "Jacket", edits: [topLeftBox], viewport: MaskViewRect(x: 0, y: 0, width: 100, height: 100))
+            let pending = try XCTUnwrap(state.manualMasks(projectID: project.id, frame: frame).only)
+            XCTAssertThrowsError(try state.regionPlanningScope(projectID: project.id, expectedRevision: 3,
+                clipID: clip.id, baseGradeID: clip.workingGradeID, maskRevisionDigest: pending.manifestDigest,
+                sourceRange: pending.sourceRange))
+            _ = try state.reviewMaskRevision(projectID: project.id, expectedRevision: 3, frame: frame,
+                regionID: pending.id, priorManifestDigest: pending.manifestDigest, sourceRange: pending.sourceRange)
+            let reviewed = try XCTUnwrap(state.manualMasks(projectID: project.id, frame: frame).only)
+            let scope = try state.regionPlanningScope(projectID: project.id, expectedRevision: 3,
+                clipID: clip.id, baseGradeID: clip.workingGradeID, maskRevisionDigest: reviewed.manifestDigest,
+                sourceRange: reviewed.sourceRange)
+            let added = try XCTUnwrap(scope.target.newLayerID)
+            let id = try XCTUnwrap(scope.candidateIDs.first)
+            let brighter = OpsV1(exposureEV: 0.75)
+            func candidate(digest: String) -> RegionPlannerCandidate {
+                .init(id: id, label: "Brighter jacket", edits: [
+                    .addLocalLayer(layerID: added, maskTrackID: scope.target.maskTrackID, maskRevisionDigest: digest,
+                                   sourceRange: reviewed.sourceRange, opacity: 0.8, ops: brighter)
+                ])
+            }
+            XCTAssertThrowsError(try state.materializeRegionCandidates(scope: scope,
+                candidates: [candidate(digest: pending.manifestDigest)], provenance: "fixture"))
+            XCTAssertTrue(try state.proposals(projectID: project.id, clipID: clip.id).isEmpty)
+            let receipt = try state.materializeRegionCandidates(scope: scope,
+                candidates: [candidate(digest: reviewed.manifestDigest)], provenance: "fixture")
+            let gradeID = try XCTUnwrap(receipt.candidateGrades[id])
+            let recipe = try state.recipe(gradeID: gradeID)
+            XCTAssertEqual(recipe.localLayers.only?.maskRevisionDigest, reviewed.manifestDigest)
+            XCTAssertEqual(recipe.localLayers.only?.ops.exposureEV, 0.75)
+            XCTAssertEqual(recipe.globalOps, .identity)
+            XCTAssertEqual(try state.clip(id: clip.id).workingGradeID, clip.workingGradeID)
+            XCTAssertEqual(try state.project(id: project.id).revision, 3)
+            XCTAssertNoThrow(try state.freezeLocalGrade(gradeID: gradeID, sourceRange: reviewed.sourceRange))
+        }
+    }
+
     func testAppearanceLockPinsAncestorAcrossEditsUnlockAndPortableReplay() throws {
         try withVideo { root, state, project, frame, _ in
             let initial = try state.clip(id: frame.clipID)
@@ -112,18 +152,17 @@ final class ManualMaskTests: XCTestCase {
             let input = try frozen.frame(at: frame.pts, sampleIndex: frame.sampleIndex)
             XCTAssertEqual(input.nodes.count, 2)
             XCTAssertEqual(input.nodes[input.rootRecipeDigest]?.appearanceLocks.count, 2)
-            var candidate = try state.recipe(gradeID: doubleLock)
-            var operations = OpsV1.identity
-            operations.exposureEV = 0.25
-            let layer = LocalLayerV1(id: ProjectCoordinator.newID(), maskTrackID: masks[0].1.maskTrackID,
-                maskRevisionDigest: masks[0].0, sourceRange: masks[0].2, opacity: 1, ops: operations)
-            candidate.localLayers = [layer]
-            XCTAssertThrowsError(try state.materializeCandidates(projectID: project.id, expectedRevision: 6, clipID: frame.clipID,
-                baseGradeID: doubleLock, candidates: [.init(id: ProjectCoordinator.newID(), recipe: candidate, label: "Brighten jacket")])) { error in
-                guard case let .localChange(id, _, _) = error as? AppearanceLockError else {
-                    return XCTFail("Expected a local edit conflict, received \(error)")
+            let scope = try state.regionPlanningScope(projectID: project.id, expectedRevision: 6,
+                clipID: frame.clipID, baseGradeID: doubleLock, maskRevisionDigest: masks[0].0, sourceRange: masks[0].2)
+            let layerID = try XCTUnwrap(scope.target.newLayerID)
+            let candidate = RegionPlannerCandidate(id: try XCTUnwrap(scope.candidateIDs.first), label: "Brighten jacket",
+                edits: [.addLocalLayer(layerID: layerID, maskTrackID: masks[0].1.maskTrackID,
+                    maskRevisionDigest: masks[0].0, sourceRange: masks[0].2, opacity: 1, ops: OpsV1(exposureEV: 0.25))])
+            XCTAssertThrowsError(try state.materializeRegionCandidates(scope: scope, candidates: [candidate], provenance: "fixture")) {
+                guard case let .localChange(id, _, _) = $0 as? AppearanceLockError else {
+                    return XCTFail("Expected a local edit conflict, received \($0)")
                 }
-                XCTAssertEqual(id, layer.id)
+                XCTAssertEqual(id, layerID)
             }
             XCTAssertEqual(try state.project(id: project.id).revision, 6)
             XCTAssertNil(try state.clip(id: frame.clipID).acceptedGradeID)

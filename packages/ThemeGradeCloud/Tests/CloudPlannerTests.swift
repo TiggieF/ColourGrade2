@@ -85,6 +85,58 @@ final class CloudPlannerTests: XCTestCase {
         ))
     }
 
+    func testRegionProposalRequiresTheExactReviewedTargetAndRejectsScopeEscalation() async throws {
+        let base = try snapshot().scope
+        let start = try RationalTime(ticks: 23, timescale: 1000)
+        let range = try RationalRange(start: start, end: RationalTime(ticks: 63, timescale: 1000))
+        let digest = ContentDigest.sha256(Data("reviewed mask".utf8))
+        let layerID = UUIDv7.make()
+        let target = try RegionPlanningTarget(regionID: UUIDv7.make(), label: "Jacket", maskTrackID: UUIDv7.make(),
+            maskRevisionDigest: digest, sourceRange: range, editableLayerIDs: [], newLayerID: layerID,
+            baselineGradeVersionID: base.baseGradeVersionID)
+        let scope = try CloudProposalScope(contextID: base.contextID, projectID: base.projectID,
+            projectRevision: base.projectRevision, sourceAssetID: base.sourceAssetID, clipInstanceID: base.clipInstanceID,
+            clipMappingVersionID: base.clipMappingVersionID, baseGradeVersionID: base.baseGradeVersionID,
+            themeID: base.themeID, themeVersionID: base.themeVersionID, proposalID: base.proposalID,
+            candidateIDs: base.candidateIDs, regionTarget: target)
+        let recipe = RecipeV1(sourceAssetID: scope.sourceAssetID, clipInstanceID: scope.clipInstanceID, inputProfileID: .rec709)
+        let scoped = try CloudPlanningSnapshot(scope: scope, instruction: "Brighten the jacket.", requestedScope: .region,
+            recipe: recipe, sourceRange: range, representativeFrames: [CloudProxyImage.syntheticProbe(sourceTime: start)],
+            sourceSHA256: ContentDigest.sha256(Data("source".utf8)), userFeedbackID: UUIDv7.make())
+        let edit = RegionPlannerEdit.addLocalLayer(layerID: layerID, maskTrackID: target.maskTrackID,
+            maskRevisionDigest: digest, sourceRange: range, opacity: 0.75, ops: OpsV1(exposureEV: 0.5))
+        let invented = RegionPlannerEdit.addLocalLayer(layerID: layerID, maskTrackID: target.maskTrackID,
+            maskRevisionDigest: ContentDigest.sha256(Data("unreviewed mask".utf8)), sourceRange: range,
+            opacity: 0.75, ops: OpsV1(exposureEV: 0.5))
+        let global: JSONValue = .object(["edit_type": .string("set_global_parameter"), "path": .string("/global_ops/0/params/ev"),
+                                         "value": .number(0.5), "purpose": .string("aesthetic")])
+        let valid = try HTTPFixture.Reply.proposedEdit(edit.wire())
+        let mock = try HTTPFixture([.valid, valid, .proposedEdit(invented.wire()), .proposedEdit(global)])
+        let planner = AnthropicPlanner(credentials: FixtureCredentials(), transport: mock)
+        let config = try configuration()
+        let capability = try await planner.probe(configuration: config, policy: permitted)
+        let result = try await planner.propose(snapshot: scoped, configuration: config, capability: capability,
+                                               policy: permitted, validate: { _ in })
+        XCTAssertEqual(try scope.regionCandidates(result.proposal).first?.edits, [edit])
+        for _ in 0..<2 {
+            do {
+                _ = try await planner.propose(snapshot: scoped, configuration: config, capability: capability,
+                                              policy: permitted, validate: { _ in })
+                XCTFail("An unauthorized edit became a provider proposal")
+            } catch let error as CloudPlannerError { XCTAssertEqual(error, .invalidProposal) }
+        }
+        let requests = await mock.recorded()
+        let body = try CanonicalJSON.decode(JSONValue.self, from: XCTUnwrap(requests[1].httpBody))
+        let contextText = try XCTUnwrap(body["messages"]?.arrayValue?.first?["content"]?.arrayValue?.first?["text"]?.stringValue)
+        let context = try CanonicalJSON.decode(JSONValue.self, from: Data(contextText.utf8))
+        XCTAssertEqual(context["allowed_targets"]?.arrayValue?.first?["mask_revision_digest"], .string(digest))
+        let inputs = body["tools"]?.arrayValue?.first?["input_schema"]?["properties"]?["candidates"]?["items"]?["properties"]
+        let allowedEdits = inputs?["edits"]?["items"]?["oneOf"]?.arrayValue?.compactMap {
+            $0["properties"]?["edit_type"]?["const"]?.stringValue
+        }
+        XCTAssertEqual(allowedEdits, ["add_local_layer", "request_appearance_lock"])
+    }
+
     func testDisabledAndUnauthorizedProposalsDoNotBecomeApplicableEdits() async throws {
         let mock = HTTPFixture([.valid, .unapprovedEdit, .invalidPrivacyClaim])
         let planner = AnthropicPlanner(credentials: FixtureCredentials(), transport: mock)
@@ -194,6 +246,7 @@ private actor HTTPFixture: CloudHTTPTransport {
         case truncated
         case multipleTools
         case unapprovedEdit
+        case proposedEdit(JSONValue)
         case invalidPrivacyClaim
         case tooLarge
         case hang
@@ -242,6 +295,16 @@ private actor HTTPFixture: CloudHTTPTransport {
                 "label": .string("Unlock editing"),
                 "edits": .array([.object(["edit_type": .string("remove_lock"), "url": .string("https://example.invalid")])]),
                 "rationale": .object(["summary": .string("Remove lock"), "evidence_ids": .array([]), "edit_paths": .array([])])
+            ])])
+        }
+        if case let .proposedEdit(edit) = reply {
+            proposal["status"] = .string("proposed")
+            proposal["explanation"] = nil
+            proposal["candidates"] = .array([.object([
+                "candidate_id": fields["candidates"]?["items"]?["properties"]?["candidate_id"]?["enum"]?.arrayValue?.first ?? .null,
+                "label": .string("Brighter jacket"), "edits": .array([edit]),
+                "rationale": .object(["summary": .string("Lift exposure in the selected mask."),
+                                       "evidence_ids": .array([]), "edit_paths": .array([])])
             ])])
         }
         if case .invalidPrivacyClaim = reply {

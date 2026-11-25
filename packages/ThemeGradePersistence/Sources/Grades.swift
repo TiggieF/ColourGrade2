@@ -263,27 +263,54 @@ extension ProjectCoordinator {
         guard (1...3).contains(candidates.count), Set(candidates.map(\.id)).count == candidates.count else {
             throw PersistenceError.invalid("A proposal needs one to three unique candidate IDs")
         }
-        let provenance = try Self.validatedName(provenance, max: 120)
-        let values: [WireValue] = try candidates.map {
+        let values = try proposalCandidateValues(candidates)
+        return try publishCandidates(projectID: projectID, expectedRevision: expectedRevision, clipID: clipID,
+            baseGradeID: baseGradeID, commandID: commandID, provenance: provenance, candidatePayload: values) { _, base in
+                guard candidates.allSatisfy({
+                    $0.recipe.localLayers == base.localLayers && $0.recipe.appearanceLocks == base.appearanceLocks
+                }) else {
+                    throw PersistenceError.invalid("Spatial candidate edits require an authorized reviewed region.")
+                }
+                return candidates
+            }
+    }
+
+    private func proposalCandidateValues(_ candidates: [ProposedGrade]) throws -> [WireValue] {
+        try candidates.map {
             try Self.validateID($0.id)
             return try .object(["id": .uuid($0.id), "recipe": WireValue.encode($0.recipe),
                                 "label": .string(Self.validatedName($0.label, max: 120))])
         }
+    }
+
+    func publishCandidates(projectID: UUID, expectedRevision: Int64, clipID: UUID, baseGradeID: UUID,
+                           commandID: UUID, provenance: String, candidatePayload: [WireValue],
+                           contextID pinnedContextID: UUID? = nil, contextFields: [String: WireValue] = [:],
+                           compile: (ClipRecord, RecipeV1) throws -> [ProposedGrade]) throws -> CommandReceipt {
+        let provenance = try Self.validatedName(provenance, max: 120)
+        var payload: [String: WireValue] = ["clip_instance_id": .uuid(clipID), "base_grade_version_id": .uuid(baseGradeID),
+                                            "planner": .string(provenance), "candidates": .array(candidatePayload)]
+        if let pinnedContextID {
+            payload["context_id"] = .uuid(pinnedContextID)
+            payload["planning_context"] = .object(contextFields)
+        }
         return try mutation(commandID: commandID, type: "MaterializeProposalCandidates", projectID: projectID,
-                            expectedRevision: expectedRevision, payload: ["clip_instance_id": .uuid(clipID),
-                                "base_grade_version_id": .uuid(baseGradeID), "planner": .string(provenance),
-                                "candidates": .array(values)]) { project, now in
+                            expectedRevision: expectedRevision, payload: payload) { project, now in
             guard let project else { throw PersistenceError.missing("Project") }
             let clip = try requireClip(clipID, projectID: projectID, baseGradeID: baseGradeID)
-            let contextID = Self.newID()
-            let context = try registerJSON([
+            let candidates = try compile(clip, recipe(gradeID: baseGradeID))
+            let values = try proposalCandidateValues(candidates)
+            let contextID = pinnedContextID ?? Self.newID()
+            let bindings: [String: WireValue] = [
                 "schema_version": "1.0.0", "context_id": .uuid(contextID),
                 "project_id": .uuid(projectID), "project_revision": .string(String(project.revision)),
                 "clip_instance_id": .uuid(clipID), "source_asset_id": .uuid(clip.sourceAssetID),
                 "clip_mapping_version_id": .uuid(clip.mappingID), "base_grade_version_id": .uuid(baseGradeID),
                 "theme_id": .uuid(project.themeID), "theme_version_id": .uuid(project.themeVersionID),
                 "reference_selection_version_id": .uuid(project.activeReferenceSelectionID)
-            ] as [String: WireValue], role: "planner_context", at: now)
+            ]
+            let context = try registerJSON(bindings.merging(contextFields) { binding, _ in binding },
+                                           role: "planner_context", at: now)
             try db.execute("""
                 INSERT INTO planner_contexts(id,project_id,project_revision,base_grade_version_id,theme_id,theme_version_id,
                     manifest_sha256,created_at) VALUES(?,?,?,?,?,?,?,?)
@@ -330,7 +357,9 @@ extension ProjectCoordinator {
             try setWorking(gradeID, clip: clip)
             let payload: [String: WireValue] = ["schema_version": "1.0.0", "kind": "candidate_selected",
                 "candidate_id": .uuid(try context.id("candidate_id")), "grade_version_id": .uuid(gradeID), "reason_text": .null]
-            let feedback = try insertFeedback(kind: "candidate_selected", scope: .shot, project: project,
+            let manifest = try jsonArtifact(context.text("manifest_sha256"))
+            let choiceScope: FeedbackScope = manifest.objectValue?["requested_scope"]?.stringValue == "region" ? .region : .shot
+            let feedback = try insertFeedback(kind: "candidate_selected", scope: choiceScope, project: project,
                                               clipID: clipID, gradeID: gradeID, payload: payload, now: Self.timestamp())
             return Mutation(bindings: ["clip": clipID, "grade": gradeID, "previous_grade": baseGradeID, "feedback": feedback],
                             semantic: true)

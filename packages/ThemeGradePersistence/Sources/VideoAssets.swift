@@ -255,8 +255,9 @@ extension ProjectCoordinator {
     public func recordInstruction(projectID: UUID, expectedRevision: Int64, clipID: UUID, text: String,
                                   scope: FeedbackScope = .shot, commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
         let text = text.precomposedStringWithCanonicalMapping
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.utf8.count <= 16000,
-              scope != .region else { throw PersistenceError.invalid("Instruction or scope is not supported") }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.utf8.count <= 16000 else {
+            throw PersistenceError.invalid("Instruction is not supported")
+        }
         let feedback: [String: WireValue] = [
             "schema_version": "1.0.0", "kind": "user_utterance", "text": .string(text), "context_id": .null
         ]

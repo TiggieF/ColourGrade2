@@ -184,6 +184,7 @@ public struct CloudExamplePair: Sendable {
 
 public struct CloudPlanningSnapshot: Sendable {
     public enum Scope: String, Sendable {
+        case region
         case shot
         case project
         case theme
@@ -212,7 +213,9 @@ public struct CloudPlanningSnapshot: Sendable {
         sourceSHA256: String? = nil, referenceSelectionVersionID: UUID? = nil, userFeedbackID: UUID? = nil
     ) throws {
         try recipe.validated()
-        guard recipe.sourceAssetID == scope.sourceAssetID, recipe.clipInstanceID == scope.clipInstanceID,
+        guard (requestedScope == .region) == (scope.regionTarget != nil),
+              scope.regionTarget.map({ $0.sourceRange == sourceRange }) ?? true,
+              recipe.sourceAssetID == scope.sourceAssetID, recipe.clipInstanceID == scope.clipInstanceID,
               !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               (1...16_000).contains(instruction.utf8.count), (1...8).contains(representativeFrames.count),
               selectedReferences.count <= 3, rankedExamples.count <= 3,
