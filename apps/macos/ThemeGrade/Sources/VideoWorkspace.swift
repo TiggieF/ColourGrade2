@@ -10,6 +10,16 @@ struct VideoWorkspace: View {
     @State private var maskEditor = VideoMaskEditor()
     @State private var trackedEditor = VideoTrackedMaskEditor()
 
+    private var localGradeMask: VideoLocalGradeMask? {
+        guard maskMode, !maskEditor.hasDrawing, maskEditor.correction == nil else { return nil }
+        if let revision = trackedEditor.selected {
+            guard revision.bundle.reviewState == .approved else { return nil }
+            return VideoLocalGradeMask(label: revision.label, manifestDigest: revision.manifestDigest,
+                                       sourceRange: revision.sourceRange)
+        }
+        return maskEditor.selectedMask.flatMap(VideoLocalGradeMask.init)
+    }
+
     private struct SpokenContext: Equatable {
         let clipID: UUID
         let gradeID: UUID
@@ -125,6 +135,9 @@ struct VideoWorkspace: View {
                                 VideoMaskControls(editor: maskEditor, tracked: trackedEditor, video: video)
                             }
                             Divider()
+                        }
+                        if maskMode || video.recipe?.localLayers.isEmpty == false {
+                            VideoLocalGradeControls(video: video, mask: localGradeMask)
                         }
                         Picker("Adjustment scope", selection: $video.scope) {
                             ForEach(VideoStudio.VideoEditScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
