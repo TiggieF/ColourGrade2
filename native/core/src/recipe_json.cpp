@@ -269,6 +269,11 @@ bool tg_parse_file_profile(std::string_view value, TGProfile &profile) {
     return true;
 }
 
+TGOps tg_parse_operations(const uint8_t *json, size_t length) {
+    if (length == 0 || length > 4096) schema("Invalid OpsV1 JSON length");
+    return operations(Reader({reinterpret_cast<const char *>(json), length}).read());
+}
+
 TGCompiledRecipe tg_parse_recipe(std::string_view json) {
     if (json.empty() || json.size() > 8 * 1024 * 1024) schema("Invalid recipe JSON length");
     JSON root = Reader(json).read();

@@ -87,6 +87,27 @@ typedef struct TGRenderRequest {
     TGRenderDiagnostics *diagnostics;
 } TGRenderRequest;
 
+enum { TG_MAX_LOCAL_LAYERS_V1 = 8, TG_MAX_MASK_DIMENSION_V1 = 512 };
+
+typedef struct TGResolvedLocalLayerV1 {
+    uint32_t struct_size;
+    const uint8_t *ops_json;
+    size_t ops_json_length;
+    double opacity;
+    const uint8_t *mask_uint16le;
+    size_t mask_byte_length;
+    uint32_t mask_width;
+    uint32_t mask_height;
+} TGResolvedLocalLayerV1;
+
+typedef struct TGResolvedLocalLayersV1 {
+    uint32_t struct_size;
+    int64_t source_ticks;
+    int32_t source_timescale;
+    size_t layer_count;
+    const TGResolvedLocalLayerV1 *layers;
+} TGResolvedLocalLayersV1;
+
 uint32_t tg_abi_version(void);
 TGEngine *tg_engine_create(const char *backend_id, TGError *error);
 int tg_recipe_compile(TGEngine *engine, const uint8_t *json, size_t length,
@@ -102,6 +123,18 @@ int tg_recipe_bind_lut(const TGCompiledRecipe *recipe, const char *manifest_sha2
 int tg_render(TGEngine *engine, const TGCompiledRecipe *recipe,
               const TGFrameView *input, TGFrameView *output,
               const TGRenderRequest *request, TGError *error);
+
+/* The caller verifies review rules, source/orientation and mask artifact
+   provenance, selects the exact sample, and resolves ranges and keyframes.
+   Supply up to eight active layers in recipe order. Each layer contains one
+   complete OpsV1 JSON array and tightly packed, top-left mask samples with
+   dimensions in [1,512]. Masks cover the full oriented input, even when
+   rendering a region. Descriptors and pointed-to bytes must remain valid and
+   immutable for the synchronous call, and may not overlap writable buffers. */
+int tg_render_with_local_layers_v1(TGEngine *engine, const TGCompiledRecipe *recipe,
+                                  const TGFrameView *input, TGFrameView *output,
+                                  const TGRenderRequest *request,
+                                  const TGResolvedLocalLayersV1 *local_layers, TGError *error);
 void tg_recipe_destroy(TGCompiledRecipe *recipe);
 void tg_engine_destroy(TGEngine *engine);
 
