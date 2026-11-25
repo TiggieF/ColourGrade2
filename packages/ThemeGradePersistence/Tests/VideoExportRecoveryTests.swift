@@ -1,3 +1,4 @@
+import CSQLite
 import Foundation
 import ThemeGradeContracts
 import ThemeGradePersistence
@@ -89,6 +90,41 @@ final class VideoExportRecoveryTests: XCTestCase {
             XCTAssertThrowsError(try started.state.retryVideoExport(started.ticket))
             XCTAssertFalse(FileManager.default.fileExists(atPath: stage.output.deletingLastPathComponent().path))
         }
+    }
+
+    func testMigratingAnInterruptedVersionOneExportPreservesItsFrozenRetry() throws {
+        try inFolder { root in
+            let library = root.appendingPathComponent("Library")
+            let destination = root.appendingPathComponent("Master.mov")
+            let started = try makeReservation(library: library, destination: destination)
+            let stage = try started.state.reserveVideoStage(started.ticket)
+            try Data("interrupted in version one".utf8).write(to: stage.output)
+
+            // Match the archived P2 schema while keeping the active video journal rows in the WAL.
+            try markP2Schema(library)
+            let migrated = try ProjectCoordinator(root: library)
+            let saved = try XCTUnwrap(migrated.recoverableVideoExports(projectID: started.project.id).only)
+            XCTAssertEqual(saved.ticket, started.ticket)
+            XCTAssertEqual(saved.state, .interrupted)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: stage.output.path))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+            let backups = try FileManager.default.contentsOfDirectory(atPath: library.appending(path: ".migration-backups").path)
+            XCTAssertEqual(backups.count, 1)
+
+            let retry = try migrated.retryVideoExport(saved.ticket)
+            XCTAssertNotEqual(retry.attemptID, saved.ticket.attemptID)
+            XCTAssertEqual(try migrated.jobInput(retry), started.snapshot)
+        }
+    }
+
+    private func markP2Schema(_ library: URL) throws {
+        var database: OpaquePointer?
+        let url = library.appending(path: "themegrade.sqlite3")
+        XCTAssertEqual(sqlite3_open_v2(url.path, &database, SQLITE_OPEN_READWRITE, nil), SQLITE_OK)
+        let connection = try XCTUnwrap(database)
+        defer { sqlite3_close(connection) }
+        let sql = "BEGIN IMMEDIATE; DROP TABLE fcpxml_return_publications; PRAGMA user_version=1; COMMIT;"
+        XCTAssertEqual(sqlite3_exec(connection, sql, nil, nil, nil), SQLITE_OK, String(cString: sqlite3_errmsg(connection)))
     }
 
     func testOpeningABackupLeavesTheSourceStageAndRecoversNewAttempts() throws {
