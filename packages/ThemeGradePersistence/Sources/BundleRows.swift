@@ -133,6 +133,9 @@ struct BundleRows {
             case "clip_instances" where row["project_id"].id == projectID:
                 try select("clip_mapping_versions", by: "clip_instance_id", row["id"])
                 try select("grade_versions", by: "clip_instance_id", row["id"])
+                try select("regions", by: "clip_instance_id", row["id"])
+            case "mask_tracks":
+                try select("mask_revisions", by: "mask_track_id", row["id"])
             case "source_assets":
                 try select("shots", by: "source_asset_id", row["id"])
             case "theme_versions":
