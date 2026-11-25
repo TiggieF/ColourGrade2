@@ -2,7 +2,7 @@
 
 ThemeGrade is a native Apple Silicon Mac app for offline still and SDR video grading. The development build targets macOS 14 or later.
 
-Open `dist/ThemeGrade.app` after packaging. Choose **Open Sample** to try the still workflow. The **Import** menu opens either a still or the separate **Video Grading** window. The project library saves immutable grade versions, their source bindings and explicitly approved theme evidence.
+Open `dist/ThemeGrade.app` after packaging. Choose **Open Sample** to try the still workflow. Use **Import** for stills or videos and select clips in the project sidebar. Still grading, video grading and Settings share the same window. The project library saves immutable grade versions, their source bindings and explicitly approved theme evidence.
 
 In Video Grading, **Fit** identifies when the viewer uses a proxy. Choose **100%** while paused to inspect the source at native pixel size. Playback switches back to Fit. Exposure and saturation update the preview as a draft. **Save Scoped Grade** commits the draft.
 

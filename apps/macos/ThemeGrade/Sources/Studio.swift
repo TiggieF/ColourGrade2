@@ -214,8 +214,9 @@ final class Studio {
         panel.allowedContentTypes = [.png, .jpeg, .tiff]
         panel.allowsMultipleSelection = false
         panel.message = asReference ? "Choose a reference still." : "Choose a still to grade."
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        importStill(url, asReference: asReference)
+        panel.chooseWorkspaceURL { [weak self] url in
+            self?.importStill(url, asReference: asReference)
+        }
     }
 
     func importStill(_ url: URL, asReference: Bool = false, declareSRGB: Bool = false) {
@@ -260,17 +261,20 @@ final class Studio {
         importStill(sample)
     }
 
-    func relink() {
+    func relink(onCompletion: @escaping @MainActor () -> Void = {}) {
         guard let project, let asset, let clip else { return }
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.png, .jpeg, .tiff]
+        panel.allowedContentTypes = asset.mediaKind == .video ? [.movie] : [.png, .jpeg, .tiff]
         panel.message = "Locate the original file. Its full content hash must match."
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        perform {
-            _ = try $0.relinkAsset(projectID: project.id, expectedRevision: project.revision, assetID: asset.id, url: url)
-            photo = nil
-            try refreshProject(choose: clip.id)
-            status = "Source relinked"
+        panel.chooseWorkspaceURL { [weak self] url in
+            guard let self, self.project?.id == project.id, self.clip?.id == clip.id else { return }
+            perform {
+                _ = try $0.relinkAsset(projectID: project.id, expectedRevision: project.revision, assetID: asset.id, url: url)
+                photo = nil
+                try refreshProject(choose: clip.id)
+                status = "Source relinked"
+                onCompletion()
+            }
         }
     }
 
@@ -378,19 +382,22 @@ final class Studio {
     }
 
     func importLUT() {
-        guard var recipe else { return }
+        guard let recipe else { return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [UTType(filenameExtension: "cube") ?? .data]
         panel.message = "Only 3D LUTs with sRGB-encoded input and output are supported."
         panel.prompt = "Use as sRGB LUT"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        perform {
-            let cube = try CubeLUT.parse(Data(contentsOf: url), inputProfile: .sRGB, outputProfile: .sRGB)
-            let vertices = try $0.putArtifact(cube.canonicalVertices, mediaType: "application/octet-stream", role: "lut_vertices")
-            let manifest = try $0.putArtifact(cube.manifest, mediaType: "application/json", role: "lut", dependencies: [vertices])
-            guard manifest == cube.digest else { throw ContractError.invalid("The LUT artifact identity changed.") }
-            recipe.globalLUT = LUTReference(sha256: manifest, size: cube.size, strength: 1)
-            commit(recipe, label: "Import 3D LUT")
+        panel.chooseWorkspaceURL { [weak self] url in
+            guard let self, self.clip?.id == recipe.clipInstanceID else { return }
+            var next = recipe
+            perform {
+                let cube = try CubeLUT.parse(Data(contentsOf: url), inputProfile: .sRGB, outputProfile: .sRGB)
+                let vertices = try $0.putArtifact(cube.canonicalVertices, mediaType: "application/octet-stream", role: "lut_vertices")
+                let manifest = try $0.putArtifact(cube.manifest, mediaType: "application/json", role: "lut", dependencies: [vertices])
+                guard manifest == cube.digest else { throw ContractError.invalid("The LUT artifact identity changed.") }
+                next.globalLUT = LUTReference(sha256: manifest, size: cube.size, strength: 1)
+                commit(next, label: "Import 3D LUT")
+            }
         }
     }
 

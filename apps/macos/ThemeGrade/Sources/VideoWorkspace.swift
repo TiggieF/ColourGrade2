@@ -4,7 +4,7 @@ import ThemeGradePersistence
 
 struct VideoWorkspace: View {
     @Environment(\.displayScale) private var displayScale
-    @State private var model: VideoStudio
+    let model: VideoStudio
     @State private var sceneMatch: SceneMatchSelection?
     @State private var maskMode = false
     @State private var maskEditor = VideoMaskEditor()
@@ -26,14 +26,6 @@ struct VideoWorkspace: View {
     #if THEMEGRADE_PROVIDER_UI
     let cloud: CloudSettingsModel
 
-    init(studio: Studio, cloud: CloudSettingsModel) {
-        _model = State(wrappedValue: VideoStudio(studio: studio))
-        self.cloud = cloud
-    }
-    #else
-
-    init(studio: Studio) { _model = State(wrappedValue: VideoStudio(studio: studio)) }
-
     #endif
 
     var body: some View {
@@ -46,13 +38,8 @@ struct VideoWorkspace: View {
                     Text(video.source?.url.lastPathComponent ?? "SDR Rec.709").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Import Video…") { video.pick() }
                 if video.source != nil && video.selectionMatches {
                     Button("Detect Shots") { video.analyze() }.disabled(video.operation != nil)
-                    Menu("Export") {
-                        Button("ProRes 422 HQ Master…") { video.exportVideo(.masterProRes422HQ) }
-                        Button("H.264 Review Copy…") { video.exportVideo(.reviewH264) }
-                    }.disabled(video.operation != nil || video.hasDraftControls)
                 }
             }.padding(14)
             Divider()
@@ -70,8 +57,10 @@ struct VideoWorkspace: View {
                                 previewImage(image)
                             }
                         } else if !video.preparingPreview && video.operation == nil {
-                            Button("Import a Rec.709 Clip…") { video.pick() }
-                                .buttonStyle(.borderedProminent)
+                            Button("Locate Original…") {
+                                video.studio.relink { video.reopenSelected() }
+                            }
+                            .buttonStyle(.borderedProminent)
                         }
                         if video.preparingPreview || video.showingPreviousPreview {
                             Label(video.previewing == nil ? "Preparing preview…" : "Showing previous preview",
@@ -123,7 +112,7 @@ struct VideoWorkspace: View {
                         }.padding(.horizontal, 12).padding(.bottom, 8)
                     }
                     if video.frameCount > 0 { timeline }
-                }.frame(minWidth: 560)
+                }.frame(minWidth: 460)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         if maskMode {
@@ -186,12 +175,6 @@ struct VideoWorkspace: View {
                 }
             }.font(.caption).padding(10)
         }
-        .frame(minWidth: 1024, minHeight: 700)
-        .onAppear { if model.source == nil { model.reopenSelected() } }
-        .onDisappear { model.close() }
-        .onChange(of: video.studio.clip?.id) { video.synchronizeSelection() }
-        .onChange(of: video.studio.clip?.workingGradeID) { video.synchronizeGrade() }
-        .onChange(of: video.operation == nil) { video.resumeDeferredSelection() }
         .task(id: announcement) {
             guard let announcement else { return }
             try? await Task.sleep(for: .milliseconds(250))
@@ -204,9 +187,6 @@ struct VideoWorkspace: View {
         .sheet(item: $sceneMatch) { selection in
             SceneMatchSheet(selection: selection, confirm: video.matchSceneExposure)
         }
-        .alert("Video Grading", isPresented: Binding(get: { video.issue != nil }, set: { if !$0 { video.issue = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: { Text(video.issue ?? "") }
     }
 
     @ViewBuilder

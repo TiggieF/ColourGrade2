@@ -60,14 +60,15 @@ struct VideoReferencePicker: View {
     private func choose() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.movie]
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        loading = true
-        Task {
-            do {
-                source = try await Task.detached { try await VideoMedia.inspect(url) }.value
-                index = 0
-                seek()
-            } catch { issue = error.localizedDescription; loading = false }
+        panel.chooseWorkspaceURL { url in
+            loading = true
+            Task {
+                do {
+                    source = try await Task.detached { try await VideoMedia.inspect(url) }.value
+                    index = 0
+                    seek()
+                } catch { issue = error.localizedDescription; loading = false }
+            }
         }
     }
 

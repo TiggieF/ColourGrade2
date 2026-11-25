@@ -11,11 +11,13 @@ extension Studio {
         panel.nameFieldStringValue = project.name + ".themegrade"
         panel.message = includingSources ? "Export the project with authorized original sources." :
             "Export a linked project and relink original media by its exact hash when restoring."
-        guard panel.runModal() == .OK, let destination = panel.url else { return }
-        perform {
-            _ = try $0.exportProjectBundle(projectID: project.id, to: destination,
-                mediaPolicy: includingSources ? .includeSources : .linked)
-            status = "Bundle saved to \(destination.lastPathComponent)"
+        panel.chooseWorkspaceURL { [weak self] destination in
+            guard let self else { return }
+            perform {
+                _ = try $0.exportProjectBundle(projectID: project.id, to: destination,
+                    mediaPolicy: includingSources ? .includeSources : .linked)
+                status = "Bundle saved to \(destination.lastPathComponent)"
+            }
         }
     }
 
@@ -25,12 +27,14 @@ extension Studio {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.message = "Select the .themegrade project folder."
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        perform {
-            let imported = try $0.importBundle(from: url)
-            refreshLibrary()
-            if let id = imported.projectID { selectProject(id) }
-            status = imported.linkedAssetIDs.isEmpty ? "Bundle restored." : "Bundle restored. Locate the linked originals."
+        panel.chooseWorkspaceURL { [weak self] url in
+            guard let self else { return }
+            perform {
+                let imported = try $0.importBundle(from: url)
+                refreshLibrary()
+                if let id = imported.projectID { selectProject(id) }
+                status = imported.linkedAssetIDs.isEmpty ? "Bundle restored." : "Bundle restored. Locate the linked originals."
+            }
         }
     }
 }

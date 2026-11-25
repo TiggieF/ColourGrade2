@@ -13,6 +13,7 @@ extension VideoStudio {
         guard let source, let clip, let project, let recipe, let record = studio.asset, let state = studio.coordinator,
               let renderer = studio.renderer else { return }
         stop()
+        let preserveAudio = self.preserveAudio
         do {
             let geometry = try VideoOutputGeometry(sourceWidth: source.orientedWidth, sourceHeight: source.orientedHeight,
                                                    review: preset == .reviewH264)
@@ -50,48 +51,52 @@ extension VideoStudio {
                 (conversion ? "24 fps sample hold" : "Preserve source timing") + " · " +
                 (preserveAudio ? "Preserve audio programme" : "Video only") +
                 (preset == .reviewH264 ? "\nEstimated output: " : "\nUncompressed planning size: ") + estimate
-            guard panel.runModal() == .OK, let target = panel.url else { return }
-            let options = VideoEncodeOptions(width: geometry.width, height: geometry.height,
-                range: CMTimeRange(start: start, end: end), preset: preset, preserveAudio: preserveAudio,
-                expectedFrameRateNumerator: n, expectedFrameRateDenominator: d,
-                timing: conversion ? .cfrSampleHold(numerator: 24, denominator: 1) : .preserveSource,
-                sourcePixelFormat: source.decoderPixelFormat,
-                contentWidth: geometry.contentWidth, contentHeight: geometry.contentHeight)
-            let lut = try studio.lut(for: recipe)
-            let master = preset == .masterProRes422HQ
-            let rateJSON: JSONValue = .object(["numerator": .number(Double(n)), "denominator": .number(Double(d))])
-            let videoSettings = JSONValue.object([
-                "codec": .string(master ? "prores422hq" : "h264_high"), "bit_depth": .number(master ? 10 : 8),
-                "chroma_subsampling": .string(master ? "422" : "420"),
-                "average_bitrate_bps": master ? .null : .number(max(4_000_000,
-                    (Double(geometry.width * geometry.height) * Double(n) / Double(d) * 0.12).rounded())),
-                "expected_frame_rate": rateJSON, "gop_frames": .number(master ? 1 : ceil(2 * Double(n) / Double(d)))
-            ])
-            let audio: JSONValue = preserveAudio ? source.audio.map { audio in
-                .object(["codec": .string(master ? "pcm_s24le" : "aac_lc"), "sample_rate": .number(Double(audio.sampleRate)),
-                         "channels": .number(Double(audio.channels)), "channel_layout": .string(audio.channels == 1 ? "mono" : "stereo"),
-                         "bitrate_bps": master ? .null : .number(audio.channels == 1 ? 96_000 : 192_000),
-                         "source_priming_policy": .string("trim_source_metadata"),
-                         "sample_boundary_rounding": .string("nearest_ties_away")])
-            } ?? .null : .null
-            let output = OutputBinding(preset: preset.rawValue, outputProfile: .rec709, mediaKind: "video",
-                container: master ? "mov" : "mp4", contentWidth: geometry.contentWidth, contentHeight: geometry.contentHeight,
-                encodedWidth: geometry.width, encodedHeight: geometry.height, alphaPolicy: "opaque", background: nil,
-                imageQuality: nil, video: videoSettings, audio: audio, frameRate: conversion ? rateJSON : .null,
-                platform: .object(["pixel_format": .number(Double(preset.outputPixelFormat)), "colour_tags": .string("BT.709")]),
-                sourceRange: try RationalRange(start: RationalTime(start), end: RationalTime(end)))
-            let token = UUIDv7.make()
-            let snapshot = try NativeExportSnapshot.freeze(state: state, project: project, clip: clip, asset: record,
-                                                            recipe: recipe, output: output, destinationToken: token)
-            let job = try state.beginVideoExport(projectID: project.id, expectedRevision: project.revision,
-                                                 snapshot: snapshot, destination: target, destinationToken: token)
-            do {
-                let stage = try state.reserveVideoStage(job)
-                runReservedVideoExport(source: source, recipe: recipe, renderer: renderer, lut: lut, options: options,
-                                       geometry: geometry, job: job, stage: stage, state: state)
-            } catch {
-                try? state.failVideoExport(job, reason: error.localizedDescription)
-                throw error
+            panel.chooseWorkspaceURL { [weak self] target in
+                guard let self, self.selectionMatches, self.clip?.id == clip.id, self.operation == nil else { return }
+                do {
+                    let options = VideoEncodeOptions(width: geometry.width, height: geometry.height,
+                        range: CMTimeRange(start: start, end: end), preset: preset, preserveAudio: preserveAudio,
+                        expectedFrameRateNumerator: n, expectedFrameRateDenominator: d,
+                        timing: conversion ? .cfrSampleHold(numerator: 24, denominator: 1) : .preserveSource,
+                        sourcePixelFormat: source.decoderPixelFormat,
+                        contentWidth: geometry.contentWidth, contentHeight: geometry.contentHeight)
+                    let lut = try studio.lut(for: recipe)
+                    let master = preset == .masterProRes422HQ
+                    let rateJSON: JSONValue = .object(["numerator": .number(Double(n)), "denominator": .number(Double(d))])
+                    let videoSettings = JSONValue.object([
+                        "codec": .string(master ? "prores422hq" : "h264_high"), "bit_depth": .number(master ? 10 : 8),
+                        "chroma_subsampling": .string(master ? "422" : "420"),
+                        "average_bitrate_bps": master ? .null : .number(max(4_000_000,
+                            (Double(geometry.width * geometry.height) * Double(n) / Double(d) * 0.12).rounded())),
+                        "expected_frame_rate": rateJSON, "gop_frames": .number(master ? 1 : ceil(2 * Double(n) / Double(d)))
+                    ])
+                    let audio: JSONValue = preserveAudio ? source.audio.map { audio in
+                        .object(["codec": .string(master ? "pcm_s24le" : "aac_lc"), "sample_rate": .number(Double(audio.sampleRate)),
+                                 "channels": .number(Double(audio.channels)), "channel_layout": .string(audio.channels == 1 ? "mono" : "stereo"),
+                                 "bitrate_bps": master ? .null : .number(audio.channels == 1 ? 96_000 : 192_000),
+                                 "source_priming_policy": .string("trim_source_metadata"),
+                                 "sample_boundary_rounding": .string("nearest_ties_away")])
+                    } ?? .null : .null
+                    let output = OutputBinding(preset: preset.rawValue, outputProfile: .rec709, mediaKind: "video",
+                        container: master ? "mov" : "mp4", contentWidth: geometry.contentWidth, contentHeight: geometry.contentHeight,
+                        encodedWidth: geometry.width, encodedHeight: geometry.height, alphaPolicy: "opaque", background: nil,
+                        imageQuality: nil, video: videoSettings, audio: audio, frameRate: conversion ? rateJSON : .null,
+                        platform: .object(["pixel_format": .number(Double(preset.outputPixelFormat)), "colour_tags": .string("BT.709")]),
+                        sourceRange: try RationalRange(start: RationalTime(start), end: RationalTime(end)))
+                    let token = UUIDv7.make()
+                    let snapshot = try NativeExportSnapshot.freeze(state: state, project: project, clip: clip, asset: record,
+                                                                    recipe: recipe, output: output, destinationToken: token)
+                    let job = try state.beginVideoExport(projectID: project.id, expectedRevision: project.revision,
+                                                         snapshot: snapshot, destination: target, destinationToken: token)
+                    do {
+                        let stage = try state.reserveVideoStage(job)
+                        runReservedVideoExport(source: source, recipe: recipe, renderer: renderer, lut: lut, options: options,
+                                               geometry: geometry, job: job, stage: stage, state: state)
+                    } catch {
+                        try? state.failVideoExport(job, reason: error.localizedDescription)
+                        throw error
+                    }
+                } catch { self.issue = error.localizedDescription }
             }
         } catch { issue = error.localizedDescription }
     }

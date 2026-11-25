@@ -76,8 +76,9 @@ final class VideoStudio {
         let picker = NSOpenPanel()
         picker.allowedContentTypes = [.movie, .mpeg4Movie, .quickTimeMovie]
         picker.allowsMultipleSelection = false
-        guard picker.runModal() == .OK, let chosen = picker.url else { return }
-        open(chosen)
+        picker.chooseWorkspaceURL { [weak self] url in
+            self?.open(url)
+        }
     }
 
     func open(_ url: URL) {
