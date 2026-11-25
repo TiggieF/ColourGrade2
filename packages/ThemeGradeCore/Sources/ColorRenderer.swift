@@ -68,6 +68,35 @@ public struct RenderedFrame: Sendable, Equatable {
     public let diagnostics: RenderDiagnostics
 }
 
+/// An active layer evaluated at a single source time, with its selected mask plane.
+public struct ResolvedLocalColorLayer: Sendable {
+    public let operations: OpsV1
+    public let opacity: Double
+    public let maskWidth: Int
+    public let maskHeight: Int
+    public let maskUInt16LE: Data
+
+    public init(operations: OpsV1, opacity: Double, maskWidth: Int, maskHeight: Int,
+                maskUInt16LE: Data) throws {
+        try operations.validated()
+        guard opacity.isFinite, (0...1).contains(opacity), maskWidth > 0, maskHeight > 0 else {
+            throw RenderError(code: UInt32(TG_E_SCHEMA), detail: "Invalid local layer opacity or mask dimensions.")
+        }
+        let maximumDimension = Int(TG_MAX_MASK_DIMENSION_V1)
+        guard maskWidth <= maximumDimension, maskHeight <= maximumDimension else {
+            throw RenderError(code: UInt32(TG_E_RESOURCE_LIMIT), detail: "Mask dimensions exceed the baseline profile.")
+        }
+        guard maskUInt16LE.count == maskWidth * maskHeight * 2 else {
+            throw RenderError(code: UInt32(TG_E_SCHEMA), detail: "Mask byte length does not match its dimensions.")
+        }
+        self.operations = operations
+        self.opacity = opacity
+        self.maskWidth = maskWidth
+        self.maskHeight = maskHeight
+        self.maskUInt16LE = maskUInt16LE
+    }
+}
+
 // Native CPU calls have no shared mutable state. The Metal engine shares an immutable
 // pipeline and a thread-safe command queue. Frame buffers and diagnostics are per call.
 public final class ColorRenderer: @unchecked Sendable {
@@ -92,6 +121,31 @@ public final class ColorRenderer: @unchecked Sendable {
         _ pixels: [Float], width: Int, height: Int, recipe: RecipeV1, lut: CubeLUT? = nil,
         viewProfile: ColorProfile? = nil, finalWorkingLinear: Bool = false, purpose: RenderPurpose? = nil
     ) throws -> RenderedFrame {
+        try renderFrame(pixels, width: width, height: height, recipe: recipe, lut: lut,
+                        viewProfile: viewProfile, finalWorkingLinear: finalWorkingLinear, purpose: purpose, local: nil)
+    }
+
+    /// Renders a full oriented frame using a static global recipe and ordered active layers.
+    /// The caller verifies source, orientation, artifact and review bindings and resolves
+    /// the recipe controls and layer ranges at the supplied source time.
+    public func render(
+        _ pixels: [Float], width: Int, height: Int, recipe: RecipeV1,
+        sourceTime: RationalTime, localLayers: [ResolvedLocalColorLayer], lut: CubeLUT? = nil,
+        viewProfile: ColorProfile? = nil, finalWorkingLinear: Bool = false, purpose: RenderPurpose? = nil
+    ) throws -> RenderedFrame {
+        guard localLayers.count <= Int(TG_MAX_LOCAL_LAYERS_V1) else {
+            throw RenderError(code: UInt32(TG_E_RESOURCE_LIMIT), detail: "At most eight local layers are supported.")
+        }
+        return try renderFrame(pixels, width: width, height: height, recipe: recipe, lut: lut,
+                               viewProfile: viewProfile, finalWorkingLinear: finalWorkingLinear, purpose: purpose,
+                               local: (sourceTime, localLayers))
+    }
+
+    private func renderFrame(
+        _ pixels: [Float], width: Int, height: Int, recipe: RecipeV1, lut: CubeLUT?,
+        viewProfile: ColorProfile?, finalWorkingLinear: Bool, purpose: RenderPurpose?,
+        local: (time: RationalTime, layers: [ResolvedLocalColorLayer])?
+    ) throws -> RenderedFrame {
         guard (1...32_768).contains(width), (1...32_768).contains(height),
               width <= 100_000_000 / height,
               width * height * 4 == pixels.count else {
@@ -108,7 +162,8 @@ public final class ColorRenderer: @unchecked Sendable {
         request.purpose = (purpose ?? (viewProfile == nil ? .export : .preview)).native
         request.input_stage = TGStage(TG_PROFILE_ENCODED)
         request.output_stage = TGStage(finalWorkingLinear ? TG_WORKING_LINEAR : TG_PROFILE_ENCODED)
-        request.source_timescale = 1
+        request.source_ticks = local?.time.ticks ?? 0
+        request.source_timescale = local?.time.timescale ?? 1
         request.view_profile = viewProfile?.native ?? TGProfile(TG_PROFILE_DEFAULT)
         request.cancel = { _ in
             withUnsafeCurrentTask { task in task?.isCancelled == true ? 1 : 0 }
@@ -118,8 +173,8 @@ public final class ColorRenderer: @unchecked Sendable {
         var error = Self.errorStorage()
         var output = [Float](repeating: 0, count: pixels.count)
 
-        let status = pixels.withUnsafeBufferPointer { source in
-            output.withUnsafeMutableBufferPointer { destination in
+        let status = try pixels.withUnsafeBufferPointer { source in
+            try output.withUnsafeMutableBufferPointer { destination in
                 var sourceView = Self.frame(
                     UnsafeMutablePointer(mutating: source.baseAddress!), width: width,
                     height: height, profile: recipe.inputProfileID.native
@@ -127,8 +182,19 @@ public final class ColorRenderer: @unchecked Sendable {
                 var destinationView = Self.frame(
                     destination.baseAddress!, width: width, height: height, profile: outputProfile
                 )
-                return withUnsafeMutablePointer(to: &nativeDiagnostics) { diagnostics in
+                return try withUnsafeMutablePointer(to: &nativeDiagnostics) { diagnostics in
                     request.diagnostics = diagnostics
+                    if let local {
+                        return try Self.withNativeLocalLayers(local.layers) { layers in
+                            var binding = TGResolvedLocalLayersV1(
+                                struct_size: UInt32(MemoryLayout<TGResolvedLocalLayersV1>.size),
+                                source_ticks: local.time.ticks, source_timescale: local.time.timescale,
+                                layer_count: layers.count, layers: layers.baseAddress
+                            )
+                            return tg_render_with_local_layers_v1(engine, compiled, &sourceView, &destinationView,
+                                                                  &request, &binding, &error)
+                        }
+                    }
                     return tg_render(engine, compiled, &sourceView, &destinationView, &request, &error)
                 }
             }
@@ -136,6 +202,34 @@ public final class ColorRenderer: @unchecked Sendable {
         if status == TG_E_CANCELLED { throw CancellationError() }
         guard status == TG_OK else { throw RenderError(error) }
         return RenderedFrame(rgba: output, diagnostics: RenderDiagnostics(nativeDiagnostics))
+    }
+
+    private static func withNativeLocalLayers<Result>(
+        _ layers: [ResolvedLocalColorLayer], render: (UnsafeBufferPointer<TGResolvedLocalLayerV1>) -> Result
+    ) throws -> Result {
+        let encoded = try layers.map { try CanonicalJSON.encode($0.operations) }
+        var nativeLayers: [TGResolvedLocalLayerV1] = []
+        nativeLayers.reserveCapacity(layers.count)
+
+        // Keep the OpsV1 and matte bytes of every layer borrowed until the synchronous render returns.
+        func borrow(_ index: Int) -> Result {
+            guard index < layers.count else { return nativeLayers.withUnsafeBufferPointer(render) }
+            let layer = layers[index]
+            return encoded[index].withUnsafeBytes { ops in
+                layer.maskUInt16LE.withUnsafeBytes { mask in
+                    nativeLayers.append(TGResolvedLocalLayerV1(
+                        struct_size: UInt32(MemoryLayout<TGResolvedLocalLayerV1>.size),
+                        ops_json: ops.bindMemory(to: UInt8.self).baseAddress, ops_json_length: ops.count,
+                        opacity: layer.opacity, mask_uint16le: mask.bindMemory(to: UInt8.self).baseAddress,
+                        mask_byte_length: mask.count,
+                        mask_width: UInt32(layer.maskWidth), mask_height: UInt32(layer.maskHeight)
+                    ))
+                    defer { nativeLayers.removeLast() }
+                    return borrow(index + 1)
+                }
+            }
+        }
+        return borrow(0)
     }
 
     private func compile(_ recipe: RecipeV1, lut: CubeLUT?) throws -> OpaquePointer {

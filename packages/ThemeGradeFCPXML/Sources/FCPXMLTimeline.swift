@@ -60,10 +60,19 @@ public struct FCPXMLPictureEvidence: Sendable {
     public let decodedLastPTS: RationalTime
     public let sourceTimecode: FCPXMLSourceTimecode?
     public let audio: VideoAudioInfo?
+    public let nativeSource: VideoSource?
 
     public init(sourceSHA256: String, width: Int, height: Int, frameIndex: VideoFrameIndex,
                 decodedFirstPTS: RationalTime, decodedLastPTS: RationalTime,
                 sourceTimecode: FCPXMLSourceTimecode?, audio: VideoAudioInfo?) {
+        self.init(sourceSHA256: sourceSHA256, width: width, height: height, frameIndex: frameIndex,
+                  decodedFirstPTS: decodedFirstPTS, decodedLastPTS: decodedLastPTS, sourceTimecode: sourceTimecode,
+                  audio: audio, nativeSource: nil)
+    }
+
+    init(sourceSHA256: String, width: Int, height: Int, frameIndex: VideoFrameIndex,
+         decodedFirstPTS: RationalTime, decodedLastPTS: RationalTime,
+         sourceTimecode: FCPXMLSourceTimecode?, audio: VideoAudioInfo?, nativeSource: VideoSource?) {
         self.sourceSHA256 = sourceSHA256
         self.width = width
         self.height = height
@@ -72,6 +81,7 @@ public struct FCPXMLPictureEvidence: Sendable {
         self.decodedLastPTS = decodedLastPTS
         self.sourceTimecode = sourceTimecode
         self.audio = audio
+        self.nativeSource = nativeSource
     }
 }
 

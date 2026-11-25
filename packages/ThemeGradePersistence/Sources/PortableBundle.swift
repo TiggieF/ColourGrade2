@@ -296,6 +296,7 @@ extension ProjectCoordinator {
                 try verifyAcceptedGrades()
                 try verifyExampleEvidence()
                 try verifyStoredMasks()
+                try verifyStoredFCPXMLImports()
             }
             return PortableBundleResult(projectID: projectID, themeID: themeID, themeVersionID: versionID,
                                         linkedAssetIDs: policy == .linked ? originals.map(\.id) : [])
