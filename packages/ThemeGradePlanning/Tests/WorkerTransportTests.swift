@@ -4,6 +4,19 @@ import ThemeGradeContracts
 @testable import ThemeGradePlanning
 
 final class WorkerTransportTests: XCTestCase {
+    func testMissingBundledHostFailsBeforeCreatingAnAttempt() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let worker = WorkerClient(root: root, appBundle: .main)
+        let id = UUIDv7.make()
+        let scope = WorkerScope(projectID: id, revision: 1, sourceAssetID: id,
+            sourceDigest: String(repeating: "0", count: 64), clipInstanceID: id,
+            mappingID: id, gradeID: id, themeID: id, themeVersionID: id)
+        XCTAssertThrowsError(try worker.run(method: "analysis.describe", scope: scope, payload: .null)) { error in
+            guard case WorkerError.unavailable = error else { return XCTFail("Expected unavailable, got \(error).") }
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
+    }
+
     func testBlockedRequestWriteHonorsDeadline() throws {
         let requests = Pipe()
         let responses = Pipe()

@@ -39,18 +39,36 @@ case "${1:-}" in
   package)
     fixtures
     xcrun swift build -c "$configuration" --jobs 2 --product ThemeGrade
-    binary="$(xcrun swift build -c "$configuration" --show-bin-path)/ThemeGrade"
-    app="$bundle"
-    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/Fixtures" \
-      "$app/Contents/Resources/Analysis" "$app/Contents/Resources/AnalysisDependencies" 
+    xcrun swift build -c "$configuration" --jobs 2 --product AnalysisHost
+    binaries="$(xcrun swift build -c "$configuration" --show-bin-path)"
+    binary="$binaries/ThemeGrade"
+    package_parent="$(dirname "$bundle")"
+    mkdir -p "$package_parent"
+    package_staging="$(mktemp -d "$package_parent/.themegrade-package.XXXXXX")"
+    clean_package_staging() {
+      if [[ -e "$package_staging/previous" || -L "$package_staging/previous" ]]; then
+        if [[ ! -e "$bundle" && ! -L "$bundle" ]]; then
+          mv "$package_staging/previous" "$bundle" || return
+        fi
+      fi
+      rm -rf "$package_staging"
+    }
+    trap clean_package_staging EXIT
+    app="$package_staging/ThemeGrade.app"
+    helper="$app/Contents/XPCServices/AnalysisHost.xpc"
+    analysis="$helper/Contents/Resources"
+    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/Fixtures" "$helper/Contents/MacOS" \
+      "$analysis/Analysis" "$analysis/AnalysisDependencies"
     install -m 755 "$binary" "$app/Contents/MacOS/ThemeGrade"
     install -m 644 apps/macos/ThemeGrade/Info.plist "$app/Contents/Info.plist"
-    ditto "$runtime" "$app/Contents/Resources/Python"
-    ditto services/analysis/themegrade_worker "$app/Contents/Resources/Analysis/themegrade_worker"
+    install -m 755 "$binaries/AnalysisHost" "$helper/Contents/MacOS/AnalysisHost"
+    install -m 644 apps/macos/AnalysisHost/Info.plist "$helper/Contents/Info.plist"
+    ditto "$runtime" "$analysis/Python"
+    ditto services/analysis/themegrade_worker "$analysis/Analysis/themegrade_worker"
     site="$root/.build/venv/lib/python3.11/site-packages"
-    ditto "$site/numpy" "$app/Contents/Resources/AnalysisDependencies/numpy"
+    ditto "$site/numpy" "$analysis/AnalysisDependencies/numpy"
     for name in "$site"/numpy-*.dist-info; do
-      ditto "$name" "$app/Contents/Resources/AnalysisDependencies/$(basename "$name")"
+      ditto "$name" "$analysis/AnalysisDependencies/$(basename "$name")"
     done
     tracking_version="opencv_python_headless-4.10.0.84.dist-info"
     if [[ "${THEMEGRADE_PACKAGE_TRACKING:-0}" == 1 ]]; then
@@ -59,12 +77,16 @@ case "${1:-}" in
           printf '%s\n' "Pinned tracking dependency $name is missing from the local bootstrap environment." >&2
           exit 1
         fi
-        ditto "$site/$name" "$app/Contents/Resources/AnalysisDependencies/$name"
+        ditto "$site/$name" "$analysis/AnalysisDependencies/$name"
       done
     else
-      rm -rf "$app/Contents/Resources/AnalysisDependencies/cv2" \
-             "$app/Contents/Resources/AnalysisDependencies/$tracking_version"
+      rm -rf "$analysis/AnalysisDependencies/cv2" "$analysis/AnalysisDependencies/$tracking_version"
     fi
+    # The worker inherits the XPC service sandbox. Seal nested code before its enclosing bundle.
+    codesign --force --sign - --entitlements apps/macos/AnalysisHost/Python.entitlements "$analysis/Python/bin/python3.11"
+    codesign --force --sign - --entitlements apps/macos/AnalysisHost/AnalysisHost.entitlements "$helper"
+    codesign --verify --strict "$analysis/Python/bin/python3.11"
+    codesign --verify --strict "$helper"
     "$python" tools/stage-sample.py .build/fixtures "$app/Contents/Resources/Fixtures/tagged_srgb_2x2.png"
     "$python" - "$binary" "$(git rev-parse HEAD)" > "$app/Contents/Resources/BuildInfo.json" <<'PY'
 import hashlib
@@ -84,8 +106,12 @@ PY
     "$app/Contents/MacOS/ThemeGrade" --probe-capabilities "$root/.build/evidence/native-capabilities.json"
     install -m 644 .build/evidence/native-capabilities.json "$app/Contents/Resources/NativeCapabilities.json"
     codesign --force --sign - "$app"
-    codesign --verify --strict "$app"
-    printf '%s\n' "$app"
+    codesign --verify --deep --strict "$app"
+    if [[ -e "$bundle" || -L "$bundle" ]]; then
+      mv "$bundle" "$package_staging/previous"
+    fi
+    "$python" -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$app" "$bundle"
+    printf '%s\n' "$bundle"
     ;;
   smoke)
     app="$bundle/Contents/MacOS/ThemeGrade"
