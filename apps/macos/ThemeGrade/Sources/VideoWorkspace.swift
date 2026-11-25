@@ -125,6 +125,7 @@ struct VideoWorkspace: View {
         .onAppear { if model.source == nil { model.reopenSelected() } }
         .onDisappear { model.close() }
         .onChange(of: video.studio.clip?.id) { video.synchronizeSelection() }
+        .onChange(of: video.studio.clip?.workingGradeID) { video.synchronizeGrade() }
         .onChange(of: video.operation == nil) { video.resumeDeferredSelection() }
         .sheet(item: $sceneMatch) { selection in
             SceneMatchSheet(selection: selection, confirm: video.matchSceneExposure)

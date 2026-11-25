@@ -111,6 +111,14 @@ final class VideoStudio {
         if selectionDeferred && operation == nil { synchronizeSelection() }
     }
 
+    func synchronizeGrade() {
+        guard selectionMatches, let current = studio.clip, let recipe = studio.recipe,
+              clip?.workingGradeID != current.workingGradeID else { return }
+        clip = current
+        self.recipe = recipe
+        seek(sample)
+    }
+
     func close() {
         stop()
         invalidatePreview()
