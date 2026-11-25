@@ -116,6 +116,26 @@ extension ProjectCoordinator {
         }
     }
 
+    public func finishFailedFCPXMLReturnExport(_ ticket: JobTicket, reason: String) throws -> JobState {
+        try locked {
+            let state = try jobState(ticket)
+            guard state == .running || state == .cancelRequested else { return state }
+            let row = try required("""
+                SELECT p.*,j.state FROM fcpxml_return_publications p JOIN jobs j ON j.id=p.job_id
+                WHERE p.job_id=? AND p.attempt_id=?
+                """, [.uuid(ticket.jobID), .uuid(ticket.attemptID)], label: "Final Cut publication lease")
+            if state == .running, row["manifest_sha256"].string != nil {
+                let parent = try editorReturnParent(row)
+                let published = parent.appendingPathComponent(try row.text("output_name"), isDirectory: true)
+                if try editorReturnMatches(published, row: row) {
+                    try recoverFCPXMLReturn(row)
+                    return try jobState(ticket)
+                }
+            }
+            return try finishJob(ticket, error: reason)
+        }
+    }
+
     private func recoverFCPXMLReturn(_ row: SQLRow) throws {
         let parent = try editorReturnParent(row)
         let scoped = parent.startAccessingSecurityScopedResource()
