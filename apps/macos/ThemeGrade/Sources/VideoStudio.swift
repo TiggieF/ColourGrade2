@@ -39,6 +39,7 @@ final class VideoStudio {
     var reviewCFR = false
     var scope = VideoEditScope.shot
     var rangeStart = 0
+    var rangeStartWasSet = false
     var rangeEnd: Int?
     var operationJob: JobTicket?
     var focusGeneration = UUID()
@@ -193,6 +194,7 @@ final class VideoStudio {
             shotMapDigest = nil
         }
         rangeStart = 0
+        rangeStartWasSet = false
         rangeEnd = nil
         status = "\(inspected.codec.uppercased()) · \(inspected.bitDepth)-bit · \(inspected.frameIndex.isVariableFrameRate ? "VFR" : "CFR")"
         seek(0)
@@ -354,7 +356,11 @@ final class VideoStudio {
         } catch { issue = error.localizedDescription }
     }
 
-    func setRangeStart() { rangeStart = sample; if let rangeEnd, rangeEnd <= sample { self.rangeEnd = nil } }
+    func setRangeStart() {
+        rangeStart = sample
+        rangeStartWasSet = true
+        if let rangeEnd, rangeEnd <= sample { self.rangeEnd = nil }
+    }
     func setRangeEnd() { if sample >= rangeStart { rangeEnd = sample + 1 } }
 
     func applyGrade() {

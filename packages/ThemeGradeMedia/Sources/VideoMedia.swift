@@ -277,18 +277,29 @@ public enum VideoMedia {
         return (sha.finalize().map { String(format: "%02x", $0) }.joined(), length)
     }
 
-    public static func openFrameSource(_ source: VideoSource, startingAt time: CMTime? = nil) async throws -> sending VideoFrameSource {
+    public static func openFrameSource(_ source: VideoSource, startingAt time: CMTime? = nil,
+                                       endingAt end: CMTime? = nil) async throws -> sending VideoFrameSource {
         let asset = AVURLAsset(url: source.url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
             throw VideoMediaError.read("No video track is available.")
         }
-        return try VideoFrameSource(asset: asset, track: track, source: source, startingAt: time)
+        return try VideoFrameSource(asset: asset, track: track, source: source, startingAt: time, endingAt: end)
     }
 
     public static func preview(_ rgba: [Float], source: VideoSource, maxEdge: Int = 1280) -> StillImage {
         StillImage(width: source.orientedWidth, height: source.orientedHeight, orientation: source.orientation,
                    sourceDigest: source.sha256, profileWasDeclared: false, rgba: rgba)
             .preview(maxEdge: maxEdge, profile: .rec709)
+    }
+
+    public static func trackingPreview(_ rgba: [Float], source: VideoSource, width: Int, height: Int) throws -> StillImage {
+        guard (1...source.orientedWidth).contains(width), (1...source.orientedHeight).contains(height),
+              max(width, height) <= 512, rgba.count == source.orientedWidth * source.orientedHeight * 4 else {
+            throw VideoMediaError.read("The decoded frame does not match the tracking raster geometry.")
+        }
+        return try StillImage(width: source.orientedWidth, height: source.orientedHeight, orientation: source.orientation,
+                              sourceDigest: source.sha256, profileWasDeclared: false, rgba: rgba)
+            .resizedPreview(width: width, height: height, profile: .rec709, checkCancellation: { try Task.checkCancellation() })
     }
 
     public static func decode(_ buffer: CVPixelBuffer, orientation: Int = 1) throws -> [Float] {
@@ -406,12 +417,13 @@ public final class VideoFrameSource {
     let profile: VideoSource
     private let admission: VideoDecodeAdmission
 
-    init(asset: AVURLAsset, track: AVAssetTrack, source: VideoSource, startingAt: CMTime?) throws {
+    init(asset: AVURLAsset, track: AVAssetTrack, source: VideoSource, startingAt: CMTime?, endingAt: CMTime?) throws {
         profile = source
         admission = try VideoDecodeAdmission.acquire()
         reader = try AVAssetReader(asset: asset)
-        if let startingAt {
-            reader.timeRange = CMTimeRange(start: startingAt, end: source.frameIndex.coverage.end)
+        if startingAt != nil || endingAt != nil {
+            reader.timeRange = CMTimeRange(start: startingAt ?? source.frameIndex.coverage.start,
+                                           end: endingAt ?? source.frameIndex.coverage.end)
         }
         output = AVAssetReaderTrackOutput(track: track, outputSettings: [
             kCVPixelBufferPixelFormatTypeKey as String: source.decoderPixelFormat
@@ -428,7 +440,10 @@ public final class VideoFrameSource {
         try Task.checkCancellation()
         while let sample = output.copyNextSampleBuffer() {
             if CMSampleBufferGetNumSamples(sample) == 0 { continue }
-            guard let pixels = sample.imageBuffer else { throw VideoMediaError.read("A decoded video frame is missing.") }
+            guard CMSampleBufferGetNumSamples(sample) == 1, let pixels = sample.imageBuffer,
+                  CVPixelBufferGetWidth(pixels) == profile.width, CVPixelBufferGetHeight(pixels) == profile.height else {
+                throw VideoMediaError.read("A decoded video frame has missing or mismatched picture data.")
+            }
             return (sample.presentationTimeStamp, try VideoMedia.decode(pixels, orientation: profile.orientation))
         }
         if let error = reader.error { throw error }

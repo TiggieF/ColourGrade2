@@ -6,4 +6,28 @@ The job reaches success in the same SQLite transaction that creates the immutabl
 
 The headless real-worker regression covers a two-frame variable-rate proposal, native reopen, a portable bundle round trip, low-confidence review intervals, reviewed-anchor admission, duplicate requests, changed project context and injected commit failure. A native library validates the retained successful job when present. Portable bundles retain the proposal and immutable job snapshot. Runtime job rows are local to the originating library.
 
-This is a single-chunk persistence slice. The coordinator currently accepts caller-supplied, correctly oriented working-linear proxy bytes. The app still needs to supply those bytes through its trusted video decoder. Multi-chunk assembly, correction and retracking UI, local mask rendering, and final acceptance remain open.
+## Native video workflow
+
+In the video workspace, set both In and Out to select at least two presentation frames in one shot. Return to the approved manual mask's frame and select **Track Frames**. The mask needs zero feather, and the selected interval must include its anchor. The workspace reports proposal publication and the count of any review spans. Its existing Cancel action covers decoding and worker execution.
+
+The workflow verifies the linked source under security scope and compares the inspected presentation index, oriented dimensions and SHA-256 with the saved asset and reviewed anchor. AVFoundation advances through the selected range in presentation order and each frame must match the next exact indexed PTS. The native decoder applies the source orientation and resizes to the saved mask raster. A neutral CPU render converts the source's Rec.709 BT.1886 values into working-linear RGBA32LE for the worker. The saved grade and display adjustments have no role in that conversion.
+
+Decoded proxy bytes are backed by private temporary mappings so the app only constructs one source frame and its resized proxy at a time. The single-chunk limits are 120 source seconds, 7,200 frames and the worker's 4 GiB input budget, including the anchor. The worker stages its own authorized copy. The workflow checks the source again after decoding, and the coordinator verifies the source and frozen project context around dispatch and publication.
+
+The default development package provides manual masks. The package option `THEMEGRADE_PACKAGE_TRACKING=1` stages OpenCV 4.10.0.84 from the existing hash-locked local bootstrap environment. The worker still negotiates its tracking capability and validates its loaded OpenCV build. Packaging, signing, license review and release acceptance are separate gates.
+
+## Reproducing the headless check
+
+From the checkout, use local pinned worker resources containing `Python`, `Analysis` and `AnalysisDependencies`:
+
+```sh
+tools/make-video-fixtures --tracking
+swift build --product ThemeGrade
+trial="$(mktemp -d .build/video-tracking.XXXXXX)"
+.build/debug/ThemeGrade --verify-video-tracking "$trial" \
+  .build/video-fixtures/rotated-vfr.mp4 "$TRACKING_RESOURCES"
+```
+
+The check imports a generated rotated H.264 VFR source, reviews a manual anchor, and publishes frames 2–4 at exact PTS 1/30, 2/15 and 1/6 seconds. It reopens the library, verifies the original anchor and both propagation directions, and reads all coverage and confidence planes at 288 × 512. It also verifies rejection of off-index boundaries, stale project context, changed source bytes and unavailable worker resources. Cancellation after worker capture leaves no published revision.
+
+Multi-chunk assembly, tracked-span review and correction, local mask rendering, final export and desktop acceptance remain open.

@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import ThemeGradeContracts
 import SwiftUI
 import ThemeGradeMasks
 import ThemeGradePersistence
@@ -13,6 +14,12 @@ extension VideoStudio {
                                sourceMediaDigest: source.sha256, frameIndexDigest: sourceFrameIndexDigest,
                                orientation: source.orientation, orientedWidth: source.orientedWidth,
                                orientedHeight: source.orientedHeight, sampleIndex: frame.sampleIndex, pts: frame.pts)
+    }
+
+    var selectedTrackingFrames: Range<Int>? {
+        guard rangeStartWasSet, let rangeEnd, rangeStart >= 0, rangeEnd <= frameCount,
+              rangeEnd - rangeStart >= 2 else { return nil }
+        return rangeStart..<rangeEnd
     }
 
     var readyForMaskDrawing: Bool {
@@ -178,6 +185,35 @@ final class VideoMaskEditor {
         }
     }
 
+    func track(in video: VideoStudio) {
+        guard !hasDrawing, video.readyForMaskDrawing, let frame, video.manualMaskFrame == frame,
+              let mask = selectedMask, mask.reviewState == .approved, mask.featherRadius == 0,
+              let frames = video.selectedTrackingFrames, frames.contains(frame.sampleIndex),
+              !video.cuts.contains(where: { frames.lowerBound < $0 && $0 < frames.upperBound }),
+              let source = video.source, let project = video.project, let clip = video.studio.clip,
+              let state = video.studio.coordinator, let worker = video.studio.worker, worker.hasMaskTrackingRuntime else { return }
+        do {
+            let index = source.frameIndex
+            let end = try frames.upperBound == index.samples.count ? RationalTime(index.coverage.end)
+                : index.samples[frames.upperBound].pts
+            let range = try RationalRange(start: index.samples[frames.lowerBound].pts, end: end)
+            let request = VideoMaskTracking.Request(projectID: project.id, expectedRevision: project.revision,
+                clip: clip, anchor: frame, regionID: mask.id, priorManifestDigest: mask.manifestDigest,
+                sourceRange: range, revisionID: UUIDv7.make())
+            video.issue = nil
+            video.launchOperation(status: "Tracking frames \(frames.lowerBound + 1)–\(frames.upperBound)…") { video, operation in
+                let saved = try await VideoMaskTracking.run(request, state: state, worker: worker)
+                try video.checkOperation(operation)
+                let spanCount = saved.reviewSpans.count
+                if spanCount == 0 {
+                    video.status = "Saved tracked proposal for frames \(frames.lowerBound + 1)–\(frames.upperBound)."
+                } else {
+                    video.status = "Saved tracked mask for frames \(frames.lowerBound + 1)–\(frames.upperBound) · \(spanCount) review \(spanCount == 1 ? "span" : "spans")."
+                }
+            }
+        } catch { video.issue = error.localizedDescription }
+    }
+
     private func rasterize(_ edits: [ManualMaskEdit]) throws -> MaskPlane {
         guard let frame else { throw MaskRasterError.invalidSampleIndex }
         let size = try MaskRasterSize(orientedSourceWidth: frame.orientedWidth, orientedSourceHeight: frame.orientedHeight)
@@ -234,6 +270,8 @@ struct VideoMaskControls: View {
                 if mask.reviewState == .proposed {
                     Button("Approve Mask on This Frame") { editor.approve(in: video) }
                         .disabled(!video.readyForMaskDrawing || video.manualMaskFrame != frame)
+                } else {
+                    trackingControls(mask: mask, frame: frame)
                 }
             }
             Picker("Drawing tool", selection: $editor.tool) {
@@ -269,6 +307,29 @@ struct VideoMaskControls: View {
             if let error = editor.error {
                 Text(error).font(.caption).foregroundStyle(.red)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func trackingControls(mask: SavedManualMask, frame: ManualMaskFrame) -> some View {
+        if mask.featherRadius != 0 {
+            Text("Tracking requires an approved mask with zero feather.")
+                .font(.caption).foregroundStyle(.secondary)
+        } else if video.studio.worker?.hasMaskTrackingRuntime != true {
+            Text("OpenCV tracking is unavailable in this build.")
+                .font(.caption).foregroundStyle(.secondary)
+        } else if let frames = video.selectedTrackingFrames {
+            let includesAnchor = frames.contains(frame.sampleIndex)
+            let crossesCut = video.cuts.contains { frames.lowerBound < $0 && $0 < frames.upperBound }
+            Button("Track Frames \(frames.lowerBound + 1)–\(frames.upperBound)") { editor.track(in: video) }
+                .disabled(!video.readyForMaskDrawing || video.manualMaskFrame != frame || !includesAnchor || crossesCut)
+            if !includesAnchor || crossesCut {
+                Text("Choose a range in one shot that includes the approved frame.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        } else {
+            Text("Use Set In and Set Out to select at least two frames, then return to the approved frame.")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 }

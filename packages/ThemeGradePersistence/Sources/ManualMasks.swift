@@ -36,6 +36,7 @@ public struct SavedManualMask: Identifiable, Sendable {
     public let label: String
     public let manifestDigest: String
     public let reviewState: MaskBundle.ReviewState
+    public let featherRadius: Double
     public let sourceRange: RationalRange
     public let previewMapping: MaskPreviewMapping
     public let plane: MaskPlane
@@ -302,7 +303,7 @@ extension ProjectCoordinator {
             throw PersistenceError.corrupt("Manual anchor coverage or confidence plane is invalid")
         }
         return try SavedManualMask(id: row.id("region_id"), label: row.text("label"), manifestDigest: digest,
-                                   reviewState: bundle.reviewState, sourceRange: range,
+                                   reviewState: bundle.reviewState, featherRadius: bundle.featherRadiusPx, sourceRange: range,
                                    previewMapping: mapping, plane: planes.coverage)
     }
 

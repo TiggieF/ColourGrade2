@@ -121,6 +121,16 @@ public struct WorkerClient: Sendable {
         dependenciesDirectory = resources.appendingPathComponent("AnalysisDependencies")
     }
 
+    /// A packaging preflight. The worker handshake and adapter load confirm the runtime can run tracking.
+    public var hasMaskTrackingRuntime: Bool {
+        let files = FileManager.default
+        return files.isExecutableFile(atPath: python.path)
+            && files.isReadableFile(atPath: moduleDirectory.appending(path: "themegrade_worker/__main__.py").path)
+            && files.isReadableFile(atPath: dependenciesDirectory.appending(path: "cv2/__init__.py").path)
+            && files.isReadableFile(atPath: dependenciesDirectory
+                .appending(path: "opencv_python_headless-4.10.0.84.dist-info/METADATA").path)
+    }
+
     public func run(
         method: String, scope: WorkerScope, payload: JSONValue, inputs: [WorkerInput] = []
     ) throws -> JSONValue {
@@ -196,8 +206,12 @@ public struct WorkerClient: Sendable {
             try Task.checkCancellation()
             try item.bytes.write(to: inputPath.appendingPathComponent(item.filename), options: .withoutOverwriting)
         }
+        let references = try inputs.map { input in
+            try Task.checkCancellation()
+            return input.reference
+        }
         let capabilities: JSONValue = .object([
-            "schema_version": .string("1.0.0"), "readable_artifacts": .array(inputs.map(\.reference)),
+            "schema_version": .string("1.0.0"), "readable_artifacts": .array(references),
             "writable_subtree": .string("outputs")
         ])
         try CanonicalJSON.encode(capabilities).write(
@@ -236,7 +250,9 @@ public struct WorkerClient: Sendable {
               hello["supported_schema_versions"]?.arrayValue?.contains(.string("1.0.0")) == true,
               hello["operation_version"] == .string("tg-color-1") else { throw WorkerError.incompatibleVersion }
         guard hello["adapter_capabilities"]?["methods"]?.arrayValue?.contains(.string(method)) == true else {
-            throw WorkerError.rejection("The analysis worker does not support this request.")
+            let message = method == "mask.track" ? "The pinned OpenCV tracking worker is unavailable."
+                : "The analysis worker does not support this request."
+            throw WorkerError.rejection(message)
         }
         let timeout: TimeInterval
         switch method {
