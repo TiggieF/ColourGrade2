@@ -52,6 +52,23 @@ case "${1:-}" in
       ditto "$name" "$app/Contents/Resources/AnalysisDependencies/$(basename "$name")"
     done
     "$python" tools/stage-sample.py .build/fixtures "$app/Contents/Resources/Fixtures/tagged_srgb_2x2.png"
+    "$python" - "$binary" "$(git rev-parse HEAD)" > "$app/Contents/Resources/BuildInfo.json" <<'PY'
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+worker = hashlib.sha256()
+for path in sorted(Path("services/analysis/themegrade_worker").rglob("*.py")):
+    worker.update(str(path).encode("utf-8") + b"\0")
+    worker.update(hashlib.sha256(path.read_bytes()).digest())
+dirty = bool(subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=normal"]))
+print(json.dumps({"buildID": hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest(),
+                  "commit": sys.argv[2], "workerVersion": worker.hexdigest(), "sourceTreeDirty": dirty}))
+PY
+    "$app/Contents/MacOS/ThemeGrade" --probe-capabilities "$root/.build/evidence/native-capabilities.json"
+    install -m 644 .build/evidence/native-capabilities.json "$app/Contents/Resources/NativeCapabilities.json"
     codesign --force --sign - "$app"
     codesign --verify --strict "$app"
     printf '%s\n' "$app"
@@ -73,6 +90,10 @@ case "${1:-}" in
     trial="$(mktemp -d "$root/.build/benchmark.XXXXXX")"
     "$app" --verify-still-workflow "$trial" ${2:+"$2"} ${3:+"$3"}
     ;;
+  probe-capabilities)
+    "$root/dist/ThemeGrade.app/Contents/MacOS/ThemeGrade" --probe-capabilities \
+      "$root/.build/evidence/native-capabilities.json"
+    ;;
   check-spec-links) "$python" tools/check-spec.py ;;
-  *) printf '%s\n' 'Usage: tools/themegrade bootstrap|contracts|fixtures|test-core|test-worker|test-native|package|smoke|smoke-video|benchmark|check-spec-links' >&2; exit 64 ;;
+  *) printf '%s\n' 'Usage: tools/themegrade bootstrap|contracts|fixtures|test-core|test-worker|test-native|package|smoke|smoke-video|benchmark|probe-capabilities|check-spec-links' >&2; exit 64 ;;
 esac
