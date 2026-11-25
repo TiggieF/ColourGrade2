@@ -8,6 +8,17 @@ public struct ShotRecord: Identifiable, Equatable, Sendable {
     public let segmentationDigest: String
 }
 
+private struct PreparedVideoAsset {
+    let sourceDigest: String
+    let sourceLength: Int64
+    let bookmark: Data
+    let frameIndexBytes: Data
+    let frameIndexDigest: String
+    let range: RationalRange
+    let interval: (start: Int64, end: Int64, scale: Int64)
+    let manifest: [String: WireValue]
+}
+
 extension ProjectCoordinator {
     private static let allowedVideoCodecs: Set<String> = [
         "avc1", "h264", "H.264", "apcn", "apch", "prores422", "prores422hq", "ProRes 422", "ProRes 422 HQ",
@@ -24,50 +35,16 @@ extension ProjectCoordinator {
               recipe.globalKeyframes.isEmpty else {
             throw PersistenceError.invalid("Video import requires an identity recipe for the declared occurrence")
         }
-        let geometrySupported = input.width > 0 && input.height > 0 &&
-            ((input.width <= 4096 && input.height <= 2160) || (input.width <= 2160 && input.height <= 4096))
-        guard geometrySupported, [8, 10].contains(input.bitDepth), (1...8).contains(input.orientation),
-              input.profile == .rec709, Self.allowedVideoCodecs.contains(input.codec),
-              !input.frameIndex.isEmpty, input.frameIndex.count <= 64 * 1024 * 1024 else {
-            throw PersistenceError.invalid("Video does not fit the supported SDR codec, dimension or index profile")
-        }
-        let range = try RationalRange(start: input.sourceStart, end: input.sourceEnd)
-        let interval = try Self.indexedRange(range)
-        let duration = interval.end.subtractingReportingOverflow(interval.start)
-        guard !duration.overflow, duration.partialValue <= 1800 * interval.scale else {
-            throw PersistenceError.invalid("Video is longer than 30 source minutes")
-        }
-        let indexed = try CanonicalJSON.canonicalize(input.frameIndex)
-        try Self.verifyFrameIndex(indexed, sourceRange: range)
-        let indexDigest = ContentDigest.sha256(indexed)
-        let checked = try fingerprintFile(input.url)
-        guard checked.length > 0 else { throw PersistenceError.invalid("Empty video source") }
-        guard input.expectedSourceDigest.map({ $0 == checked.digest }) ?? true,
-              input.expectedByteLength.map({ $0 == checked.length }) ?? true else {
-            throw PersistenceError.conflict("Video changed since native media probing")
-        }
-        let bookmark = try bookmarkForSource(input.url)
-        let rangeValue = try WireValue.encode(range)
-        let manifest: [String: WireValue] = [
-            "schema_version": "1.0.0", "source_sha256": .string(checked.digest), "byte_length": .string(String(checked.length)),
-            "media_kind": "video", "name": .string(input.url.lastPathComponent), "container": .text(input.typeIdentifier),
-            "codec": .string(input.codec), "bit_depth": .int(Int64(input.bitDepth)),
-            "width": .int(Int64(input.width)), "height": .int(Int64(input.height)), "orientation": .int(Int64(input.orientation)),
-            "source_profile_id": .string(input.profile.rawValue), "profile_provenance": "verified_media",
-            "frame_index_sha256": .string(indexDigest), "source_range": rangeValue
-        ]
+        let prepared = try prepareVideoAsset(input)
+        let rangeValue = try WireValue.encode(prepared.range)
+        let indexDigest = prepared.frameIndexDigest
+        let interval = prepared.interval
         return try mutation(commandID: commandID, type: "ImportAsset", projectID: projectID, expectedRevision: expectedRevision,
                             payload: ["source_asset_id": .uuid(input.id), "clip_instance_id": .uuid(input.clipID),
-                                      "import_manifest": .object(manifest), "location": .string(input.url.absoluteString),
+                                      "import_manifest": .object(prepared.manifest), "location": .string(input.url.absoluteString),
                                       "recipe": WireValue.encode(recipe)]) { project, now in
             guard let project else { throw PersistenceError.missing("Project") }
-            _ = try register(indexed, mediaType: "application/json", role: "frame_index", at: now)
-            let probe = try registerJSON(manifest, role: "import_manifest", at: now)
-            try edge(probe, indexDigest, role: "frame_index")
-            try db.execute("""
-                INSERT INTO source_assets(id,source_sha256,media_kind,byte_length,probe_sha256,created_at) VALUES(?,?,'video',?,?,?)
-                """, [.uuid(input.id), .text(checked.digest), .int(checked.length), .text(probe), .text(now)])
-            try insertLocator(assetID: input.id, digest: checked.digest, bookmark: bookmark, at: now)
+            try registerVideoSource(input.id, prepared: prepared, at: now)
 
             let mappingID = Self.newID()
             let gradeID = Self.newID()
@@ -96,6 +73,75 @@ extension ProjectCoordinator {
                            [.uuid(mappingID), .uuid(gradeID), .uuid(input.clipID)])
             return Mutation(bindings: ["clip": input.clipID, "source_asset": input.id, "grade": gradeID], semantic: true)
         }
+    }
+
+    public func importReferenceVideo(projectID: UUID, expectedRevision: Int64, asset: VideoAssetInput,
+                                     commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
+        try Self.validateID(asset.id)
+        let prepared = try prepareVideoAsset(asset)
+        return try mutation(commandID: commandID, type: "ImportReferenceAsset", projectID: projectID,
+                            expectedRevision: expectedRevision,
+                            payload: ["source_asset_id": .uuid(asset.id), "import_manifest": .object(prepared.manifest),
+                                      "location": .string(asset.url.absoluteString)]) { _, now in
+            try registerVideoSource(asset.id, prepared: prepared, at: now, reuse: true)
+            try db.execute("INSERT OR IGNORE INTO reference_asset_members(project_id,source_asset_id,imported_at) VALUES(?,?,?)",
+                           [.uuid(projectID), .uuid(asset.id), .text(now)])
+            return Mutation(bindings: ["source_asset": asset.id])
+        }
+    }
+
+    private func prepareVideoAsset(_ input: VideoAssetInput) throws -> PreparedVideoAsset {
+        let geometrySupported = input.width > 0 && input.height > 0 &&
+            ((input.width <= 4096 && input.height <= 2160) || (input.width <= 2160 && input.height <= 4096))
+        guard geometrySupported, [8, 10].contains(input.bitDepth), (1...8).contains(input.orientation),
+              input.profile == .rec709, Self.allowedVideoCodecs.contains(input.codec),
+              !input.frameIndex.isEmpty, input.frameIndex.count <= 64 * 1024 * 1024 else {
+            throw PersistenceError.invalid("Video does not fit the supported SDR codec, dimension or index profile")
+        }
+        let range = try RationalRange(start: input.sourceStart, end: input.sourceEnd)
+        let interval = try Self.indexedRange(range)
+        let duration = interval.end.subtractingReportingOverflow(interval.start)
+        guard !duration.overflow, duration.partialValue <= 1800 * interval.scale else {
+            throw PersistenceError.invalid("Video is longer than 30 source minutes")
+        }
+        let indexed = try CanonicalJSON.canonicalize(input.frameIndex)
+        try Self.verifyFrameIndex(indexed, sourceRange: range)
+        let indexDigest = ContentDigest.sha256(indexed)
+        let checked = try fingerprintFile(input.url)
+        guard checked.length > 0 else { throw PersistenceError.invalid("Empty video source") }
+        guard input.expectedSourceDigest.map({ $0 == checked.digest }) ?? true,
+              input.expectedByteLength.map({ $0 == checked.length }) ?? true else {
+            throw PersistenceError.conflict("Video changed since native media probing")
+        }
+        let bookmark = try bookmarkForSource(input.url)
+        let manifest: [String: WireValue] = [
+            "schema_version": "1.0.0", "source_sha256": .string(checked.digest), "byte_length": .string(String(checked.length)),
+            "media_kind": "video", "name": .string(input.url.lastPathComponent), "container": .text(input.typeIdentifier),
+            "codec": .string(input.codec), "bit_depth": .int(Int64(input.bitDepth)),
+            "width": .int(Int64(input.width)), "height": .int(Int64(input.height)), "orientation": .int(Int64(input.orientation)),
+            "source_profile_id": .string(input.profile.rawValue), "profile_provenance": "verified_media",
+            "frame_index_sha256": .string(indexDigest), "source_range": try WireValue.encode(range)
+        ]
+        return PreparedVideoAsset(sourceDigest: checked.digest, sourceLength: checked.length, bookmark: bookmark,
+                                  frameIndexBytes: indexed, frameIndexDigest: indexDigest, range: range,
+                                  interval: interval, manifest: manifest)
+    }
+
+    private func registerVideoSource(_ id: UUID, prepared: PreparedVideoAsset, at time: String, reuse: Bool = false) throws {
+        _ = try register(prepared.frameIndexBytes, mediaType: "application/json", role: "frame_index", at: time)
+        let probe = try registerJSON(prepared.manifest, role: "import_manifest", at: time)
+        try edge(probe, prepared.frameIndexDigest, role: "frame_index")
+        if let row = try db.query("SELECT * FROM source_assets WHERE id=?", [.uuid(id)]).first {
+            guard reuse, try row.text("media_kind") == "video", try row.text("source_sha256") == prepared.sourceDigest,
+                  try row.int("byte_length") == prepared.sourceLength, try row.text("probe_sha256") == probe else {
+                throw PersistenceError.conflict("The source identifier is already bound to different media")
+            }
+        } else {
+            try db.execute("""
+                INSERT INTO source_assets(id,source_sha256,media_kind,byte_length,probe_sha256,created_at) VALUES(?,?,'video',?,?,?)
+                """, [.uuid(id), .text(prepared.sourceDigest), .int(prepared.sourceLength), .text(probe), .text(time)])
+        }
+        try insertLocator(assetID: id, digest: prepared.sourceDigest, bookmark: prepared.bookmark, at: time)
     }
 
     private static func verifyFrameIndex(_ data: Data, sourceRange: RationalRange) throws {

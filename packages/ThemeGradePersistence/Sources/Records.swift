@@ -231,9 +231,10 @@ public struct ReferenceInput: Sendable {
     public let height: Int
     public let facets: [String]
     public let strength: Double
+    public let sampleIndex: Int?
 
     public init(id: UUID = UUIDv7.make(), sourceAssetID: UUID, imagePNG: Data,
-                width: Int, height: Int, facets: [String] = allFacets, strength: Double = 1) {
+                width: Int, height: Int, facets: [String] = allFacets, strength: Double = 1, sampleIndex: Int? = nil) {
         self.id = id
         self.sourceAssetID = sourceAssetID
         self.imagePNG = imagePNG
@@ -241,6 +242,7 @@ public struct ReferenceInput: Sendable {
         self.height = height
         self.facets = facets
         self.strength = strength
+        self.sampleIndex = sampleIndex
     }
 
     public static let allFacets = ["palette", "exposure", "contrast", "shadow_depth", "highlight_softness", "saturation"]
@@ -254,6 +256,10 @@ public struct SelectedReferenceRecord: Identifiable, Equatable, Sendable {
     public let height: Int
     public let facets: [String]
     public let strength: Double
+    public let mediaKind: MediaKind
+    public let sampleIndex: Int?
+    public let sourceTime: RationalTime?
+    public let frameIndexDigest: String?
 }
 
 public struct RememberResult: Equatable, Sendable {

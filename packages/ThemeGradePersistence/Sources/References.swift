@@ -39,6 +39,7 @@ extension ProjectCoordinator {
                 "reference_id": .uuid(item.id), "source_asset_id": .uuid(item.sourceAssetID),
                 "image_sha256": .string(ContentDigest.sha256(item.imagePNG)),
                 "width": .int(Int64(item.width)), "height": .int(Int64(item.height)),
+                "sample_index": item.sampleIndex.map { .int(Int64($0)) } ?? .null,
                 "options": .object(["allowed_facets": .array(item.facets.map(WireValue.string)),
                                     "strength": .number(item.strength)])
             ]
@@ -55,10 +56,26 @@ extension ProjectCoordinator {
                     """, [.uuid(projectID), .uuid(input.sourceAssetID)], label: "Reference source in this project")
                 let asset = try self.asset(id: input.sourceAssetID)
                 let image = try register(input.imagePNG, mediaType: "image/png", role: "reference", at: now)
+                let sampleTime: WireValue
+                if asset.mediaKind == .video {
+                    guard let frameIndexDigest = asset.frameIndexDigest, let selected = input.sampleIndex else {
+                        throw PersistenceError.invalid("A video reference requires an exact presentation frame")
+                    }
+                    let times = try CanonicalJSON.decode(IndexedPresentationTimes.self, from: artifact(digest: frameIndexDigest))
+                    guard times.samples.indices.contains(selected) else {
+                        throw PersistenceError.invalid("Video reference sample is outside the authorized frame index")
+                    }
+                    sampleTime = try WireValue.encode(times.samples[selected].pts)
+                    dependencies.append(frameIndexDigest)
+                } else {
+                    guard input.sampleIndex == nil else { throw PersistenceError.invalid("Still references have no video sample index") }
+                    sampleTime = .null
+                }
                 let provenance: [String: WireValue] = [
-                    "origin": "manual_reference", "source_sha256": .string(asset.sha256), "media_kind": "still",
+                    "origin": "manual_reference", "source_sha256": .string(asset.sha256),
+                    "media_kind": .string(asset.mediaKind.rawValue),
                     "interpretation_digest": .string(asset.probeDigest), "source_profile_id": .string(asset.profile.rawValue),
-                    "source_time": .null, "sample_index": .null, "frame_index_digest": .null,
+                    "source_time": sampleTime, "frame_index_digest": .text(asset.frameIndexDigest),
                     "analysis_profile_id": .string(ColorProfile.sRGB.rawValue)
                 ]
                 manifestItems.append(.object(fields.merging(provenance) { current, _ in current }))
@@ -105,15 +122,24 @@ extension ProjectCoordinator {
                       let assetID = facts["source_asset_id"]?.uuidValue, let image = facts["image_sha256"]?.stringValue,
                       let width = facts["width"]?.intValue, let height = facts["height"]?.intValue,
                       let options = facts["options"]?.objectValue, let facets = options["allowed_facets"]?.arrayValue,
-                      let strength = options["strength"]?.doubleValue else {
+                      let strength = options["strength"]?.doubleValue,
+                      let mediaKind = facts["media_kind"]?.stringValue.flatMap(MediaKind.init(rawValue:)) else {
                     throw PersistenceError.corrupt("Invalid reference selection member")
                 }
                 _ = try required("""
                     SELECT reference_id FROM reference_selection_members WHERE project_id=? AND selection_version_id=?
                         AND reference_id=? AND source_asset_id=?
                     """, [.uuid(projectID), .uuid(versionID), .uuid(id), .uuid(assetID)], label: "Reference selection membership")
+                let time: RationalTime?
+                if let sourceTime = facts["source_time"], sourceTime.objectValue != nil {
+                    time = try CanonicalJSON.decode(RationalTime.self, from: CanonicalJSON.encode(sourceTime))
+                } else {
+                    time = nil
+                }
                 return SelectedReferenceRecord(id: id, sourceAssetID: assetID, imageDigest: image, width: Int(width),
-                                               height: Int(height), facets: facets.compactMap(\.stringValue), strength: strength)
+                                               height: Int(height), facets: facets.compactMap(\.stringValue), strength: strength,
+                                               mediaKind: mediaKind, sampleIndex: facts["sample_index"]?.intValue.map(Int.init),
+                                               sourceTime: time, frameIndexDigest: facts["frame_index_digest"]?.stringValue)
             }
         }
     }
