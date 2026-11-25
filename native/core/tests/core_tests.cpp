@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -56,6 +57,17 @@ TGFrameView frame(float *data, size_t width, size_t height, TGProfile profile) {
 
 constexpr char digest[] = "0000000000000000000000000000000000000000000000000000000000000000";
 
+std::string opsFromRecipe(const std::string &wire) {
+    auto start = wire.find("\"global_ops\":") + std::string_view("\"global_ops\":").size();
+    return wire.substr(start, wire.find(",\"global_keyframes\":", start) - start);
+}
+
+TGResolvedLocalLayerV1 localLayer(const std::string &ops, double opacity,
+                                  const uint8_t *bytes, size_t length, uint32_t width, uint32_t height) {
+    return {sizeof(TGResolvedLocalLayerV1), reinterpret_cast<const uint8_t *>(ops.data()),
+            ops.size(), opacity, bytes, length, width, height};
+}
+
 TGRenderRequest request(TGRenderDiagnostics *diagnostics = nullptr) {
     TGRenderRequest value{};
     value.struct_size = sizeof(value);
@@ -63,6 +75,140 @@ TGRenderRequest request(TGRenderDiagnostics *diagnostics = nullptr) {
     value.source_timescale = 1;
     value.diagnostics = diagnostics;
     return value;
+}
+
+void signedLocalFixtures(TGEngine *engine) {
+    auto *compiled = compile(engine, recipe("0", "srgb_display_v1", "[0,0.25,0.5,0.75,1]", "null", "2"));
+    std::array<float, 4> source{0.2f, 0.1f, 0.05f, 0.375f};
+    std::array<float, 4> result{};
+    auto input = frame(source.data(), 1, 1, TG_PROFILE_LINEAR);
+    auto output = frame(result.data(), 1, 1, TG_PROFILE_LINEAR);
+    TGRenderDiagnostics diagnostics{};
+    diagnostics.struct_size = sizeof(diagnostics);
+    auto renderRequest = request(&diagnostics);
+    TGDecodeProvenance provenance{sizeof(TGDecodeProvenance), TG_PROFILE_SRGB, digest, "tg-color-1", 3, 2};
+    renderRequest.source_ticks = 3;
+    renderRequest.source_timescale = 2;
+    renderRequest.source_sha256 = digest;
+    renderRequest.decode_provenance = &provenance;
+    renderRequest.input_stage = TG_WORKING_LINEAR;
+    renderRequest.output_stage = TG_WORKING_LINEAR;
+    TGError error{};
+    error.struct_size = sizeof(error);
+    const std::array<uint8_t, 2> fullMask{255, 255};
+    const auto identity = opsFromRecipe(recipe());
+    const auto monochrome = opsFromRecipe(recipe("0", "srgb_display_v1", "[0,0.25,0.5,0.75,1]", "null", "0"));
+    std::array<TGResolvedLocalLayerV1, 2> layers{
+        localLayer(identity, 1, fullMask.data(), fullMask.size(), 1, 1),
+        localLayer(monochrome, 1, fullMask.data(), fullMask.size(), 1, 1)
+    };
+    TGResolvedLocalLayersV1 local{sizeof(TGResolvedLocalLayersV1), 6, 4, 1, layers.data()};
+
+    expect(tg_render_with_local_layers_v1(engine, compiled, &input, &output, &renderRequest, &local, &error)
+           == TG_OK, error.detail);
+    close(result[0], 0.28235);
+    close(result[1], 0.08235);
+    expect(result[2] == 0 && diagnostics.negative_channels == 1 && diagnostics.pixels_clipped == 1,
+           "C16 must reach final clamp with one negative channel");
+    expect(result[3] == source[3], "local identity changed source alpha");
+
+    local.layer_count = 2;
+    expect(tg_render_with_local_layers_v1(engine, compiled, &input, &output, &renderRequest, &local, &error)
+           == TG_OK, error.detail);
+    for (size_t c = 0; c < 3; ++c) close(result[c], 0.11765);
+    expect(diagnostics.negative_channels == 0 && diagnostics.pixels_clipped == 0 && result[3] == source[3],
+           "second layer needs all three signed channels, including negative blue");
+    tg_recipe_destroy(compiled);
+}
+
+void localMaskFixtures(TGEngine *engine) {
+    auto *compiled = compile(engine, recipe());
+    const auto expose = opsFromRecipe(recipe("1"));
+    const auto flatten = opsFromRecipe(recipe("0", "srgb_display_v1", "[0.5,0.5,0.5,0.5,0.5]"));
+    const std::array<uint8_t, 8> corners{0, 0, 255, 255, 255, 255, 0, 0};
+    const std::array<uint8_t, 2> fullMask{255, 255};
+    std::array<TGResolvedLocalLayerV1, 2> layers{
+        localLayer(expose, 1, corners.data(), corners.size(), 2, 2),
+        localLayer(flatten, 1, fullMask.data(), fullMask.size(), 1, 1)
+    };
+    TGResolvedLocalLayersV1 local{sizeof(TGResolvedLocalLayersV1), 0, 1, 1, layers.data()};
+    std::array<float, 4 * 4 * 4> source{};
+    for (size_t i = 0; i < source.size(); i += 4) {
+        source[i] = source[i + 1] = source[i + 2] = 0.25f;
+        source[i + 3] = i == 0 ? 0.25f : 0.75f;
+    }
+    auto input = frame(source.data(), 4, 4, TG_PROFILE_LINEAR);
+    std::array<float, 4 * 4 * 4> result{};
+    auto output = frame(result.data(), 4, 4, TG_PROFILE_LINEAR);
+    auto renderRequest = request();
+    TGDecodeProvenance provenance{sizeof(TGDecodeProvenance), TG_PROFILE_SRGB, digest, "tg-color-1", 0, 1};
+    renderRequest.source_sha256 = digest;
+    renderRequest.decode_provenance = &provenance;
+    renderRequest.input_stage = TG_WORKING_LINEAR;
+    renderRequest.output_stage = TG_WORKING_LINEAR;
+    TGError error{};
+    error.struct_size = sizeof(error);
+    auto render = [&](TGFrameView &destination) {
+        return tg_render_with_local_layers_v1(engine, compiled, &input, &destination, &renderRequest, &local, &error);
+    };
+
+    expect(render(output) == TG_OK, error.detail);
+    expect(std::equal(result.begin(), result.begin() + 4, source.begin()), "zero mask must preserve every channel");
+    expect(result[12] == 0.5f, "full mask must use the exact exposure target");
+    close(result[4], 0.3125);
+    close(result[8], 0.4375);
+    close(result[20], 0.34375);
+    for (size_t i = 3; i < source.size(); i += 4) expect(result[i] == source[i], "masked alpha changed");
+
+    std::array<float, 2 * 2 * 4> tile{};
+    auto tileOutput = frame(tile.data(), 2, 2, TG_PROFILE_LINEAR);
+    renderRequest.region_x = renderRequest.region_y = 1;
+    renderRequest.region_width = renderRequest.region_height = 2;
+    expect(render(tileOutput) == TG_OK, error.detail);
+    expect(std::equal(tile.begin(), tile.begin() + 8, result.begin() + 20) &&
+           std::equal(tile.begin() + 8, tile.end(), result.begin() + 36),
+           "mask tile must use the same full-source pixel centers");
+    renderRequest.region_x = renderRequest.region_y = renderRequest.region_width = renderRequest.region_height = 0;
+
+    layers[0].opacity = 0.5;
+    expect(render(output) == TG_OK, error.detail);
+    close(result[12], 0.375);
+    close(result[20], 0.296875);
+    layers[0].opacity = 0;
+    expect(render(output) == TG_OK && result == source, "zero opacity must preserve every channel");
+
+    layers[0] = localLayer(expose, 1, fullMask.data(), fullMask.size(), 1, 1);
+    local.layer_count = 2;
+    expect(render(output) == TG_OK, error.detail);
+    close(result[0], 0.21404114048223255);
+    std::swap(layers[0], layers[1]);
+    expect(render(output) == TG_OK, error.detail);
+    close(result[0], 0.4280822809644651);
+
+    auto completed = result;
+    auto reject = [&](TGStatus status) {
+        expect(render(output) == static_cast<int>(status), "invalid local layer input accepted");
+        expect(result == completed, "invalid local inputs modified output");
+    };
+    local.source_ticks = 1;
+    reject(TG_E_SCHEMA);
+    local.source_ticks = 0;
+    local.layer_count = 9;
+    reject(TG_E_RESOURCE_LIMIT);
+    local.layer_count = 2;
+    layers[1].mask_byte_length = 1;
+    reject(TG_E_SCHEMA);
+    layers[1].mask_byte_length = 2;
+    layers[1].mask_width = 513;
+    reject(TG_E_RESOURCE_LIMIT);
+    layers[1].mask_width = 1;
+    layers[1].opacity = std::numeric_limits<double>::quiet_NaN();
+    reject(TG_E_SCHEMA);
+    layers[1].opacity = 1;
+    layers[1].ops_json_length = 2;
+    reject(TG_E_SCHEMA);
+
+    tg_recipe_destroy(compiled);
 }
 
 void assertCompileRejection(TGEngine *engine, const std::string &json, TGStatus code) {
@@ -167,6 +313,10 @@ void frameValidation(TGEngine *engine) {
     auto oldRecipe = recipe();
     oldRecipe.replace(oldRecipe.find("tg-color-1"), 10, "tg-color-0");
     assertCompileRejection(engine, oldRecipe, TG_E_VERSION);
+    auto unresolved = recipe();
+    const std::string emptyLocals = "\"local_layers\":[]";
+    unresolved.replace(unresolved.find(emptyLocals), emptyLocals.size(), "\"local_layers\":[{}]");
+    assertCompileRejection(engine, unresolved, TG_E_OUT_OF_SCOPE);
 }
 
 TGCompiledRecipe *withCube(TGEngine *engine, const std::string &wire, bool identity) {
@@ -224,6 +374,8 @@ void metalParity(TGEngine *cpu) {
     error.struct_size = sizeof(error);
     auto *metal = tg_engine_create("metal", &error);
     expect(metal, error.detail);
+    signedLocalFixtures(metal);
+    localMaskFixtures(metal);
     auto wire = recipe("0.4", "rec709_bt1886_zero_black_v1", "[0.01,0.2,0.53,0.79,0.99]",
                        cubeReference(), "1.25", "1.12", "0.42", "-0.32", "[0.04,0,-0.03]", "[0.02,0.01,0]");
     auto *cpuRecipe = withCube(cpu, wire, false);
@@ -245,13 +397,32 @@ void metalParity(TGEngine *cpu) {
     auto renderRequest = request();
     expect(tg_render(cpu, cpuRecipe, &input, &cpuOutput, &renderRequest, &error) == TG_OK, error.detail);
     expect(tg_render(metal, metalRecipe, &input, &metalOutput, &renderRequest, &error) == TG_OK, error.detail);
-    double maximum = 0;
-    for (size_t c = 0; c < result.size(); ++c) {
-        close(result[c], reference[c], 2e-5);
-        maximum = std::max(maximum, std::abs(double(result[c]) - reference[c]));
-        if (c % 4 == 3) expect(result[c] == rgba[c], "Metal alpha mismatch");
-    }
-    std::printf("CPU/Metal max error on %zu samples: %.9g\n", result.size(), maximum);
+    auto compare = [&](const char *label) {
+        double maximum = 0;
+        for (size_t c = 0; c < result.size(); ++c) {
+            close(result[c], reference[c], 2e-5);
+            maximum = std::max(maximum, std::abs(double(result[c]) - reference[c]));
+            if (c % 4 == 3) expect(result[c] == rgba[c], "Metal alpha mismatch");
+        }
+        std::printf("CPU/Metal max error on %zu samples (%s): %.9g\n", result.size(), label, maximum);
+    };
+    compare("global Ops and LUT");
+
+    const auto localCurve = opsFromRecipe(recipe("-0.2", "srgb_display_v1", "[0.02,0.25,0.53,0.79,0.99]",
+        "null", "0.85", "1.05", "0.15", "0.12", "[0.01,0.03,0]", "[0,0,-0.02]"));
+    const auto localExposure = opsFromRecipe(recipe("0.35"));
+    const std::array<uint8_t, 12> matte{0, 0, 255, 255, 211, 126, 127, 128, 0, 0, 127, 220};
+    const std::array<uint8_t, 4> secondaryMatte{255, 255, 48, 168};
+    const std::array<TGResolvedLocalLayerV1, 2> layers{
+        localLayer(localCurve, 0.7, matte.data(), matte.size(), 3, 2),
+        localLayer(localExposure, 0.6, secondaryMatte.data(), secondaryMatte.size(), 1, 2)
+    };
+    TGResolvedLocalLayersV1 local{sizeof(TGResolvedLocalLayersV1), 0, 1, layers.size(), layers.data()};
+    expect(tg_render_with_local_layers_v1(cpu, cpuRecipe, &input, &cpuOutput, &renderRequest, &local, &error)
+           == TG_OK, error.detail);
+    expect(tg_render_with_local_layers_v1(metal, metalRecipe, &input, &metalOutput, &renderRequest, &local, &error)
+           == TG_OK, error.detail);
+    compare("global Ops, LUT and ordered local layers");
     tg_recipe_destroy(metalRecipe);
     tg_recipe_destroy(cpuRecipe);
     tg_engine_destroy(metal);
@@ -287,6 +458,8 @@ int main() {
     expect(engine, error.detail);
     exposureFixture(engine);
     numericFixtures(engine);
+    signedLocalFixtures(engine);
+    localMaskFixtures(engine);
     frameValidation(engine);
     lutFixtures(engine);
     metalParity(engine);
