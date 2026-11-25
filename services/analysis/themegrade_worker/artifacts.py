@@ -4,6 +4,7 @@ from contextlib import ExitStack, contextmanager
 from hashlib import sha256
 import os
 import re
+import shutil
 import stat
 
 from .contracts import SCHEMA, WorkerError, decimal, digest, fields, require, uid, version
@@ -30,7 +31,7 @@ def _parts(relative_path):
 
 @contextmanager
 def _opened(path, flags, *, dir_fd=None):
-    handle = os.open(path, flags, dir_fd=dir_fd)
+    handle = os.open(path, flags, mode=0o600, dir_fd=dir_fd)
     try:
         yield handle
     finally:
@@ -87,7 +88,7 @@ class ArtifactAccess:
         fields(manifest, {"schema_version", "readable_artifacts", "writable_subtree"},
                {"total_byte_limit", "derivative_byte_limit"})
         version(manifest["schema_version"])
-        _parts(manifest["writable_subtree"])
+        self._writable_parts = _parts(manifest["writable_subtree"])
         derivative_limit = manifest.get("derivative_byte_limit", str(MAX_DERIVATIVE))
         self._limit = decimal(derivative_limit, 1, MAX_STAGING)
         total_limit = decimal(manifest.get("total_byte_limit", str(MAX_STAGING)), 1, MAX_STAGING)
@@ -103,6 +104,7 @@ class ArtifactAccess:
             total += size
             refs_by_path[ref["relative_path"]] = ref
         require(total <= total_limit, "Staging budget exceeded.", "E_RESOURCE_LIMIT")
+        self._output_budget = total_limit - total
         self._authorized = refs_by_path
 
     def read(self, reference, *, expected_size, media_type, roles, limit=MAX_DERIVATIVE):
@@ -123,3 +125,62 @@ class ArtifactAccess:
         require(len(contents) == size and sha256(contents).hexdigest() == reference["sha256"],
                 "Staged artifact bytes do not match the authorized digest.", "E_IO")
         return contents
+
+    @contextmanager
+    def output_directory(self, name):
+        require(len(_parts(name)) == 1, "Output name must be a single component.", "E_OUT_OF_SCOPE")
+        if self._authorized is None:
+            self._load_manifest()
+        try:
+            with ExitStack() as stack:
+                directory = stack.enter_context(_opened(self.root, DIRECTORY_FLAGS))
+                for part in (self.job_id, self.attempt_id, *self._writable_parts):
+                    directory = stack.enter_context(_opened(part, DIRECTORY_FLAGS, dir_fd=directory))
+                os.mkdir(name, mode=0o700, dir_fd=directory)
+                try:
+                    with _opened(name, DIRECTORY_FLAGS, dir_fd=directory) as output:
+                        yield ArtifactOutput(output, "/".join((*self._writable_parts, name)),
+                                             self._output_budget, self._limit)
+                except BaseException:
+                    shutil.rmtree(name, dir_fd=directory, ignore_errors=True)
+                    raise
+        except OSError as error:
+            raise WorkerError("E_IO", "The authorized attempt output could not be staged.") from error
+
+
+class ArtifactOutput:
+    """An exclusive, attempt-local directory. A failed writer removes its contents."""
+
+    def __init__(self, descriptor, relative_path, budget, file_limit):
+        self.descriptor = descriptor
+        self.relative_path = relative_path
+        self.remaining_bytes = budget
+        self.file_limit = file_limit
+
+    @contextmanager
+    def scratch(self, reserved_bytes):
+        require(reserved_bytes <= self.remaining_bytes, "Tracking scratch exceeds staging budget.", "E_RESOURCE_LIMIT")
+        self.remaining_bytes -= reserved_bytes
+        with self._create("scratch", os.O_RDWR) as handle:
+            os.unlink("scratch", dir_fd=self.descriptor)
+            with os.fdopen(os.dup(handle), "w+b") as stream:
+                yield stream
+        self.remaining_bytes += reserved_bytes
+
+    def _create(self, filename, mode):
+        require(len(_parts(filename)) == 1, "Output filename must be a single component.", "E_OUT_OF_SCOPE")
+        flags = mode | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+        return _opened(filename, flags, dir_fd=self.descriptor)
+
+    def write(self, filename, contents, media_type, role):
+        size = len(contents)
+        require(0 < size <= min(self.remaining_bytes, self.file_limit),
+                "Tracking output exceeds staging budget.", "E_RESOURCE_LIMIT")
+        with self._create(filename, os.O_WRONLY) as handle:
+            with os.fdopen(os.dup(handle), "wb") as stream:
+                stream.write(contents)
+        self.remaining_bytes -= size
+        return {
+            "sha256": sha256(contents).hexdigest(), "relative_path": f"{self.relative_path}/{filename}",
+            "byte_length": str(size), "media_type": media_type, "role": role,
+        }
