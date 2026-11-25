@@ -1,0 +1,168 @@
+# ThemeGrade — Evaluation, Benchmarks and Evidence Gates
+
+Version: 1.0.0-spec. Date: 2026-11-25. All datasets, experiments and thresholds below are proposed unless explicitly identified as published external material. No ThemeGrade implementation, benchmark result or collected user dataset exists merely because this specification describes one.
+
+## 1. Questions the evaluation must answer
+
+Engineering correctness, perceived usefulness and research contribution are different questions. A correct renderer can produce an unwanted aesthetic; a preferred screenshot can hide unstable video; a lower revision count can reflect a better reference rather than learning. Reports must keep those distinctions explicit.
+
+The evaluation asks:
+
+1. Can a saved recipe reproduce the intended pixels and timing across supported backends?
+2. Can users reach an acceptable grade with less effort than specified baselines?
+3. Does theme memory improve results on genuinely unseen source shots and recording sessions?
+4. Does preference ranking add value beyond storing and retrieving good examples?
+5. Do local edits respect region, time and appearance constraints during motion?
+6. Can finished media survive the supported standalone/editor round trip without silent losses?
+
+No success condition requires claiming novelty or outperforming all commercial software. Competitor capabilities overlap the proposal, including reusable styles and agent-controlled grading [S01–S04]. Any external product comparison must record the actual installed version, workflow and settings rather than infer quality from marketing.
+
+## 2. Benchmark families and baseline controls
+
+All comparable variants receive the same source colour interpretation, display transform, candidate budget, references allowed by the protocol and rendering engine where applicable. If one variant uses a stronger planner, more feedback or a larger search budget, report that as a separate factor.
+
+| ID | Variant | Purpose |
+|---|---|---|
+| B0 | Original under the validated display pipeline | Establish the source, clipping and existing temporal instability. Not an aesthetic target. |
+| B1 | One manually selected fixed global LUT per theme | Practical preset baseline. Lock selection using development data; no test-shot tuning. |
+| B2 | Reference-only fit | Same reference analysis and bounded renderer, without personal history or a preference ranker. |
+| B3 | Structured theme memory | Confirmed rules and saved approved examples; deterministic reference routing; no learned ranking. |
+| B4 | Same-theme retrieval plus contextual preference ranker | Test the incremental value of preference data and ranking over B3. |
+| B5 | B4 plus tracked local edits and temporal handling | Full proposed pipeline; evaluate local/temporal benefits separately from preference learning. |
+
+For B4, include a **retrieval-only ranking control** using the identical candidate pool, selecting by retrieval similarity without learned preferences. Otherwise retrieval improvements can be mistaken for ranking improvements. For B5, compare local edits with and without temporal regularisation on the same masks, and tracking with manually corrected masks where available. Separate mask quality from grading quality.
+
+The same-source pairwise interface is motivated by existing preference research [S12]. It is an evaluation design choice, not evidence that ThemeGrade will learn successfully from a particular number of clicks.
+
+## 3. Data collection plan
+
+### 3.1 Engineering fixtures: generated locally
+
+P0 should generate known colour patches, neutral ramps, saturated ramps, smooth gradients, alpha boundaries and over/under-range values in the precise supported profiles from document 05. Generate small video sequences with deterministic timestamps, moving geometric masks, hard cuts, repeated frames, orientation metadata and synchronised audio impulses. Source generators, seeds and output hashes belong in the repository; these fixtures are not cinematic footage or a substitute for perceptual evaluation.
+
+Each fixture declares its analytic target. A mask fixture can have an exact raster ground truth; a colour fixture can have an exact transfer-function result. A synthetic “skin-like” swatch must be labelled synthetic and cannot establish performance on real faces or skin tones.
+
+### 3.2 Personal pilot: proposed, not already available
+
+Collect approximately 24 short source shots from at least six separate recording sessions, with at least three intended themes. Include daylight, interiors, night lighting, faces, sky/foliage, mixed illumination, camera movement and objects crossing a local mask. Existing user footage may be used only when supplied or deliberately selected. Record the actual camera/profile instead of assuming a particular iPhone or camera mode.
+
+The pilot is for identifying failure modes and estimating study variance. It cannot support a population-wide superiority claim. Keep original media, editable recipes, feedback scopes and recording-session identifiers. Before/after exports alone are insufficient for verifying the operations used or theme-learning provenance.
+
+### 3.3 External material
+
+PPSD contains photographic pairwise preferences and is relevant to preference evaluation [S12]. MIT–Adobe FiveK and PPR10K are relevant to still-image retouching; their image and annotation permissions must be checked before ingestion or redistribution [S52–S53]. They do not establish video temporal performance. A paper's availability is not permission to bundle its dataset.
+
+Any broader creator study is a separate collection step. An exploratory target of 8–12 participants and a manageable number of counterbalanced short tasks per participant is a planning estimate, not a power calculation. Use the pilot's variance, attrition and task durations to set the final sample size and minimum meaningful effect before confirming a comparative study.
+
+## 4. Splits and leakage prevention
+
+The primary split unit is the **recording session**, with source-shot and source-asset grouping nested inside it. All frames, proxies, crops, alternate encodes, repeated timeline occurrences and grades derived from one source belong to one split. A sequence's adjacent frames cannot appear in training and test as nominally different examples.
+
+Assign sessions to development, validation and held-out test partitions before fitting rules, reference selectors or rankers. Every theme has disjoint training/test source groups. A source reused to evaluate several themes retains the same partition everywhere. Freeze split manifests with content hashes. Keep a test set locked while choosing hyperparameters and performance thresholds.
+
+Evaluate two different generalisation questions separately:
+
+- **Known user, unseen footage:** preference history belongs to the same user/theme, but test recording sessions are unseen.
+- **New user adaptation:** any shared learned feature model is fixed; participant-specific feedback is restricted to a declared adaptation set and budget. Test preferences are not fed back until evaluation is complete.
+
+Do not merge feedback across themes. A cross-theme retrieval leak is an engineering failure even if the resulting image is preferred. If training data provenance of an external model is unknown, disclose possible benchmark exposure and avoid describing that experiment as contamination-free.
+
+## 5. Recorded experiment contract
+
+Each run stores experiment ID, schema version, code commit, engine version, model/weight hashes, provider/model identifier where applicable, prompt/template version, seed, split manifest digest, theme version, reference IDs, candidate IDs, source profiles, display pipeline, device/OS and timestamps. Also record warm/cold state, proxy/full resolution, concurrency, thermal/power conditions and failure reasons.
+
+A human comparison record includes participant pseudonym, task ID, source group, theme, left/right candidate IDs, randomised ordering, response `left|right|tie|neither`, elapsed active time and optional reason. The evaluation dataset is not an automatic theme-learning source. Importing a judgment into a product theme requires the same user-scoped eligibility contract as other feedback.
+
+An export record includes the requested and actual codec, profile tags, audio route, source/output duration, frame/PTS checks, unsupported elements and completion status. No failed task or excluded clip disappears from the denominator without a recorded reason.
+
+## 6. Workflow and preference metrics
+
+### 6.1 Acceptance and effort
+
+Let `N_started` be all valid tasks a user started under a fixed budget; `N_approved` the tasks with an explicit `grade_approved` before that budget expired. **Task acceptance rate** is `N_approved / N_started`. Saving, exporting or leaving the session is not approval. Report crashes, abandonment and timeout rates separately.
+
+**Revision count** counts applied grade changes after the initial complete proposal and before first explicit approval. Browsing candidates without applying is a separate count. Report median and interquartile range among completed tasks, alongside completion rates. A low revision count with many abandonments is not an improvement.
+
+**Time to acceptable grade** uses monotonic elapsed time from a usable imported source to first approval. Report both wall time and active interaction time, with analysis/render wait time separated. Treat unfinished tasks as right-censored or report restricted time-to-completion at the predeclared budget; do not set them to zero or quietly discard them.
+
+**Correction burden** is the count of user corrections, manual parameter edits and mask repairs per completed task, reported separately rather than summed with arbitrary weights. Record the number of user-visible clarification questions. A system that obtains quality by requiring much more interaction should not be described as equally automatic.
+
+### 6.2 Pairwise preference
+
+For a comparison of method A with B, let `W_A`, `W_B`, `T` and `N` be A wins, B wins, ties and neither responses. Report all four counts. The conditional preference share is:
+
+`P_A = (W_A + 0.5*T) / (W_A + W_B + T)`.
+
+Also report `neither_rate = N / (W_A + W_B + T + N)`. The preference share is undefined when its denominator is zero. Randomise left/right order, hide method names and use identical presentation conditions. On videos, play the complete evaluation segment rather than selecting the best frame.
+
+For ranker prediction, use held-out pairwise log loss and Brier score only on outcomes supported by the ranker's probability model. If the model predicts only a binary winner, report binary metrics on decisive comparisons and separate tie/neither coverage. Do not encode “neither” as a random winner.
+
+### 6.3 Observed regret and repeat violations
+
+True aesthetic regret against an unknown globally optimal grade is not observable. Use **candidate-set regret** only when a blinded evaluation ranks a fixed finite candidate set: `regret = best observed utility in set − utility of selected candidate`. Define the utility scale in advance; report the candidate-set size and evaluation noise. This is not regret against all possible grades.
+
+For a confirmed rule r, define eligible opportunities as subsequent held-out shots independently annotated as satisfying r's applicability conditions. **Repeat violation rate** is `number of eligible outputs violating r / number of eligible outputs`. Report per-rule values and a macro-average across rules, plus opportunity counts. Do not count irrelevant shots as successful adherence. Compare violations before and after confirmation on matched task types; do not train on the test assessments.
+
+Theme isolation is exact: count foreign-theme active evidence members and foreign-theme model artifacts/weights used in retrieval, ranking and training. Required value is zero. Explicit rules-only duplication creates fresh target-theme rules and confirmation events; their audit-only `copied_from` references may name the source theme and are excluded from this active-membership count. Such provenance never grants eligibility to source-theme examples, comparisons or model weights. Theme-version pinning is exact: accepted project versions must not change after unrelated learning actions.
+
+## 7. Pixel fidelity and local-edit metrics
+
+### 7.1 Renderer correctness
+
+Document 05 owns numerical tests. The current design gates are CPU analytic maximum absolute normalised-channel error at most `2e-6` and CPU/Metal error at most `2e-5` on the specified deterministic float fixtures. These are proposed implementation gates, not achieved measurements. Run them before encoding; lossy video needs separate tolerances and cannot be required to be bit-identical.
+
+Report profile-tag validation, NaN/Inf counts, unsupported-range handling and monotonic neutral-ramp behaviour where the operation promises monotonicity. A clipped reference does not justify a renderer silently clipping additional source detail. Measure **newly clipped pixel fraction** as the fraction of pixels newly reaching the defined clipping boundary after the grade, with the boundary and source exclusion defined in document 05. This is a diagnostic, not a universal aesthetic error: some intended looks deliberately clip.
+
+PSNR, SSIM and perceptual-distance metrics against a professional grade can measure agreement with that target, but do not establish that another valid grade is unattractive. Use them only for paired reconstruction tasks with a legitimate aligned target and report the target provenance.
+
+### 7.2 Masks
+
+For a predicted binary mask P and annotated mask G, IoU is `|P∩G|/|P∪G|`; report per-frame values averaged within each clip, then macro-average clips. Frames where both masks are empty are excluded from IoU and reported as correct-empty cases. Empty ground truth with nonempty prediction contributes a false-positive-area measure. Do not let long easy clips dominate by treating every frame as an independent sample.
+
+Report boundary F-score with the boundary tolerance declared in source pixels or as a fixed fraction of image diagonal. Maintain the same tolerance across methods after resolution normalisation. Evaluate both clean motion and occlusion/re-entry. Track-loss events per minute count a target becoming untracked while visibly present, with manual review of ambiguous cases.
+
+To measure local-edit leakage, render global-only output `Yg` and output with the local edit `Yl`. Let G be the annotated target and D(G) a fixed declared dilation accounting for edge feathering. **Outside-change mean** is the mean absolute normalised-channel difference `|Yl−Yg|` outside D(G). Report outside area and inside-change magnitude separately. A ratio may be reported only when inside change is nonzero; it must not hide large absolute leakage behind a stronger intended edit.
+
+V1 appearance-lock tests compare all three protected RGB channels against the pinned baseline inside the fully covered mask, with the documented feather blending at boundaries. Mean chroma or exposure diagnostics may supplement that exact contract; they do not replace it. A future property-specific lock requires its own metric and contract. A generic full-image perceptual score cannot prove that a jacket retained its appearance.
+
+## 8. Temporal quality without motion confounding
+
+Flicker is unintended temporal change, not every difference between adjacent frames. Camera motion, object motion, auto-exposure, lighting changes, cuts, occlusion and rolling shutter can produce legitimate differences. Measure the source and output together.
+
+For adjacent valid frames, estimate source-derived flow and a confidence/visibility mask V. Exclude cuts and unreliable/occluded pixels. Let `D_t = Y_t − X_t` in a declared common linear or perceptual representation. A diagnostic for changing edits is:
+
+`edit_temporal_residual = mean over V of |D_(t+1) − warp(D_t)|`.
+
+Report the corresponding source and output warped residuals separately. This diagnostic is not invariant to every legitimate content-dependent transform; a nonlinear fixed grade can change residual magnitudes. Compare against B1/B2 on the same scene, include known exposure-change sequences, and inspect videos. Do not subtract the source residual and call a negative result proof of perfect stability.
+
+For static controlled patches, report temporal standard deviation of luminance/chroma after excluding intentional envelopes. For moving faces or objects, inspect tracked-region statistics while recording tracking confidence and visibility. Smoothness across a hard cut is not desired; cut boundaries are evaluated for correct reset and continuity of the intended scene style, not forced pixel similarity.
+
+Human temporal assessment asks independently about flicker, mask-edge crawling, colour pumping, lost tracking and overall suitability. Present full short clips at their source cadence. Freeze-frame preference and temporal scores are reported separately. At least one evaluation set must include real moving footage; repeating still images does not meet that requirement.
+
+## 9. Performance, resource use and interoperability
+
+Measure decode, analysis, mask preparation, grading kernel, display upload and encode separately. Report end-to-end preview latency at p50/p95, export throughput, dropped preview frames, peak resident memory, GPU memory where measurable, disk cache size and optional model-request cost. Report both cold and warmed runs and the number of repeats. Never substitute a paper's GPU benchmark for measured M2 Pro performance.
+
+No LLM call or tracker advancement may occur inside a renderer callback. Instrument that invariant. Random frame-order rendering and concurrent requests must produce results within the configured numerical tolerances. Cancellation must stop eventual application even when work cannot be interrupted instantly.
+
+Standalone export checks exact intended timing, source-to-output frame mapping, synchronised audio impulses, orientation and colour tags. FCPXML tests cover only the supported subset from document 11. Include repeated source occurrences with different grades, trims, approved supported retimes, missing media and explicitly rejected unsupported elements. Compare the returned rendered media to standalone output before attributing host-display differences to the renderer.
+
+## 10. Statistical design and reporting
+
+Predeclare the primary endpoint, baseline comparison, minimum effect worth adopting, task budget and exclusion criteria. Use paired comparisons when the same participant/source can be evaluated fairly, but counterbalance method order to reduce learning and fatigue effects. Do not show the participant the same task repeatedly without accounting for carry-over.
+
+Estimate uncertainty at the participant and recording-session level, using a hierarchical bootstrap or an appropriate mixed-effects model. Thousands of pixels or frames do not create thousands of independent users. For a small pilot, show individual trajectories and descriptive intervals rather than an overconfident significance claim. Treat secondary metrics and multiple ablations as exploratory unless multiplicity handling was predeclared.
+
+Publish failures, coverage, missing cases and all baseline settings. Separate “preferred in this pilot”, “met the numerical gate” and “generalises to new users”. A null result for ranking may justify shipping memory/retrieval first. A local-edit benefit that disappears after controlling for manual mask repair is not an autonomous-tracking improvement.
+
+## 11. Phase gates and report deliverables
+
+| Phase | Required evidence |
+|---|---|
+| P0 | Schema/recipe replay, deterministic CPU fixtures, strict unknown-profile rejection and immutable-source checks. |
+| P1 | Still grading/replay, reference-fit baseline, explicit approval versus learning, zero cross-theme evidence leakage. |
+| P2 | Real video timing/audio preservation; source-aware temporal diagnostics; stale/cancelled job correctness; optional model failures do not break manual work. |
+| P3 | Region/time constraint tests, tracking failure review, B3/B4 ablation and preference uncertainty; no unsupported claim of automatic improvement. |
+| P4 | Tested FCP round trip subset, host/version matrix, export recovery and complete limitations report. |
+
+Each report includes an executive result, tested versions/hardware, dataset/split manifest, methods, metrics with denominators, uncertainty, failures, visual examples selected by a declared rule and a reproducible run command. Include a machine-readable row per task and a short human-readable failure catalogue. Label every unmet gate and every unrun experiment. The first report is allowed to conclude that a proposed learned component is not yet useful.
