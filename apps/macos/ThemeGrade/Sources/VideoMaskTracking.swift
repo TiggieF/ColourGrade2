@@ -17,6 +17,7 @@ enum VideoMaskTracking {
         let priorManifestDigest: String
         let sourceRange: RationalRange
         let revisionID: UUID
+        var additionalAnchorManifestDigests: [String] = []
     }
 
     // Tracking uses the coordinator's locked database and atomic content-store paths.
@@ -68,7 +69,7 @@ enum VideoMaskTracking {
         let frameCount = end - first
         let size = reviewed.plane.size
         let bytesPerFrame = size.width * size.height * 16
-        let seedBytes = size.width * size.height * 2
+        let seedBytes = size.width * size.height * 2 * (1 + request.additionalAnchorManifestDigests.count)
         let endTime = CMTime(value: range.end.ticks, timescale: range.end.timescale)
         guard frameCount >= 2 else { throw VideoMediaError.read("Select at least two indexed frames.") }
         guard frameCount <= 7_200, endTime - index.samples[first].time <= CMTime(value: 120, timescale: 1),
@@ -100,7 +101,8 @@ enum VideoMaskTracking {
 
         return try state.trackMaskChunk(worker: worker, projectID: request.projectID, expectedRevision: request.expectedRevision,
             clipID: request.clip.id, regionID: request.regionID, priorManifestDigest: request.priorManifestDigest,
-            revisionID: request.revisionID, sourceRange: range, workingLinearProxies: proxies)
+            revisionID: request.revisionID, sourceRange: range, workingLinearProxies: proxies,
+            additionalAnchorManifestDigests: request.additionalAnchorManifestDigests)
     }
 
     private static func checkContext(_ request: Request, state: ProjectCoordinator) throws {

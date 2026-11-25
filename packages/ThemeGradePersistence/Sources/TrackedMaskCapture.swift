@@ -31,6 +31,15 @@ public struct CapturedTrackedMask: Sendable {
     public let reviewSpans: [JSONValue]
 }
 
+public struct TrackedMaskReviewSpan: Equatable, Sendable, Identifiable {
+    public let frames: Range<Int>
+    public let sourceRange: RationalRange
+    public let reasons: [String]
+    public let lastReliableSampleIndices: [Int]
+
+    public var id: Int { frames.lowerBound }
+}
+
 extension ProjectCoordinator {
     /// Streams verified planes to native staging. Publish a revision only after the whole call succeeds.
     public func captureTrackedMaskChunk(worker: WorkerClient, scope: WorkerScope, payload: JSONValue,
@@ -85,7 +94,7 @@ extension ProjectCoordinator {
               try bundle.canonicalBytes() == manifest else {
             throw PersistenceError.corrupt("Tracking output does not match the frozen source, frames or tracker.")
         }
-        try checkTrackingReviewSpans(reviewSpans, frames: expectation.frames, range: range)
+        _ = try trackingReviewSpans(reviewSpans, frames: expectation.frames, range: range)
 
         let planeBytes = Int64(bundle.size.width * bundle.size.height * 2)
         for planeDigest in bundle.dependencyDigests {
@@ -98,7 +107,8 @@ extension ProjectCoordinator {
         return CapturedTrackedMask(bundle: bundle, manifest: manifest, trackerConfig: configuration, reviewSpans: reviewSpans)
     }
 
-    private func checkTrackingReviewSpans(_ spans: [JSONValue], frames: [MaskFrameIdentity], range: RationalRange) throws {
+    func trackingReviewSpans(_ spans: [JSONValue], frames: [MaskFrameIdentity], range: RationalRange) throws
+        -> [TrackedMaskReviewSpan] {
         guard let first = frames.first, let last = frames.last, spans.count <= frames.count else {
             throw PersistenceError.invalid("Tracking diagnostics do not match the frozen frames.")
         }
@@ -109,6 +119,7 @@ extension ProjectCoordinator {
         }
 
         var previous = first.sampleIndex - 1
+        var verified: [TrackedMaskReviewSpan] = []
         for span in spans {
             guard case let .object(fields) = span,
                   Set(fields.keys) == ["first_sample_index", "last_sample_index", "source_range",
@@ -128,6 +139,9 @@ extension ProjectCoordinator {
                 throw PersistenceError.corrupt("Tracking diagnostics do not match exact source time.")
             }
             previous = end
+            verified.append(TrackedMaskReviewSpan(frames: start..<(end + 1), sourceRange: actual,
+                reasons: reasons.compactMap(\.stringValue), lastReliableSampleIndices: reliable.compactMap { index($0) }))
         }
+        return verified
     }
 }

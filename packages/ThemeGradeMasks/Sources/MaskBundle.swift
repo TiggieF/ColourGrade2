@@ -290,11 +290,22 @@ public struct MaskBundle: Codable, Equatable, Sendable {
     }
 
     /// The caller binds the new digest and the reserved ProjectEvent in the same durable transaction.
-    public func approving(_ exactFrames: [MaskFrameIdentity], revisionID: UUID, reviewEventID: UUID) throws -> Self {
+    public func approving(_ exactFrames: [MaskFrameIdentity], revisionID: UUID, reviewEventID: UUID,
+                          markInvisible: Bool = false) throws -> Self {
         guard reviewState == .proposed || reviewState == .needsReview, revisionID != self.revisionID,
-              UUIDv7.isValid(reviewEventID), !exactFrames.isEmpty else { throw MaskBundleError.invalidReview }
+              UUIDv7.isValid(reviewEventID), let first = exactFrames.first, let last = exactFrames.last,
+              !markInvisible || creationMethod == .farnebackV1 else { throw MaskBundleError.invalidReview }
+        let intervalAnchors = first == last ? [first.sampleIndex] : [first.sampleIndex, last.sampleIndex]
+        let zeroDigest = markInvisible ? ContentDigest.sha256(Data(count: size.count * 2)) : nil
         let reviewed = try exactFrames.map { frame in
             let sample = try sample(for: frame, forFinalExport: false)
+            if let zeroDigest {
+                return MaskBundleSample(sampleIndex: sample.sampleIndex, pts: sample.pts,
+                    maskBlobSHA256: zeroDigest, confidenceBlobSHA256: sample.confidenceBlobSHA256,
+                    frameConfidence: sample.frameConfidence, visibility: .invisible,
+                    provenance: MaskAnchorProvenance(kind: .explicitInvisible, anchorSampleIndices: intervalAnchors,
+                                                     direction: .none, reviewEventID: reviewEventID))
+            }
             guard sample.visibility != .unknown else { throw MaskBundleError.invalidReview }
             return sample.reviewed(event: reviewEventID)
         }

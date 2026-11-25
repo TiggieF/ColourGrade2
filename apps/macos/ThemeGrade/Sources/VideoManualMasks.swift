@@ -6,7 +6,9 @@ import ThemeGradeMasks
 import ThemeGradePersistence
 
 extension VideoStudio {
-    var manualMaskFrame: ManualMaskFrame? {
+    var manualMaskFrame: ManualMaskFrame? { manualMaskFrame(at: sample) }
+
+    func manualMaskFrame(at sample: Int) -> ManualMaskFrame? {
         guard selectionMatches, let clip, studio.clip?.mappingID == clip.mappingID, let source, let sourceFrameIndexDigest,
               source.frameIndex.samples.indices.contains(sample) else { return nil }
         let frame = source.frameIndex.samples[sample]
@@ -43,6 +45,7 @@ final class VideoMaskEditor {
     var featherRadius = 0.0
     var name = ""
     private(set) var frame: ManualMaskFrame?
+    private(set) var correction: ManualMaskCorrection?
     private(set) var saved: [SavedManualMask] = []
     private(set) var overlay: CGImage?
     private(set) var error: String?
@@ -121,7 +124,16 @@ final class VideoMaskEditor {
         }
     }
 
+    func beginCorrection(_ revision: TrackedMaskReviewRevision, at frame: ManualMaskFrame) {
+        guard self.frame == frame, revision.sample(at: frame) != nil, !hasDrawing else { return }
+        discardDraft()
+        selectedID = nil
+        correction = ManualMaskCorrection(regionID: revision.regionID, priorManifestDigest: revision.manifestDigest)
+        name = revision.label
+    }
+
     func discardDraft() {
+        correction = nil
         name = ""
         edits = []
         vertices = []
@@ -147,12 +159,13 @@ final class VideoMaskEditor {
         }
     }
 
-    func save(in video: VideoStudio) {
+    func save(in video: VideoStudio, tracked: VideoTrackedMaskEditor) {
         guard canSave, video.readyForMaskDrawing, let frame, video.manualMaskFrame == frame,
               let viewport, let project = video.project, let sourceURL = video.source?.url,
               let store = video.studio.coordinator else { return }
         let label = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Region \(saved.count + 1)" : name
         let edits = edits
+        let correction = correction
         let feather = featherRadius
         let previewGeneration = video.focusGeneration
         video.launchOperation(status: "Saving manual mask…") { video, operation in
@@ -160,10 +173,16 @@ final class VideoMaskEditor {
             guard video.manualMaskFrame == frame, video.focusGeneration == previewGeneration else { return }
             _ = try store.saveManualMask(projectID: project.id, expectedRevision: project.revision, frame: frame,
                                          label: label, edits: edits, viewport: viewport, featherRadius: feather,
-                                         previewSourceURL: sourceURL)
+                                         correction: correction, previewSourceURL: sourceURL)
             try video.studio.refreshProject(choose: frame.clipID)
             self.load(frame, from: video, force: true)
-            video.status = "Saved a proposed mask on frame \(frame.sampleIndex + 1)."
+            if let correction {
+                self.selectedID = correction.regionID
+                tracked.select(nil, in: video)
+                video.status = "Saved a proposed correction anchor on frame \(frame.sampleIndex + 1)."
+            } else {
+                video.status = "Saved a proposed mask on frame \(frame.sampleIndex + 1)."
+            }
         }
     }
 
@@ -185,25 +204,48 @@ final class VideoMaskEditor {
         }
     }
 
-    func track(in video: VideoStudio) {
+    func track(in video: VideoStudio, tracked: VideoTrackedMaskEditor) {
         guard !hasDrawing, video.readyForMaskDrawing, let frame, video.manualMaskFrame == frame,
               let mask = selectedMask, mask.reviewState == .approved, mask.featherRadius == 0,
-              let frames = video.selectedTrackingFrames, frames.contains(frame.sampleIndex),
-              !video.cuts.contains(where: { frames.lowerBound < $0 && $0 < frames.upperBound }),
               let source = video.source, let project = video.project, let clip = video.studio.clip,
               let state = video.studio.coordinator, let worker = video.studio.worker, worker.hasMaskTrackingRuntime else { return }
         do {
             let index = source.frameIndex
-            let end = try frames.upperBound == index.samples.count ? RationalTime(index.coverage.end)
-                : index.samples[frames.upperBound].pts
-            let range = try RationalRange(start: index.samples[frames.lowerBound].pts, end: end)
+            let range: RationalRange
+            let frames: Range<Int>
+            let otherAnchors: [String]
+            if mask.correction != nil {
+                let plan = try state.planMaskRetrack(projectID: project.id, frame: frame, regionID: mask.id,
+                                                    approvedAnchorDigest: mask.manifestDigest)
+                range = plan.sourceRange
+                otherAnchors = plan.additionalAnchorManifestDigests
+                guard let first = index.samples.firstIndex(where: { $0.pts == range.start }),
+                      let end = try range.end == RationalTime(index.coverage.end) ? index.samples.count
+                        : index.samples.firstIndex(where: { $0.pts == range.end }), first < end else {
+                    throw MaskBundleError.invalidReview
+                }
+                frames = first..<end
+            } else {
+                guard let selected = video.selectedTrackingFrames else { return }
+                frames = selected
+                let end = try frames.upperBound == index.samples.count ? RationalTime(index.coverage.end)
+                    : index.samples[frames.upperBound].pts
+                range = try RationalRange(start: index.samples[frames.lowerBound].pts, end: end)
+                otherAnchors = []
+            }
+            guard frames.contains(frame.sampleIndex),
+                  !video.cuts.contains(where: { frames.lowerBound < $0 && $0 < frames.upperBound }) else {
+                throw MaskBundleError.invalidReview
+            }
             let request = VideoMaskTracking.Request(projectID: project.id, expectedRevision: project.revision,
                 clip: clip, anchor: frame, regionID: mask.id, priorManifestDigest: mask.manifestDigest,
-                sourceRange: range, revisionID: UUIDv7.make())
+                sourceRange: range, revisionID: UUIDv7.make(), additionalAnchorManifestDigests: otherAnchors)
             video.issue = nil
             video.launchOperation(status: "Tracking frames \(frames.lowerBound + 1)–\(frames.upperBound)…") { video, operation in
                 let saved = try await VideoMaskTracking.run(request, state: state, worker: worker)
                 try video.checkOperation(operation)
+                tracked.load(in: video, force: true)
+                tracked.select(saved.revisionID, in: video)
                 let spanCount = saved.reviewSpans.count
                 if spanCount == 0 {
                     video.status = "Saved tracked proposal for frames \(frames.lowerBound + 1)–\(frames.upperBound)."
@@ -227,7 +269,7 @@ final class VideoMaskEditor {
         overlay = Self.overlayImage(bytes, size: plane.size)
     }
 
-    private static func overlayImage(_ coverage: Data, size: MaskRasterSize) -> CGImage? {
+    static func overlayImage(_ coverage: Data, size: MaskRasterSize) -> CGImage? {
         var rgba = Data(count: coverage.count * 2)
         coverage.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
             rgba.withUnsafeMutableBytes { (pixels: UnsafeMutableRawBufferPointer) in
@@ -252,19 +294,24 @@ final class VideoMaskEditor {
 
 struct VideoMaskControls: View {
     @Bindable var editor: VideoMaskEditor
+    let tracked: VideoTrackedMaskEditor
     let video: VideoStudio
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text("Manual Masks").font(.headline)
-            if !editor.saved.isEmpty {
+            Text(editor.correction == nil ? "Manual Masks" : "Correction Anchor").font(.headline)
+            if editor.correction != nil {
+                Text("Draw the corrected region on this frame.").font(.caption)
+                if !editor.hasDrawing { Button("Cancel Correction") { editor.discardDraft() } }
+            }
+            if editor.correction == nil && !editor.saved.isEmpty {
                 Picker("Saved mask", selection: $editor.selectedID) {
                     Text("Hidden").tag(UUID?.none)
                     ForEach(editor.saved) { mask in Text(mask.label).tag(Optional(mask.id)) }
                 }
                 .disabled(editor.hasDrawing)
             }
-            if !editor.hasDrawing, let mask = editor.selectedMask, let frame = editor.frame {
+            if editor.correction == nil, !editor.hasDrawing, let mask = editor.selectedMask, let frame = editor.frame {
                 let state = mask.reviewState == .approved ? "Approved" : "Proposed"
                 Text("\(state) · Frame \(frame.sampleIndex + 1)").font(.caption).foregroundStyle(.secondary)
                 if mask.reviewState == .proposed {
@@ -290,18 +337,22 @@ struct VideoMaskControls: View {
                     .disabled(editor.vertices.count < 3 || !video.readyForMaskDrawing)
             }
             if editor.hasDrawing {
-                TextField("Region name", text: $editor.name)
-                Slider(value: $editor.featherRadius, in: 0...32, step: 1) { Text("Feather") }
-                    .accessibilityValue("\(Int(editor.featherRadius)) mask pixels")
-                    .task(id: editor.featherRadius) {
-                        try? await Task.sleep(for: .milliseconds(120))
-                        if !Task.isCancelled { editor.updateOverlay() }
-                    }
+                if editor.correction == nil {
+                    TextField("Region name", text: $editor.name)
+                    Slider(value: $editor.featherRadius, in: 0...32, step: 1) { Text("Feather") }
+                        .accessibilityValue("\(Int(editor.featherRadius)) mask pixels")
+                        .task(id: editor.featherRadius) {
+                            try? await Task.sleep(for: .milliseconds(120))
+                            if !Task.isCancelled { editor.updateOverlay() }
+                        }
+                }
                 HStack {
                     Button("Undo Stroke") { editor.undoStroke() }
                     Button("Discard") { editor.discardDraft() }
                 }
-                Button("Save Mask") { editor.save(in: video) }.buttonStyle(.borderedProminent)
+                Button(editor.correction == nil ? "Save Mask" : "Save Correction Anchor") {
+                    editor.save(in: video, tracked: tracked)
+                }.buttonStyle(.borderedProminent)
                     .disabled(!editor.canSave || !video.readyForMaskDrawing)
             }
             if let error = editor.error {
@@ -318,10 +369,13 @@ struct VideoMaskControls: View {
         } else if video.studio.worker?.hasMaskTrackingRuntime != true {
             Text("OpenCV tracking is unavailable in this build.")
                 .font(.caption).foregroundStyle(.secondary)
+        } else if mask.correction != nil {
+            Button("Retrack Around Approved Anchor") { editor.track(in: video, tracked: tracked) }
+                .disabled(!video.readyForMaskDrawing || video.manualMaskFrame != frame)
         } else if let frames = video.selectedTrackingFrames {
             let includesAnchor = frames.contains(frame.sampleIndex)
             let crossesCut = video.cuts.contains { frames.lowerBound < $0 && $0 < frames.upperBound }
-            Button("Track Frames \(frames.lowerBound + 1)–\(frames.upperBound)") { editor.track(in: video) }
+            Button("Track Frames \(frames.lowerBound + 1)–\(frames.upperBound)") { editor.track(in: video, tracked: tracked) }
                 .disabled(!video.readyForMaskDrawing || video.manualMaskFrame != frame || !includesAnchor || crossesCut)
             if !includesAnchor || crossesCut {
                 Text("Choose a range in one shot that includes the approved frame.")
@@ -338,6 +392,7 @@ struct VideoMaskPreview: View {
     let image: CGImage
     let frame: ManualMaskFrame
     let editor: VideoMaskEditor
+    let overlay: CGImage?
     let acceptsDrawing: Bool
     @State private var stroke: [MaskPoint] = []
 
@@ -349,7 +404,7 @@ struct VideoMaskPreview: View {
                 ZStack {
                     place(image, in: mapping.displayBounds)
                     if acceptsDrawing || editor.frame == frame {
-                        if let overlay = editor.overlay { place(overlay, in: mapping.displayBounds) }
+                        if let overlay { place(overlay, in: mapping.displayBounds) }
                         trace(in: mapping.displayBounds)
                     }
                     if acceptsDrawing {
@@ -365,7 +420,7 @@ struct VideoMaskPreview: View {
         .onChange(of: frame) { stroke = [] }
         .onChange(of: editor.tool) { stroke = [] }
         .onChange(of: acceptsDrawing) { if !acceptsDrawing { stroke = [] } }
-        .accessibilityLabel("Source frame and manual mask overlay")
+        .accessibilityLabel("Source frame and mask overlay")
     }
 
     private func place(_ image: CGImage, in bounds: MaskViewRect) -> some View {
