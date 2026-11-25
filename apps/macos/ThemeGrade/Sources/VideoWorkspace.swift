@@ -98,7 +98,10 @@ struct VideoWorkspace: View {
                         Toggle("Review copy at 24 fps CFR", isOn: $video.reviewCFR)
                         if video.reviewCFR { Text("Review export may repeat or drop frames.").font(.caption).foregroundStyle(.secondary) }
                         Divider()
+                        VideoExportRecoveryView(video: video)
                         VideoReferenceControls(video: video)
+                        VideoOfflineControls(video: video)
+                        Button("Add Another Occurrence") { video.duplicateOccurrence() }.disabled(video.operation != nil)
                         #if THEMEGRADE_PROVIDER_UI
                         VideoDirectionControls(video: video, cloud: cloud)
                         #endif

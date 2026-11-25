@@ -119,7 +119,7 @@ extension Studio {
         }
     }
 
-    private func assertValidFacets(base: OpsV1, fit: OpsV1, allowed: Set<ReferenceFacet>) throws {
+    func assertValidFacets(base: OpsV1, fit: OpsV1, allowed: Set<ReferenceFacet>) throws {
         let unchanged = [
             allowed.contains(.exposure) || fit.exposureEV == base.exposureEV,
             allowed.contains(.palette) || (fit.warmth == base.warmth && fit.tint == base.tint),
