@@ -87,7 +87,11 @@ enum VideoWorkflowVerification {
         }
         let preview = try VideoStudio.renderPreview(frame.rgba, source: source, recipe: recipe.resolved(at: start.pts),
                                                     renderer: renderer, lut: nil)
-        guard preview.graded.width == source.orientedWidth else {
+        let edge = max(source.orientedWidth, source.orientedHeight)
+        let scale = min(1, 1280.0 / Double(edge))
+        let expectedWidth = max(1, Int((Double(source.orientedWidth) * scale).rounded()))
+        let expectedHeight = max(1, Int((Double(source.orientedHeight) * scale).rounded()))
+        guard preview.graded.width == expectedWidth, preview.graded.height == expectedHeight else {
             throw ContractError.invalid("Video preview orientation or dimensions are incorrect.")
         }
         let seekTime = renderStart.duration(to: .now)
