@@ -180,8 +180,16 @@ final class CoordinatorTests: XCTestCase {
                                                           text: "Keep the original.", scope: .shot)
             XCTAssertEqual(instruction.afterRevision, 3)
             XCTAssertEqual(try state.feedback(projectID: project.id).last?.kind, "user_utterance")
+            let split = try state.setShotMap(projectID: project.id, expectedRevision: 3, clipID: input.clipID, cutSamples: [1])
+            XCTAssertEqual(split.afterRevision, 4)
+            let reopened = try ProjectCoordinator(root: root)
+            let map = try XCTUnwrap(reopened.currentShotMap(projectID: project.id, clipID: input.clipID))
+            XCTAssertEqual(map.cutSamples, [1])
+            XCTAssertEqual(map.shots.map(\.range.start), [start, try RationalTime(ticks: 23, timescale: 1000)])
+            XCTAssertEqual(map.shots.last?.range.end, end)
+            XCTAssertThrowsError(try reopened.setShotMap(projectID: project.id, expectedRevision: 4, clipID: input.clipID, cutSamples: [2]))
             XCTAssertEqual(try Data(contentsOf: source), storedBytes)
-            try state.verifyIntegrity()
+            try reopened.verifyIntegrity()
         }
     }
 
