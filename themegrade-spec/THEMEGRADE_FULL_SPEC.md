@@ -4329,10 +4329,10 @@ Updated 25 November 2026. The active branch is `p0-p2`. The workspace is the imp
 |---|---|
 | Objective | Deliver the P0 foundation, P1 still workflow and P2 SDR video workflow as a native Apple Silicon app. |
 | Implemented | P0 contract/worker/SQLite foundations and offline native replay. P1 still import, grading, compare/approve/remember, reference fit, isolated theme retrieval and still/LUT export. P2 exact frame index, shot analysis/edits, SDR master and review exports, source audio, previews, committed references, portable bundles, recovery and optional provider configuration. |
-| Verified | Native app ran on the target Mac, graded a generated still and a real NASA still, then reproduced each in a separate process. Native H.264/ProRes/VFR workflows, repeated occurrences, audio sample sync, handle boundaries, source hash checks, disk-full failure and recovery were exercised. See `docs/development-evidence.md` and `.build/evidence/` for exact builds, tests, measurements and limitations. |
-| Status of the gates | G-P0 offline replay was demonstrated. P1 and P2 development workflows passed the packaged smokes. A 72-frame 4K overlap test preserved all preview and export frames, with verified cancellation. The formal P1/P2 evidence record still has unrun assistive-technology checks and measured limits. The 4K master missed its proposed throughput target. Verify the actual build and evidence before making any release claim. |
+| Verified | Native app ran on the target Mac, graded a generated still and a real NASA still, then reproduced each in a separate process. Native H.264/ProRes/VFR workflows, repeated occurrences, audio sample sync, handle boundaries, source hash checks, disk-full failure and recovery were exercised. The video viewer displayed a 1280 × 720 proxy and a 3840 × 2160 source-pixel view. Keyboard grading and clean playback pause were verified. See `docs/development-evidence.md` and `.build/evidence/` for exact runs. |
+| Status of the gates | G-P0 offline replay was demonstrated. P1 and P2 development workflows passed the packaged smokes. A 72-frame 4K overlap test preserved all preview and export frames with verified cancellation. G-P1 still needs VoiceOver and Reduce Motion evidence. G-P2 still needs the repeated export and sustained/interactive performance checks. The UHD master missed its aspirational throughput target. |
 | Provider and release | Live provider capability is optional, disabled by default and unverified. This is an ad-hoc-signed development app. |
-| Next job | Close the remaining P1/P2 checks in `docs/development-evidence.md` against the same packaged build. Confirm the VoiceOver/reduced-motion path on the tested Mac. Use the recorded 4K overlap and cancellation result as the performance baseline. The P3 frontier begins with TG-047 after G-P2. |
+| Next job | Complete the T-UI-03 walkthrough and the remaining P2-E performance protocol in document 12. Use the recorded 4K overlap and cancellation result as the baseline. Begin P3 local-control acceptance at TG-047 after G-P2. |
 
 For replay and grading checks, inspect `apps/macos/ThemeGrade/Sources/StillWorkflowVerification.swift` and `VideoWorkflowVerification.swift`, then `tools/themegrade`. Read sections P1/P2 in 27 and G-P1/G-P2 in 23 for required evidence. For video export use `VideoExport.swift`, `ExportSnapshot.swift`, `packages/ThemeGradeMedia/Sources/VideoEncoder.swift` and `packages/ThemeGradePersistence/Sources/ExportRecovery.swift`. No work is running when this checkpoint is recorded.
 
@@ -5724,7 +5724,7 @@ The table below fingerprints the 28 current design documents. This report and th
 | 14_QUALITY_AND_TEST_PLAN.md | `abbd8bd534922e47e69c81e3d6100febdcab68ca7332c3863aa1ea5e2da0bafc` |
 | 15_EVALUATION_AND_BENCHMARKS.md | `de7b2e73e3eac62c59147e02a966d00b42b353a4ba6282ce0de9686e321f051d` |
 | 16_IMPLEMENTATION_BACKLOG.md | `33acb4706699914f11c8b9abf08ddf861cbbc262e9cb16a22c39db9b916aac72` |
-| 17_CODEX_HANDOFF.md | `2d4dc0d59427bc3289f0acb2866d9e5f89fa3e19855ca9bd3eae6b6550988364` |
+| 17_CODEX_HANDOFF.md | `c34a456b34c3d72256e12ffefb284b84b16b6d0a3eefcc771578b05d71dafe7b` |
 | 18_RISK_REGISTER.md | `467c7f06d38c6369fb3c26bd4e528ad127eb531bace7776ff94a089ef67af943` |
 | 19_REFERENCE_FIXTURES.md | `f30025ec37da21f3881e450d41710605cb521ff09ef601cb05558a7d40c072ce` |
 | 20_RESEARCH_AND_SOURCE_REGISTER.md | `068c7468d050bb742713cb4694edc97402cb914b16545de6c8682b9b346d6eb8` |

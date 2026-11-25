@@ -562,20 +562,21 @@ struct VideoDirectionControls: View {
             let indexed = source.frameIndex.samples[sample]
             let recipe = try state.recipe(gradeID: grade).resolved(at: indexed.pts)
             let lut = try video.studio.lut(for: recipe)
+            let generation = video.focusGeneration
+            let sourcePixels = video.inspectSourcePixels
             video.frameTask?.cancel()
             let render = Task.detached(priority: .userInitiated) {
                 let pixels = try await Self.decodeFrame(source, at: indexed.time)
-                return try VideoStudio.renderPreview(pixels, source: source, recipe: recipe, renderer: renderer, lut: lut)
+                return try VideoStudio.renderPreview(pixels, source: source, recipe: recipe, renderer: renderer, lut: lut,
+                                                     sourcePixels: sourcePixels)
             }
             previewTask = Task {
                 do {
                     let result = try await withTaskCancellationHandler { try await render.value } onCancel: { render.cancel() }
                     try Task.checkCancellation()
                     try check(draft.seed, state: state)
-                    guard video.sample == sample else { return }
-                    video.image = result.graded
-                    video.sourceFrameImage = result.original
-                    video.sourcePreview = result.proxy
+                    guard video.sample == sample, video.focusGeneration == generation else { return }
+                    video.display(result)
                     video.showOriginal = false
                     displayedGrade = grade
                 } catch is CancellationError {
@@ -632,19 +633,22 @@ struct VideoDirectionControls: View {
         video.frameTask?.cancel()
         let index = video.sample
         let sample = source.frameIndex.samples[index]
+        let generation = video.focusGeneration
+        let sourcePixels = video.inspectSourcePixels
         do {
             let recipe = try state.recipe(gradeID: grade.id).resolved(at: sample.pts)
             let lookup = try video.studio.lut(for: recipe)
             let task = Task.detached(priority: .userInitiated) {
                 let pixels = try await Self.decodeFrame(source, at: sample.time)
-                return try VideoStudio.renderPreview(pixels, source: source, recipe: recipe, renderer: renderer, lut: lookup)
+                return try VideoStudio.renderPreview(pixels, source: source, recipe: recipe, renderer: renderer, lut: lookup,
+                                                     sourcePixels: sourcePixels)
             }
             previewTask = Task {
                 do {
                     let result = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
-                    guard !Task.isCancelled, video.sample == index, video.clip?.id == grade.clipID else { return }
-                    video.image = result.graded
-                    video.sourceFrameImage = result.original
+                    guard !Task.isCancelled, video.sample == index, video.clip?.id == grade.clipID,
+                          video.focusGeneration == generation else { return }
+                    video.display(result)
                     displayedGrade = grade.id
                     note = "Viewing an immutable historical comparison."
                 } catch is CancellationError {

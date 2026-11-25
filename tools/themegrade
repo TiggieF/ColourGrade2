@@ -90,10 +90,21 @@ PY
     trial="$(mktemp -d "$root/.build/benchmark.XXXXXX")"
     "$app" --verify-still-workflow "$trial" ${2:+"$2"} ${3:+"$3"}
     ;;
+  benchmark-video)
+    [[ "$#" == 2 && -f "$2" ]] || { printf '%s\n' 'Usage: tools/themegrade benchmark-video SOURCE' >&2; exit 64; }
+    app="$root/dist/ThemeGrade.app"
+    trial="$(mktemp -d "$root/.build/benchmark-video.XXXXXX")"
+    printf 'Video performance evidence in %s\n' "$trial"
+    cp "$app/Contents/Resources/BuildInfo.json" "$trial/build.json"
+    for run in 1 2 3; do
+      /usr/bin/time -l "$app/Contents/MacOS/ThemeGrade" --benchmark-video-export "$2" "$trial/run-$run" \
+        2>&1 | tee "$trial/run-$run.log"
+    done
+    ;;
   probe-capabilities)
     "$root/dist/ThemeGrade.app/Contents/MacOS/ThemeGrade" --probe-capabilities \
       "$root/.build/evidence/native-capabilities.json"
     ;;
   check-spec-links) "$python" tools/check-spec.py ;;
-  *) printf '%s\n' 'Usage: tools/themegrade bootstrap|contracts|fixtures|test-core|test-worker|test-native|package|smoke|smoke-video|benchmark|probe-capabilities|check-spec-links' >&2; exit 64 ;;
+  *) printf '%s\n' 'Usage: tools/themegrade bootstrap|contracts|fixtures|test-core|test-worker|test-native|package|smoke|smoke-video|benchmark|benchmark-video|probe-capabilities|check-spec-links' >&2; exit 64 ;;
 esac

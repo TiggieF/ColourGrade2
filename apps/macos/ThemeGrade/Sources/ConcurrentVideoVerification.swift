@@ -6,7 +6,7 @@ import ThemeGradeMedia
 
 @MainActor
 enum ConcurrentVideoVerification {
-    static func run() -> Never {
+    static func run(exportOnly: Bool = false) -> Never {
         let arguments = ProcessInfo.processInfo.arguments
         Task {
             do {
@@ -14,10 +14,10 @@ enum ConcurrentVideoVerification {
                 let source = try await VideoMedia.inspect(URL(fileURLWithPath: arguments[2]))
                 let root = URL(fileURLWithPath: arguments[3])
                 try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-                try await verify(source, root: root)
+                try await verify(source, root: root, exportOnly: exportOnly)
                 exit(EXIT_SUCCESS)
             } catch {
-                FileHandle.standardError.write(Data(("Concurrent check failed: " + error.localizedDescription + "\n").utf8))
+                FileHandle.standardError.write(Data(("Video performance check failed: " + error.localizedDescription + "\n").utf8))
                 exit(EXIT_FAILURE)
             }
         }
@@ -25,14 +25,39 @@ enum ConcurrentVideoVerification {
         fatalError("Concurrent video verification run loop exited.")
     }
 
-    private static func verify(_ source: VideoSource, root: URL) async throws {
+    private static func verify(_ source: VideoSource, root: URL, exportOnly: Bool) async throws {
         let recipe = RecipeV1(sourceAssetID: UUIDv7.make(), clipInstanceID: UUIDv7.make(), inputProfileID: .rec709,
                               globalOps: OpsV1(exposureEV: 0.25, warmth: 0.1))
         let renderer = try ColorRenderer(backend: .metal)
         let geometry = try VideoOutputGeometry(sourceWidth: source.orientedWidth, sourceHeight: source.orientedHeight, review: false)
+        let rate = VideoStudio.exactEncoderRate(source)
         let options = VideoEncodeOptions(width: geometry.width, height: geometry.height, range: source.frameIndex.coverage,
-            preset: .masterProRes422HQ, preserveAudio: false, expectedFrameRateNumerator: Int32(source.nominalRate.rounded()),
+            preset: .masterProRes422HQ, preserveAudio: exportOnly, expectedFrameRateNumerator: rate.0,
+            expectedFrameRateDenominator: rate.1,
             sourcePixelFormat: source.decoderPixelFormat)
+        if exportOnly {
+            let final = root.appendingPathComponent("master.mov")
+            let thermalStart = ProcessInfo.processInfo.thermalState.rawValue
+            let started = ContinuousClock.now
+            let result = try await Task.detached(priority: .userInitiated) {
+                try VideoStudio.encodeVideo(source: source, recipe: recipe, renderer: renderer, lut: nil,
+                                            destination: final, options: options, geometry: geometry)
+            }.value
+            let elapsed = started.duration(to: .now).components
+            let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+            let samples = source.frameIndex.samples
+            guard result.frameCount == samples.count,
+                  zip(result.samples, samples).allSatisfy({
+                      $0.pts == $1.time - options.range.start && $0.duration == $1.length
+                  }) else {
+                throw ContractError.invalid("The benchmark export did not preserve the source presentation intervals.")
+            }
+            let duration = CMTimeGetSeconds(options.range.duration)
+            print("Master \(geometry.width)×\(geometry.height), \(result.frameCount) frames, \(duration) source seconds")
+            print("Export \(seconds) s, \(seconds / duration)× clip length, thermal state \(thermalStart) → \(ProcessInfo.processInfo.thermalState.rawValue)")
+            print("Source \(source.sha256), output \(result.outputSHA256); PCM samples per channel \(result.audio?.samplesAppended ?? 0)")
+            return
+        }
         let final = root.appendingPathComponent("concurrent.mov")
         let trace = FrameOverlap()
         let started = ContinuousClock.now

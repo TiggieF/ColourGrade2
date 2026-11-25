@@ -24,6 +24,9 @@ struct ThemeGradeApp: App {
         if ProcessInfo.processInfo.arguments.contains("--verify-concurrent-video") {
             ConcurrentVideoVerification.run()
         }
+        if ProcessInfo.processInfo.arguments.contains("--benchmark-video-export") {
+            ConcurrentVideoVerification.run(exportOnly: true)
+        }
         if ProcessInfo.processInfo.arguments.contains("--verify-video-workflow") {
             VideoWorkflowVerification.run()
         }

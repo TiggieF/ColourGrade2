@@ -24,6 +24,8 @@ final class VideoStudio {
     var diagnostics = ""
     var playing = false
     var showOriginal = false
+    private(set) var inspectSourcePixels = false
+    private(set) var displayedSourcePixels = false
     var playTask: Task<Void, Never>?
     var frameTask: Task<Void, Never>?
     var operation: Task<Void, Never>?
@@ -40,6 +42,7 @@ final class VideoStudio {
     var focusGeneration = UUID()
     var preparingPreview = false
     private var displayedSample: Int?
+    private var displayedGeneration: UUID?
     private var operationGeneration: UUID?
     private var selectionDeferred = false
     private var playGeneration: UUID?
@@ -53,7 +56,8 @@ final class VideoStudio {
     var project: ProjectRecord? { studio.project }
     var previewing: CGImage? { showOriginal ? sourceFrameImage : image }
     var showingPreviousPreview: Bool {
-        previewing != nil && (preparingPreview || !selectionMatches || displayedSample != sample)
+        previewing != nil && (preparingPreview || !selectionMatches || displayedSample != sample
+                              || displayedGeneration != focusGeneration)
     }
     var frameCount: Int { source?.frameIndex.samples.count ?? 0 }
     var selectionMatches: Bool {
@@ -137,6 +141,8 @@ final class VideoStudio {
             image = nil
             sourceFrameImage = nil
             sourcePreview = nil
+            inspectSourcePixels = false
+            displayedSourcePixels = false
             displayedSample = nil
             cuts = []
             shotMapDigest = nil
@@ -164,6 +170,8 @@ final class VideoStudio {
             image = nil
             sourceFrameImage = nil
             sourcePreview = nil
+            inspectSourcePixels = false
+            displayedSourcePixels = false
             diagnostics = ""
         }
         source = inspected
@@ -182,7 +190,7 @@ final class VideoStudio {
         seek(0)
     }
 
-    func seek(_ target: Int) {
+    func seek(_ target: Int, restoreSavedControls: Bool = true) {
         guard selectionMatches, let source, let recipe, let renderer = studio.renderer,
               source.frameIndex.samples.indices.contains(target) else { return }
         let previousPlayback = playTask
@@ -191,10 +199,11 @@ final class VideoStudio {
         let generation = UUID()
         focusGeneration = generation
         sample = target
-        updateControls(frame)
+        if restoreSavedControls { updateControls(frame) }
         do {
             pendingPreview = try PreviewRequest(generation: generation, source: source, frame: frame,
-                recipe: recipe.resolved(at: frame.pts), renderer: renderer, lut: studio.lut(for: recipe))
+                recipe: recipe.resolved(at: frame.pts), renderer: renderer, lut: studio.lut(for: recipe),
+                sourcePixels: inspectSourcePixels)
             preparingPreview = true
             drainPreviews(after: previousPlayback)
         } catch {
@@ -202,6 +211,12 @@ final class VideoStudio {
             preparingPreview = false
             issue = error.localizedDescription
         }
+    }
+
+    func setSourceInspection(_ enabled: Bool) {
+        guard selectionMatches, source != nil, inspectSourcePixels != enabled else { return }
+        inspectSourcePixels = enabled
+        seek(sample, restoreSavedControls: false)
     }
 
     private func drainPreviews(after previousPlayback: Task<Void, Never>? = nil) {
@@ -236,7 +251,11 @@ final class VideoStudio {
     }
 
     func play() {
-        if playing { stop(); return }
+        if playing {
+            if showingPreviousPreview || previewing == nil { seek(sample, restoreSavedControls: false) }
+            else { stop() }
+            return
+        }
         guard selectionMatches, let source, let recipe, let renderer = studio.renderer else { return }
         let previousPreview = frameTask
         let previousPlayback = playTask
@@ -245,6 +264,7 @@ final class VideoStudio {
         let lut: CubeLUT?
         do { lut = try studio.lut(for: recipe) }
         catch { issue = error.localizedDescription; return }
+        inspectSourcePixels = false
         let generation = UUID()
         playGeneration = generation
         playing = true
@@ -291,11 +311,13 @@ final class VideoStudio {
         preparingPreview = false
     }
 
-    private func display(_ result: RenderedPreview) {
+    func display(_ result: RenderedPreview) {
         image = result.graded
         sourceFrameImage = result.original
         sourcePreview = result.proxy
+        displayedSourcePixels = result.sourcePixels
         displayedSample = sample
+        displayedGeneration = focusGeneration
         diagnostics = Self.stats(result.diagnostics)
     }
 
@@ -445,22 +467,31 @@ final class VideoStudio {
         let original: CGImage
         let graded: CGImage
         let diagnostics: RenderDiagnostics
+        let sourcePixels: Bool
     }
 
     nonisolated static func renderPreview(
-        _ rgba: [Float], source: VideoSource, recipe: RecipeV1, renderer: ColorRenderer, lut: CubeLUT?
+        _ rgba: [Float], source: VideoSource, recipe: RecipeV1, renderer: ColorRenderer, lut: CubeLUT?,
+        sourcePixels: Bool = false
     ) throws -> RenderedPreview {
         let proxy = VideoMedia.preview(rgba, source: source)
         var ungraded = recipe
         ungraded.globalOps = .identity
         ungraded.globalLUT = nil
-        let old = try renderer.render(proxy.rgba, width: proxy.width, height: proxy.height, recipe: ungraded, viewProfile: .sRGB)
-        let new = try renderer.render(proxy.rgba, width: proxy.width, height: proxy.height, recipe: recipe,
+        let pixels = sourcePixels ? rgba : proxy.rgba
+        let width = sourcePixels ? source.orientedWidth : proxy.width
+        let height = sourcePixels ? source.orientedHeight : proxy.height
+        let original: CGImage
+        do {
+            let old = try renderer.render(pixels, width: width, height: height, recipe: ungraded, viewProfile: .sRGB)
+            original = try StillMedia.displayImage(old.rgba, width: width, height: height)
+        }
+        try Task.checkCancellation()
+        let new = try renderer.render(pixels, width: width, height: height, recipe: recipe,
                                       lut: lut, viewProfile: .sRGB)
-        return try RenderedPreview(proxy: proxy,
-                                   original: StillMedia.displayImage(old.rgba, width: proxy.width, height: proxy.height),
-                                   graded: StillMedia.displayImage(new.rgba, width: proxy.width, height: proxy.height),
-                                   diagnostics: new.diagnostics)
+        return try RenderedPreview(proxy: proxy, original: original,
+                                   graded: StillMedia.displayImage(new.rgba, width: width, height: height),
+                                   diagnostics: new.diagnostics, sourcePixels: sourcePixels)
     }
 
     nonisolated static func stats(_ diagnostics: RenderDiagnostics) -> String {
@@ -513,6 +544,7 @@ private struct PreviewRequest: Sendable {
     let recipe: RecipeV1
     let renderer: ColorRenderer
     let lut: CubeLUT?
+    let sourcePixels: Bool
 }
 
 private actor VideoViewportDecoder {
@@ -528,7 +560,8 @@ private actor VideoViewportDecoder {
                 throw VideoMediaError.read("The exact requested sample was not decoded.")
             }
             return try VideoStudio.renderPreview(frame.rgba, source: request.source, recipe: request.recipe,
-                                                 renderer: request.renderer, lut: request.lut)
+                                                 renderer: request.renderer, lut: request.lut,
+                                                 sourcePixels: request.sourcePixels)
         }
         throw VideoMediaError.read("The selected presentation sample is missing.")
     }

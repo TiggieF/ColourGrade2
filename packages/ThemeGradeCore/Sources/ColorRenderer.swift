@@ -133,6 +133,7 @@ public final class ColorRenderer: @unchecked Sendable {
                 }
             }
         }
+        if status == TG_E_CANCELLED { throw CancellationError() }
         guard status == TG_OK else { throw RenderError(error) }
         return RenderedFrame(rgba: output, diagnostics: RenderDiagnostics(nativeDiagnostics))
     }

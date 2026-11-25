@@ -2,6 +2,7 @@ import SwiftUI
 import ThemeGradePersistence
 
 struct VideoWorkspace: View {
+    @Environment(\.displayScale) private var displayScale
     @State private var model: VideoStudio
     @State private var sceneMatch: SceneMatchSelection?
     #if THEMEGRADE_PROVIDER_UI
@@ -41,7 +42,7 @@ struct VideoWorkspace: View {
                     ZStack {
                         Color.black
                         if let image = video.previewing {
-                            Image(decorative: image, scale: 1).resizable().scaledToFit()
+                            previewImage(image)
                         } else if !video.preparingPreview && video.operation == nil {
                             Button("Import a Rec.709 Clip…") { video.pick() }
                                 .buttonStyle(.borderedProminent)
@@ -66,9 +67,29 @@ struct VideoWorkspace: View {
                         Slider(value: Binding(get: { Double(video.sample) }, set: { video.seek(Int($0)) }),
                                in: 0...Double(max(1, video.frameCount - 1)), step: 1)
                             .accessibilityLabel("Presentation frame")
+                            .accessibilityValue("Frame \(video.sample + 1) of \(video.frameCount), \(video.currentTimeLabel)")
                         Text(video.currentTimeLabel).monospacedDigit()
                         Toggle("Original", isOn: $video.showOriginal).toggleStyle(.button)
                     }.padding(12).disabled(video.source == nil || !video.selectionMatches)
+                    if let source = video.source, video.selectionMatches {
+                        HStack {
+                            Picker("Preview zoom", selection: Binding(
+                                get: { video.inspectSourcePixels }, set: { video.setSourceInspection($0) }
+                            )) {
+                                Text("Fit").tag(false)
+                                Text("100%").tag(true)
+                            }
+                            .pickerStyle(.segmented)
+                            .fixedSize()
+                            .disabled(video.playing)
+                            if let image = video.previewing {
+                                let scaled = image.width != source.orientedWidth || image.height != source.orientedHeight
+                                Text("\(scaled ? "Proxy" : "Source") · \(image.width) × \(image.height)")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }.padding(.horizontal, 12).padding(.bottom, 8)
+                    }
                     if video.frameCount > 0 { timeline }
                 }.frame(minWidth: 560)
                 ScrollView {
@@ -133,6 +154,17 @@ struct VideoWorkspace: View {
         .alert("Video Grading", isPresented: Binding(get: { video.issue != nil }, set: { if !$0 { video.issue = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(video.issue ?? "") }
+    }
+
+    @ViewBuilder
+    private func previewImage(_ image: CGImage) -> some View {
+        if model.displayedSourcePixels {
+            ScrollView([.horizontal, .vertical]) {
+                Image(decorative: image, scale: displayScale).interpolation(.none)
+            }.defaultScrollAnchor(.center)
+        } else {
+            Image(decorative: image, scale: 1).resizable().scaledToFit()
+        }
     }
 
     private var timeline: some View {

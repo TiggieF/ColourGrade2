@@ -4,6 +4,22 @@ import ThemeGradeContracts
 @testable import ThemeGradeCore
 
 final class ColorTests: XCTestCase {
+    @MainActor
+    func testCancelledTaskReceivesSwiftCancellationFromRenderer() async throws {
+        let renderer = try ColorRenderer()
+        let recipe = newStill()
+        let task = Task.detached {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try renderer.render([0.1, 0.2, 0.3, 1], width: 1, height: 1, recipe: recipe)
+        }
+        do {
+            _ = try await task.value
+            XCTFail("A cancelled render returned pixels.")
+        } catch is CancellationError {
+            // A paused or superseded preview can exit without surfacing a render failure.
+        }
+    }
+
     func testNativeWrapperUsesDistinctViewAndExportEncodings() throws {
         let renderer = try ColorRenderer()
         var recipe = newStill(output: .rec709)

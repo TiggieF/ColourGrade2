@@ -29,7 +29,7 @@ extension VideoStudio {
             guard samples.indices.contains(rangeStart) else { throw VideoMediaError.read("Select a valid export range.") }
             let start = samples[rangeStart].time
             let end = rangeEnd.flatMap { samples.indices.contains($0) ? samples[$0].time : nil } ?? source.frameIndex.coverage.end
-            let baseRate = exactEncoderRate(source)
+            let baseRate = Self.exactEncoderRate(source)
             let n: Int32 = conversion ? 24 : baseRate.0
             let d: Int32 = conversion ? 1 : baseRate.1
             let frames = (rangeEnd ?? samples.count) - rangeStart
@@ -173,7 +173,7 @@ extension VideoStudio {
         }
     }
 
-    private func exactEncoderRate(_ source: VideoSource) -> (Int32, Int32) {
+    nonisolated static func exactEncoderRate(_ source: VideoSource) -> (Int32, Int32) {
         if let first = source.frameIndex.samples.first, !source.frameIndex.isVariableFrameRate,
            let denominator = Int32(exactly: first.duration.ticks), denominator > 0 {
             return (first.duration.timescale, denominator)

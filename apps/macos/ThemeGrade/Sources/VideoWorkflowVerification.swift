@@ -95,6 +95,14 @@ enum VideoWorkflowVerification {
             throw ContractError.invalid("Video preview orientation or dimensions are incorrect.")
         }
         let seekTime = renderStart.duration(to: .now)
+        let inspection = try VideoStudio.renderPreview(frame.rgba, source: source, recipe: recipe.resolved(at: start.pts),
+                                                       renderer: renderer, lut: nil, sourcePixels: true)
+        guard inspection.sourcePixels, !preview.sourcePixels,
+              inspection.graded.width == source.orientedWidth, inspection.original.width == source.orientedWidth,
+              inspection.graded.height == source.orientedHeight, inspection.original.height == source.orientedHeight,
+              inspection.proxy.width == expectedWidth, inspection.proxy.height == expectedHeight else {
+            throw ContractError.invalid("Source inspection did not preserve the oriented frame and bounded reference proxy.")
+        }
 
         let master = output.appendingPathComponent("master.mov")
         let geometry = try VideoOutputGeometry(sourceWidth: source.orientedWidth, sourceHeight: source.orientedHeight, review: false)

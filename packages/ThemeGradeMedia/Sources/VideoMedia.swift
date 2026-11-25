@@ -346,20 +346,33 @@ public enum VideoMedia {
         if verticalFactor == 1 || location.map(top.contains) == true { originY = 0 }
         else if location.map(bottom.contains) == true { originY = 1 }
         else { originY = 0.5 }
-        func sampleChroma(_ x: Int, _ y: Int, _ channel: Int) -> Double {
-            let cx = max(0, min(Double(chromaWidth - 1), (Double(x) - originX) / 2))
-            let cy = max(0, min(Double(chromaHeight - 1), (Double(y) - originY) / Double(verticalFactor)))
-            let x0 = Int(cx), y0 = Int(cy)
-            let x1 = min(x0 + 1, chromaWidth - 1), y1 = min(y0 + 1, chromaHeight - 1)
-            let dx = cx - Double(x0), dy = cy - Double(y0)
-            let top = code(chroma, y0, 2 * x0 + channel, stride: chromaRow) * (1 - dx)
-                + code(chroma, y0, 2 * x1 + channel, stride: chromaRow) * dx
-            let bottom = code(chroma, y1, 2 * x0 + channel, stride: chromaRow) * (1 - dx)
-                + code(chroma, y1, 2 * x1 + channel, stride: chromaRow) * dx
-            return (top * (1 - dy) + bottom * dy - cOffset) / cDiv
+        func chromaAxis(count: Int, chromaCount: Int, origin: Double, factor: Double)
+            -> [(lower: Int, upper: Int, fraction: Double)] {
+            (0..<count).map { position in
+                let coordinate = max(0, min(Double(chromaCount - 1), (Double(position) - origin) / factor))
+                let lower = Int(coordinate)
+                return (lower, min(lower + 1, chromaCount - 1), coordinate - Double(lower))
+            }
         }
+        let horizontal = chromaAxis(count: width, chromaCount: chromaWidth, origin: originX, factor: 2)
+        let vertical = chromaAxis(count: height, chromaCount: chromaHeight, origin: originY,
+                                  factor: Double(verticalFactor))
+
+        @inline(__always)
+        func sampleChroma(_ x: (lower: Int, upper: Int, fraction: Double),
+                          _ y: (lower: Int, upper: Int, fraction: Double), _ channel: Int) -> Double {
+            let left = 2 * x.lower + channel
+            let right = 2 * x.upper + channel
+            let top = code(chroma, y.lower, left, stride: chromaRow) * (1 - x.fraction)
+                + code(chroma, y.lower, right, stride: chromaRow) * x.fraction
+            let bottom = code(chroma, y.upper, left, stride: chromaRow) * (1 - x.fraction)
+                + code(chroma, y.upper, right, stride: chromaRow) * x.fraction
+            return (top * (1 - y.fraction) + bottom * y.fraction - cOffset) / cDiv
+        }
+
         var rgba = [Float](repeating: 1, count: width * height * 4)
         for y in 0..<outHeight {
+            try Task.checkCancellation()
             for x in 0..<outWidth {
                 let sx: Int, sy: Int
                 switch orientation {
@@ -373,8 +386,10 @@ public enum VideoMedia {
                 default: (sx, sy) = (x, y)
                 }
                 let yp = (code(yPlane, sy, sx, stride: yRow) - yOffset) / yDiv
-                let cb = sampleChroma(sx, sy, 0)
-                let cr = sampleChroma(sx, sy, 1)
+                let xWeights = horizontal[sx]
+                let yWeights = vertical[sy]
+                let cb = sampleChroma(xWeights, yWeights, 0)
+                let cr = sampleChroma(xWeights, yWeights, 1)
                 let i = (y * outWidth + x) * 4
                 rgba[i] = Float(yp + 1.5748 * cr)
                 rgba[i + 1] = Float(yp - 0.1873242729306488 * cb - 0.4681242729306488 * cr)

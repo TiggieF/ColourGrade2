@@ -54,11 +54,23 @@ The bundled capability report uses an actual generated encode/decode probe. It v
 
 A separate 3-second, 72-frame 4K24 source ran a native full-resolution ProRes export alongside a 1280-pixel preview processing workload. Both delivered all 72 frames and callback evidence confirmed overlap. The joint interval was 28.594 s. Preview processing p95 was 400.76 ms. Peak RSS was 820,707,328 bytes, about 783 MiB. A subsequent export was cancelled after frame processing began and left no published output. The test used the Metal backend, a global recipe and no audio in this concurrency fixture. It measures preview processing rather than display presentation. Evidence is in `.build/evidence/uhd-concurrency.log`.
 
+### P2 viewer and decoder follow-up
+
+The native verification used the generated 3840 × 2160 H.264 clip. Fit reported a 1280 × 720 proxy. Switching to 100% showed the previous-preview label during the render, then reported the full 3840 × 2160 image with horizontal and vertical scrolling. Playback returned to Fit. Pausing surfaced a cancellation error in the first candidate build. After correcting the Swift renderer bridge, playback paused on frame 7 of 72 and the valid proxy remained visible. A regression test checks the Swift cancellation type.
+
+Keyboard navigation on the earlier packaged build moved from Import to Detect Shots, Export and Previous Frame. Space stepped from frame 24 to 23. The presentation slider stepped to frame 22 with Left Arrow. The exposure slider responded to Right Arrow, and Space on Save Scoped Grade saved +0.40 EV. The video slider now exposes a human-readable frame number and source time. These observations cover keyboard focus and the accessibility tree on the exercised controls. VoiceOver speech and Reduce Motion remain unverified.
+
+The updated decoder precomputes the bilinear chroma coordinates per axis and uses the same weights for both channels. One matched 12-frame UHD run measured 4.031 s before and 3.500 s after for master export. FFmpeg independently decoded both masters to 10-bit 4:2:2 and returned the same video SHA-256, `2d36cf1d0ac8f46c7ce173da01742480834e62111baf40f6907be475aefe0fc8`. The neutral 10-bit fixture kept all 877 legal luma codes with zero difference on the first identity-graded frame. The six-source smoke verified H.264, ProRes, VFR, the neutral ramp, physical rotation and UHD, including full-size original/graded viewer buffers and the bounded reference proxy.
+
+The viewer candidate's 72-frame overlap retest completed in 26.272 s, with 406.21 ms p95 preview processing latency and 774,619,136 bytes peak RSS. Both streams retained all 72 frames, and cancellation after export began left no final output. Raw runs are in `.build/evidence/p2-uhd-{before,after}.log`, `.build/evidence/p2-zoom-video-matrix.log` and `.build/evidence/p2-zoom-uhd-overlap.log`. The single-run comparison is fixture-specific. The 1.5× UHD export target remains unmet.
+
+The `tools/themegrade benchmark-video SOURCE` command runs three fresh app processes with the same global grade and uses the native ProRes writer with source audio enabled. It checks every reopened presentation interval and saves the build manifest, master, hashes, PCM sample count, wall time, thermal state and process RSS for each run. A short AAC fixture preflight retained 24 frames and 48,000 PCM samples.
+
 ### Acceptance limits
 
-- The native keyboard/AX work demonstrated import, named controls, exposure save, reopen and playback. A full VoiceOver and reduced-motion walkthrough remains unrun.
+- The native keyboard/AX work demonstrated import, named controls, exposure save, reopen, playback and scoped video edits. The full VoiceOver and Reduce Motion walkthrough required for G-P1 remains open.
 - Native exports use the selected clip occurrence and its explicit source range. Multiple graded occurrences can produce separate deliverables. A single assembled multi-clip video is outside the verified workflow.
-- Sustained long-stream behaviour beyond the 72-frame concurrency sample and full interactive presentation timings remain unmeasured. The reported 4K export missed its proposed throughput target.
+- The performance protocol still calls for repeated 60-second exports, long-stream memory and thermal evidence, and interactive presentation timings. G-P2 acceptance remains open. The reported 4K export missed its aspirational throughput target.
 - P3 tracked masks, appearance locks and learned preference ranking, plus P4/P5 editor integration and production distribution, remain future stages.
 
 Raw exact outputs and test counts are in `.build/evidence/smoke-p0-p2-{generated,real,video}.log`, `.build/evidence/final-native-tests.log`, `.build/evidence/final-worker-tests.log`, `.build/evidence/final-core-tests.log` and `.build/evidence/native-capabilities.json`.
