@@ -16,7 +16,7 @@ Planning revision 1.1.0, 25 November 2026. This is the implementation inventory 
 
 Defaults marked **Proposed** fill product or presentation gaps for implementation review. **Explicit** means the user must make the indicated choice. **Derived** means resolve and display the actual value where useful. **Gated** means expose an enabled control only under its tested capability. Other defaults and bounds are sourced from the indicated contracts. Applicable controls reject invalid numeric or enum input through the domain validator. Preflight shows a disabled option's reason and an available supported route when useful.
 
-The settings window groups app preferences and policy. The viewer and inspector hold editing controls. Import, Export and Editor Exchange own decisions made for a particular asset or job. Theme management holds theme actions. Settings and About expose the build/capability summary. This routing adds no second store for canonical recipe, feedback or export state.
+The Settings view groups app preferences and policy in the main workspace. The viewer and inspector hold editing controls. Import, Export and Editor Exchange own decisions made for a particular asset or job. Theme management holds theme actions. Settings and About expose the build and capability summary. This routing keeps canonical recipe, feedback and export state in their existing owners.
 
 ## 2. Viewer, accessibility and local workflow
 
@@ -104,7 +104,7 @@ Owners are [05_COLOR_ENGINE.md](05_COLOR_ENGINE.md), [06_VIDEO_AND_MASKS.md](06_
 | Keyframe interpolation | Per-shot compile uses `hold`. Valid authored transitions use `hold` or `linear`. | Recipe, P2 global/P3 local. Complete OpsV1, exact PTS and deterministic behaviour at boundaries; terminate interpolation at cuts under 06. |
 | Region selection | Manual polygon/box/brush with additive/subtractive corrections. Optional model click/box suggestions **gated**. | Mask artifact, P3. Coordinates use the orientation-normalized source. |
 | Mask feather | **Proposed** 0 px for new manual masks; valid radius [0,32] in mask pixels. | Mask revision, P3. Store the processed plane and parameters. Map the overlay through the recorded view-to-source transform. |
-| Mask tracking and anchor | Manual anchor path; pinned baseline `farneback_v1` for propagation. Optional `sam2_adapter` **gated**. | Analysis job/artifact, P3. Correct anchors, explicitly mark invisibility or restrict source range. Store immutable revision and provenance. |
+| Mask tracking and anchor | Manual anchor path. The development build opts into the pinned `farneback_v1` worker with `THEMEGRADE_PACKAGE_TRACKING=1`. Optional `sam2_adapter` **gated**. | Analysis job/artifact, P3. Correct anchors, explicitly mark invisibility or restrict source range. Store immutable revision and provenance. |
 | Tracking review | `proposed`, `needs_review`, `approved`, `rejected`; individual sample visibility `visible`, `invisible`, `unknown`. | Mask revision, P3. Review exact span; final export requires approved coverage. Confidence is a diagnostic. |
 | Local layer enable/range | Select a validated mask revision and exact half-open range. A layer is inactive outside its range. | Recipe, P3. Range and keyframe edits create new versions; scope remains explicit. |
 | Local layer opacity/order | **Proposed** initial 1; finite [0,1]. Apply in explicit array order. | Recipe, P3. Uses full OpsV1. LUT is global only. |
