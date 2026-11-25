@@ -66,8 +66,8 @@ struct FrozenEditorExport: Sendable {
                 expectedFrameRateNumerator: rate.0, expectedFrameRateDenominator: rate.1,
                 sourcePixelFormat: source.decoderPixelFormat, contentWidth: geometry.contentWidth,
                 contentHeight: geometry.contentHeight)
-            let local = try recipe.localLayers.isEmpty ? nil : state.freezeLocalGrade(gradeID: binding.gradeID,
-                sourceRange: binding.handles.exportRange)
+            let local = try recipe.hasSpatialEdits ? state.freezeLocalGrade(gradeID: binding.gradeID,
+                sourceRange: binding.handles.exportRange) : nil
             if let local { dependencies.formUnion(local.dependencyDigests) }
             inputs.append(Occurrence(binding: binding, source: source, recipe: recipe, lut: try lutForRecipe(recipe),
                                      geometry: geometry, options: options, localGrade: local))
