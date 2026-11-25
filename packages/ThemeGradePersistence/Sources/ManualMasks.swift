@@ -206,6 +206,9 @@ extension ProjectCoordinator {
         for row in try db.query(Self.maskRevisionRows + "ORDER BY t.source_asset_id,r.id") {
             let bundle = try maskBundle(row)
             if bundle.reviewState == .approved { approvedDigests.insert(try row.text("manifest_sha256")) }
+            if bundle.creationMethod == .farnebackV1 && bundle.reviewState != .approved {
+                try verifyStoredTrackedMask(row, bundle: bundle)
+            }
             guard bundle.creationMethod == .manual else { continue }
             let id = try row.id("clip_instance_id")
             let clip = try self.clip(id: id)
