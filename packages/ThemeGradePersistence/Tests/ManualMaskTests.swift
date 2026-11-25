@@ -5,6 +5,173 @@ import ThemeGradePersistence
 import XCTest
 
 final class ManualMaskTests: XCTestCase {
+    func testApprovalCreatesANonsemanticRevisionForTheExactSavedAnchor() throws {
+        try withVideo { root, state, project, frame, _ in
+            _ = try state.saveManualMask(projectID: project.id, expectedRevision: 2, frame: frame,
+                                         label: "Top left", edits: [topLeftBox],
+                                         viewport: MaskViewRect(x: 0, y: 0, width: 100, height: 100))
+            let prior = try XCTUnwrap(state.manualMasks(projectID: project.id, frame: frame).only)
+            let clipBefore = try state.clip(id: frame.clipID)
+            let commandID = ProjectCoordinator.newID()
+            let receipt = try state.reviewMaskRevision(projectID: project.id, expectedRevision: 3, frame: frame,
+                regionID: prior.id, priorManifestDigest: prior.manifestDigest, sourceRange: prior.sourceRange,
+                commandID: commandID)
+            XCTAssertEqual(receipt.beforeRevision, 3)
+            XCTAssertEqual(receipt.afterRevision, 3)
+            XCTAssertEqual(try state.reviewMaskRevision(projectID: project.id, expectedRevision: 3, frame: frame,
+                regionID: prior.id, priorManifestDigest: prior.manifestDigest, sourceRange: prior.sourceRange,
+                commandID: commandID), receipt)
+            XCTAssertEqual(try state.clip(id: frame.clipID).workingGradeID, clipBefore.workingGradeID)
+            XCTAssertTrue(try state.feedback(projectID: project.id).isEmpty)
+            XCTAssertTrue(try state.approvedExamples(projectID: project.id).isEmpty)
+
+            let reopened = try ProjectCoordinator(root: root)
+            let approved = try XCTUnwrap(reopened.manualMasks(projectID: project.id, frame: frame).only)
+            XCTAssertEqual(approved.id, prior.id)
+            XCTAssertEqual(approved.reviewState, .approved)
+            XCTAssertEqual(approved.plane, prior.plane)
+            XCTAssertNotEqual(approved.manifestDigest, prior.manifestDigest)
+            let original = try MaskBundle.decode(reopened.artifact(digest: prior.manifestDigest))
+            let review = try MaskBundle.decode(reopened.artifact(digest: approved.manifestDigest))
+            XCTAssertEqual(original.reviewState, .proposed)
+            XCTAssertTrue(receipt.affectedIDs.contains(review.revisionID))
+            XCTAssertEqual(review.samples.map(\.sampleIndex), [1])
+            let eventID = try XCTUnwrap(review.samples.first?.provenance.reviewEventID)
+            XCTAssertNotEqual(eventID, review.revisionID)
+            XCTAssertTrue(receipt.affectedIDs.contains(eventID))
+            XCTAssertEqual(review.dependencyDigests, original.dependencyDigests)
+            try reopened.verifyIntegrity()
+        }
+    }
+
+    func testPortableApprovalAuthenticatesOnlyTheExactBoundMaskAndNeedsItsNativeEvent() throws {
+        try withVideo { root, state, project, frame, _ in
+            _ = try state.saveManualMask(projectID: project.id, expectedRevision: 2, frame: frame,
+                                         label: "Top left", edits: [topLeftBox],
+                                         viewport: MaskViewRect(x: 0, y: 0, width: 100, height: 100))
+            let proposed = try XCTUnwrap(state.manualMasks(projectID: project.id, frame: frame).only)
+            let receipt = try state.reviewMaskRevision(projectID: project.id, expectedRevision: 3, frame: frame,
+                regionID: proposed.id, priorManifestDigest: proposed.manifestDigest, sourceRange: proposed.sourceRange)
+            let approved = try XCTUnwrap(state.manualMasks(projectID: project.id, frame: frame).only)
+            let manifest = try MaskBundle.decode(state.artifact(digest: approved.manifestDigest))
+            let eventID = try XCTUnwrap(manifest.samples.first?.provenance.reviewEventID)
+            let portable = root.appending(path: "Review.themegrade")
+            _ = try state.exportProjectBundle(projectID: project.id, to: portable)
+            let imported = try ProjectCoordinator(root: root.appending(path: "Imported"))
+            _ = try imported.importBundle(from: portable)
+            XCTAssertEqual(try imported.authenticateMaskForFinalExport(projectID: project.id, clipID: frame.clipID,
+                mappingID: frame.mappingID, regionID: approved.id, manifestDigest: approved.manifestDigest,
+                sourceBinding: manifest.binding, sourceRange: approved.sourceRange), manifest)
+            XCTAssertThrowsError(try imported.authenticateMaskForFinalExport(projectID: project.id, clipID: frame.clipID,
+                mappingID: frame.mappingID, regionID: approved.id, manifestDigest: proposed.manifestDigest,
+                sourceBinding: manifest.binding, sourceRange: approved.sourceRange)) { error in
+                    XCTAssertEqual(error as? MaskBundleError, .reviewRequired)
+                }
+            let wrongSource = MaskSourceBinding(sourceAssetID: ProjectCoordinator.newID(), sourceMediaDigest: frame.sourceMediaDigest,
+                frameIndexDigest: frame.frameIndexDigest, orientationTransformDigest: manifest.binding.orientationTransformDigest)
+            XCTAssertThrowsError(try imported.authenticateMaskForFinalExport(projectID: project.id, clipID: frame.clipID,
+                mappingID: frame.mappingID, regionID: approved.id, manifestDigest: approved.manifestDigest,
+                sourceBinding: wrongSource, sourceRange: approved.sourceRange)) { error in
+                    XCTAssertEqual(error as? MaskBundleError, .sourceMismatch)
+                }
+            let extraFrame = try RationalRange(start: RationalTime(ticks: 3, timescale: 1000), end: approved.sourceRange.end)
+            XCTAssertThrowsError(try imported.authenticateMaskForFinalExport(projectID: project.id, clipID: frame.clipID,
+                mappingID: frame.mappingID, regionID: approved.id, manifestDigest: approved.manifestDigest,
+                sourceBinding: manifest.binding, sourceRange: extraFrame))
+
+            let entitiesURL = portable.appending(path: "entities.json")
+            var entities = try jsonObject(at: entitiesURL)
+            var tables = try XCTUnwrap(entities["tables"] as? [String: Any])
+            let events = try XCTUnwrap(tables["project_events"] as? [[String: Any]])
+            let id = eventID.uuidString.lowercased()
+            let event = try XCTUnwrap(events.first { $0["id"] as? String == id })
+            XCTAssertEqual(event["event_type"] as? String, "MaskRevisionReviewed")
+            let digest = try XCTUnwrap(event["payload_sha256"] as? String)
+            let payload = try jsonObject(at: portable.appending(path: "objects/sha256/\(digest.prefix(2))/\(digest.dropFirst(2).prefix(2))/\(digest)"))
+            XCTAssertEqual(payload["actor"] as? String, "user")
+            XCTAssertEqual(payload["explicit"] as? Bool, true)
+            XCTAssertEqual(payload["created_at"] as? String, receipt.committedAt)
+            XCTAssertEqual(payload["prior_manifest_sha256"] as? String, proposed.manifestDigest)
+            XCTAssertEqual(payload["approved_manifest_sha256"] as? String, approved.manifestDigest)
+            let span = try XCTUnwrap(payload["source_range"])
+            XCTAssertEqual(try CanonicalJSON.decode(RationalRange.self, from: JSONSerialization.data(withJSONObject: span)),
+                           approved.sourceRange)
+
+            tables["project_events"] = events.filter { $0["id"] as? String != id }
+            entities["tables"] = tables
+            let modified = try CanonicalJSON.canonicalize(JSONSerialization.data(withJSONObject: entities))
+            try modified.write(to: entitiesURL)
+            let checksumsURL = portable.appending(path: "checksums.json")
+            var checksums = try jsonObject(at: checksumsURL)
+            var files = try XCTUnwrap(checksums["files"] as? [String: String])
+            files["entities.json"] = ContentDigest.sha256(modified)
+            checksums["files"] = files
+            try CanonicalJSON.canonicalize(JSONSerialization.data(withJSONObject: checksums)).write(to: checksumsURL)
+            let incomplete = try ProjectCoordinator(root: root.appending(path: "Incomplete"))
+            XCTAssertThrowsError(try incomplete.importBundle(from: portable)) { error in
+                XCTAssertEqual(error as? MaskBundleError, .reviewRequired)
+            }
+        }
+    }
+
+    func testReviewRejectsStaleAndMismatchedInputsAndRollsBackOnCommitFailure() throws {
+        try withVideo { root, state, project, frame, original in
+            _ = try state.saveManualMask(projectID: project.id, expectedRevision: 2, frame: frame,
+                                         label: "Top left", edits: [topLeftBox],
+                                         viewport: MaskViewRect(x: 0, y: 0, width: 100, height: 100))
+            let proposed = try XCTUnwrap(state.manualMasks(projectID: project.id, frame: frame).only)
+            XCTAssertThrowsError(try state.reviewMaskRevision(projectID: project.id, expectedRevision: 2, frame: frame,
+                regionID: proposed.id, priorManifestDigest: proposed.manifestDigest, sourceRange: proposed.sourceRange)) { error in
+                    XCTAssertEqual(error as? PersistenceError, .stale(expected: 2, actual: 3))
+                }
+            XCTAssertThrowsError(try state.reviewMaskRevision(projectID: project.id, expectedRevision: 3, frame: frame,
+                regionID: proposed.id, priorManifestDigest: ContentDigest.sha256(Data("another revision".utf8)),
+                sourceRange: proposed.sourceRange))
+            let clip = try state.clip(id: frame.clipID)
+            let wrongFrame = frameAt(frame, clip: clip, index: 0, pts: frame.pts)
+            XCTAssertThrowsError(try state.reviewMaskRevision(projectID: project.id, expectedRevision: 3, frame: wrongFrame,
+                regionID: proposed.id, priorManifestDigest: proposed.manifestDigest, sourceRange: proposed.sourceRange))
+            let trimmed = try RationalRange(start: frame.pts, end: RationalTime(ticks: 62, timescale: 1000))
+            XCTAssertThrowsError(try state.reviewMaskRevision(projectID: project.id, expectedRevision: 3, frame: frame,
+                regionID: proposed.id, priorManifestDigest: proposed.manifestDigest, sourceRange: trimmed))
+            let source = root.appending(path: "Fixture.mov")
+            try Data("A different video".utf8).write(to: source)
+            XCTAssertThrowsError(try state.reviewMaskRevision(projectID: project.id, expectedRevision: 3, frame: frame,
+                regionID: proposed.id, priorManifestDigest: proposed.manifestDigest, sourceRange: proposed.sourceRange,
+                previewSourceURL: source))
+            try original.write(to: source)
+
+            let duplicate = try state.addVideoOccurrence(projectID: project.id, expectedRevision: 3, from: frame.clipID)
+            let secondClip = try state.clip(id: XCTUnwrap(duplicate.clipID))
+            let otherFrame = frameAt(frame, clip: secondClip, index: frame.sampleIndex, pts: frame.pts)
+            XCTAssertThrowsError(try state.reviewMaskRevision(projectID: project.id, expectedRevision: 4, frame: otherFrame,
+                regionID: proposed.id, priorManifestDigest: proposed.manifestDigest, sourceRange: proposed.sourceRange))
+
+            enum Interruption: Error { case beforeCommit }
+            let interrupted = try ProjectCoordinator(root: root) { checkpoint in
+                if checkpoint == .beforeCommandCommit { throw Interruption.beforeCommit }
+            }
+            let commandID = ProjectCoordinator.newID()
+            XCTAssertThrowsError(try interrupted.reviewMaskRevision(projectID: project.id, expectedRevision: 4, frame: frame,
+                regionID: proposed.id, priorManifestDigest: proposed.manifestDigest, sourceRange: proposed.sourceRange,
+                commandID: commandID)) { error in
+                    XCTAssertEqual(error as? Interruption, .beforeCommit)
+                }
+            XCTAssertEqual(try state.manualMasks(projectID: project.id, frame: frame).only?.manifestDigest, proposed.manifestDigest)
+            XCTAssertEqual(try state.project(id: project.id).revision, 4)
+            try state.verifyIntegrity()
+
+            _ = try state.reviewMaskRevision(projectID: project.id, expectedRevision: 4, frame: frame,
+                regionID: proposed.id, priorManifestDigest: proposed.manifestDigest, sourceRange: proposed.sourceRange,
+                commandID: commandID)
+            XCTAssertEqual(try state.manualMasks(projectID: project.id, frame: frame).only?.reviewState, .approved)
+        }
+    }
+
+    private func jsonObject(at url: URL) throws -> [String: Any] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    }
+
     func testRotatedManualMaskReopensAtItsExactVariableRateSampleAndOccurrence() throws {
         try withVideo { root, state, project, frame, original in
             let viewport = MaskViewRect(x: 0, y: 0, width: 100, height: 100)

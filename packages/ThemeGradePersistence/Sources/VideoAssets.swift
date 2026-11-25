@@ -144,7 +144,8 @@ extension ProjectCoordinator {
         try insertLocator(assetID: id, digest: prepared.sourceDigest, bookmark: prepared.bookmark, at: time)
     }
 
-    private static func verifyFrameIndex(_ data: Data, sourceRange: RationalRange) throws {
+    @discardableResult
+    static func verifyFrameIndex(_ data: Data, sourceRange: RationalRange) throws -> [RationalTime] {
         struct Index: Decodable {
             struct Sample: Decodable {
                 let sampleIndex: Int
@@ -191,6 +192,7 @@ extension ProjectCoordinator {
         guard lastEnd == sourceRange.end else {
             throw PersistenceError.invalid("Frame index ends outside the declared presentation range")
         }
+        return index.samples.map(\.pts)
     }
 
     public func clipSourceRange(clipID: UUID) throws -> RationalRange {

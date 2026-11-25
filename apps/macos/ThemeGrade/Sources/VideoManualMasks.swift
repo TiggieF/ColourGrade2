@@ -48,7 +48,7 @@ final class VideoMaskEditor {
     var selectedID: UUID? {
         didSet { if edits.isEmpty { updateOverlay() } }
     }
-    var proposed: Bool { edits.isEmpty && selectedID != nil }
+    var selectedMask: SavedManualMask? { saved.first { $0.id == selectedID } }
     var hasDrawing: Bool { !edits.isEmpty || !vertices.isEmpty }
     var canSave: Bool { draftHasCoverage && vertices.isEmpty && renderedFeatherRadius == featherRadius }
 
@@ -127,7 +127,7 @@ final class VideoMaskEditor {
     func updateOverlay() {
         if edits.isEmpty {
             draftHasCoverage = false
-            overlay = saved.first { $0.id == selectedID }.flatMap { Self.overlayImage($0.plane.littleEndianBytes, size: $0.plane.size) }
+            overlay = selectedMask.flatMap { Self.overlayImage($0.plane.littleEndianBytes, size: $0.plane.size) }
             return
         }
         do {
@@ -157,6 +157,24 @@ final class VideoMaskEditor {
             try video.studio.refreshProject(choose: frame.clipID)
             self.load(frame, from: video, force: true)
             video.status = "Saved a proposed mask on frame \(frame.sampleIndex + 1)."
+        }
+    }
+
+    func approve(in video: VideoStudio) {
+        guard !hasDrawing, video.readyForMaskDrawing, let frame, video.manualMaskFrame == frame,
+              let mask = selectedMask, mask.reviewState == .proposed, let project = video.project,
+              let sourceURL = video.source?.url, let store = video.studio.coordinator else { return }
+        let previewGeneration = video.focusGeneration
+        video.launchOperation(status: "Approving mask…") { video, operation in
+            try video.checkOperation(operation)
+            guard video.manualMaskFrame == frame, video.focusGeneration == previewGeneration,
+                  self.selectedMask?.manifestDigest == mask.manifestDigest, !self.hasDrawing else { return }
+            _ = try store.reviewMaskRevision(projectID: project.id, expectedRevision: project.revision, frame: frame,
+                regionID: mask.id, priorManifestDigest: mask.manifestDigest, sourceRange: mask.sourceRange,
+                previewSourceURL: sourceURL)
+            self.load(frame, from: video, force: true)
+            self.selectedID = mask.id
+            video.status = "Approved the mask on frame \(frame.sampleIndex + 1)."
         }
     }
 
@@ -210,8 +228,13 @@ struct VideoMaskControls: View {
                 }
                 .disabled(editor.hasDrawing)
             }
-            if editor.proposed, let frame = editor.frame {
-                Text("Proposed · Frame \(frame.sampleIndex + 1)").font(.caption).foregroundStyle(.secondary)
+            if !editor.hasDrawing, let mask = editor.selectedMask, let frame = editor.frame {
+                let state = mask.reviewState == .approved ? "Approved" : "Proposed"
+                Text("\(state) · Frame \(frame.sampleIndex + 1)").font(.caption).foregroundStyle(.secondary)
+                if mask.reviewState == .proposed {
+                    Button("Approve Mask on This Frame") { editor.approve(in: video) }
+                        .disabled(!video.readyForMaskDrawing || video.manualMaskFrame != frame)
+                }
             }
             Picker("Drawing tool", selection: $editor.tool) {
                 ForEach(ManualMaskTool.allCases, id: \.self) { tool in Text(tool.rawValue).tag(tool) }

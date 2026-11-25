@@ -13,6 +13,7 @@ struct Mutation {
     var bindings: [String: UUID] = [:]
     var candidates: [String: UUID] = [:]
     var semantic = false
+    var projectEvent: (id: UUID, payloadDigest: String)?
 }
 
 public final class ProjectCoordinator {
@@ -225,8 +226,8 @@ public final class ProjectCoordinator {
                     try db.execute("""
                         INSERT INTO project_events(id,project_id,project_revision,event_type,payload_sha256,created_at,semantic_change)
                         VALUES(?,?,?,?,?,?,?)
-                        """, [.uuid(Self.newID()), .uuid(projectID), .int(afterRevision), .text(type),
-                              .text(resultDigest), .text(now), .int(change.semantic ? 1 : 0)])
+                        """, [.uuid(change.projectEvent?.id ?? Self.newID()), .uuid(projectID), .int(afterRevision), .text(type),
+                              .text(change.projectEvent?.payloadDigest ?? resultDigest), .text(now), .int(change.semantic ? 1 : 0)])
                 }
                 try db.execute("""
                     INSERT INTO command_results(command_id,command_sha256,command_type,project_id,before_revision,after_revision,
@@ -320,7 +321,7 @@ public final class ProjectCoordinator {
             }
             try verifyAcceptedGrades()
             try verifyExampleEvidence()
-            try verifyManualMasks()
+            try verifyStoredMasks()
         }
     }
 
