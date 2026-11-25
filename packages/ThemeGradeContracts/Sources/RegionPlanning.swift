@@ -17,6 +17,7 @@ public struct RegionPlanningOption: Equatable, Identifiable, Sendable {
 public struct RegionTargetClarification: Equatable, Sendable {
     public static let reasonCode = "TARGET_AMBIGUOUS"
     public let options: [RegionPlanningOption]
+    public var reasonCode: String { Self.reasonCode }
 
     public init(options: [RegionPlanningOption]) {
         var seen = Set<UUID>()

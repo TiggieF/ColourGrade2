@@ -12,6 +12,7 @@ public struct FrozenRegionPlanning: Sendable {
     public let proposalID: UUID
     public let candidateIDs: [UUID]
     public let target: RegionPlanningTarget
+    public let userFeedbackID: UUID?
     fileprivate let lockID: UUID?
 }
 
@@ -37,7 +38,7 @@ extension ProjectCoordinator {
 
     public func regionPlanningScope(projectID: UUID, expectedRevision: Int64, clipID: UUID, baseGradeID: UUID,
                                     maskRevisionDigest: String, sourceRange: RationalRange,
-                                    allowAppearanceLock: Bool = false) throws -> FrozenRegionPlanning {
+                                    allowAppearanceLock: Bool = false, userFeedbackID: UUID? = nil) throws -> FrozenRegionPlanning {
         try locked {
             try db.transaction {
                 let project = try project(id: projectID)
@@ -48,6 +49,19 @@ extension ProjectCoordinator {
                 let base = try grade(id: baseGradeID)
                 let recipe = try recipe(gradeID: baseGradeID)
                 let mask = try authenticatedRegionMask(clip: clip, digest: maskRevisionDigest, range: sourceRange)
+                if let userFeedbackID {
+                    let feedback = try required("""
+                        SELECT start_ticks,end_ticks,timescale FROM feedback_events
+                        WHERE id=? AND kind='user_utterance' AND scope='region' AND project_id=?
+                          AND clip_instance_id=? AND region_id=? AND grade_version_id=? AND theme_version_id=?
+                        """, [.uuid(userFeedbackID), .uuid(projectID), .uuid(clipID), .uuid(mask.regionID),
+                              .uuid(baseGradeID), .uuid(project.themeVersionID)], label: "Region planning instruction")
+                    let indexed = try Self.indexedRange(sourceRange)
+                    guard try feedback.int("start_ticks") == indexed.start, try feedback.int("end_ticks") == indexed.end,
+                          try feedback.int("timescale") == indexed.scale else {
+                        throw PersistenceError.conflict("E_STALE_CONTEXT")
+                    }
+                }
                 let editable = recipe.localLayers.filter {
                     $0.maskTrackID == mask.trackID && $0.maskRevisionDigest == maskRevisionDigest
                         && sourceRange.start <= $0.sourceRange.start && $0.sourceRange.end <= sourceRange.end
@@ -60,7 +74,7 @@ extension ProjectCoordinator {
                 return FrozenRegionPlanning(projectID: projectID, projectRevision: expectedRevision, clipID: clipID,
                     mappingID: clip.mappingID, baseGradeID: baseGradeID, baseRecipeDigest: base.recipeDigest,
                     contextID: Self.newID(), proposalID: Self.newID(), candidateIDs: (0..<3).map { _ in Self.newID() },
-                    target: target, lockID: lockID)
+                    target: target, userFeedbackID: userFeedbackID, lockID: lockID)
             }
         }
     }
@@ -72,11 +86,13 @@ extension ProjectCoordinator {
             throw PersistenceError.invalid("A region proposal must use its reserved candidates and edit budget.")
         }
         let context: [String: WireValue] = try [
-            "requested_scope": .string(FeedbackScope.region.rawValue), "allowed_target": WireValue.encode(scope.target.wire()),
-            "base_recipe_sha256": .string(scope.baseRecipeDigest)
+            "requested_scope": .string(FeedbackScope.region.rawValue), "allowed_targets": .array([WireValue.encode(scope.target.wire())]),
+            "source_range": WireValue.encode(scope.target.sourceRange), "base_recipe_sha256": .string(scope.baseRecipeDigest),
+            "user_feedback_id": .uuid(scope.userFeedbackID)
         ]
         let edits: [WireValue] = try candidates.map { candidate in
-            .object(["id": .uuid(candidate.id), "label": .string(try Self.validatedName(candidate.label, max: 80)),
+            for edit in candidate.edits { try scope.target.validate(edit) }
+            return .object(["id": .uuid(candidate.id), "label": .string(try Self.validatedName(candidate.label, max: 80)),
                      "edits": .array(try candidate.edits.map { try WireValue.encode($0.wire()) })])
         }
         return try publishCandidates(projectID: scope.projectID, expectedRevision: scope.projectRevision, clipID: scope.clipID,
@@ -102,7 +118,6 @@ extension ProjectCoordinator {
                                         scope: FrozenRegionPlanning, clip: ClipRecord) throws -> RecipeV1 {
         var recipe = base
         for edit in candidate.edits {
-            try scope.target.validate(edit)
             switch edit {
             case let .setLocalParameter(id, parameter, value):
                 guard let index = recipe.localLayers.firstIndex(where: { $0.id == id }) else {

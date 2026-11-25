@@ -45,6 +45,69 @@ final class ManualMaskTests: XCTestCase {
         }
     }
 
+    func testRegionPlannerUsesExistingTargetsAndPinsAnAuthorizedAppearanceBaseline() throws {
+        try withVideo { _, state, project, frame, _ in
+            let clip = try state.clip(id: frame.clipID)
+            let names = ["Subject", "Jacket"]
+            for (offset, name) in names.enumerated() {
+                let revision = Int64(3 + offset)
+                _ = try state.saveManualMask(projectID: project.id, expectedRevision: revision - 1, frame: frame,
+                    label: name, edits: [topLeftBox], viewport: MaskViewRect(x: 0, y: 0, width: 100, height: 100))
+                let pending = try XCTUnwrap(state.manualMasks(projectID: project.id, frame: frame).first { $0.label == name })
+                let clarification = try state.reviewedRegionPlanningOptions(projectID: project.id, frame: frame)
+                XCTAssertFalse(clarification.options.contains { $0.id == pending.id })
+                _ = try state.reviewMaskRevision(projectID: project.id, expectedRevision: revision, frame: frame,
+                    regionID: pending.id, priorManifestDigest: pending.manifestDigest, sourceRange: pending.sourceRange)
+            }
+            let clarification = try state.reviewedRegionPlanningOptions(projectID: project.id, frame: frame)
+            XCTAssertEqual(clarification.reasonCode, "TARGET_AMBIGUOUS")
+            XCTAssertEqual(clarification.options.map(\.label), ["Jacket", "Subject"])
+            XCTAssertEqual(clarification, try state.reviewedRegionPlanningOptions(projectID: project.id, frame: frame))
+            let jacket = try XCTUnwrap(clarification.options.first)
+            let subject = try XCTUnwrap(clarification.options.last)
+            let instruction = try state.recordInstruction(projectID: project.id, expectedRevision: 4,
+                clipID: clip.id, text: "Keep the jacket unchanged.", scope: .region,
+                region: (jacket.maskRevisionDigest, jacket.sourceRange))
+            let feedbackID = try XCTUnwrap(instruction.feedbackID)
+            let plan = try state.regionPlanningScope(projectID: project.id, expectedRevision: 5,
+                clipID: clip.id, baseGradeID: clip.workingGradeID, maskRevisionDigest: jacket.maskRevisionDigest,
+                sourceRange: jacket.sourceRange, allowAppearanceLock: true, userFeedbackID: feedbackID)
+            XCTAssertEqual(plan.userFeedbackID, feedbackID)
+            let baseline = try state.grade(id: clip.workingGradeID)
+            let options = try state.manualMasks(projectID: project.id, frame: frame)
+            XCTAssertEqual(jacket.id, options.first { $0.label == "Jacket" }?.id)
+            let foreignTrack = try MaskBundle.decode(state.artifact(digest: subject.maskRevisionDigest)).maskTrackID
+            func request(track: UUID, digest: String, baseline: UUID, index: Int = 0) -> RegionPlannerCandidate {
+                .init(id: plan.candidateIDs[index], label: "Keep jacket", edits: [
+                    .requestAppearanceLock(maskTrackID: track, maskRevisionDigest: digest, sourceRange: jacket.sourceRange,
+                                           baselineGradeVersionID: baseline)
+                ])
+            }
+            let valid = request(track: plan.target.maskTrackID, digest: jacket.maskRevisionDigest, baseline: baseline.id)
+            let wrongBaseline = request(track: plan.target.maskTrackID, digest: jacket.maskRevisionDigest,
+                                        baseline: UUIDv7.make(), index: 1)
+            let foreignMask = request(track: foreignTrack, digest: subject.maskRevisionDigest, baseline: baseline.id, index: 1)
+            for invalid in [wrongBaseline, foreignMask] {
+                XCTAssertThrowsError(try state.materializeRegionCandidates(scope: plan,
+                    candidates: [valid, invalid], provenance: "fixture"))
+                XCTAssertTrue(try state.proposals(projectID: project.id, clipID: clip.id).isEmpty)
+            }
+            let receipt = try state.materializeRegionCandidates(scope: plan, candidates: [valid], provenance: "fixture")
+            XCTAssertEqual(receipt, try state.materializeRegionCandidates(scope: plan, candidates: [valid], provenance: "fixture"))
+            let gradeID = try XCTUnwrap(receipt.candidateGrades[valid.id])
+            let stored = try XCTUnwrap(state.recipe(gradeID: gradeID).appearanceLocks.only)
+            XCTAssertEqual(stored.baselineRecipeDigest, baseline.recipeDigest)
+            XCTAssertEqual(stored.baselineGradeVersionID, baseline.id)
+            XCTAssertEqual(stored.maskRevisionDigest, jacket.maskRevisionDigest)
+            XCTAssertEqual(try state.clip(id: clip.id).workingGradeID, baseline.id)
+            let applied = try state.applyCandidate(projectID: project.id, expectedRevision: 5, clipID: clip.id,
+                                                    baseGradeID: baseline.id, gradeID: gradeID)
+            let feedback = try XCTUnwrap(state.feedback(projectID: project.id).first { $0.id == applied.feedbackID })
+            XCTAssertEqual(feedback.scope, .region)
+            XCTAssertNil(try state.clip(id: clip.id).acceptedGradeID)
+        }
+    }
+
     func testAppearanceLockPinsAncestorAcrossEditsUnlockAndPortableReplay() throws {
         try withVideo { root, state, project, frame, _ in
             let initial = try state.clip(id: frame.clipID)

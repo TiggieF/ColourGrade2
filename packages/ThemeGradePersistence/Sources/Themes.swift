@@ -152,10 +152,10 @@ extension ProjectCoordinator {
 
     func insertFeedback(kind: String, scope: FeedbackScope, project: ProjectRecord?, clipID: UUID?, gradeID: UUID?,
                         payload: [String: WireValue], now: String, themeID: UUID? = nil, themeVersionID: UUID? = nil,
-                        id: UUID = UUIDv7.make()) throws -> UUID {
-        guard scope != .region, let themeID = project?.themeID ?? themeID,
+                        id: UUID = UUIDv7.make(), region: (id: UUID, range: RationalRange)? = nil) throws -> UUID {
+        guard (scope == .region) == (region != nil), let themeID = project?.themeID ?? themeID,
               let version = project?.themeVersionID ?? themeVersionID else {
-            throw PersistenceError.invalid("Still feedback needs a supported scope and theme pin")
+            throw PersistenceError.invalid("Feedback needs a supported scope and theme pin")
         }
         var shotID: UUID?
         if scope == .shot {
@@ -164,14 +164,19 @@ extension ProjectCoordinator {
             shotID = try required("SELECT id FROM shots WHERE source_asset_id=? ORDER BY id LIMIT 1",
                                   [.uuid(clip.sourceAssetID)], label: "Imported still shot").id("id")
         }
-        let range = try clipID.map { try Self.indexedRange(clipSourceRange(clipID: $0)) }
+        if let region {
+            guard let clipID else { throw PersistenceError.invalid("Region feedback requires an occurrence") }
+            _ = try required("SELECT id FROM regions WHERE id=? AND clip_instance_id=?",
+                             [.uuid(region.id), .uuid(clipID)], label: "Feedback region")
+        }
+        let range = try clipID.map { id in try Self.indexedRange(region?.range ?? clipSourceRange(clipID: id)) }
         let payloadDigest = try registerJSON(payload, role: "feedback_payload", at: now)
         try db.execute("""
             INSERT INTO feedback_events(id,kind,actor,explicit,scope,project_id,theme_id,theme_version_id,clip_instance_id,
-                shot_id,grade_version_id,start_ticks,end_ticks,timescale,payload_sha256,created_at)
-            VALUES(?,?,'user',1,?,?,?,?,?,?,?,?,?,?,?,?)
+                shot_id,region_id,grade_version_id,start_ticks,end_ticks,timescale,payload_sha256,created_at)
+            VALUES(?,?,'user',1,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """, [.uuid(id), .text(kind), .text(scope.rawValue), .uuid(project?.id), .uuid(themeID), .uuid(version),
-                  .uuid(clipID), .uuid(shotID), .uuid(gradeID), .revision(range?.start),
+                  .uuid(clipID), .uuid(shotID), .uuid(region?.id), .uuid(gradeID), .revision(range?.start),
                   .revision(range?.end), .revision(range?.scale), .text(payloadDigest), .text(now)])
         return id
     }

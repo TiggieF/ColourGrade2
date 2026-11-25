@@ -361,9 +361,18 @@ extension ProjectCoordinator {
             let payload: [String: WireValue] = ["schema_version": "1.0.0", "kind": "candidate_selected",
                 "candidate_id": .uuid(try context.id("candidate_id")), "grade_version_id": .uuid(gradeID), "reason_text": .null]
             let manifest = try jsonArtifact(context.text("manifest_sha256"))
-            let choiceScope: FeedbackScope = manifest.objectValue?["requested_scope"]?.stringValue == "region" ? .region : .shot
-            let feedback = try insertFeedback(kind: "candidate_selected", scope: choiceScope, project: project,
-                                              clipID: clipID, gradeID: gradeID, payload: payload, now: Self.timestamp())
+            let region: (id: UUID, range: RationalRange)?
+            if manifest.objectValue?["requested_scope"]?.stringValue == FeedbackScope.region.rawValue {
+                guard let target = manifest.objectValue?["allowed_targets"]?.arrayValue?.first?.objectValue,
+                      let id = target["region_id"]?.uuidValue, let range = target["source_range"] else {
+                    throw PersistenceError.corrupt("Region proposal is missing its frozen target")
+                }
+                region = try (id, CanonicalJSON.decode(RationalRange.self, from: CanonicalJSON.encode(range)))
+            } else {
+                region = nil
+            }
+            let feedback = try insertFeedback(kind: "candidate_selected", scope: region == nil ? .shot : .region,
+                project: project, clipID: clipID, gradeID: gradeID, payload: payload, now: Self.timestamp(), region: region)
             return Mutation(bindings: ["clip": clipID, "grade": gradeID, "previous_grade": baseGradeID, "feedback": feedback],
                             semantic: true)
         }

@@ -1,5 +1,46 @@
 {
   "$defs": {
+    "AddLocalLayer": {
+      "additionalProperties": false,
+      "properties": {
+        "edit_type": {
+          "const": "add_local_layer"
+        },
+        "layer_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "mask_revision_digest": {
+          "pattern": "^[a-f0-9]{64}$",
+          "type": "string"
+        },
+        "mask_track_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "opacity": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "ops": {
+          "$ref": "#/$defs/Ops"
+        },
+        "source_range": {
+          "$ref": "#/$defs/TimeRange"
+        }
+      },
+      "required": [
+        "edit_type",
+        "layer_id",
+        "mask_track_id",
+        "mask_revision_digest",
+        "source_range",
+        "opacity",
+        "ops"
+      ],
+      "type": "object"
+    },
     "Edit": {
       "oneOf": [
         {
@@ -44,6 +85,18 @@
             "approved_example_id"
           ],
           "type": "object"
+        },
+        {
+          "$ref": "#/$defs/SetLocalParameter"
+        },
+        {
+          "$ref": "#/$defs/SetLocalOpacity"
+        },
+        {
+          "$ref": "#/$defs/AddLocalLayer"
+        },
+        {
+          "$ref": "#/$defs/RequestAppearanceLock"
         }
       ]
     },
@@ -338,6 +391,303 @@
       ],
       "type": "object"
     },
+    "Ops": {
+      "items": false,
+      "maxItems": 6,
+      "minItems": 6,
+      "prefixItems": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op_id": {
+              "const": "exposure"
+            },
+            "params": {
+              "additionalProperties": false,
+              "properties": {
+                "ev": {
+                  "maximum": 4,
+                  "minimum": -4,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "ev"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "op_id",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op_id": {
+              "const": "balance"
+            },
+            "params": {
+              "additionalProperties": false,
+              "properties": {
+                "tint": {
+                  "maximum": 1,
+                  "minimum": -1,
+                  "type": "number"
+                },
+                "warmth": {
+                  "maximum": 1,
+                  "minimum": -1,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "warmth",
+                "tint"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "op_id",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op_id": {
+              "const": "contrast"
+            },
+            "params": {
+              "additionalProperties": false,
+              "properties": {
+                "amount": {
+                  "maximum": 1.5,
+                  "minimum": 0.5,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "amount"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "op_id",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op_id": {
+              "const": "curve"
+            },
+            "params": {
+              "additionalProperties": false,
+              "properties": {
+                "y": {
+                  "items": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "maxItems": 5,
+                  "minItems": 5,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "y"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "op_id",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op_id": {
+              "const": "split_tone"
+            },
+            "params": {
+              "additionalProperties": false,
+              "properties": {
+                "highlight_rgb": {
+                  "items": {
+                    "maximum": 0.1,
+                    "minimum": -0.1,
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "shadow_rgb": {
+                  "items": {
+                    "maximum": 0.1,
+                    "minimum": -0.1,
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "shadow_rgb",
+                "highlight_rgb"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "op_id",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op_id": {
+              "const": "saturation"
+            },
+            "params": {
+              "additionalProperties": false,
+              "properties": {
+                "amount": {
+                  "maximum": 2,
+                  "minimum": 0,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "amount"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "op_id",
+            "params"
+          ],
+          "type": "object"
+        }
+      ],
+      "type": "array"
+    },
+    "RequestAppearanceLock": {
+      "additionalProperties": false,
+      "properties": {
+        "baseline_grade_version_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "edit_type": {
+          "const": "request_appearance_lock"
+        },
+        "mask_revision_digest": {
+          "pattern": "^[a-f0-9]{64}$",
+          "type": "string"
+        },
+        "mask_track_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "source_range": {
+          "$ref": "#/$defs/TimeRange"
+        }
+      },
+      "required": [
+        "edit_type",
+        "mask_track_id",
+        "mask_revision_digest",
+        "source_range",
+        "baseline_grade_version_id"
+      ],
+      "type": "object"
+    },
+    "SetLocalOpacity": {
+      "additionalProperties": false,
+      "properties": {
+        "edit_type": {
+          "const": "set_local_opacity"
+        },
+        "layer_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "value": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "edit_type",
+        "layer_id",
+        "value"
+      ],
+      "type": "object"
+    },
+    "SetLocalParameter": {
+      "additionalProperties": false,
+      "properties": {
+        "edit_type": {
+          "const": "set_local_parameter"
+        },
+        "layer_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "path": {
+          "enum": [
+            "/ops/0/params/ev",
+            "/ops/1/params/warmth",
+            "/ops/1/params/tint",
+            "/ops/2/params/amount",
+            "/ops/3/params/y",
+            "/ops/4/params/shadow_rgb",
+            "/ops/4/params/highlight_rgb",
+            "/ops/5/params/amount"
+          ]
+        },
+        "value": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 5,
+              "minItems": 3,
+              "type": "array"
+            }
+          ]
+        }
+      },
+      "required": [
+        "edit_type",
+        "layer_id",
+        "path",
+        "value"
+      ],
+      "type": "object"
+    },
     "SetParameter": {
       "additionalProperties": false,
       "properties": {
@@ -385,6 +735,41 @@
         "purpose"
       ],
       "title": "SetParameterV1",
+      "type": "object"
+    },
+    "Time": {
+      "additionalProperties": false,
+      "properties": {
+        "ticks": {
+          "pattern": "^(0|-?[1-9][0-9]*)$",
+          "type": "string"
+        },
+        "timescale": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ticks",
+        "timescale"
+      ],
+      "type": "object"
+    },
+    "TimeRange": {
+      "additionalProperties": false,
+      "properties": {
+        "end": {
+          "$ref": "#/$defs/Time"
+        },
+        "start": {
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
       "type": "object"
     }
   },

@@ -340,6 +340,32 @@
     },
     "PlanningContext": {
       "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "requested_scope": {
+                "const": "region"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "allowed_targets": {
+                "items": {
+                  "$ref": "#/$defs/RegionTarget"
+                },
+                "maxItems": 1,
+                "minItems": 1,
+                "type": "array"
+              },
+              "source_range": {
+                "$ref": "#/$defs/TimeRange"
+              }
+            }
+          }
+        }
+      ],
       "properties": {
         "allowed_targets": {
           "items": {
@@ -813,6 +839,74 @@
         "global_lut",
         "local_layers",
         "appearance_locks"
+      ],
+      "type": "object"
+    },
+    "RegionTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "baseline_grade_version_id": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "editable_layer_ids": {
+          "items": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "maxItems": 8,
+          "minItems": 0,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "label": {
+          "maxLength": 120,
+          "minLength": 1,
+          "type": "string"
+        },
+        "mask_revision_digest": {
+          "pattern": "^[a-f0-9]{64}$",
+          "type": "string"
+        },
+        "mask_track_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "new_layer_id": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "region_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "source_range": {
+          "$ref": "#/$defs/TimeRange"
+        }
+      },
+      "required": [
+        "region_id",
+        "label",
+        "mask_track_id",
+        "mask_revision_digest",
+        "source_range",
+        "editable_layer_ids",
+        "new_layer_id",
+        "baseline_grade_version_id"
       ],
       "type": "object"
     },

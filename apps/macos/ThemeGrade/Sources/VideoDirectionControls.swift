@@ -11,6 +11,11 @@ import ThemeGradePlanning
 struct VideoDirectionControls: View {
     @Bindable var video: VideoStudio
     @Bindable var cloud: CloudSettingsModel
+    let region: VideoLocalGradeMask?
+    @State private var regionScope: Bool?
+    @State private var pickedRegion: RegionPlanningOption?
+    @State private var clarification: RegionTargetClarification?
+    @State private var authorizeAppearanceLock = false
     @State private var direction = ""
     @State private var requestID: UUID?
     @State private var task: Task<Void, Never>?
@@ -36,9 +41,47 @@ struct VideoDirectionControls: View {
                         set: { cloud.setProject(project.id, allowed: $0) }
                     ))
                 }
-                Text("Scope: \(video.scope == .shot ? "selected shot" : "selected clip range").")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Picker("Scope", selection: Binding(
+                    get: { usesRegion },
+                    set: { useRegion in
+                        clearDirectionPreview()
+                        regionScope = useRegion
+                        clarification = nil
+                        if useRegion && selectedRegion == nil { showRegionOptions() }
+                    }
+                )) {
+                    Text(video.scope == .shot ? "Selected shot" : "Selected clip range").tag(false)
+                    Text("Region").tag(true)
+                }
+                .disabled(task != nil)
+                if usesRegion {
+                    if let selectedRegion {
+                        HStack {
+                            Text(selectedRegion.label).font(.caption)
+                            Button("Choose Region…") { showRegionOptions() }.font(.caption).disabled(task != nil)
+                        }
+                        Toggle("Allow an appearance lock", isOn: $authorizeAppearanceLock)
+                            .disabled(task != nil)
+                        if authorizeAppearanceLock {
+                            Text("An appearance lock preserves this region’s full colour from the saved grade.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    } else if clarification == nil {
+                        Button("Choose Reviewed Region…") { showRegionOptions() }.disabled(task != nil)
+                    }
+                }
+                if let clarification {
+                    Text(clarification.question).font(.caption)
+                    ForEach(clarification.options) { option in
+                        Button(option.label) {
+                            clearDirectionPreview()
+                            pickedRegion = option
+                            regionScope = true
+                            self.clarification = nil
+                            note = ""
+                        }
+                    }
+                }
                 if let project = video.project, cloud.canPropose(project: project.id) {
                     Text("Generate sends your instruction, scoped grade and selected proxy frames, references and relevant theme examples to Anthropic.")
                         .font(.caption)
@@ -78,7 +121,8 @@ struct VideoDirectionControls: View {
                     }
                 }
                 if let draft {
-                    Text("Proposal interval: frames \(draft.seed.first + 1)–\(draft.seed.end)")
+                    let span = "frames \(draft.seed.first + 1)–\(draft.seed.end)"
+                    Text(draft.seed.region.map { "\($0.target.label) · \(span)" } ?? "Proposal interval: \(span)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     ForEach(draft.candidates) { candidate in
@@ -107,11 +151,30 @@ struct VideoDirectionControls: View {
             draft = nil
             disclosure = nil
             displayedGrade = nil
+            regionScope = nil
+            pickedRegion = nil
+            clarification = nil
+            authorizeAppearanceLock = false
             refreshRetained()
+        }
+        .onChange(of: region?.manifestDigest) { _, _ in
+            if usesRegion || draft?.seed.region != nil {
+                if task != nil { cancel(label: "The selected region changed.") }
+                clearDirectionPreview()
+            }
+            pickedRegion = nil
+            clarification = nil
+            authorizeAppearanceLock = false
         }
         .onChange(of: video.sample) { _, _ in
             previewTask?.cancel()
             displayedGrade = nil
+            clarification = nil
+            if let frame = video.manualMaskFrame, let pickedRegion,
+               !(pickedRegion.sourceRange.start <= frame.pts && frame.pts < pickedRegion.sourceRange.end) {
+                self.pickedRegion = nil
+                authorizeAppearanceLock = false
+            }
         }
         .onChange(of: video.project.map { cloud.canPropose(project: $0.id) } ?? false) { _, ready in
             if !ready && liveRequest { cancel(label: "Cloud planning is offline. The working grade is unchanged.") }
@@ -120,6 +183,33 @@ struct VideoDirectionControls: View {
             cancel(label: "")
             previewTask?.cancel()
         }
+    }
+
+    private var selectedRegion: VideoLocalGradeMask? {
+        if let pickedRegion {
+            return VideoLocalGradeMask(label: pickedRegion.label, manifestDigest: pickedRegion.maskRevisionDigest,
+                                       sourceRange: pickedRegion.sourceRange)
+        }
+        return region
+    }
+
+    private var usesRegion: Bool { regionScope ?? (selectedRegion != nil) }
+
+    private func clearDirectionPreview() {
+        previewTask?.cancel()
+        if displayedGrade != nil { video.seek(video.sample) }
+        displayedGrade = nil
+        draft = nil
+    }
+
+    private func showRegionOptions() {
+        guard let project = video.project, let state = video.studio.coordinator,
+              let frame = video.manualMaskFrame else {
+            clarification = RegionTargetClarification(options: [])
+            return
+        }
+        do { clarification = try state.reviewedRegionPlanningOptions(projectID: project.id, frame: frame) }
+        catch { note = error.localizedDescription }
     }
 
     private var canGenerate: Bool {
@@ -140,6 +230,8 @@ struct VideoDirectionControls: View {
         let instruction: String
         let scope: CloudPlanningSnapshot.Scope
         let instructionID: UUID
+        let region: FrozenRegionPlanning?
+        let requestsAppearanceLock: Bool
     }
 
     private struct Choice: Identifiable {
@@ -168,18 +260,43 @@ struct VideoDirectionControls: View {
             let current = video.sample
             let isShot = video.scope == .shot
             let cuts = video.cuts.sorted()
-            let left = isShot ? cuts.last(where: { $0 <= current }) ?? 0 : video.rangeStart
-            let right = isShot ? cuts.first(where: { $0 > current }) ?? samples.count : (video.rangeEnd ?? samples.count)
+            var left = isShot ? cuts.last(where: { $0 <= current }) ?? 0 : video.rangeStart
+            var right = isShot ? cuts.first(where: { $0 > current }) ?? samples.count : (video.rangeEnd ?? samples.count)
             guard samples.indices.contains(left), samples.indices.contains(current),
                   left < right, right <= samples.count, left <= current, current < right else {
                 throw CloudPlannerError.invalidScope
             }
-            let end = try right == samples.count ? RationalTime(source.frameIndex.coverage.end) : samples[right].pts
+            var end = try right == samples.count ? RationalTime(source.frameIndex.coverage.end) : samples[right].pts
+            let regionRequest = usesRegion || (live && regionScope == nil && RegionDirection.requiresTarget(direction))
+            let regionScopeChoice = regionRequest ? selectedRegion : nil
+            if regionRequest {
+                regionScope = true
+                guard let regionScopeChoice else { showRegionOptions(); return }
+                let clipRange = try state.clipSourceRange(clipID: clip.id)
+                let start = max(samples[left].pts, regionScopeChoice.sourceRange.start, clipRange.start)
+                end = min(end, regionScopeChoice.sourceRange.end, clipRange.end)
+                guard start <= samples[current].pts, samples[current].pts < end,
+                      let first = samples.indices.first(where: { samples[$0].pts == start }) else {
+                    showRegionOptions()
+                    return
+                }
+                left = first
+                right = samples[left...].firstIndex(where: { $0.pts >= end }) ?? samples.count
+            }
             let range = try RationalRange(start: samples[left].pts, end: end)
-            let instruction = live ? direction : "Recorded demo: gentler contrast."
+            let scope: CloudPlanningSnapshot.Scope = regionRequest ? .region : (isShot ? .shot : .project)
+            let recordedInstruction: String
+            if regionRequest {
+                recordedInstruction = authorizeAppearanceLock ? "Recorded demo: keep the selected region unchanged."
+                    : "Recorded demo: brighten the selected region."
+            } else {
+                recordedInstruction = "Recorded demo: gentler contrast."
+            }
+            let instruction = live ? direction : recordedInstruction
             let event = try state.recordInstruction(
                 projectID: project.id, expectedRevision: project.revision, clipID: clip.id, text: instruction,
-                scope: isShot ? .shot : .project
+                scope: regionRequest ? .region : (isShot ? .shot : .project),
+                region: regionScopeChoice.map { (maskRevisionDigest: $0.manifestDigest, sourceRange: range) }
             )
             guard let instructionID = event.feedbackID else { throw CloudPlannerError.invalidScope }
             try video.studio.refreshProject(choose: clip.id)
@@ -188,9 +305,15 @@ struct VideoDirectionControls: View {
                 throw CloudPlannerError.invalidScope
             }
             video.clip = selected
+            let frozenRegion = try regionScopeChoice.map {
+                try state.regionPlanningScope(projectID: refreshed.id, expectedRevision: refreshed.revision,
+                    clipID: selected.id, baseGradeID: selected.workingGradeID, maskRevisionDigest: $0.manifestDigest,
+                    sourceRange: range, allowAppearanceLock: authorizeAppearanceLock, userFeedbackID: instructionID)
+            }
             let seed = DirectionSeed(project: refreshed, clip: selected, video: source, recipe: recipe, range: range,
                                      first: left, end: right, selectedSample: current, instruction: instruction,
-                                     scope: isShot ? .shot : .project, instructionID: instructionID)
+                                     scope: scope, instructionID: instructionID, region: frozenRegion,
+                                     requestsAppearanceLock: authorizeAppearanceLock)
             let id = UUIDv7.make()
             requestID = id
             liveRequest = live
@@ -215,7 +338,8 @@ struct VideoDirectionControls: View {
             let candidates: [ProposedGrade]
             let summaries: [UUID: String]
             let provenance: String
-            let proposalID = UUIDv7.make()
+            var regionCandidates: [RegionPlannerCandidate] = []
+            let proposalID = seed.region?.proposalID ?? UUIDv7.make()
             let frozen = seed.recipe.resolved(at: seed.video.frameIndex.samples[seed.selectedSample].pts)
             if live {
                 let snapshot = try await buildSnapshot(seed, state: state, frozen: frozen, proposalID: proposalID)
@@ -230,7 +354,7 @@ struct VideoDirectionControls: View {
                 ticket = currentJob
                 job = currentJob
                 let result = try await cloud.propose(snapshot) { response in
-                    _ = try Self.candidates(response, seed: seed, frozen: frozen)
+                    if seed.region == nil { _ = try Self.candidates(response, seed: seed, frozen: frozen) }
                 }
                 try Task.checkCancellation()
                 try check(seed, state: state)
@@ -255,8 +379,22 @@ struct VideoDirectionControls: View {
                 default:
                     break
                 }
-                (candidates, summaries) = try Self.candidates(result.proposal, seed: seed, frozen: frozen)
+                if seed.region != nil {
+                    regionCandidates = try snapshot.scope.regionCandidates(result.proposal)
+                    candidates = []
+                    summaries = Self.regionSummaries(result.proposal, candidates: regionCandidates)
+                } else {
+                    (candidates, summaries) = try Self.candidates(result.proposal, seed: seed, frozen: frozen)
+                }
                 provenance = CloudCapabilityRecord.adapterID
+            } else if let region = seed.region {
+                let recorded = try Self.recordedRegionCandidate(region, requestLock: seed.requestsAppearanceLock)
+                candidates = []
+                regionCandidates = [recorded]
+                summaries = [recorded.id: seed.requestsAppearanceLock
+                    ? "Preserve the selected region’s complete appearance from the saved grade."
+                    : "Set exposure to +0.5 EV within the reviewed mask."]
+                provenance = "recorded_mock_v1"
             } else {
                 var next = frozen.globalOps
                 next.contrast = max(0.5, next.contrast - 0.15)
@@ -273,12 +411,20 @@ struct VideoDirectionControls: View {
             }
             try Task.checkCancellation()
             try check(seed, state: state)
-            guard !candidates.isEmpty else { note = "The proposal kept the current grade."; return }
-            let receipt = try state.materializeCandidates(
-                projectID: seed.project.id, expectedRevision: seed.project.revision, clipID: seed.clip.id,
-                baseGradeID: seed.clip.workingGradeID, candidates: candidates, provenance: provenance, commandID: proposalID
-            )
-            let choices = try candidates.map { item in
+            let receipt: CommandReceipt
+            let presentation: [(id: UUID, label: String)]
+            if let region = seed.region {
+                receipt = try state.materializeRegionCandidates(scope: region, candidates: regionCandidates, provenance: provenance)
+                presentation = regionCandidates.map { ($0.id, $0.label) }
+            } else {
+                guard !candidates.isEmpty else { note = "The proposal kept the current grade."; return }
+                receipt = try state.materializeCandidates(
+                    projectID: seed.project.id, expectedRevision: seed.project.revision, clipID: seed.clip.id,
+                    baseGradeID: seed.clip.workingGradeID, candidates: candidates, provenance: provenance, commandID: proposalID
+                )
+                presentation = candidates.map { ($0.id, $0.label) }
+            }
+            let choices = try presentation.map { item in
                 guard let gradeID = receipt.candidateGrades[item.id] else { throw CloudPlannerError.invalidProposal }
                 return Choice(id: item.id, gradeID: gradeID, label: item.label, summary: summaries[item.id] ?? "")
             }
@@ -293,7 +439,13 @@ struct VideoDirectionControls: View {
             if requestID == id { note = "Request cancelled. The working grade is unchanged." }
         } catch {
             if let ticket { _ = try? state.finishJob(ticket, error: error.localizedDescription) }
-            if requestID == id { note = error.localizedDescription }
+            if requestID == id {
+                if let conflict = error as? AppearanceLockError, case .localChange = conflict, let region = seed.region {
+                    note = "\(region.target.label) overlaps a protected region. Choose another region or use Unlock Appearance."
+                } else {
+                    note = error.localizedDescription
+                }
+            }
         }
     }
 
@@ -317,7 +469,7 @@ struct VideoDirectionControls: View {
                 facets: reference.facets, strength: reference.strength
             )
         }
-        let contextID = UUIDv7.make()
+        let contextID = seed.region?.contextID ?? UUIDv7.make()
         let workerScope = WorkerScope(contextID: contextID, projectID: seed.project.id, revision: seed.project.revision,
                                       sourceAssetID: seed.clip.sourceAssetID, sourceDigest: seed.video.sha256,
                                       clipInstanceID: seed.clip.id, mappingID: seed.clip.mappingID, gradeID: seed.clip.workingGradeID,
@@ -391,8 +543,9 @@ struct VideoDirectionControls: View {
             contextID: contextID, projectID: seed.project.id, projectRevision: seed.project.revision,
             sourceAssetID: seed.clip.sourceAssetID, clipInstanceID: seed.clip.id, clipMappingVersionID: seed.clip.mappingID,
             baseGradeVersionID: seed.clip.workingGradeID, themeID: seed.project.themeID, themeVersionID: seed.project.themeVersionID,
-            proposalID: proposalID, candidateIDs: (0..<3).map { _ in UUIDv7.make() },
-            approvedExampleIDs: Set(pairs.map(\.exampleID)), evidenceIDs: Set(pairs.map(\.exampleID) + rules.map(\.id))
+            proposalID: proposalID, candidateIDs: seed.region?.candidateIDs ?? (0..<3).map { _ in UUIDv7.make() },
+            approvedExampleIDs: Set(pairs.map(\.exampleID)), evidenceIDs: Set(pairs.map(\.exampleID) + rules.map(\.id)),
+            regionTarget: seed.region?.target
         )
         var history = try state.feedback(projectID: seed.project.id).reversed().compactMap { event -> String? in
             guard event.kind == "user_utterance", event.id != seed.instructionID, event.themeID == seed.project.themeID,
@@ -402,7 +555,8 @@ struct VideoDirectionControls: View {
         }.prefix(6).reversed().map { $0 }
         while history.reduce(0, { $0 + $1.count }) > 12_000 { history.removeFirst() }
         return try CloudPlanningSnapshot(
-            scope: scope, instruction: seed.instruction, requestedScope: seed.scope, recipe: frozen, sourceRange: seed.range,
+            scope: scope, instruction: seed.instruction, requestedScope: seed.scope,
+            recipe: seed.region == nil ? frozen : seed.recipe, sourceRange: seed.range,
             representativeFrames: frames.previews, selectedReferences: references, rankedExamples: pairs,
             confirmedRules: rulesText, recentClipTurns: history, sourceSHA256: seed.video.sha256,
             referenceSelectionVersionID: seed.project.activeReferenceSelectionID, userFeedbackID: seed.instructionID
@@ -486,28 +640,48 @@ struct VideoDirectionControls: View {
     private nonisolated static func apply(_ edit: JSONValue, to ops: inout OpsV1) throws {
         guard let path = edit["path"]?.stringValue.flatMap(CloudGradeParameter.init(rawValue:)),
               let value = edit["value"] else { throw CloudPlannerError.invalidProposal }
-        if let values = value.arrayValue {
-            let numbers = try values.map { number -> Double in
-                guard case let .number(value) = number else { throw CloudPlannerError.invalidProposal }
-                return value
+        try path.set(value, on: &ops)
+    }
+
+    private nonisolated static func regionSummaries(
+        _ proposal: JSONValue, candidates: [RegionPlannerCandidate]
+    ) -> [UUID: String] {
+        var summaries = [UUID: String]()
+        for (candidate, item) in zip(candidates, proposal["candidates"]?.arrayValue ?? []) {
+            let summary = item["rationale"]?["summary"]?.stringValue ?? ""
+            let requestsLock = candidate.edits.contains { edit in
+                if case .requestAppearanceLock = edit { return true }
+                return false
             }
-            switch path {
-            case .curve: ops.curve = numbers
-            case .shadowRGB: ops.shadowRGB = numbers
-            case .highlightRGB: ops.highlightRGB = numbers
-            default: throw CloudPlannerError.invalidProposal
-            }
-        } else {
-            guard case let .number(number) = value else { throw CloudPlannerError.invalidProposal }
-            switch path {
-            case .exposure: ops.exposureEV = number
-            case .contrast: ops.contrast = number
-            case .warmth: ops.warmth = number
-            case .tint: ops.tint = number
-            case .saturation: ops.saturation = number
-            default: throw CloudPlannerError.invalidProposal
-            }
+            summaries[candidate.id] = requestsLock ? "Appearance lock from the saved grade. " + summary : summary
         }
+        return summaries
+    }
+
+    private nonisolated static func recordedRegionCandidate(
+        _ region: FrozenRegionPlanning, requestLock: Bool
+    ) throws -> RegionPlannerCandidate {
+        guard let id = region.candidateIDs.first else { throw CloudPlannerError.invalidScope }
+        let target = region.target
+        if requestLock {
+            guard let baseline = target.baselineGradeVersionID else {
+                throw PersistenceError.invalid("This grade already has the maximum number of appearance locks.")
+            }
+            return RegionPlannerCandidate(id: id, label: "Keep region unchanged", edits: [
+                .requestAppearanceLock(maskTrackID: target.maskTrackID, maskRevisionDigest: target.maskRevisionDigest,
+                                       sourceRange: target.sourceRange, baselineGradeVersionID: baseline)
+            ])
+        }
+        let edit: RegionPlannerEdit
+        if let layerID = target.editableLayerIDs.first {
+            edit = .setLocalParameter(layerID: layerID, parameter: .exposure, value: .number(0.5))
+        } else if let layerID = target.newLayerID {
+            edit = .addLocalLayer(layerID: layerID, maskTrackID: target.maskTrackID, maskRevisionDigest: target.maskRevisionDigest,
+                                  sourceRange: target.sourceRange, opacity: 1, ops: OpsV1(exposureEV: 0.5))
+        } else {
+            throw PersistenceError.invalid("This grade has no available layer for the selected region.")
+        }
+        return RegionPlannerCandidate(id: id, label: "Brighter region", edits: [edit])
     }
 
     private nonisolated static func jobInput(_ seed: DirectionSeed, disclosure: CloudDisclosure) throws -> JSONValue {
@@ -562,13 +736,14 @@ struct VideoDirectionControls: View {
             let indexed = source.frameIndex.samples[sample]
             let recipe = try state.recipe(gradeID: grade).resolved(at: indexed.pts)
             let lut = try video.studio.lut(for: recipe)
+            let spatial = recipe.hasSpatialEdits ? try state.previewLocalGrade(gradeID: grade) : nil
             let generation = video.focusGeneration
             let sourcePixels = video.inspectSourcePixels
             video.frameTask?.cancel()
             let render = Task.detached(priority: .userInitiated) {
                 let pixels = try await Self.decodeFrame(source, at: indexed.time)
                 return try VideoStudio.renderPreview(pixels, source: source, recipe: recipe, renderer: renderer, lut: lut,
-                                                     sourcePixels: sourcePixels)
+                                                     sourcePixels: sourcePixels, frame: indexed, localGrade: spatial)
             }
             previewTask = Task {
                 do {
@@ -638,10 +813,11 @@ struct VideoDirectionControls: View {
         do {
             let recipe = try state.recipe(gradeID: grade.id).resolved(at: sample.pts)
             let lookup = try video.studio.lut(for: recipe)
+            let spatial = recipe.hasSpatialEdits ? try state.previewLocalGrade(gradeID: grade.id) : nil
             let task = Task.detached(priority: .userInitiated) {
                 let pixels = try await Self.decodeFrame(source, at: sample.time)
                 return try VideoStudio.renderPreview(pixels, source: source, recipe: recipe, renderer: renderer, lut: lookup,
-                                                     sourcePixels: sourcePixels)
+                                                     sourcePixels: sourcePixels, frame: sample, localGrade: spatial)
             }
             previewTask = Task {
                 do {

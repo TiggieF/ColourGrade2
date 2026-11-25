@@ -147,8 +147,9 @@ public struct AnthropicPlanner: Sendable {
         context["user_feedback_id"] = snapshot.userFeedbackID?.wire ?? .null
         context["reference_selection_version_id"] = snapshot.referenceSelectionVersionID?.wire ?? .null
         context["current_recipe"] = try CanonicalJSON.value(snapshot.recipe)
-        if let target = scope.regionTarget {
+        if let target = scope.regionTarget, let baseRecipeSHA256 = snapshot.baseRecipeSHA256 {
             context["allowed_targets"] = .array([try target.wire()])
+            context["base_recipe_sha256"] = .string(baseRecipeSHA256)
         }
         context["representative_frames"] = .array(snapshot.representativeFrames.map {
             CloudDisclosure.Image($0, category: "source_frame").digestData
