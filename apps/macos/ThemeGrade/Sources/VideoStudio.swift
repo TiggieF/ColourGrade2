@@ -39,6 +39,7 @@ final class VideoStudio {
     var operationJob: JobTicket?
     var focusGeneration = UUID()
     var preparingPreview = false
+    private var displayedSample: Int?
     private var operationGeneration: UUID?
     private var selectionDeferred = false
     private var playGeneration: UUID?
@@ -51,6 +52,9 @@ final class VideoStudio {
 
     var project: ProjectRecord? { studio.project }
     var previewing: CGImage? { showOriginal ? sourceFrameImage : image }
+    var showingPreviousPreview: Bool {
+        previewing != nil && (preparingPreview || !selectionMatches || displayedSample != sample)
+    }
     var frameCount: Int { source?.frameIndex.samples.count ?? 0 }
     var selectionMatches: Bool {
         guard let clip else { return false }
@@ -125,6 +129,7 @@ final class VideoStudio {
             image = nil
             sourceFrameImage = nil
             sourcePreview = nil
+            displayedSample = nil
             cuts = []
             shotMapDigest = nil
             sample = 0
@@ -146,6 +151,7 @@ final class VideoStudio {
     }
 
     private func activate(_ inspected: VideoSource) throws {
+        if clip?.id != studio.clip?.id { displayedSample = nil }
         if inspected.sha256 != source?.sha256 {
             image = nil
             sourceFrameImage = nil
@@ -281,6 +287,7 @@ final class VideoStudio {
         image = result.graded
         sourceFrameImage = result.original
         sourcePreview = result.proxy
+        displayedSample = sample
         diagnostics = Self.stats(result.diagnostics)
     }
 

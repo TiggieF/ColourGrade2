@@ -46,7 +46,7 @@ struct VideoWorkspace: View {
                             Button("Import a Rec.709 Clip…") { video.pick() }
                                 .buttonStyle(.borderedProminent)
                         }
-                        if video.preparingPreview || (video.previewing != nil && !video.selectionMatches) {
+                        if video.preparingPreview || video.showingPreviousPreview {
                             Label(video.previewing == nil ? "Preparing preview…" : "Showing previous preview",
                                   systemImage: "clock")
                                 .padding(8)
