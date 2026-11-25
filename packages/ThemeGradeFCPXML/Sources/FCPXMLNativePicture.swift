@@ -6,6 +6,10 @@ import ThemeGradeMedia
 /// Verifies decoder and embedded timecode evidence for the native picture source.
 enum FCPXMLNativePicture {
     static func inspect(_ url: URL) async throws -> FCPXMLPictureEvidence {
+        try await inspect(url, validating: { _ in })
+    }
+
+    static func inspect(_ url: URL, validating: (VideoSource) async throws -> Void) async throws -> FCPXMLPictureEvidence {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         try checkLocalFile(url)
@@ -16,6 +20,7 @@ enum FCPXMLNativePicture {
         let decodedFirst = try await decodedPTS(source, at: first.time)
         let decodedLast = first.pts == last.pts ? decodedFirst : try await decodedPTS(source, at: last.time)
         let timecode = try await sourceTimecode(in: url, first: first, last: last)
+        try await validating(source)
         try checkLocalFile(url)
         let checkedIdentity = try VideoMedia.sourceIdentity(url)
         guard checkedIdentity.digest == source.sha256, checkedIdentity.length == source.byteLength else {
