@@ -55,7 +55,7 @@ enum NativeExportSnapshot {
             throw ContractError.invalid("Export grade and source bindings disagree.")
         }
         let localGrade: FrozenLocalGrade?
-        if recipe.localLayers.isEmpty {
+        if !recipe.hasSpatialEdits {
             localGrade = nil
         } else {
             guard output.mediaKind == "video", let sourceRange = output.sourceRange else {

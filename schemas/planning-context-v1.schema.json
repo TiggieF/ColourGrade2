@@ -1,5 +1,46 @@
 {
   "$defs": {
+    "AppearanceLock": {
+      "additionalProperties": false,
+      "properties": {
+        "baseline_grade_version_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "baseline_recipe_digest": {
+          "pattern": "^[a-f0-9]{64}$",
+          "type": "string"
+        },
+        "enforcement": {
+          "const": "restore_baseline"
+        },
+        "lock_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "mask_revision_digest": {
+          "pattern": "^[a-f0-9]{64}$",
+          "type": "string"
+        },
+        "mask_track_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "source_range": {
+          "$ref": "#/$defs/TimeRange"
+        }
+      },
+      "required": [
+        "lock_id",
+        "mask_track_id",
+        "mask_revision_digest",
+        "source_range",
+        "baseline_grade_version_id",
+        "baseline_recipe_digest",
+        "enforcement"
+      ],
+      "type": "object"
+    },
     "GradeAnchor": {
       "additionalProperties": false,
       "properties": {
@@ -693,7 +734,11 @@
       "additionalProperties": false,
       "properties": {
         "appearance_locks": {
-          "maxItems": 0,
+          "items": {
+            "$ref": "#/$defs/AppearanceLock"
+          },
+          "maxItems": 4,
+          "minItems": 0,
           "type": "array"
         },
         "clip_instance_id": {
