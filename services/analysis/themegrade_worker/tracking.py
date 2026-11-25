@@ -1,5 +1,7 @@
 """Baseline flow tracking on orientation-normalized source rasters."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from math import hypot
@@ -110,6 +112,8 @@ class SourceFrame:
 class Anchor:
     coverage: np.ndarray | Callable[[], np.ndarray]
     review_event_id: str | None = None
+    cached: TrackedMask | None = None
+    approved_origin_index: int | None = None
 
     def raster(self, shape=None):
         plane = self.coverage() if callable(self.coverage) else self.coverage
@@ -148,7 +152,9 @@ def _walk(frames, anchor, positions, anchors, invisible, shape, read_gray, estim
         return
     check_cancel()
     start = frames[anchor]
-    previous_coverage = anchors[start.sample_index].raster(shape).astype(np.float64) / 65535
+    seed = anchors[start.sample_index]
+    previous_coverage = seed.raster(shape).astype(np.float64) / 65535
+    approved_origin = seed.approved_origin_index if seed.approved_origin_index is not None else start.sample_index
     previous_gray = read_gray(start)
     direction = "forward" if positions.step > 0 else "backward"
     lost_anchor = False
@@ -164,7 +170,7 @@ def _walk(frames, anchor, positions, anchors, invisible, shape, read_gray, estim
         reasons = list(pair.review_reasons)
         if lost_anchor:
             reasons.append("anchor_required")
-        if abs(position - anchor) % REVIEW_STRIDE == 0:
+        if abs(frame.sample_index - approved_origin) % REVIEW_STRIDE == 0:
             reasons.append("periodic_checkpoint")
         lost_anchor |= bool(pair.review_reasons) or frame.sample_index in invisible
         if not lost_anchor:
@@ -213,8 +219,11 @@ def track_sequence(frames, anchors, invisible, read_gray, estimate_flow, scratch
             anchor = anchors[index]
             # Validate the derivative of each included anchor even when no flow pair uses it.
             read_gray(frames[left])
-            yield TrackedMask(anchor.raster(shape).tobytes(), full, 1, "visible", "manual_anchor", (index,),
-                              "none", anchor.review_event_id, last_reliable_sample_index=index)
+            if anchor.cached is not None:
+                yield replace(anchor.cached, coverage=anchor.raster(shape).tobytes())
+            else:
+                yield TrackedMask(anchor.raster(shape).tobytes(), full, 1, "visible", "manual_anchor", (index,),
+                                  "none", anchor.review_event_id, last_reliable_sample_index=index)
 
         reverse = {}
         scratch.seek(0)

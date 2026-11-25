@@ -14,7 +14,7 @@ from .contracts import (
 from .images import luminance, read_image, srgb_encode
 from .tracking import (
     Anchor, Invisible, MAX_AREA_RATIO, MAX_CENTROID_FRACTION, MAX_FRAMES, MAX_RASTER_EDGE, MAX_SECONDS, MAX_SOURCE_SAMPLES,
-    MIN_CONFIDENCE, MIN_DIRECTION_IOU, REVIEW_STRIDE, SourceFrame, track_sequence,
+    MIN_CONFIDENCE, MIN_DIRECTION_IOU, REVIEW_STRIDE, SourceFrame, TrackedMask, track_sequence,
 )
 
 ADAPTER = "farneback_v1"
@@ -147,10 +147,10 @@ def _gray(frame, image, shape, scope, access):
 
 def _anchors(records, positions, shape, access):
     require(type(records) is list and 1 <= len(records) <= len(positions),
-            "Provide one or more approved in-chunk tracking anchors.")
+            "Provide one or more approved or cached in-chunk tracking anchors.")
     anchors = {}
     for record in records:
-        fields(record, {"sample_index", "mask", "review_event_id"})
+        fields(record, {"sample_index", "mask", "review_event_id"}, {"cached_sample"})
         index = integer(record["sample_index"], 0, MAX_SOURCE_SAMPLES - 1)
         require(index in positions and index not in anchors, "Tracking anchor is outside the chunk or duplicated.")
         event = record["review_event_id"]
@@ -159,7 +159,30 @@ def _anchors(records, positions, shape, access):
             data = access.read(ref, expected_size=2 * shape[0] * shape[1], media_type=MASK_U16, roles={"mask"})
             return np.frombuffer(data, dtype="<u2").reshape(shape)
 
-        anchors[index] = Anchor(read_anchor, uid(event) if event is not None else None)
+        review_event = uid(event) if event is not None else None
+        if "cached_sample" not in record:
+            anchors[index] = Anchor(read_anchor, review_event)
+            continue
+        require(len(records) == 1 and positions[index] in (0, len(positions) - 1),
+                "Cached tracking requires a single seed at the chunk boundary.")
+        cache = fields(record["cached_sample"], {"confidence", "frame_confidence", "provenance", "approved_origin_index"})
+        provenance = fields(cache["provenance"], {"kind", "anchor_sample_indices", "direction", "review_event_id"})
+        indices = provenance["anchor_sample_indices"]
+        require(type(indices) is list and len(indices) == 1 and provenance["review_event_id"] == event,
+                "Cached tracking provenance is invalid.")
+        origin = integer(cache["approved_origin_index"], 0, MAX_SOURCE_SAMPLES - 1)
+        prior_index = integer(indices[0], 0, MAX_SOURCE_SAMPLES - 1)
+        kind, direction = provenance["kind"], provenance["direction"]
+        require((kind == "manual_anchor" and direction == "none" and origin == prior_index == index and event is not None)
+                or (kind == "propagated" and event is None and (
+                    direction == "forward" and origin <= prior_index < index
+                    or direction == "backward" and index < prior_index <= origin)),
+                "Cached tracking seed does not carry valid anchor lineage.")
+        confidence = access.read(cache["confidence"], expected_size=2 * shape[0] * shape[1],
+                                 media_type=MASK_U16, roles={"mask"})
+        cached = TrackedMask(b"", confidence, number(cache["frame_confidence"], MIN_CONFIDENCE, 1), "visible",
+                             kind, (prior_index,), direction, review_event, last_reliable_sample_index=index)
+        anchors[index] = Anchor(read_anchor, review_event, cached, origin)
     return anchors
 
 
