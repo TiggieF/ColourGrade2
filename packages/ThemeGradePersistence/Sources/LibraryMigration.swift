@@ -14,6 +14,10 @@ enum LibraryMigration {
         try db.script("PRAGMA foreign_keys=ON; PRAGMA busy_timeout=2500; PRAGMA synchronous=FULL")
         let version = try db.schemaVersion()
         try requireSupportedVersion(version)
+        try db.verify()
+        guard try db.query("PRAGMA journal_mode=WAL").first?["journal_mode"].string == "wal" else {
+            throw PersistenceError.database("SQLite WAL mode is required")
+        }
         if version < PersistenceSchema.version {
             try db.transaction {
                 let liveVersion = try db.schemaVersion()
@@ -40,12 +44,11 @@ enum LibraryMigration {
                 default:
                     break
                 }
-                try db.verifyLibrarySchema()
+                try db.verify()
+                try db.verifyRecoveryTables()
             }
-        }
-        try db.verifyLibrarySchema()
-        guard try db.query("PRAGMA journal_mode=WAL").first?["journal_mode"].string == "wal" else {
-            throw PersistenceError.database("SQLite WAL mode is required")
+        } else {
+            try db.verifyRecoveryTables()
         }
         return db
     }
@@ -56,8 +59,7 @@ enum LibraryMigration {
 }
 
 extension SQLiteConnection {
-    func verifyLibrarySchema() throws {
-        try verify()
+    func verifyRecoveryTables() throws {
         try script("""
             SELECT destination_token,job_id,bookmark,filename,parent_device,parent_inode FROM native_export_reservations LIMIT 0;
             SELECT attempt_id,stage_device,stage_inode,output_device,output_inode,output_sha256,receipt FROM native_export_stages LIMIT 0;
