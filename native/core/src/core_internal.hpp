@@ -56,10 +56,18 @@ struct TGResolvedLocalLayer {
     uint32_t height;
 };
 
+struct TGAppearanceSupport {
+    size_t left, top, right, bottom;
+
+    bool empty() const { return left >= right || top >= bottom; }
+    bool contains(size_t x, size_t y) const { return left <= x && x < right && top <= y && y < bottom; }
+};
+
 struct TGResolvedAppearanceLock {
     const TGResolvedAppearanceLockV1 *binding;
     const TGResolvedAppearanceBaselineV1 *baseline;
     std::span<const uint8_t> mask;
+    TGAppearanceSupport support;
 };
 
 struct TGAppearanceLockPixel {
