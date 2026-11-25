@@ -52,6 +52,19 @@ case "${1:-}" in
     for name in "$site"/numpy-*.dist-info; do
       ditto "$name" "$app/Contents/Resources/AnalysisDependencies/$(basename "$name")"
     done
+    tracking_version="opencv_python_headless-4.10.0.84.dist-info"
+    if [[ "${THEMEGRADE_PACKAGE_TRACKING:-0}" == 1 ]]; then
+      for name in cv2 "$tracking_version"; do
+        if [[ ! -d "$site/$name" ]]; then
+          printf '%s\n' "Pinned tracking dependency $name is missing from the local bootstrap environment." >&2
+          exit 1
+        fi
+        ditto "$site/$name" "$app/Contents/Resources/AnalysisDependencies/$name"
+      done
+    else
+      rm -rf "$app/Contents/Resources/AnalysisDependencies/cv2" \
+             "$app/Contents/Resources/AnalysisDependencies/$tracking_version"
+    fi
     "$python" tools/stage-sample.py .build/fixtures "$app/Contents/Resources/Fixtures/tagged_srgb_2x2.png"
     "$python" - "$binary" "$(git rev-parse HEAD)" > "$app/Contents/Resources/BuildInfo.json" <<'PY'
 import hashlib

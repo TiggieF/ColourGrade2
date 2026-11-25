@@ -36,12 +36,19 @@ public struct StillImage: Sendable {
         let scale = Double(maxEdge) / Double(edge)
         let outputWidth = max(1, Int((Double(width) * scale).rounded()))
         let outputHeight = max(1, Int((Double(height) * scale).rounded()))
+        return resizedPreview(width: outputWidth, height: outputHeight, profile: profile, checkCancellation: {})
+    }
+
+    func resizedPreview(width outputWidth: Int, height outputHeight: Int, profile: ColorProfile,
+                        checkCancellation: () throws -> Void) rethrows -> StillImage {
+        guard width != outputWidth || height != outputHeight else { return self }
         let stepX = Double(width) / Double(outputWidth)
         let stepY = Double(height) / Double(outputHeight)
         func decode(_ value: Double) -> Double { profile == .sRGB ? StillMedia.linear(value) : pow(max(0, min(value, 1)), 2.4) }
         func encode(_ value: Double) -> Double { profile == .sRGB ? StillMedia.sRGB(value) : pow(value, 1 / 2.4) }
         var pixels = [Float](repeating: 0, count: outputWidth * outputHeight * 4)
         for y in 0..<outputHeight {
+            try checkCancellation()
             let top = Double(y) * stepY
             let bottom = Double(y + 1) * stepY
             for x in 0..<outputWidth {

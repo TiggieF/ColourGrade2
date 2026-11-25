@@ -20,4 +20,15 @@ ffmpeg -hide_banner -loglevel error -y \
   -vf "select='not(mod(n,4)) + not(mod(n,4)-1)',$tag" -fps_mode vfr \
   -c:v libx264 -x264-params "$x264" -bf 0 -pix_fmt yuv420p "${color[@]}" -movflags +write_colr \
   .build/video-fixtures/portrait-vfr.mp4
+if [[ "${1:-}" == --tracking ]]; then
+  tracking_source="$(mktemp "${TMPDIR:-/tmp}/themegrade-video.XXXXXX")"
+  trap 'rm -f "$tracking_source"' EXIT
+  ffmpeg -hide_banner -loglevel error -y \
+    -f lavfi -i "testsrc2=size=640x360:rate=30:duration=1" \
+    -vf "select='not(mod(n,4)) + not(mod(n,4)-1)',$tag" -fps_mode vfr \
+    -c:v libx264 -x264-params "$x264" -bf 0 -pix_fmt yuv420p "${color[@]}" -movflags +write_colr \
+    -f mp4 "$tracking_source"
+  ffmpeg -hide_banner -loglevel error -y -display_rotation 90 -i "$tracking_source" -c copy \
+    .build/video-fixtures/rotated-vfr.mp4
+fi
 shasum -a 256 .build/video-fixtures/*.mov .build/video-fixtures/*.mp4

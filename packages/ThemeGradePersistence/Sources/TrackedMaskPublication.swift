@@ -30,6 +30,7 @@ extension ProjectCoordinator {
     public func trackMaskChunk(worker: WorkerClient, projectID: UUID, expectedRevision: Int64, clipID: UUID,
                                regionID: UUID, priorManifestDigest: String, revisionID: UUID,
                                sourceRange: RationalRange, workingLinearProxies: [Data]) throws -> SavedTrackedMask {
+        try Task.checkCancellation()
         try Self.validateID(revisionID)
         guard ContentStore.isDigest(priorManifestDigest), (1...7_200).contains(workingLinearProxies.count),
               workingLinearProxies.allSatisfy({ (16...512 * 512 * 16).contains($0.count) }),
@@ -40,7 +41,10 @@ extension ProjectCoordinator {
             WorkerInput(filename: "frame-\(offset).rgba", bytes: bytes,
                         mediaType: "application/x-themegrade-rgbaf32le", role: "preview")
         }
-        let references = proxies.map(\.reference)
+        let references = try proxies.map { proxy in
+            try Task.checkCancellation()
+            return proxy.reference
+        }
         let request: JSONValue = .object([
             "project_id": .uuid(projectID), "project_revision": .string(String(expectedRevision)),
             "clip_instance_id": .uuid(clipID), "region_id": .uuid(regionID),

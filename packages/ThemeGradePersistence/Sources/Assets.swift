@@ -80,11 +80,13 @@ extension ProjectCoordinator {
         try locked {
             let original = try asset(id: assetID)
             for location in try sourceLocations(assetID) {
+                try Task.checkCancellation()
                 guard let url = try? sourceLocationURL(row: location),
                       let actual = try? fingerprintFile(url),
                       actual.length == original.byteLength, actual.digest == original.sha256 else { continue }
                 return url
             }
+            try Task.checkCancellation()
             throw PersistenceError.missing("Relink \(original.name) to a file matching its original SHA-256")
         }
     }
@@ -109,6 +111,7 @@ extension ProjectCoordinator {
         var count: Int64 = 0
         var buffer = Data(count: 1_048_576)
         while true {
+            try Task.checkCancellation()
             let length = buffer.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
             if length < 0, errno == EINTR { continue }
             guard length >= 0 else { throw PersistenceError.corrupt("Cannot read source while hashing") }
