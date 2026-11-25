@@ -1,0 +1,46 @@
+# Development package provenance
+
+Build from the local bootstrap inputs. This example keeps the bundle in the checkout’s build directory.
+
+```sh
+export THEMEGRADE_APP_BUNDLE="$PWD/.build/package/ThemeGrade.app"
+tools/themegrade package
+tools/themegrade verify-package
+```
+
+Set `THEMEGRADE_PACKAGE_TRACKING=1` while packaging to include the pinned OpenCV wheel.
+Verification uses the profile recorded in the app and works with either package.
+
+The app contains `Contents/Resources/third_party_manifest.json`, sealed by the
+development signature. It records the native app and XPC helper, the Python runtime
+and worker, SQLite, the staged wheels, the generated sample, embedded notices,
+the build environment, and Mach-O linkage. The bundled native capability snapshot
+supplies its supported schema and engine versions.
+
+The package command prints two paths under `.build/evidence/`. The
+`package-checksums-*.json` file records the final signed bytes, including the
+outer app executable, its signature resources, and the manifest itself. Keep
+that record with the bundle. To verify the exact build, set `CHECKSUMS_PATH` to the emitted path.
+
+```sh
+tools/themegrade verify-package "$CHECKSUMS_PATH"
+```
+
+The checksum record covers regular file data and modes, directory modes, and
+symlink targets. Verification also checks the sealed in-app inventory and runs
+strict recursive signature verification. The separate `package-development-*.json`
+file maps the developer lock to the installed environment and identifies the
+wheels copied from it into this package.
+
+The SQLite archive is rehashed and its build inputs are compared with the three
+archive members. The selected NumPy and OpenCV wheel hashes came from uv's local
+download cache and are present in the developer lock. The staged wheel files are
+independently checked against the cached archives’ extracted RECORD fingerprints.
+If those wheel files are retained under `.build/downloads/` with their original
+filenames, packaging rehashes them directly too. The CPython archive digest
+remains pending. The observed runtime version and the verified input and signed
+interpreter hashes are recorded separately.
+
+The package is ad-hoc signed for local development. Distribution identity,
+notarization, clean-machine installation, minimum-target runtime, release
+migration/rollback, and release redistribution decisions remain pending.
