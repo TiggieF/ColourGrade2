@@ -17,6 +17,11 @@ endif()
 add_executable(tg-render tools/render_cli.cpp)
 target_link_libraries(tg-render PRIVATE themegrade_core)
 
+if(APPLE)
+    add_executable(tg-render-bench tools/render_bench.cpp)
+    target_link_libraries(tg-render-bench PRIVATE themegrade_core)
+endif()
+
 include(CTest)
 if(BUILD_TESTING)
     add_executable(tg-core-tests tests/core_tests.cpp)

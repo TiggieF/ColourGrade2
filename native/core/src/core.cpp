@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 
 struct TGEngine {
@@ -358,13 +359,18 @@ extern "C" int tg_render(TGEngine *engine, const TGCompiledRecipe *recipe,
         TGPreparedFrame frame = prepareFrame(*recipe, *input, *output, *request);
         require(recipe->lutSize == 0 || !recipe->lut.empty(), TG_E_ARTIFACT_MISSING,
                 "Pinned LUT artifact is unavailable");
-        require(!request->diagnostics || request->diagnostics->struct_size >= sizeof(TGRenderDiagnostics),
+        size_t diagnosticBytes = request->diagnostics ? request->diagnostics->struct_size : 0;
+        require(!request->diagnostics || diagnosticBytes >= offsetof(TGRenderDiagnostics, gpu_elapsed_nanoseconds),
                 TG_E_SCHEMA, "Invalid diagnostics storage");
         TGRenderDiagnostics diagnostics{};
         diagnostics.struct_size = sizeof(diagnostics);
         diagnostics.pixel_count = frame.width * frame.height;
         engine->backend->render(*recipe, *input, *output, *request, frame, diagnostics);
-        if (request->diagnostics) *request->diagnostics = diagnostics;
+        if (request->diagnostics) {
+            diagnosticBytes = std::min(diagnosticBytes, sizeof(TGRenderDiagnostics));
+            diagnostics.struct_size = static_cast<uint32_t>(diagnosticBytes);
+            std::memcpy(request->diagnostics, &diagnostics, diagnosticBytes);
+        }
     });
 }
 

@@ -63,6 +63,7 @@ typedef struct TGRenderDiagnostics {
     uint64_t above_one_channels;
     uint64_t pixels_clipped;
     uint64_t pixel_count;
+    uint64_t gpu_elapsed_nanoseconds;
 } TGRenderDiagnostics;
 
 typedef int (*TGCancelCheck)(void *context);

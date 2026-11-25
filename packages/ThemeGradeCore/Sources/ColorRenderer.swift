@@ -46,6 +46,7 @@ public struct RenderDiagnostics: Sendable, Equatable {
     public let aboveOneChannels: UInt64
     public let pixelsClipped: UInt64
     public let pixelCount: UInt64
+    public let gpuElapsedNanoseconds: UInt64
 
     public var clippedFraction: Double {
         pixelCount == 0 ? 0 : Double(pixelsClipped) / Double(pixelCount)
@@ -58,6 +59,7 @@ public struct RenderDiagnostics: Sendable, Equatable {
         aboveOneChannels = native.above_one_channels
         pixelsClipped = native.pixels_clipped
         pixelCount = native.pixel_count
+        gpuElapsedNanoseconds = native.gpu_elapsed_nanoseconds
     }
 }
 

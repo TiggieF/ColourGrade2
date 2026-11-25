@@ -293,6 +293,11 @@ public:
                     if (command.status != MTLCommandBufferStatusCompleted) {
                         throw TGCoreError(TG_E_INTERNAL, metalFailure(command.error, "Metal command failed"));
                     }
+                    NSTimeInterval gpuStart = command.GPUStartTime;
+                    NSTimeInterval gpuEnd = command.GPUEndTime;
+                    if (gpuStart > 0 && gpuEnd > gpuStart) {
+                        diagnostics.gpu_elapsed_nanoseconds += static_cast<uint64_t>((gpuEnd - gpuStart) * 1e9);
+                    }
                     tg_check_cancelled(request);
                     auto *state = static_cast<const uint32_t *>(flags.contents);
                     for (size_t i = 0; i < p.count; ++i) summarize(state[i], diagnostics);
