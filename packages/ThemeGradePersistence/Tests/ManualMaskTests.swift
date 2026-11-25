@@ -5,6 +5,64 @@ import ThemeGradePersistence
 import XCTest
 
 final class ManualMaskTests: XCTestCase {
+    func testAppearanceLockPinsAncestorAcrossEditsUnlockAndPortableReplay() throws {
+        try withVideo { root, state, project, frame, _ in
+            let initial = try state.clip(id: frame.clipID)
+            _ = try state.saveManualMask(projectID: project.id, expectedRevision: 2, frame: frame,
+                label: "Keep this region", edits: [topLeftBox],
+                viewport: MaskViewRect(x: 0, y: 0, width: 100, height: 100))
+            let proposed = try XCTUnwrap(state.manualMasks(projectID: project.id, frame: frame).only)
+            let proposedBundle = try MaskBundle.decode(state.artifact(digest: proposed.manifestDigest))
+            XCTAssertThrowsError(try state.pinAppearance(projectID: project.id, expectedRevision: 3, clipID: frame.clipID,
+                baseGradeID: initial.workingGradeID, maskTrackID: proposedBundle.maskTrackID,
+                maskRevisionDigest: proposed.manifestDigest, sourceRange: proposed.sourceRange))
+            _ = try state.reviewMaskRevision(projectID: project.id, expectedRevision: 3, frame: frame,
+                regionID: proposed.id, priorManifestDigest: proposed.manifestDigest, sourceRange: proposed.sourceRange)
+            let approved = try XCTUnwrap(state.manualMasks(projectID: project.id, frame: frame).only)
+            let pin = try state.pinAppearance(projectID: project.id, expectedRevision: 3, clipID: frame.clipID,
+                baseGradeID: initial.workingGradeID, maskTrackID: proposedBundle.maskTrackID,
+                maskRevisionDigest: approved.manifestDigest, sourceRange: approved.sourceRange)
+            let pinnedID = try XCTUnwrap(pin.gradeID)
+            let lockID = try XCTUnwrap(pin.appearanceLockID)
+            let baseline = try state.grade(id: initial.workingGradeID)
+            var recipe = try state.recipe(gradeID: pinnedID)
+            XCTAssertEqual(recipe.appearanceLocks.only?.baselineGradeVersionID, baseline.id)
+            XCTAssertEqual(recipe.appearanceLocks.only?.baselineRecipeDigest, baseline.recipeDigest)
+            var unsafeEdit = recipe
+            unsafeEdit.appearanceLocks = []
+            XCTAssertThrowsError(try state.commitManualGrade(projectID: project.id, expectedRevision: 4, clipID: frame.clipID,
+                baseGradeID: pinnedID, recipe: unsafeEdit))
+            recipe.globalOps.exposureEV = 1
+            let edit = try state.commitManualGrade(projectID: project.id, expectedRevision: 4, clipID: frame.clipID,
+                baseGradeID: pinnedID, recipe: recipe)
+            let editedID = try XCTUnwrap(edit.gradeID)
+            let frozen = try state.freezeLocalGrade(gradeID: editedID, sourceRange: approved.sourceRange)
+            let inputs = try frozen.frame(at: frame.pts, sampleIndex: frame.sampleIndex)
+            XCTAssertEqual(inputs.nodes[inputs.rootRecipeDigest]?.appearanceLocks.only?.coverage, approved.plane.littleEndianBytes)
+            XCTAssertEqual(inputs.nodes[baseline.recipeDigest]?.recipe.globalOps.exposureEV, 0)
+            XCTAssertTrue(frozen.dependencyDigests.contains(baseline.recipeDigest))
+
+            let commandID = ProjectCoordinator.newID()
+            let unlocked = try state.unlockAppearance(projectID: project.id, expectedRevision: 5, clipID: frame.clipID,
+                baseGradeID: editedID, lockIDs: [lockID], commandID: commandID)
+            XCTAssertEqual(try state.unlockAppearance(projectID: project.id, expectedRevision: 5, clipID: frame.clipID,
+                baseGradeID: editedID, lockIDs: [lockID], commandID: commandID), unlocked)
+            XCTAssertTrue(try state.recipe(gradeID: XCTUnwrap(unlocked.gradeID)).appearanceLocks.isEmpty)
+            XCTAssertEqual(try state.recipe(gradeID: editedID), recipe)
+            XCTAssertEqual(try state.grade(id: baseline.id), baseline)
+
+            let bundleURL = root.appending(path: "Locked.themegrade")
+            _ = try state.exportProjectBundle(projectID: project.id, to: bundleURL, mediaPolicy: .linked)
+            let imported = try ProjectCoordinator(root: root.appending(path: "Imported"))
+            _ = try imported.importBundle(from: bundleURL)
+            let replay = try imported.freezeLocalGrade(gradeID: editedID, sourceRange: approved.sourceRange)
+            let replayInputs = try replay.frame(at: frame.pts, sampleIndex: frame.sampleIndex)
+            XCTAssertEqual(replayInputs.nodes[replayInputs.rootRecipeDigest]?.appearanceLocks.only?.lock.id, lockID)
+            XCTAssertEqual(replayInputs.nodes[baseline.recipeDigest]?.recipe.globalOps.exposureEV, 0)
+            try imported.verifyIntegrity()
+        }
+    }
+
     func testSavedLocalGradeFreezesOnlyReviewedOccurrenceCoverage() throws {
         try withVideo { root, state, project, frame, _ in
             _ = try state.saveManualMask(projectID: project.id, expectedRevision: 2, frame: frame,

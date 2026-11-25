@@ -228,7 +228,7 @@ extension ProjectCoordinator {
             guard grade.clipID == clipID, grade.mappingID == clip.mappingID, grade.sourceAssetID == clip.sourceAssetID else {
                 throw PersistenceError.invalid("Approval targets an unrelated grade")
             }
-            _ = try recipe(gradeID: gradeID)
+            try verifyStoredAppearanceGrade(gradeID)
             let feedbackID = try insertFeedback(kind: "grade_approved", scope: scope, project: project,
                                                 clipID: clipID, gradeID: gradeID, payload: request, now: now)
             let changed = clip.acceptedGradeID != gradeID

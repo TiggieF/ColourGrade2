@@ -208,8 +208,9 @@ extension ProjectCoordinator {
     private func authenticateMaskReview(_ scope: MaskReviewScope, manifestDigest: String,
                                         requestedRange: RationalRange? = nil,
                                         expectedBinding: MaskSourceBinding? = nil) throws -> MaskBundle {
-        let clip = try requireClip(scope.clipID, projectID: scope.projectID)
-        let asset = try asset(id: clip.sourceAssetID)
+        let clip = try required("SELECT source_asset_id FROM clip_instances WHERE id=? AND project_id=?",
+                                [.uuid(scope.clipID), .uuid(scope.projectID)], label: "Mask review occurrence")
+        let asset = try asset(id: clip.id("source_asset_id"))
         let approved = try maskRevision(scope, manifestDigest: manifestDigest, containing: requestedRange, asset: asset)
         if let expectedBinding, approved.bundle.binding != expectedBinding { throw MaskBundleError.sourceMismatch }
         guard approved.bundle.reviewState == .approved,
@@ -228,6 +229,9 @@ extension ProjectCoordinator {
                   markInvisible: markInvisible)) == payloadBytes else {
             throw MaskBundleError.invalidReview
         }
+        let eventDigest = try event.text("payload_sha256")
+        try requireGradeEdge(eventDigest, priorDigest, role: "reviewed_mask_bundle")
+        try requireGradeEdge(eventDigest, manifestDigest, role: "approved_mask_bundle")
         let prior = try maskRevision(scope, manifestDigest: priorDigest, containing: approved.range, asset: asset)
         let frames = try exactMaskFrames(approved.range, scope: scope, asset: asset)
         let reconstructed = try prior.bundle.approving(frames, revisionID: approved.bundle.revisionID,

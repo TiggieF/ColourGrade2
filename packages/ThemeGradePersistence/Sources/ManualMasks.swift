@@ -302,17 +302,17 @@ extension ProjectCoordinator {
             }
             guard bundle.creationMethod == .manual else { continue }
             let id = try row.id("clip_instance_id")
-            let clip = try self.clip(id: id)
-            let asset = try asset(id: clip.sourceAssetID)
+            let asset = try asset(id: row.id("source_asset_id"))
+            let projectID = try gradeOccurrenceProject(clipID: id, asset: asset)
             let capture = try maskCapture(row)
             guard let sample = bundle.samples.first, let indexDigest = asset.frameIndexDigest,
                   let mappingID = UUID(uuidString: capture.mappingVersionID) else {
                 throw PersistenceError.corrupt("Invalid saved manual mask identity")
             }
-            let frame = ManualMaskFrame(clipID: clip.id, mappingID: mappingID, sourceAssetID: clip.sourceAssetID,
+            let frame = ManualMaskFrame(clipID: id, mappingID: mappingID, sourceAssetID: asset.id,
                 sourceMediaDigest: asset.sha256, frameIndexDigest: indexDigest, orientation: asset.orientation,
                 orientedWidth: asset.width, orientedHeight: asset.height, sampleIndex: sample.sampleIndex, pts: sample.pts)
-            _ = try validatedMaskOccurrence(projectID: clip.projectID, frame: frame, requireCurrentMapping: false)
+            _ = try validatedMaskOccurrence(projectID: projectID, frame: frame, requireCurrentMapping: false)
             let range = try validatedMaskSample(frame: frame, asset: asset)
             _ = try readManualMask(row, frame: frame, range: range, capture: capture, bundle: bundle)
         }
@@ -421,17 +421,19 @@ extension ProjectCoordinator {
 
     func validatedMaskOccurrence(projectID: UUID, frame: ManualMaskFrame,
                                  requireCurrentMapping: Bool = true) throws -> AssetRecord {
-        let clip = try requireClip(frame.clipID, projectID: projectID)
-        guard (!requireCurrentMapping || clip.mappingID == frame.mappingID), clip.sourceAssetID == frame.sourceAssetID else {
+        let clip = try required("SELECT source_asset_id,current_mapping_version_id FROM clip_instances WHERE id=? AND project_id=?",
+                                [.uuid(frame.clipID), .uuid(projectID)], label: "Mask occurrence")
+        guard (!requireCurrentMapping || clip["current_mapping_version_id"].id == frame.mappingID),
+              clip["source_asset_id"].id == frame.sourceAssetID else {
             throw PersistenceError.conflict("The video occurrence changed. Select the frame again.")
         }
-        let asset = try asset(id: clip.sourceAssetID)
+        let asset = try asset(id: frame.sourceAssetID)
         guard asset.mediaKind == .video, asset.sha256 == frame.sourceMediaDigest, asset.frameIndexDigest == frame.frameIndexDigest,
               (1...8).contains(frame.orientation), asset.orientation == frame.orientation,
               asset.width == frame.orientedWidth, asset.height == frame.orientedHeight else {
             throw PersistenceError.conflict("The source, frame index or video orientation changed.")
         }
-        let mappingDigest = try clipMappingDigest(clipID: clip.id, mappingID: frame.mappingID)
+        let mappingDigest = try clipMappingDigest(clipID: frame.clipID, mappingID: frame.mappingID)
         let mapping = try jsonArtifact(mappingDigest).objectValue
         let rate = mapping?["rate"]?.objectValue
         guard mapping?["kind"]?.stringValue == "video", mapping?["frame_index_digest"]?.stringValue == frame.frameIndexDigest,
