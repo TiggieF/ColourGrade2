@@ -42,6 +42,43 @@ final class ManualMaskTests: XCTestCase {
             XCTAssertEqual(try state.clip(id: clip.id).workingGradeID, clip.workingGradeID)
             XCTAssertEqual(try state.project(id: project.id).revision, 3)
             XCTAssertNoThrow(try state.freezeLocalGrade(gradeID: gradeID, sourceRange: reviewed.sourceRange))
+
+            _ = try state.saveManualMask(projectID: project.id, expectedRevision: 3, frame: frame,
+                label: "Sky", edits: [topLeftBox], viewport: MaskViewRect(x: 0, y: 0, width: 100, height: 100))
+            let skyPending = try XCTUnwrap(state.manualMasks(projectID: project.id, frame: frame).first { $0.label == "Sky" })
+            _ = try state.reviewMaskRevision(projectID: project.id, expectedRevision: 4, frame: frame,
+                regionID: skyPending.id, priorManifestDigest: skyPending.manifestDigest, sourceRange: skyPending.sourceRange)
+            let sky = try XCTUnwrap(state.manualMasks(projectID: project.id, frame: frame).first { $0.label == "Sky" })
+            let skyTrack = try MaskBundle.decode(state.artifact(digest: sky.manifestDigest)).maskTrackID
+            let skyLayer = LocalLayerV1(id: UUIDv7.make(), maskTrackID: skyTrack, maskRevisionDigest: sky.manifestDigest,
+                sourceRange: sky.sourceRange, opacity: 0.3, ops: OpsV1(saturation: 0.95))
+            var comparisonBase = recipe
+            comparisonBase.localLayers[0].keyframes = [
+                GradeKeyframe(sourceTime: frame.pts, ops: OpsV1(exposureEV: 0.25), interpolation: .hold)
+            ]
+            comparisonBase.localLayers.append(skyLayer)
+            let committed = try state.commitManualGrade(projectID: project.id, expectedRevision: 4, clipID: clip.id,
+                baseGradeID: clip.workingGradeID, recipe: comparisonBase)
+            let working = try XCTUnwrap(committed.gradeID)
+            let localScope = try state.regionPlanningScope(projectID: project.id, expectedRevision: 5, clipID: clip.id,
+                baseGradeID: working, maskRevisionDigest: reviewed.manifestDigest, sourceRange: reviewed.sourceRange)
+            XCTAssertEqual(localScope.target.editableLayerIDs, [added])
+            let editID = try XCTUnwrap(localScope.candidateIDs.first)
+            let forbidden = RegionPlannerCandidate(id: editID, label: "Change the sky", edits: [
+                .setLocalOpacity(layerID: skyLayer.id, opacity: 0.9)
+            ])
+            XCTAssertThrowsError(try state.materializeRegionCandidates(scope: localScope, candidates: [forbidden], provenance: "fixture"))
+            let localEdit = RegionPlannerCandidate(id: editID, label: "Warm jacket", edits: [
+                .setLocalParameter(layerID: added, parameter: .warmth, value: .number(0.2)),
+                .setLocalOpacity(layerID: added, opacity: 0.4)
+            ])
+            let localReceipt = try state.materializeRegionCandidates(scope: localScope, candidates: [localEdit], provenance: "fixture")
+            let localRecipe = try state.recipe(gradeID: XCTUnwrap(localReceipt.candidateGrades[editID]))
+            XCTAssertEqual(localRecipe.localLayers.map(\.id), [added, skyLayer.id])
+            XCTAssertEqual(localRecipe.localLayers[1], skyLayer)
+            XCTAssertEqual(localRecipe.localLayers[0].opacity, 0.4)
+            XCTAssertEqual(localRecipe.localLayers[0].operations(at: frame.pts)?.warmth, 0.2)
+            XCTAssertEqual(localRecipe.localLayers[0].operations(at: frame.pts)?.exposureEV, 0.25)
         }
     }
 
