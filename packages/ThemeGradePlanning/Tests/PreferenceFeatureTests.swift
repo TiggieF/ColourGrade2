@@ -12,7 +12,7 @@ final class PreferenceFeatureTests: XCTestCase {
                         0.05315, 0.02259938, 0.02259938, 0.08370062, 0.1063, 0, 0, 0.05315,
                         0.1063, 0.04519876, 0.04519876, 0.16740124, 0.2126, 0, 0, 0.1063,
                         0.25, 0.1063, 0.1063, 0.3937, 0.5, 0, 0, 0.25]
-        XCTAssertEqual(PreferenceFeatures.version, "tg-pref-logistic-1")
+        XCTAssertEqual(PreferenceFeatures.schemaVersion, "tg-pref-features-1")
         XCTAssertEqual(actual.count, expected.count)
         for (observed, reference) in zip(actual, expected) {
             XCTAssertEqual(observed, reference, accuracy: 1e-12)

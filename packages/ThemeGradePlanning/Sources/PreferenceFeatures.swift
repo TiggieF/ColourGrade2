@@ -3,7 +3,7 @@ import ThemeGradeContracts
 
 /// Native extraction for one oriented still proxy and its pre-final-clamp render.
 public enum PreferenceFeatures {
-    public static let version = "tg-pref-logistic-1"
+    public static let schemaVersion = "tg-pref-features-1"
 
     public struct SourceContext: Sendable {
         public let meanLuminance: Double
