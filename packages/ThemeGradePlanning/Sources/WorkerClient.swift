@@ -185,7 +185,7 @@ public struct WorkerClient: Sendable {
             "evidence": input.reference,
             "training_config": .object([
                 "algorithm": .string("tg-pref-logistic-1"), "seed": .number(1729),
-                "feature_schema": .string("tg-pref-features-1")
+                "feature_schema": .string(PreferenceFeatures.schemaVersion)
             ]),
             "split": .object([
                 "train_groups": .array(trainingGroups.map(JSONValue.uuid)),

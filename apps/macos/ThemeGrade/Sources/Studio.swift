@@ -52,9 +52,10 @@ final class Studio {
     var profileRequest: (url: URL, reference: Bool)?
     var facets = Set(ReferenceFacet.allCases)
     var strength = 1.0
-    var candidates: [CandidateViewModel] = []
-    var candidateBaseID: UUID?
-    var candidateRevision: Int64?
+    var comparisonRequest: StillComparisonRequest?
+    var comparisonSelection: ComparisonSelection?
+    var comparisonTurn = ComparisonTurn()
+    var comparisonPending = false
     var approvedExamples: [ApprovedExampleRecord] = []
     var pendingRemember: RememberResult?
     var dismissedRememberIDs = Set<UUID>()
@@ -138,7 +139,7 @@ final class Studio {
         originalImage = nil
         resultImage = nil
         activeCandidate = nil
-        candidates = []
+        resetComparison()
     }
 
     func selectProject(_ id: UUID) {
@@ -163,7 +164,7 @@ final class Studio {
     private func loadClip(_ item: ClipRecord) throws {
         guard let coordinator else { return }
         let changed = item.id != clip?.id
-        if changed { candidates = []; viewerMode = .result }
+        if changed { viewerMode = .result }
         clip = item
         draft = nil
         activeCandidate = nil
@@ -171,6 +172,10 @@ final class Studio {
         recipe = try coordinator.recipe(gradeID: item.workingGradeID)
         let record = try coordinator.asset(id: item.sourceAssetID)
         asset = record
+        if let project, let comparisonRequest,
+           comparisonRequest.binding != StillComparisonRequest.Binding(project: project, clip: item, sourceDigest: record.sha256) {
+            resetComparison()
+        }
         if record.mediaKind == .video {
             previewTask?.cancel()
             previewGeneration = UUID()
@@ -417,7 +422,18 @@ final class Studio {
     }
 
     func renderViewer(override: RecipeV1? = nil) throws {
-        guard let sample = fullResolution ? photo : preview, let chosen = override ?? draft ?? recipe else { return }
+        var comparisonRecipe: RecipeV1?
+        if override == nil, draft == nil, let activeCandidate, let comparisonRequest,
+           let candidate = comparisonRequest.candidates.first(where: { $0.row.gradeID == activeCandidate }) {
+            if !fullResolution {
+                showFrozenComparisonPreview(original: comparisonRequest.original,
+                                            result: bypass ? comparisonRequest.original : candidate.image)
+                return
+            }
+            comparisonRecipe = try coordinator?.recipe(gradeID: activeCandidate)
+        }
+        guard let sample = fullResolution ? photo : preview,
+              let chosen = override ?? draft ?? comparisonRecipe ?? recipe else { return }
         guard let renderer else { throw ContractError.unsupported("The renderer could not start.") }
         let needOriginal = originalImage?.width != sample.width || originalImage?.height != sample.height
         let lookup = bypass ? nil : try lut(for: chosen)
@@ -442,6 +458,14 @@ final class Studio {
                 self.error = error.localizedDescription
             }
         }
+    }
+
+    func showFrozenComparisonPreview(original: CGImage, result: CGImage) {
+        previewTask?.cancel()
+        previewGeneration = UUID()
+        originalImage = original
+        resultImage = result
+        diagnosticCounts = "\(result.width) × \(result.height)"
     }
 
     private func updatePreview(_ display: PreviewRenderer.Result, sample: StillImage) {

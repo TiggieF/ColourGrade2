@@ -141,7 +141,7 @@ public final class ProjectCoordinator {
 
     func mutation(commandID: UUID, type: String, projectID: UUID? = nil,
                   expectedRevision: Int64? = nil, themeID: UUID? = nil,
-                  payload: [String: WireValue],
+                  payload: [String: WireValue], cancellable: Bool = false,
                   body: (ProjectRecord?, String) throws -> Mutation) throws -> CommandReceipt {
         try Self.validateID(commandID)
         if let projectID { try Self.validateID(projectID) }
@@ -221,6 +221,7 @@ public final class ProjectCoordinator {
                           .revision(afterRevision), .uuid(resultThemeID), .uuid(beforeVersion), .uuid(afterVersion),
                           .text(resultDigest), .text(now)])
                 try faultInjector?(.beforeCommandCommit)
+                if cancellable { try Task.checkCancellation() }
                 return receipt
             }
         }

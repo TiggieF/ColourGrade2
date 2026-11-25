@@ -117,7 +117,7 @@ public struct MaskBundleSample: Codable, Equatable, Sendable {
             provenance: try fields.decode(MaskAnchorProvenance.self, forKey: .provenance))
     }
 
-    fileprivate func reviewed(event: UUID) -> Self {
+    package func reviewed(event: UUID) -> Self {
         Self(sampleIndex: sampleIndex, pts: pts, maskBlobSHA256: maskBlobSHA256,
              confidenceBlobSHA256: confidenceBlobSHA256, frameConfidence: frameConfidence, visibility: visibility,
              provenance: MaskAnchorProvenance(kind: provenance.kind, anchorSampleIndices: provenance.anchorSampleIndices,

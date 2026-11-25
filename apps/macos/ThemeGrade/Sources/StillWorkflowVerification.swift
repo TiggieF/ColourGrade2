@@ -49,17 +49,7 @@ enum StillWorkflowVerification {
             let sourceInfo = item.image(width: preview.width, height: preview.height, profile: .sRGB)
             let describe = try worker.run(method: "analysis.describe", scope: scope, payload: .object(["image": sourceInfo]), inputs: [item])
             guard let descriptor = describe["descriptor"] else { throw WorkerError.protocolFailure }
-            let beforeCandidates = try state.project(id: project.id).revision
-            app.recordedComparison()
-            guard app.candidates.count == 2,
-                  try state.project(id: project.id).revision == beforeCandidates else {
-                throw ContractError.invalid(app.error ?? "The candidate siblings were not materialized as append-only grades.")
-            }
-            app.compare(.tie)
-            app.compare(.neither)
-            guard try state.approvedExamples(projectID: project.id).isEmpty else {
-                throw ContractError.invalid("Comparison generated an approval.")
-            }
+            if !real { try verifyNativeComparison(app, state: state, project: project, clip: clip) }
             app.approveWorking()
             guard try state.approvedExamples(projectID: project.id).isEmpty else {
                 throw ContractError.invalid("Shot approval generated theme evidence.")
@@ -193,6 +183,108 @@ enum StillWorkflowVerification {
             }
             print("Verified separate-process offline replay, recipe \(digest), render \(output)")
         }
+    }
+
+    private static func verifyNativeComparison(_ app: Studio, state: ProjectCoordinator,
+                                               project: ProjectRecord, clip: ClipRecord) throws {
+        let originalRevision = try state.project(id: project.id).revision
+        app.compareTreatments()
+        guard app.candidates.count == 3, let first = app.comparisonPair,
+              try state.project(id: project.id).revision == originalRevision else {
+            throw ContractError.invalid(app.error ?? "Native comparison did not offer compatible immutable grades.")
+        }
+        app.skipComparison()
+        guard app.comparisonPair == nil, app.canCompareAgain,
+              try state.feedback(projectID: project.id).isEmpty else {
+            throw ContractError.invalid("Skipping recorded feedback or lost the remaining comparison.")
+        }
+        app.requestNextComparison()
+        guard let second = app.comparisonPair, first != second else {
+            throw ContractError.invalid("The selector repeated the skipped pair.")
+        }
+        app.compareForTheme = true
+        app.compareReason = "Equal on the frozen still"
+        app.compare(.tie)
+        app.compare(.left)
+        app.compareTreatments()
+        let ties = try state.feedback(projectID: project.id)
+        guard app.comparisonPair == nil, !app.canCompareAgain,
+              ties.count == 1, let tie = ties.first, tie.kind == "pairwise_judgment", tie.scope == .theme else {
+            throw ContractError.invalid("The comparison budget or explicit tie was not preserved.")
+        }
+        let tiePayload = try CanonicalJSON.decode(JSONValue.self, from: state.artifact(digest: tie.payloadDigest))
+        guard tiePayload["choice"] == .string("tie"), tiePayload["reason_text"] == .string("Equal on the frozen still"),
+              tiePayload["left_grade_version_id"] == .uuid(second.leftGradeID),
+              tiePayload["right_grade_version_id"] == .uuid(second.rightGradeID),
+              tiePayload["source_range"] == (try CanonicalJSON.value(state.clipSourceRange(clipID: clip.id))),
+              try state.clip(id: clip.id).workingGradeID == clip.workingGradeID else {
+            throw ContractError.invalid("The tie changed the working grade or lost the displayed pair or source range.")
+        }
+        app.history(redo: false)
+        app.history(redo: true)
+        app.compareTreatments()
+        guard app.comparisonPair != nil else { throw ContractError.invalid("A fresh edit did not get a comparison turn.") }
+        app.compare(.neither)
+        app.compare(.right)
+        let judgments = try state.feedback(projectID: project.id)
+        guard judgments.count == 2, let neither = judgments.last, neither.scope == .shot,
+              try CanonicalJSON.decode(JSONValue.self, from: state.artifact(digest: neither.payloadDigest))["choice"] == .string("neither"),
+              try state.approvedExamples(projectID: project.id).isEmpty,
+              try state.clip(id: clip.id).acceptedGradeID == nil else {
+            throw ContractError.invalid("Neither was converted into a preference or an approval.")
+        }
+        app.requestNextComparison()
+        guard app.comparisonPair != nil else { throw ContractError.invalid("No comparison available for the stale edit check.") }
+        let beforeUndo = try state.project(id: project.id)
+        _ = try state.undoGrade(projectID: project.id, expectedRevision: beforeUndo.revision, clipID: clip.id)
+        app.compare(.right)
+        guard app.comparisonPair == nil, app.error?.contains("earlier edit") == true,
+              try state.feedback(projectID: project.id).count == 2 else {
+            throw ContractError.invalid("A stale comparison was recorded after the working grade changed.")
+        }
+        _ = try state.redoGrade(projectID: project.id, expectedRevision: state.project(id: project.id).revision, clipID: clip.id)
+        app.error = nil
+        try app.refreshProject()
+
+        let restricted = try state.createTheme(name: "Restricted contrast fixture")
+        let rule = ThemeRuleInput(target: "specific_parameter", preference: "Contrast at most one",
+            mediaKind: "still", sourceProfileID: .sRGB, parameterPath: PlannerGradeParameter.contrast.rawValue,
+            constraintOperator: "maximum", constraintValue: 1)
+        let confirmed = try state.confirmThemeRule(themeID: restricted.id, expectedVersionID: restricted.currentVersionID, rule: rule)
+        guard let restrictedVersion = confirmed.themeVersionID else { throw ContractError.invalid("Missing rule version.") }
+        _ = try state.pinTheme(projectID: project.id, expectedRevision: state.project(id: project.id).revision,
+                               themeID: restricted.id, themeVersionID: restrictedVersion)
+        try app.refreshProject()
+        let gradesBeforeRules = try state.grades(clipID: clip.id).count
+        app.compareTreatments()
+        guard app.candidates.count == 2, try state.grades(clipID: clip.id).count == gradesBeforeRules + 2,
+              try app.candidates.allSatisfy({ candidate in
+                  let grade = try state.grade(id: candidate.gradeID)
+                  return try grade.themeID == restricted.id && grade.themeVersionID == restrictedVersion
+                      && state.recipe(gradeID: grade.id).globalOps.contrast <= 1
+              }) else {
+            throw ContractError.invalid("The native pool included a candidate outside the pinned theme rule.")
+        }
+        guard let candidate = app.candidates.last else { throw ContractError.invalid("Missing applicable candidate.") }
+        app.showComparisonCandidate(candidate.gradeID)
+        guard try state.feedback(projectID: project.id).count == 2 else {
+            throw ContractError.invalid("Previewing wrote a feedback event.")
+        }
+        app.applyCandidate(candidate)
+        let afterApply = try state.feedback(projectID: project.id)
+        guard afterApply.count == 3, afterApply.last?.kind == "candidate_selected", afterApply.last?.scope == .shot,
+              try state.clip(id: clip.id).workingGradeID == candidate.gradeID,
+              try state.clip(id: clip.id).acceptedGradeID == nil else {
+            throw ContractError.invalid("Applying a candidate recorded a judgment or an approval.")
+        }
+        _ = try state.undoGrade(projectID: project.id, expectedRevision: state.project(id: project.id).revision, clipID: clip.id)
+        _ = try state.pinTheme(projectID: project.id, expectedRevision: state.project(id: project.id).revision,
+                               themeID: project.themeID, themeVersionID: project.themeVersionID)
+        try app.refreshProject()
+        guard app.comparisonPair == nil, app.candidates.isEmpty else {
+            throw ContractError.invalid("Changing the theme pin retained a prior theme's comparison.")
+        }
+        print("Verified native comparison skip, distinct second offer, turn budget, theme tie, shot neither, stale context, pinned rules, preview and apply")
     }
 
     private static func report(_ body: () throws -> Void) -> Never {

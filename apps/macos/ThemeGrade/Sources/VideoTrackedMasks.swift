@@ -24,9 +24,27 @@ final class VideoTrackedMaskEditor {
     private(set) var revisions: [TrackedMaskReviewRevision] = []
     private(set) var selectedID: UUID?
     private(set) var selection: Range<Int>?
+    private(set) var assemblySelection: Set<UUID> = []
     private(set) var error: String?
 
     var selected: TrackedMaskReviewRevision? { revisions.first { $0.id == selectedID } }
+
+    var assemblyCandidates: [TrackedMaskReviewRevision] {
+        guard let selected else { return [] }
+        return revisions.filter {
+            $0.bundle.maskTrackID == selected.bundle.maskTrackID && $0.regionID == selected.regionID
+                && $0.bundle.reviewState == .approved && !$0.isAssembly
+        }.sorted { ($0.frameRange.lowerBound, $0.manifestDigest) < ($1.frameRange.lowerBound, $1.manifestDigest) }
+    }
+
+    var assemblyChunks: [TrackedMaskReviewRevision] {
+        assemblyCandidates.filter { assemblySelection.contains($0.id) }
+    }
+
+    func selectChunk(_ id: UUID, included: Bool) {
+        if included { assemblySelection.insert(id) }
+        else { assemblySelection.remove(id) }
+    }
 
     func load(in video: VideoStudio, force: Bool = false) {
         guard let frame = video.manualMaskFrame, let project = video.project, let store = video.studio.coordinator else {
@@ -43,6 +61,7 @@ final class VideoTrackedMaskEditor {
                 revisions = try store.trackedMasks(projectID: project.id, frame: frame)
                 occurrence = next
                 if changed || selectedID != nil && selected == nil { select(nil, in: video) }
+                assemblySelection.formIntersection(assemblyCandidates.map(\.id))
             } catch {
                 occurrence = nil
                 revisions = []
@@ -55,7 +74,9 @@ final class VideoTrackedMaskEditor {
     }
 
     func select(_ id: UUID?, in video: VideoStudio) {
+        let previousTrack = selected?.bundle.maskTrackID
         selectedID = id
+        if id == nil || previousTrack != selected?.bundle.maskTrackID { assemblySelection = [] }
         selection = selected?.frameRange
         image = nil
         renderedRevision = nil
@@ -111,6 +132,33 @@ final class VideoTrackedMaskEditor {
         } catch { self.error = error.localizedDescription }
     }
 
+    func assemble(in video: VideoStudio) {
+        let chunks = assemblyChunks
+        guard chunks.count >= 2, let first = chunks.first, let frame = video.manualMaskFrame,
+              video.readyForMaskDrawing, let project = video.project, let store = video.studio.coordinator,
+              let sourceURL = video.source?.url else { return }
+        let generation = video.focusGeneration
+        let digests = chunks.map(\.manifestDigest)
+        video.launchOperation(status: "Assembling approved chunks…") { video, operation in
+            try video.checkOperation(operation)
+            guard video.focusGeneration == generation, self.assemblyChunks.map(\.manifestDigest) == digests else { return }
+            let coordinator = VideoMaskTracking.TrackingStore(state: store)
+            let work = Task.detached(priority: .userInitiated) {
+                try coordinator.state.assembleApprovedMaskChunks(projectID: project.id, expectedRevision: project.revision, frame: frame,
+                    regionID: first.regionID, manifestDigests: digests, previewSourceURL: sourceURL)
+            }
+            let saved = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+            try video.checkOperation(operation)
+            guard video.focusGeneration == generation else { return }
+            self.assemblySelection = []
+            self.load(in: video, force: true)
+            self.select(saved.maskRevisionID, in: video)
+            if let frames = self.selected?.frameRange {
+                video.status = "Approved Assembly · \(Self.frameLabel(frames))."
+            }
+        }
+    }
+
     static func frameLabel(_ frames: Range<Int>) -> String {
         frames.count == 1 ? "Frame \(frames.upperBound)" : "Frames \(frames.lowerBound + 1)–\(frames.upperBound)"
     }
@@ -154,14 +202,35 @@ struct VideoTrackedMaskControls: View {
                 Picker("Tracked revision", selection: Binding(get: { editor.selectedID }, set: { editor.select($0, in: video) })) {
                     Text("Hidden").tag(UUID?.none)
                     ForEach(editor.revisions) { revision in
-                        Text("\(revision.label) · \(VideoTrackedMaskEditor.frameLabel(revision.frameRange)) · \(VideoTrackedMaskEditor.stateLabel(revision.bundle.reviewState)) · \(revision.manifestDigest.prefix(6))")
+                        Text("\(revision.label) · \(VideoTrackedMaskEditor.frameLabel(revision.frameRange)) · \(revision.isAssembly ? "Approved Assembly" : VideoTrackedMaskEditor.stateLabel(revision.bundle.reviewState)) · \(revision.manifestDigest.prefix(6))")
                             .tag(Optional(revision.id))
                     }
                 }
                 .disabled(drawing.hasDrawing || video.operation != nil || video.playing)
             }
-            if let revision = editor.selected, drawing.correction == nil { review(revision) }
+            if let revision = editor.selected, drawing.correction == nil {
+                review(revision)
+                if editor.assemblyCandidates.count >= 2 { assemblyControls }
+            }
             if let error = editor.error { Text(error).font(.caption).foregroundStyle(.red) }
+        }
+    }
+
+    private var assemblyControls: some View {
+        DisclosureGroup("Assemble Approved Chunks") {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Select reviewed chunks that share one matching frame at each boundary.")
+                    .font(.caption).foregroundStyle(.secondary)
+                ForEach(editor.assemblyCandidates) { chunk in
+                    Toggle(isOn: Binding(get: { editor.assemblySelection.contains(chunk.id) },
+                                         set: { editor.selectChunk(chunk.id, included: $0) })) {
+                        Text("\(VideoTrackedMaskEditor.frameLabel(chunk.frameRange)) · \(VideoTrackedMaskEditor.timeLabel(chunk.sourceRange)) · \(chunk.manifestDigest.prefix(6))")
+                    }
+                }
+                Button("Assemble Selected Chunks") { editor.assemble(in: video) }
+                    .disabled(editor.assemblyChunks.count < 2 || !video.readyForMaskDrawing || editor.error != nil)
+            }
+            .disabled(video.operation != nil || drawing.hasDrawing || video.playing)
         }
     }
 
