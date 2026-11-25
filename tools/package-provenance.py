@@ -355,6 +355,7 @@ def embedded_manifest(app, root, runtime, configuration, tracking):
                     "pythonEntitlementsSHA256": sha256(root / "apps/macos/AnalysisHost/Python.entitlements")},
         "build": build,
         "capabilities": {"path": capabilities_file, "schemaVersions": capabilities["schemaVersions"],
+                         "databaseSchemaVersion": capabilities["databaseSchemaVersion"],
                          "engineVersions": capabilities["engineVersions"],
                          "trackingPayloadStaged": tracking, "workerRuntimeProbe": "pending in this package check"},
         "releaseChecks": dict.fromkeys(

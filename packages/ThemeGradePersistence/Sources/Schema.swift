@@ -1,6 +1,6 @@
 // Migration 1. The normative DDL comes from specification 09, sections 3–4.
 enum PersistenceSchema {
-    static let version: Int64 = 1
+    static let version: Int64 = 2
     static let migration1 = """
     CREATE TABLE blob_records(
       sha256 TEXT PRIMARY KEY CHECK(length(sha256)=64 AND sha256 NOT GLOB '*[^0-9a-f]*'),
@@ -602,5 +602,37 @@ enum PersistenceSchema {
     CREATE TRIGGER blob_edges_no_delete
     BEFORE DELETE ON blob_edges
     BEGIN SELECT RAISE(ABORT,'IMMUTABLE_ENTITY'); END;
+    """
+
+    // Development schema 1 installed these journals on open. Preserve any existing entries.
+    static let migration2 = """
+    CREATE TABLE IF NOT EXISTS native_export_reservations(
+        destination_token TEXT PRIMARY KEY,
+        job_id TEXT NOT NULL UNIQUE REFERENCES jobs(id),
+        bookmark BLOB NOT NULL,
+        filename TEXT NOT NULL,
+        parent_device INTEGER NOT NULL,
+        parent_inode TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS native_export_stages(
+        attempt_id TEXT PRIMARY KEY REFERENCES job_attempts(id),
+        stage_device INTEGER NOT NULL,
+        stage_inode TEXT NOT NULL,
+        output_device INTEGER,
+        output_inode TEXT,
+        output_sha256 TEXT,
+        receipt BLOB
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS fcpxml_return_publications(
+        job_id TEXT PRIMARY KEY REFERENCES jobs(id),
+        attempt_id TEXT NOT NULL UNIQUE REFERENCES job_attempts(id),
+        parent_bookmark BLOB NOT NULL,
+        output_name TEXT NOT NULL,
+        stage_name TEXT NOT NULL,
+        stage_device INTEGER NOT NULL,
+        stage_inode TEXT NOT NULL,
+        manifest_sha256 TEXT REFERENCES blob_records(sha256)
+    ) STRICT;
+    PRAGMA user_version=2;
     """
 }
