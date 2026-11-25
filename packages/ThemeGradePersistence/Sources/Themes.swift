@@ -199,11 +199,7 @@ extension ProjectCoordinator {
     public func approvedExamples(projectID: UUID) throws -> [ApprovedExampleRecord] {
         try locked {
             let project = try self.project(id: projectID)
-            return try db.query("""
-                SELECT e.* FROM theme_example_members m JOIN approved_examples e
-                    ON e.id=m.approved_example_id AND e.theme_id=m.theme_id
-                WHERE m.theme_id=? AND m.theme_version_id=? ORDER BY e.id
-                """, [.uuid(project.themeID), .uuid(project.themeVersionID)]).map(approvedExample)
+            return try approvedExamples(themeID: project.themeID, versionID: project.themeVersionID)
         }
     }
 

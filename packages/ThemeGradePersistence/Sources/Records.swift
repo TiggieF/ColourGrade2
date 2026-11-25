@@ -230,10 +230,14 @@ public struct ThemeRuleInput: Codable, Equatable, Sendable {
     public let sourceProfileID: ColorProfile?
     public let tags: [String]
     public let precedence: Int
+    public let parameterPath: String?
+    public let constraintOperator: String?
+    public let constraintValue: Double?
 
     public init(target: String, preference: String, mediaKind: String? = nil,
                 luminance: String? = nil, sourceProfileID: ColorProfile? = nil,
-                tags: [String] = [], precedence: Int = 0) {
+                tags: [String] = [], precedence: Int = 0, parameterPath: String? = nil,
+                constraintOperator: String? = nil, constraintValue: Double? = nil) {
         self.target = target
         self.preference = preference
         self.mediaKind = mediaKind
@@ -241,6 +245,9 @@ public struct ThemeRuleInput: Codable, Equatable, Sendable {
         self.sourceProfileID = sourceProfileID
         self.tags = tags
         self.precedence = precedence
+        self.parameterPath = parameterPath
+        self.constraintOperator = constraintOperator
+        self.constraintValue = constraintValue
     }
 }
 

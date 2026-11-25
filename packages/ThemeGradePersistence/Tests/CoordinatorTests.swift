@@ -1,18 +1,297 @@
 import Foundation
+import ImageIO
 import ThemeGradeContracts
 import ThemeGradePersistence
+import UniformTypeIdentifiers
 import XCTest
 
 final class CoordinatorTests: XCTestCase {
     func testProjectReopensWithSameSemanticRevision() throws {
+        try withTemporaryLibrary { root in
+            let coordinator = try ProjectCoordinator(root: root)
+            XCTAssertEqual(ProjectCoordinator.sqliteVersion, "3.51.3")
+            let theme = try coordinator.createTheme(name: "Summer")
+            let project = try coordinator.createProject(name: "First still", themeID: theme.id)
+            let reopened = try ProjectCoordinator(root: root)
+            XCTAssertEqual(try reopened.project(id: project.id), project)
+            XCTAssertEqual(project.revision, 1)
+            XCTAssertEqual(project.themeVersionID, theme.currentVersionID)
+        }
+    }
+
+    func testExactRetryAndWriteFaultLeaveOneGradeAndOriginalUntouched() throws {
+        try withTemporaryLibrary { root in
+            var injectFailure = false
+            let state = try ProjectCoordinator(root: root) { checkpoint in
+                if injectFailure, checkpoint == .beforeCommandCommit { throw PersistenceError.diskFull }
+            }
+            let fixture = try importFixture(state, root: root)
+            let baseline = fixture.clip.workingGradeID
+            var adjusted = fixture.recipe
+            adjusted.globalOps.exposureEV = 1
+            let command = UUIDv7.make()
+            func commit(_ recipe: RecipeV1) throws -> CommandReceipt {
+                try state.commitManualGrade(projectID: fixture.project.id, expectedRevision: 2,
+                                             clipID: fixture.clip.id, baseGradeID: baseline, recipe: recipe, commandID: command)
+            }
+            injectFailure = true
+            XCTAssertThrowsError(try commit(adjusted)) { XCTAssertEqual($0 as? PersistenceError, .diskFull) }
+            XCTAssertEqual(try state.project(id: fixture.project.id).revision, 2)
+            XCTAssertEqual(try state.clips(projectID: fixture.project.id).first?.workingGradeID, baseline)
+            XCTAssertEqual(try state.grades(clipID: fixture.clip.id).count, 1)
+            injectFailure = false
+
+            let saved = try commit(adjusted)
+            XCTAssertEqual(saved.afterRevision, 3)
+            XCTAssertEqual(try commit(adjusted), saved)
+            XCTAssertThrowsError(try commit(fixture.recipe)) {
+                XCTAssertEqual($0 as? PersistenceError, .conflict("IDEMPOTENCY_MISMATCH"))
+            }
+            let reopened = try ProjectCoordinator(root: root)
+            let gradeID = try XCTUnwrap(saved.gradeID)
+            XCTAssertEqual(try reopened.recipe(gradeID: gradeID), adjusted)
+            XCTAssertEqual(try reopened.grades(clipID: fixture.clip.id).count, 2)
+            XCTAssertEqual(try reopened.sourceData(assetID: fixture.clip.sourceAssetID), fixture.png)
+            XCTAssertEqual(try Data(contentsOf: fixture.sourceURL), fixture.png)
+            try reopened.verifyIntegrity()
+        }
+    }
+
+    func testCandidatesComparisonApprovalAndRememberHaveSeparateEffects() throws {
+        try withTemporaryLibrary { root in
+            let state = try ProjectCoordinator(root: root)
+            let fixture = try importFixture(state, root: root)
+            let baseline = fixture.clip.workingGradeID
+            var left = fixture.recipe
+            var right = fixture.recipe
+            left.globalOps.contrast = 1.1
+            right.globalOps.contrast = 0.9
+            let candidateA = ProposedGrade(recipe: left, label: "One")
+            let candidateB = ProposedGrade(recipe: right, label: "Two")
+            let proposal = try state.materializeCandidates(projectID: fixture.project.id, expectedRevision: 2,
+                                                           clipID: fixture.clip.id, baseGradeID: baseline,
+                                                           candidates: [candidateA, candidateB])
+            let leftID = try XCTUnwrap(proposal.candidateGrades[candidateA.id])
+            let rightID = try XCTUnwrap(proposal.candidateGrades[candidateB.id])
+            XCTAssertEqual(proposal.afterRevision, 2)
+            XCTAssertEqual(try state.recipe(gradeID: leftID), left)
+            XCTAssertEqual(try state.recipe(gradeID: rightID), right)
+            XCTAssertEqual(try state.clip(id: fixture.clip.id).workingGradeID, baseline)
+            XCTAssertNil(try state.clip(id: fixture.clip.id).acceptedGradeID)
+
+            let choice = try state.recordComparison(projectID: fixture.project.id, expectedRevision: 2, clipID: fixture.clip.id,
+                                                    leftGradeID: leftID, rightGradeID: rightID, choice: .neither, scope: .theme)
+            XCTAssertEqual(choice.afterRevision, 2)
+            XCTAssertEqual(try state.feedback(projectID: fixture.project.id).map(\.kind), ["pairwise_judgment"])
+            XCTAssertTrue(try state.approvedExamples(projectID: fixture.project.id).isEmpty)
+
+            let applied = try state.applyCandidate(projectID: fixture.project.id, expectedRevision: 2, clipID: fixture.clip.id,
+                                                   baseGradeID: baseline, gradeID: leftID)
+            XCTAssertEqual(applied.afterRevision, 3)
+            XCTAssertEqual(try state.clip(id: fixture.clip.id).workingGradeID, leftID)
+            XCTAssertNil(try state.clip(id: fixture.clip.id).acceptedGradeID)
+            XCTAssertThrowsError(try state.applyCandidate(projectID: fixture.project.id, expectedRevision: 3,
+                                                          clipID: fixture.clip.id, baseGradeID: leftID, gradeID: rightID))
+
+            let approved = try state.approveGrade(projectID: fixture.project.id, expectedRevision: 3, clipID: fixture.clip.id,
+                                                  gradeID: leftID)
+            XCTAssertEqual(approved.afterRevision, 4)
+            XCTAssertTrue(try state.approvedExamples(projectID: fixture.project.id).isEmpty)
+            let macro = UUIDv7.make()
+            let remembered = try state.rememberGrade(projectID: fixture.project.id, expectedRevision: 4, clipID: fixture.clip.id,
+                                                      gradeID: leftID, sourcePreview: fixture.png, resultPreview: fixture.png,
+                                                      descriptor: Data("{\"schema_version\":\"1.0.0\"}".utf8), macroID: macro)
+            XCTAssertEqual(remembered.state, .succeeded)
+            XCTAssertEqual(remembered.projectRevision, 5)
+            XCTAssertEqual(try state.approvedExamples(projectID: fixture.project.id).map(\.gradeID), [leftID])
+            XCTAssertEqual(try state.clip(id: fixture.clip.id).acceptedGradeID, leftID)
+            XCTAssertEqual(try state.grade(id: leftID).themeVersionID, fixture.project.themeVersionID)
+            XCTAssertEqual(try state.recipe(gradeID: rightID), right)
+            let foreignTheme = try state.createTheme(name: "Winter")
+            let foreign = try state.createProject(name: "Unrelated", themeID: foreignTheme.id)
+            XCTAssertTrue(try state.approvedExamples(projectID: foreign.id).isEmpty)
+            try state.verifyIntegrity()
+        }
+    }
+
+    func testRememberCanResumeAfterTheThemeActivatedAndProjectChanged() throws {
+        try withTemporaryLibrary { root in
+            enum Interrupted: Error { case afterActivation }
+            var interrupt = false
+            let state = try ProjectCoordinator(root: root) { checkpoint in
+                if interrupt, checkpoint == .afterThemeStep(4) { throw Interrupted.afterActivation }
+            }
+            let fixture = try importFixture(state, root: root)
+            let macro = UUIDv7.make()
+            interrupt = true
+            XCTAssertThrowsError(try state.rememberGrade(projectID: fixture.project.id, expectedRevision: 2,
+                                                         clipID: fixture.clip.id, gradeID: fixture.clip.workingGradeID,
+                                                         sourcePreview: fixture.png, resultPreview: fixture.png,
+                                                         descriptor: Data("{}".utf8), macroID: macro))
+            XCTAssertEqual(try state.rememberStatus(macroID: macro).nextStep, 5)
+            XCTAssertEqual(try state.feedback(projectID: fixture.project.id).filter { $0.scope == .theme }.count, 1)
+            XCTAssertTrue(try state.approvedExamples(projectID: fixture.project.id).isEmpty)
+
+            let reopened = try ProjectCoordinator(root: root)
+            var adjusted = fixture.recipe
+            adjusted.globalOps.exposureEV = 1
+            _ = try reopened.commitManualGrade(projectID: fixture.project.id, expectedRevision: 3, clipID: fixture.clip.id,
+                                                baseGradeID: fixture.clip.workingGradeID, recipe: adjusted)
+            XCTAssertEqual(try reopened.resumeRemember(macroID: macro).state, .pendingAdoption)
+            XCTAssertEqual(try reopened.resumeRemember(macroID: macro, expectedProjectRevision: 4).state, .succeeded)
+            XCTAssertEqual(try reopened.feedback(projectID: fixture.project.id).filter { $0.scope == .theme }.count, 1)
+        }
+    }
+
+    func testReferenceImportAndSelectionAreScopedAndVersioned() throws {
+        try withTemporaryLibrary { root in
+            let state = try ProjectCoordinator(root: root)
+            let fixture = try importFixture(state, root: root)
+            let other = try state.createProject(name: "Other", themeID: fixture.project.themeID)
+            let reference = StillAssetInput(url: fixture.sourceURL, width: 2, height: 2, profile: .sRGB)
+            let membership = try state.importReference(projectID: fixture.project.id, expectedRevision: 2, asset: reference)
+            XCTAssertEqual(membership.afterRevision, 2)
+            let selection = ReferenceInput(sourceAssetID: reference.id, imagePNG: fixture.png, width: 2, height: 2,
+                                           facets: ["palette", "contrast"], strength: 0.5)
+            XCTAssertThrowsError(try state.setReferenceSelection(projectID: other.id, expectedRevision: 1, references: [selection]))
+            let first = try state.setReferenceSelection(projectID: fixture.project.id, expectedRevision: 2, references: [selection])
+            XCTAssertEqual(first.afterRevision, 3)
+            let saved = try state.referenceSelection(projectID: fixture.project.id)
+            XCTAssertEqual(saved.first?.facets, ["palette", "contrast"])
+            XCTAssertEqual(saved.first?.strength, 0.5)
+            _ = try state.setReferenceSelection(projectID: fixture.project.id, expectedRevision: 3, references: [])
+            XCTAssertTrue(try state.referenceSelection(projectID: fixture.project.id).isEmpty)
+            XCTAssertEqual(try state.referenceSelection(projectID: fixture.project.id, versionID: XCTUnwrap(first.referenceSelectionID)), saved)
+            XCTAssertTrue(try state.approvedExamples(projectID: fixture.project.id).isEmpty)
+        }
+    }
+
+    func testUndoAndRedoFollowPersistedBranchesAcrossReopen() throws {
+        try withTemporaryLibrary { root in
+            let state = try ProjectCoordinator(root: root)
+            let fixture = try importFixture(state, root: root)
+            var warm = fixture.recipe
+            warm.globalOps.warmth = 0.5
+            let saved = try state.commitManualGrade(projectID: fixture.project.id, expectedRevision: 2, clipID: fixture.clip.id,
+                                                    baseGradeID: fixture.clip.workingGradeID, recipe: warm)
+            _ = try state.undoGrade(projectID: fixture.project.id, expectedRevision: 3, clipID: fixture.clip.id)
+            let reopened = try ProjectCoordinator(root: root)
+            XCTAssertTrue(try reopened.canRedoGrade(clipID: fixture.clip.id))
+            let restored = try reopened.redoGrade(projectID: fixture.project.id, expectedRevision: 4, clipID: fixture.clip.id)
+            XCTAssertEqual(restored.gradeID, saved.gradeID)
+            XCTAssertEqual(try reopened.recipe(gradeID: XCTUnwrap(restored.gradeID)), warm)
+            XCTAssertFalse(try reopened.canRedoGrade(clipID: fixture.clip.id))
+        }
+    }
+
+    func testThemeDuplicationCopiesRulesWithFreshEvidenceAndRevocationPreservesPriorVersion() throws {
+        try withTemporaryLibrary { root in
+            let state = try ProjectCoordinator(root: root)
+            let theme = try state.createTheme(name: "Summer")
+            let project = try state.createProject(name: "Keep pin", themeID: theme.id)
+            let rule = ThemeRuleInput(target: "specific_parameter", preference: "A restrained saturation",
+                                      parameterPath: "/global_ops/5/params/amount", constraintOperator: "maximum", constraintValue: 0.8)
+            let confirmed = try state.confirmThemeRule(themeID: theme.id, expectedVersionID: theme.currentVersionID, rule: rule)
+            let updated = try XCTUnwrap(confirmed.themeVersionID)
+            let conflicting = ThemeRuleInput(target: "specific_parameter", preference: "High saturation",
+                                             parameterPath: "/global_ops/5/params/amount", constraintOperator: "minimum", constraintValue: 1)
+            XCTAssertThrowsError(try state.confirmThemeRule(themeID: theme.id, expectedVersionID: updated, rule: conflicting))
+            let duplicate = try state.duplicateTheme(sourceThemeID: theme.id, sourceVersionID: updated, name: "Copy rules")
+            let originalRules = try state.themeRules(themeID: theme.id, versionID: updated)
+            let copy = try state.themeRules(themeID: duplicate.id, versionID: duplicate.currentVersionID)
+            XCTAssertEqual(copy.map(\.input), [rule])
+            XCTAssertNotEqual(copy.first?.confirmationID, originalRules.first?.confirmationID)
+            XCTAssertEqual(copy.first?.copiedFromRuleID, originalRules.first?.id)
+            XCTAssertEqual(copy.first?.copiedFromThemeID, theme.id)
+            XCTAssertTrue(try state.approvedExamples(themeID: duplicate.id, versionID: duplicate.currentVersionID).isEmpty)
+            XCTAssertEqual(try state.project(id: project.id).themeVersionID, theme.currentVersionID)
+
+            let revoked = try state.revokeFeedback(themeID: theme.id, expectedVersionID: updated,
+                                                    feedbackID: XCTUnwrap(confirmed.feedbackID), reason: "Changed my mind")
+            let newVersion = try XCTUnwrap(revoked.themeVersionID)
+            XCTAssertTrue(try state.themeRules(themeID: theme.id, versionID: newVersion).isEmpty)
+            XCTAssertEqual(try state.themeRules(themeID: theme.id, versionID: updated), originalRules)
+            XCTAssertEqual(try state.themeEvidence(themeID: theme.id, versionID: newVersion).map(\.kind), ["feedback_revoked"])
+            XCTAssertEqual(try state.themeVersions(themeID: theme.id).map(\.ordinal), [3, 2, 1])
+
+            let archive = try state.archiveTheme(themeID: theme.id, expectedMetadataRevision: 1)
+            XCTAssertTrue(archive.archived)
+            XCTAssertThrowsError(try state.renameTheme(themeID: theme.id, expectedMetadataRevision: 1, name: "stale"))
+            XCTAssertEqual(try state.project(id: project.id).themeVersionID, theme.currentVersionID)
+        }
+    }
+
+    func testCancellationWinsLateCompletionAndReopenInterruptsRunningAttempt() throws {
+        try withTemporaryLibrary { root in
+            let state = try ProjectCoordinator(root: root)
+            let fixture = try importFixture(state, root: root)
+            let cancelled = try state.beginJob(projectID: fixture.project.id, expectedRevision: 2,
+                                               method: "planner.propose", input: Data("{}".utf8))
+            XCTAssertEqual(try state.cancelJob(cancelled), .cancelRequested)
+            XCTAssertEqual(try state.finishJob(cancelled, output: Data("late".utf8)), .cancelled)
+            XCTAssertEqual(try state.cancelJob(cancelled), .cancelled)
+            let restarting = try state.beginJob(projectID: fixture.project.id, expectedRevision: 2,
+                                                method: "planner.propose", input: Data("{}".utf8))
+            let reopened = try ProjectCoordinator(root: root)
+            XCTAssertEqual(try reopened.jobState(restarting), .interrupted)
+            XCTAssertEqual(try reopened.finishJob(restarting, output: Data("late".utf8)), .interrupted)
+            XCTAssertEqual(try reopened.project(id: fixture.project.id).revision, 2)
+        }
+    }
+
+    func testArtifactAuthorizationRejectsTraversalSymlinkAndDigestMismatch() throws {
+        try withTemporaryLibrary { root in
+            let state = try ProjectCoordinator(root: root.appending(path: "library"))
+            let allowed = root.appending(path: "job")
+            try FileManager.default.createDirectory(at: allowed, withIntermediateDirectories: false)
+            let bytes = Data("fixture".utf8)
+            let outside = root.appending(path: "outside")
+            try bytes.write(to: outside)
+            try bytes.write(to: allowed.appending(path: "input"))
+            try FileManager.default.createSymbolicLink(at: allowed.appending(path: "symlink"), withDestinationURL: outside)
+            let digest = ContentDigest.sha256(bytes)
+            func verify(_ path: String, digest hash: String? = nil) throws -> Data {
+                try state.verifyJobArtifact(root: allowed, relativePath: path, sha256: hash ?? digest, byteLength: Int64(bytes.count))
+            }
+            XCTAssertEqual(try verify("input"), bytes)
+            XCTAssertThrowsError(try verify("../outside"))
+            XCTAssertThrowsError(try verify("symlink"))
+            XCTAssertThrowsError(try verify("input", digest: String(repeating: "0", count: 64)))
+        }
+    }
+
+    private func withTemporaryLibrary(_ test: (URL) throws -> Void) throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: root) }
-        let coordinator = try ProjectCoordinator(root: root)
-        let theme = try coordinator.createTheme(name: "Summer")
-        let project = try coordinator.createProject(name: "First still", themeID: theme.id)
-        let reopened = try ProjectCoordinator(root: root)
-        XCTAssertEqual(try reopened.project(id: project.id), project)
-        XCTAssertEqual(project.revision, 1)
-        XCTAssertEqual(project.themeVersionID, theme.currentVersionID)
+        try test(root)
+    }
+
+    private func importFixture(_ state: ProjectCoordinator, root: URL) throws
+    -> (project: ProjectRecord, clip: ClipRecord, recipe: RecipeV1, png: Data, sourceURL: URL) {
+        let theme = try state.createTheme(name: "Summer")
+        let project = try state.createProject(name: "First still", themeID: theme.id)
+        let url = root.appending(path: "Original.png")
+        let png = try fixturePNG()
+        try png.write(to: url)
+        let input = StillAssetInput(url: url, width: 2, height: 2, profile: .sRGB)
+        let recipe = RecipeV1(sourceAssetID: input.id, clipInstanceID: input.clipID, inputProfileID: .sRGB)
+        let imported = try state.importStill(projectID: project.id, expectedRevision: 1, asset: input, recipe: recipe)
+        XCTAssertEqual(imported.afterRevision, 2)
+        return (project, try state.clip(id: input.clipID), recipe, png, url)
+    }
+
+    private func fixturePNG() throws -> Data {
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = try XCTUnwrap(CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8,
+                                             space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(red: 0.3, green: 0.45, blue: 0.7, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
+        let image = try XCTUnwrap(context.makeImage())
+        let data = NSMutableData()
+        let png = try XCTUnwrap(CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(png, image, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(png))
+        return data as Data
     }
 }
