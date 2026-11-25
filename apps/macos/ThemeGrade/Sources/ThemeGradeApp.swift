@@ -8,11 +8,16 @@ import ThemeGradePlanning
 @main
 struct ThemeGradeApp: App {
     @State private var studio: Studio
+    @State private var capabilities: CapabilityManifest?
+    @State private var capabilityStatus = "Checking local media capabilities…"
     #if THEMEGRADE_PROVIDER_UI
     @State private var cloud = CloudSettingsModel()
     #endif
 
     init() {
+        if ProcessInfo.processInfo.arguments.contains("--probe-capabilities") {
+            NativeCapabilities.runCommand()
+        }
         if ProcessInfo.processInfo.arguments.contains("--verify-still-workflow") {
             StillWorkflowVerification.run()
         }
@@ -29,6 +34,14 @@ struct ThemeGradeApp: App {
         WindowGroup("ThemeGrade") {
             Workspace(studio: studio)
                 .frame(minWidth: 1024, minHeight: 700)
+                .task {
+                    do {
+                        capabilities = try await NativeCapabilities.current()
+                        capabilityStatus = "Local media capabilities verified."
+                    } catch {
+                        capabilityStatus = "Some features need a local media capability check."
+                    }
+                }
         }
         .defaultSize(width: 1380, height: 850)
         .commands {
@@ -64,6 +77,11 @@ struct ThemeGradeApp: App {
                 LabeledContent("Renderer", value: studio.renderBackend == .metal ? "Metal" : "CPU")
                 LabeledContent("Working space", value: "Linear Rec.709 D65")
                 LabeledContent("Still format", value: "SDR sRGB")
+                Text(capabilityStatus).font(.caption)
+                if let capabilities {
+                    LabeledContent("Validated codecs", value: capabilities.enabledCodecs.joined(separator: ", "))
+                    LabeledContent("Export presets", value: capabilities.supportedExportPresets.joined(separator: ", "))
+                }
                 LabeledContent("Projects", value: studio.root.path)
                     .textSelection(.enabled)
                 #if THEMEGRADE_PROVIDER_UI

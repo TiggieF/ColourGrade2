@@ -30,11 +30,15 @@ enum NativeExportSnapshot {
         output: OutputBinding, destinationToken: UUID = UUIDv7.make()
     ) throws -> Data {
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "developer"
-        let capabilityID = UUIDv7.make()
+        guard let manifest = NativeCapabilities.localRecord(), manifest.supports(preset: output.preset) else {
+            throw ContractError.unsupported("This export preset needs a successful local media self-test.")
+        }
+        let capabilityID = manifest.capabilityID
         let capability = try store(state, .object([
             "schema_version": .string("1.0.0"), "capability_id": .uuid(capabilityID),
             "build": .string(build), "encoder": .string(output.mediaKind == "video" ? "AVAssetWriter" : "ImageIO/themegrade-cube"),
-            "os": .string(ProcessInfo.processInfo.operatingSystemVersionString), "preset_id": .string(output.preset)
+             "os": .string(ProcessInfo.processInfo.operatingSystemVersionString), "preset_id": .string(output.preset),
+            "verified_native_capabilities": try CanonicalJSON.value(manifest)
         ]), role: "encoder_capability")
         let grade = try state.grade(id: clip.workingGradeID)
         let digest = ContentDigest.sha256(try CanonicalJSON.encode(recipe))
