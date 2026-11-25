@@ -124,6 +124,41 @@ public struct WorkerClient: Sendable {
     public func run(
         method: String, scope: WorkerScope, payload: JSONValue, inputs: [WorkerInput] = []
     ) throws -> JSONValue {
+        try run(method: method, jobID: scope.jobID, attemptID: scope.attemptID, scope: scope.json,
+                payload: payload, inputs: inputs)
+    }
+
+    public func runPreferenceFixture(
+        jobID: UUID, attemptID: UUID, themeID: UUID, versionID: UUID, manifest: Data,
+        trainingGroups: [UUID], validationGroups: [UUID]
+    ) throws -> JSONValue {
+        let input = WorkerInput(filename: "preference-evidence.json", bytes: manifest,
+                                mediaType: "application/json", role: "manifest")
+        let scope: JSONValue = .object([
+            "job_id": .uuid(jobID), "attempt_id": .uuid(attemptID), "context_id": .uuid(jobID),
+            "project_id": .null, "project_revision": .null, "source_asset_id": .null, "source_sha256": .null,
+            "clip_instance_id": .null, "clip_mapping_version_id": .null, "base_grade_version_id": .null,
+            "theme_id": .uuid(themeID), "theme_version_id": .uuid(versionID), "source_range": .null
+        ])
+        let payload: JSONValue = .object([
+            "evidence": input.reference,
+            "training_config": .object([
+                "algorithm": .string("tg-pref-logistic-1"), "seed": .number(1729),
+                "feature_schema": .string("tg-pref-features-1")
+            ]),
+            "split": .object([
+                "train_groups": .array(trainingGroups.map(JSONValue.uuid)),
+                "validation_groups": .array(validationGroups.map(JSONValue.uuid))
+            ])
+        ])
+        return try run(method: "preference.train", jobID: jobID, attemptID: attemptID, scope: scope,
+                       payload: payload, inputs: [input])
+    }
+
+    private func run(
+        method: String, jobID: UUID, attemptID: UUID, scope: JSONValue,
+        payload: JSONValue, inputs: [WorkerInput]
+    ) throws -> JSONValue {
         guard FileManager.default.isExecutableFile(atPath: python.path) else { throw WorkerError.unavailable }
         try Task.checkCancellation()
         guard Self.workerSlot.wait(timeout: .now()) == .success else { throw WorkerError.busy }
@@ -135,8 +170,8 @@ public struct WorkerClient: Sendable {
             }
             remainingBytes -= item.bytes.count
         }
-        let attempt = root.appendingPathComponent(scope.jobID.uuidString.lowercased())
-            .appendingPathComponent(scope.attemptID.uuidString.lowercased())
+        let attempt = root.appendingPathComponent(jobID.uuidString.lowercased())
+            .appendingPathComponent(attemptID.uuidString.lowercased())
         let inputPath = attempt.appendingPathComponent("inputs")
         let fm = FileManager.default
         try fm.createDirectory(at: inputPath, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -197,16 +232,16 @@ public struct WorkerClient: Sendable {
         let timeout: TimeInterval
         switch method {
         case "analysis.shots", "analysis.shot_histograms": timeout = 600
-        case "analysis.describe", "analysis.retrieve": timeout = 120
+        case "analysis.describe", "analysis.retrieve", "preference.train": timeout = 120
         default: timeout = 60
         }
         do {
             return try transport.call(method, params: .object([
-                "schema_version": .string("1.0.0"), "scope": scope.json, "payload": payload
+                "schema_version": .string("1.0.0"), "scope": scope, "payload": payload
             ]), timeout: timeout)
         } catch is CancellationError {
             try? transport.send("worker.cancel", id: UUIDv7.make(), params: .object([
-                "job_id": .uuid(scope.jobID), "attempt_id": .uuid(scope.attemptID),
+                "job_id": .uuid(jobID), "attempt_id": .uuid(attemptID),
                 "reason": .string("user_cancelled"), "schema_version": .string("1.0.0")
             ]), before: ProcessInfo.processInfo.systemUptime + 0.025, checkTask: false)
             throw CancellationError()

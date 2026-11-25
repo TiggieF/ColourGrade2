@@ -1,3 +1,4 @@
+from dataclasses import asdict, replace
 from hashlib import sha256
 import io
 import json
@@ -10,6 +11,8 @@ import unittest
 from themegrade_worker.contracts import canonical_digest
 from themegrade_worker.planner import RENDER_LIMITS
 from themegrade_worker.protocol import pack
+from themegrade_worker.preference import fit_preference
+from test_preference import direct_feature_fixture
 from test_protocol import HELLO, read_frame, request, suite_scope, uid
 from test_reference import InMemoryDerivatives, make_recipe
 
@@ -63,6 +66,44 @@ def recorded_context(scope):
 
 
 class WorkerIntegrationTests(unittest.TestCase):
+
+    def test_preference_training_uses_frozen_theme_scope_and_content_addressed_results(self):
+        scope = suite_scope()
+        for key in ("project_id", "project_revision", "source_asset_id", "source_sha256", "clip_instance_id",
+                    "clip_mapping_version_id", "base_grade_version_id"):
+            scope[key] = None
+        evidence = replace(direct_feature_fixture(), theme_id=scope["theme_id"], theme_version_id=scope["theme_version_id"])
+        evidence_bytes = json.dumps({"schema_version": "1.0.0", **asdict(evidence)}).encode()
+        ref = {
+            "relative_path": "inputs/evidence.json", "role": "manifest", "media_type": "application/json",
+            "sha256": sha256(evidence_bytes).hexdigest(), "byte_length": str(len(evidence_bytes)),
+        }
+        payload = {
+            "evidence": ref, "split": asdict(fit_preference(evidence).split),
+            "training_config": {"algorithm": "tg-pref-logistic-1", "seed": 1729, "feature_schema": "tg-pref-features-1"},
+        }
+        method = "preference.train"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            original = staged(root, scope, [ref])
+            (original / ref["relative_path"]).write_bytes(evidence_bytes)
+            wrong_theme = scope | {"attempt_id": uid(1501), "theme_id": uid(1502)}
+            other = staged(root, wrong_theme, [ref])
+            (other / ref["relative_path"]).write_bytes(evidence_bytes)
+            responses = call(root, request(method, wrap(scope, payload), uid(1503)),
+                             request(method, wrap(wrong_theme, payload), uid(1504)))
+        result = responses[uid(1503)]["result"]
+        for artifact in (result["model_artifact"], result["report_artifact"]):
+            encoded = artifact["utf8"].encode()
+            self.assertEqual(sha256(encoded).hexdigest(), artifact["sha256"])
+            self.assertEqual(str(len(encoded)), artifact["byte_length"])
+        report = json.loads(result["report_artifact"]["utf8"])
+        self.assertEqual(report["model_sha256"], result["model_artifact"]["sha256"])
+        self.assertIn("SYNTHETIC_EVIDENCE", report["failures"])
+        self.assertEqual(report["candidate"]["decisive_accuracy"], 1.0)
+        self.assertIs(report["activation_eligible"], False)
+        self.assertEqual(responses[uid(1504)]["error"]["data"]["subcode"], "THEME_MISMATCH")
+
     def test_reference_fit_reads_both_allowlisted_derivatives_through_rpc(self):
         scope = suite_scope()
         derivatives = InMemoryDerivatives()

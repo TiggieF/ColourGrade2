@@ -142,7 +142,17 @@ def scope(value, method):
         "source_asset_id", "source_sha256", "clip_instance_id", "clip_mapping_version_id",
         "base_grade_version_id", "theme_id", "theme_version_id", "source_range",
     })
-    for key in ("job_id", "attempt_id", "context_id", "project_id", "source_asset_id", "clip_instance_id"):
+    for key in ("job_id", "attempt_id", "context_id"):
+        uid(value[key])
+    if method == "preference.train":
+        uid(value["theme_id"])
+        uid(value["theme_version_id"])
+        require(all(value[key] is None for key in (
+            "project_id", "project_revision", "source_asset_id", "source_sha256", "clip_instance_id",
+            "clip_mapping_version_id", "base_grade_version_id", "source_range",
+        )), "Preference training must use a theme-only job scope.", "E_OUT_OF_SCOPE")
+        return value
+    for key in ("project_id", "source_asset_id", "clip_instance_id"):
         uid(value[key])
     digest(value["source_sha256"])
     decimal(value["project_revision"])
