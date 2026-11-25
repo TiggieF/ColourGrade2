@@ -492,7 +492,7 @@ public enum VideoEncoder {
               !FileManager.default.fileExists(atPath: destination.path) else {
             throw VideoEncodingError.write("Choose a new output path separate from the original.")
         }
-        let asset = AVURLAsset(url: source)
+        let asset = VideoMedia.sourceAsset(source, preciseTiming: false)
         let videoTracks = asset.tracks(withMediaType: .video)
         guard videoTracks.count == 1, let videoTrack = videoTracks.first else {
             throw VideoEncodingError.unsupported("Export requires one validated source video stream.")

@@ -12,6 +12,16 @@ public struct FCPXMLDTD: Sendable {
 
     public var sha256: String { Self.reviewedSHA256 }
 
+    public init(contentsOf url: URL) throws {
+        guard url.isFileURL,
+              try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+            throw diagnostic(.input, "Choose a local file containing the reviewed FCPXML 1.10 schema.")
+        }
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        try self.init(bytes: file.read(upToCount: Self.byteCount + 1) ?? Data())
+    }
+
     public init(bytes: Data) throws {
         guard bytes.count == Self.byteCount, ContentDigest.sha256(bytes) == Self.reviewedSHA256 else {
             throw diagnostic(.unsupportedVersion, "The supplied FCPXML 1.10 schema does not match the reviewed Apple DTD.")

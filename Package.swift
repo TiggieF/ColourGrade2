@@ -59,7 +59,7 @@ if hasSources("packages/ThemeGradePersistence/Sources") {
 if hasSources("apps/macos/ThemeGrade/Sources/ThemeGradeApp.swift")
     && hasSources("native/core/src") && hasSources("packages/ThemeGradePersistence/Sources") {
     targets.append(.executableTarget(name: "ThemeGrade",
-        dependencies: ["ThemeGradeContracts", "ThemeGradeCore", "ThemeGradeMedia", "ThemeGradeMasks", "ThemeGradePlanning", "ThemeGradePersistence", "ThemeGradeCloud"],
+        dependencies: ["ThemeGradeContracts", "ThemeGradeCore", "ThemeGradeFCPXML", "ThemeGradeMedia", "ThemeGradeMasks", "ThemeGradePlanning", "ThemeGradePersistence", "ThemeGradeCloud"],
         path: "apps/macos/ThemeGrade/Sources",
         swiftSettings: hasSources("apps/macos/ThemeGrade/Sources/VideoDirectionControls.swift")
             ? [.define("THEMEGRADE_PROVIDER_UI")] : []))

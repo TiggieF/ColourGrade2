@@ -160,7 +160,7 @@ final class VideoStudio {
         }
         launchOperation(status: "Reading saved video…") { scoped, id in
             let url = try coordinator.sourceURL(assetID: item.sourceAssetID)
-            let work = Task.detached { try await VideoMedia.inspect(url) }
+            let work = Task.detached { try await VideoMedia.inspect(url, expectedManagedDigest: asset.sha256) }
             let inspected = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
             try scoped.checkOperation(id)
             let indexDigest = ContentDigest.sha256(try CanonicalJSON.encode(inspected.frameIndex))
