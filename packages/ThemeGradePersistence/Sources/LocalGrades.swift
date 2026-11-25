@@ -302,6 +302,22 @@ extension ProjectCoordinator {
         }
     }
 
+    func authenticatedRegionMask(clip: ClipRecord, digest: String, range: RationalRange)
+        throws -> (regionID: UUID, trackID: UUID, label: String) {
+        let clipRange = try clipSourceRange(clipID: clip.id)
+        guard ContentDigest.isValid(digest), clipRange.start <= range.start, range.end <= clipRange.end else {
+            throw MaskBundleError.sourceMismatch
+        }
+        let asset = try asset(id: clip.sourceAssetID)
+        let source = try indexedMaskSource(asset)
+        let row = try required(Self.maskRevisionRows + "WHERE g.clip_instance_id=? AND r.manifest_sha256=?",
+                               [.uuid(clip.id), .text(digest)], label: "Reviewed region mask")
+        let trackID = try row.id("mask_track_id")
+        _ = try prepareMask(trackID, digest: digest, frames: source.exactIndices(range), projectID: clip.projectID,
+                            clipID: clip.id, mappingID: clip.mappingID, asset: asset, source: source, reviewed: true)
+        return try (row.id("region_id"), trackID, row.text("label"))
+    }
+
     private func indexedMaskSource(_ asset: AssetRecord) throws -> IndexedMaskSource {
         guard let range = asset.sourceRange, let index = asset.frameIndexDigest else { throw MaskBundleError.sourceMismatch }
         return try IndexedMaskSource(binding: localMaskSource(asset, index: index), range: range,

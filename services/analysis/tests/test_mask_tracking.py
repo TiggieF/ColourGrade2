@@ -10,7 +10,7 @@ import unittest
 import numpy as np
 
 from themegrade_worker.contracts import WorkerError, canonical_json
-from themegrade_worker.tracking import Anchor, Invisible, SourceFrame, propagate_pair, track_sequence
+from themegrade_worker.tracking import Anchor, Invisible, SourceFrame, TrackedMask, propagate_pair, track_sequence
 from test_protocol import request, suite_scope, uid
 from test_worker_subprocess import call, staged, wrap
 
@@ -56,6 +56,24 @@ class PropagationFixtures(unittest.TestCase):
 
 
 class SequenceFixtures(unittest.TestCase):
+    def test_cached_boundary_keeps_confidence_and_approved_anchor_checkpoint_distance(self):
+        coverage = np.zeros((8, 8), dtype="<u2")
+        coverage[2:6, 2:6] = 65535
+        confidence = np.full((8, 8), 60000, dtype="<u2").tobytes()
+        cached = TrackedMask(coverage.tobytes(), confidence, 0.92, "visible", "propagated", (201,), "forward",
+                             last_reliable_sample_index=249)
+        seed = Anchor(coverage, cached=cached, approved_origin_index=100)
+        frames = [SourceFrame(index, Fraction(index, 24), Fraction(1, 24)) for index in (249, 250)]
+        gray = np.full((8, 8), 100, dtype=np.uint8)
+        zero_flow = np.zeros((8, 8, 2))
+        with TemporaryFile() as scratch:
+            result = list(track_sequence(
+                frames, {249: seed}, {}, lambda frame: gray, lambda a, b: zero_flow, scratch, lambda: None,
+            ))
+        self.assertEqual(result[0], cached)
+        self.assertEqual(result[1].anchor_indices, (249,))
+        self.assertEqual(result[1].review_reasons, ("periodic_checkpoint",))
+
     def test_v10_occlusion_preserves_coverage_and_requires_reentry_anchor(self):
         mask = np.zeros((8, 8), dtype="<u2")
         mask[2:6, 2:6] = 65535

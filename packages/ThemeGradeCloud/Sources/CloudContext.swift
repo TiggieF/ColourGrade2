@@ -184,6 +184,7 @@ public struct CloudExamplePair: Sendable {
 
 public struct CloudPlanningSnapshot: Sendable {
     public enum Scope: String, Sendable {
+        case region
         case shot
         case project
         case theme
@@ -195,6 +196,7 @@ public struct CloudPlanningSnapshot: Sendable {
     public let recipe: RecipeV1
     public let sourceRange: RationalRange?
     public let sourceSHA256: String?
+    public let baseRecipeSHA256: String?
     public let referenceSelectionVersionID: UUID?
     public let userFeedbackID: UUID?
     public let representativeFrames: [CloudProxyImage]
@@ -212,7 +214,9 @@ public struct CloudPlanningSnapshot: Sendable {
         sourceSHA256: String? = nil, referenceSelectionVersionID: UUID? = nil, userFeedbackID: UUID? = nil
     ) throws {
         try recipe.validated()
-        guard recipe.sourceAssetID == scope.sourceAssetID, recipe.clipInstanceID == scope.clipInstanceID,
+        guard (requestedScope == .region) == (scope.regionTarget != nil),
+              scope.regionTarget.map({ $0.sourceRange == sourceRange }) ?? true,
+              recipe.sourceAssetID == scope.sourceAssetID, recipe.clipInstanceID == scope.clipInstanceID,
               !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               (1...16_000).contains(instruction.utf8.count), (1...8).contains(representativeFrames.count),
               selectedReferences.count <= 3, rankedExamples.count <= 3,
@@ -246,6 +250,7 @@ public struct CloudPlanningSnapshot: Sendable {
         self.recipe = recipe
         self.sourceRange = sourceRange
         self.sourceSHA256 = sourceSHA256
+        baseRecipeSHA256 = try scope.regionTarget.map { _ in ContentDigest.sha256(try CanonicalJSON.encode(recipe)) }
         self.referenceSelectionVersionID = referenceSelectionVersionID
         self.userFeedbackID = userFeedbackID
         self.representativeFrames = representativeFrames

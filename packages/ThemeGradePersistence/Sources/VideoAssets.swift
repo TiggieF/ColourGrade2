@@ -253,20 +253,33 @@ extension ProjectCoordinator {
     }
 
     public func recordInstruction(projectID: UUID, expectedRevision: Int64, clipID: UUID, text: String,
-                                  scope: FeedbackScope = .shot, commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
+                                  scope: FeedbackScope = .shot, commandID: UUID = UUIDv7.make(),
+                                  region: (maskRevisionDigest: String, sourceRange: RationalRange)? = nil) throws -> CommandReceipt {
         let text = text.precomposedStringWithCanonicalMapping
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.utf8.count <= 16000,
-              scope != .region else { throw PersistenceError.invalid("Instruction or scope is not supported") }
+              (scope == .region) == (region != nil) else {
+            throw PersistenceError.invalid("Instruction or scope is not supported")
+        }
         let feedback: [String: WireValue] = [
             "schema_version": "1.0.0", "kind": "user_utterance", "text": .string(text), "context_id": .null
         ]
-        return try mutation(commandID: commandID, type: "RecordFeedback", projectID: projectID, expectedRevision: expectedRevision,
-                            payload: ["clip_instance_id": .uuid(clipID), "scope": .string(scope.rawValue), "feedback": .object(feedback)]) {
+        var payload: [String: WireValue] = ["clip_instance_id": .uuid(clipID), "scope": .string(scope.rawValue),
+                                            "feedback": .object(feedback)]
+        if let region {
+            payload["mask_revision_digest"] = .string(region.maskRevisionDigest)
+            payload["source_range"] = try WireValue.encode(region.sourceRange)
+        }
+        return try mutation(commandID: commandID, type: "RecordFeedback", projectID: projectID,
+                            expectedRevision: expectedRevision, payload: payload) {
             project, now in
             guard let project else { throw PersistenceError.missing("Project") }
             let clip = try requireClip(clipID, projectID: projectID)
+            let regionBinding = try region.map {
+                let mask = try authenticatedRegionMask(clip: clip, digest: $0.maskRevisionDigest, range: $0.sourceRange)
+                return (id: mask.regionID, range: $0.sourceRange)
+            }
             let event = try insertFeedback(kind: "user_utterance", scope: scope, project: project, clipID: clipID,
-                                           gradeID: clip.workingGradeID, payload: feedback, now: now)
+                                           gradeID: clip.workingGradeID, payload: feedback, now: now, region: regionBinding)
             return Mutation(bindings: ["clip": clipID, "feedback": event], semantic: true)
         }
     }

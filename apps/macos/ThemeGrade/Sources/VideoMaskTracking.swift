@@ -22,21 +22,23 @@ enum VideoMaskTracking {
 
     // Tracking uses the coordinator's locked database and atomic content-store paths.
     // Sharing that instance avoids interrupting its active jobs by reopening the library.
-    private struct TrackingStore: @unchecked Sendable {
+    struct TrackingStore: @unchecked Sendable {
         let state: ProjectCoordinator
     }
 
     @MainActor
-    static func run(_ request: Request, state: ProjectCoordinator, worker: WorkerClient) async throws -> SavedTrackedMask {
+    static func run(_ request: Request, state: ProjectCoordinator, worker: WorkerClient,
+                    chunkFrameLimit: Int = 7_200) async throws -> [SavedTrackedMask] {
         try Task.checkCancellation()
         let store = TrackingStore(state: state)
         let task = Task.detached(priority: .userInitiated) {
-            try await execute(request, state: store.state, worker: worker)
+            try await execute(request, state: store.state, worker: worker, chunkFrameLimit: chunkFrameLimit)
         }
         return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
 
-    private static func execute(_ request: Request, state: ProjectCoordinator, worker: WorkerClient) async throws -> SavedTrackedMask {
+    private static func execute(_ request: Request, state: ProjectCoordinator, worker: WorkerClient,
+                                chunkFrameLimit: Int) async throws -> [SavedTrackedMask] {
         try checkContext(request, state: state)
         guard worker.hasMaskTrackingRuntime else { throw WorkerError.unavailable }
         let anchor = request.anchor
@@ -45,37 +47,8 @@ enum VideoMaskTracking {
         }), reviewed.reviewState == .approved, reviewed.featherRadius == 0 else {
             throw VideoMediaError.read("Tracking requires an approved manual mask with zero feather.")
         }
-        let occurrence = try state.clipSourceRange(clipID: request.clip.id)
-        let range = request.sourceRange
-        guard occurrence.start <= range.start, range.end <= occurrence.end,
-              range.start <= reviewed.sourceRange.start, reviewed.sourceRange.end <= range.end else {
-            throw VideoMediaError.read("Select a source range in this clip that includes the approved frame.")
-        }
-        if let shotMap = try state.currentShotMap(projectID: request.projectID, clipID: request.clip.id) {
-            guard shotMap.shots.contains(where: { $0.range.start <= range.start && range.end <= $0.range.end }) else {
-                throw VideoMediaError.read("Select frames within one shot.")
-            }
-        }
-
         let asset = try state.asset(id: request.clip.sourceAssetID)
         let index = try CanonicalJSON.decode(VideoFrameIndex.self, from: state.artifact(digest: anchor.frameIndexDigest))
-        guard let sourceRange = asset.sourceRange,
-              let first = index.samples.firstIndex(where: { $0.pts == range.start }),
-              let end = range.end == sourceRange.end ? index.samples.endIndex
-                  : index.samples.firstIndex(where: { $0.pts == range.end }),
-              first < end, (first..<end).contains(anchor.sampleIndex) else {
-            throw VideoMediaError.read("Both tracking boundaries must be exact indexed source times.")
-        }
-        let frameCount = end - first
-        let size = reviewed.plane.size
-        let bytesPerFrame = size.width * size.height * 16
-        let seedBytes = size.width * size.height * 2 * (1 + request.additionalAnchorManifestDigests.count)
-        let endTime = CMTime(value: range.end.ticks, timescale: range.end.timescale)
-        guard frameCount >= 2 else { throw VideoMediaError.read("Select at least two indexed frames.") }
-        guard frameCount <= 7_200, endTime - index.samples[first].time <= CMTime(value: 120, timescale: 1),
-              frameCount <= (4 * 1_024 * 1_024 * 1_024 - seedBytes) / bytesPerFrame else {
-            throw VideoMediaError.read("Select a shorter range within the tracking chunk budget.")
-        }
 
         let sourceURL = try state.sourceURL(assetID: asset.id)
         let scoped = sourceURL.startAccessingSecurityScopedResource()
@@ -91,18 +64,21 @@ enum VideoMaskTracking {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
-        let proxies = try await decode(source, frames: index.samples[first..<end], endingAt: endTime,
-                                       size: size, clip: request.clip, directory: directory)
-        let decodedIdentity = try VideoMedia.sourceIdentity(sourceURL)
-        guard decodedIdentity.digest == asset.sha256, decodedIdentity.length == asset.byteLength else {
-            throw VideoMediaError.read("The source changed while its tracking frames were decoded.")
-        }
-        try checkContext(request, state: state)
-
-        return try state.trackMaskChunk(worker: worker, projectID: request.projectID, expectedRevision: request.expectedRevision,
-            clipID: request.clip.id, regionID: request.regionID, priorManifestDigest: request.priorManifestDigest,
-            revisionID: request.revisionID, sourceRange: range, workingLinearProxies: proxies,
-            additionalAnchorManifestDigests: request.additionalAnchorManifestDigests)
+        return try await state.trackMaskRange(worker: worker, projectID: request.projectID,
+            expectedRevision: request.expectedRevision, clipID: request.clip.id, regionID: request.regionID,
+            approvedAnchorDigest: request.priorManifestDigest, revisionID: request.revisionID,
+            sourceRange: request.sourceRange, additionalAnchorManifestDigests: request.additionalAnchorManifestDigests,
+            chunkFrameLimit: chunkFrameLimit) { frames, range, size in
+                try checkContext(request, state: state)
+                let endTime = CMTime(value: range.end.ticks, timescale: range.end.timescale)
+                let proxies = try await decode(source, frames: index.samples[frames], endingAt: endTime,
+                                               size: size, clip: request.clip, directory: directory)
+                let identity = try VideoMedia.sourceIdentity(sourceURL)
+                guard identity.digest == asset.sha256, identity.length == asset.byteLength else {
+                    throw VideoMediaError.read("The source changed while its tracking frames were decoded.")
+                }
+                return proxies
+            }
     }
 
     private static func checkContext(_ request: Request, state: ProjectCoordinator) throws {

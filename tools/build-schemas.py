@@ -1,4 +1,4 @@
-"""Generate P0–P2 wire schemas; keep numerical and state semantics in native validators."""
+"""Generate native wire schemas; keep numerical and state semantics in native validators."""
 from copy import deepcopy
 from pathlib import Path
 import argparse
@@ -99,9 +99,24 @@ planner_doc = (root / "docs/spec/08_AGENT_AND_MODEL_CONTRACTS.md").read_text()
 blocks = [json.loads(block) for block in re.findall(r"~~~json\n(.*?)\n~~~", planner_doc, re.S)]
 parameters = next(block for block in blocks if isinstance(block, dict) and block.get("title") == "SetParameterV1")
 definitions["SetParameter"] = {key: value for key, value in parameters.items() if key != "$schema"}
+local_value = {"oneOf": [
+    {"type": "number"}, seq({"type": "number"}, 5, 3),
+]}
+definitions["SetLocalParameter"] = obj(edit_type={"const": "set_local_parameter"}, layer_id=entity_id,
+    path={"enum": [path.replace("/global_ops/", "/ops/", 1) for path in parameters["properties"]["path"]["enum"]]},
+    value=local_value)
+definitions["SetLocalOpacity"] = obj(edit_type={"const": "set_local_opacity"}, layer_id=entity_id, value=num(0, 1))
+definitions["AddLocalLayer"] = obj(edit_type={"const": "add_local_layer"}, layer_id=entity_id, mask_track_id=entity_id,
+    mask_revision_digest=digest, source_range=ref("TimeRange"), opacity=num(0, 1), ops=ref("Ops"))
+definitions["RequestAppearanceLock"] = obj(edit_type={"const": "request_appearance_lock"}, mask_track_id=entity_id,
+    mask_revision_digest=digest, source_range=ref("TimeRange"), baseline_grade_version_id=entity_id)
+definitions["RegionTarget"] = obj(region_id=entity_id, label=text(120), mask_track_id=entity_id, mask_revision_digest=digest,
+    source_range=ref("TimeRange"), editable_layer_ids={**seq(entity_id, 8), "uniqueItems": True},
+    new_layer_id=nullable(entity_id), baseline_grade_version_id=nullable(entity_id))
 definitions["Edit"] = {"oneOf": [
     ref("SetParameter"), obj(edit_type={"const": "set_global_lut"}, lut=nullable(ref("LutRef"))),
     obj(edit_type={"const": "select_reference"}, approved_example_id=entity_id),
+    ref("SetLocalParameter"), ref("SetLocalOpacity"), ref("AddLocalLayer"), ref("RequestAppearanceLock"),
 ]}
 candidate = obj(candidate_id=entity_id, label=text(80), edits=seq(ref("Edit"), 32, 1),
     rationale=obj(summary=text(2000), evidence_ids=seq(entity_id, 16), edit_paths=seq(text(256), 32)))
@@ -142,6 +157,11 @@ definitions["PlanningContext"] = obj(schema_version=version, context_id=entity_i
     capabilities={"type": "object", "required": ["render_limits"]},
     budget=obj(max_candidates=integer(1, 3), max_edits=integer(1, 32),
                max_output_tokens=integer(1, 4096), deadline_ms=integer(1, 60000)))
+definitions["PlanningContext"]["allOf"] = [{
+    "if": {"properties": {"requested_scope": {"const": "region"}}},
+    "then": {"properties": {"allowed_targets": seq(ref("RegionTarget"), 1, 1), "source_range": ref("TimeRange")}},
+}]
+
 
 
 def output(name):

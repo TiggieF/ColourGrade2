@@ -46,7 +46,7 @@ enum VideoTrackingVerification {
         let source = try await VideoMedia.inspect(sourceURL)
         let frames = source.frameIndex.samples
         guard source.width > source.height, source.orientation >= 5,
-              source.orientedHeight > 512, source.frameIndex.isVariableFrameRate, frames.count >= 5,
+              source.orientedHeight > 512, source.frameIndex.isVariableFrameRate, frames.count >= 9,
               Set(frames[1..<4].map(\.duration)).count > 1 else {
             throw ContractError.invalid("The fixture must contain rotated landscape raster data and variable frame durations in the selected interval.")
         }
@@ -104,7 +104,10 @@ enum VideoTrackingVerification {
         try await verifyCancelled(cancelled, state: cancelOnCapture, worker: worker)
 
         let accepted = request(range)
-        let published = try await VideoMaskTracking.run(accepted, state: state, worker: worker)
+        let direct = try await VideoMaskTracking.run(accepted, state: state, worker: worker)
+        guard direct.count == 1, let published = direct.first else {
+            throw ContractError.invalid("The short tracking request must publish one chunk.")
+        }
         let reopened = try ProjectCoordinator(root: root)
         let recovered = try reopened.trackedMaskChunk(projectID: project.id, clipID: clip.id, regionID: reviewed.id,
                                                       revisionID: accepted.revisionID)
@@ -132,6 +135,112 @@ enum VideoTrackingVerification {
         print("native tracking passed: 3 exact VFR samples, \(bundle.size.width)×\(bundle.size.height), orientation \(source.orientation), \(published.reviewState.rawValue), \(published.reviewSpans.count) review spans")
         print("native tracking rejected an off-index range, stale project revision, unavailable worker and changed source")
         print("cancellation after worker capture left no published revision")
+        let revision = try reopened.project(id: project.id).revision
+        let forward = request(try RationalRange(start: frames[2].pts, end: frames[7].pts), revision: revision)
+        let chunks = try await VideoMaskTracking.run(forward, state: reopened, worker: worker, chunkFrameLimit: 3)
+        try verifyBoundaries(chunks, expected: [[2, 3, 4], [4, 5, 6]], state: reopened)
+        let both = request(try RationalRange(start: frames[0].pts, end: frames[4].pts), revision: revision)
+        let extended = try await VideoMaskTracking.run(both, state: reopened, worker: worker, chunkFrameLimit: 2)
+        try verifyBoundaries(extended, expected: [[0, 1], [1, 2], [2, 3]], state: reopened)
+        guard extended[0].priorManifestDigest == extended[1].manifestDigest,
+              extended[2].priorManifestDigest == extended[1].manifestDigest else {
+            throw ContractError.invalid("Tracking in both directions did not branch from the approved anchor chunk.")
+        }
+
+        let interrupted = request(try RationalRange(start: frames[2].pts, end: frames[8].pts), revision: revision)
+        try await verifyContinuationRecovery(interrupted, root: root, worker: worker)
+        try await verifyUncertainBoundary(request(try RationalRange(start: frames[2].pts, end: frames[8].pts), revision: revision),
+                                          state: reopened, worker: worker)
+
+        try reopened.verifyIntegrity()
+        let portable = root.appending(path: "TrackedRanges.themegrade")
+        _ = try reopened.exportProjectBundle(projectID: project.id, to: portable)
+        let imported = try ProjectCoordinator(root: root.appending(path: "ImportedRanges"))
+        _ = try imported.importBundle(from: portable)
+        try verifyBoundaries(chunks, expected: [[2, 3, 4], [4, 5, 6]], state: imported)
+        try imported.verifyIntegrity()
+        print("sequential tracking preserved exact forward and backward VFR boundaries across reopen and portable import")
+        print("a cancelled continuation preserved its earlier proposal for resume, and an uncertain boundary stopped further jobs")
+    }
+
+    private static func verifyBoundaries(_ chunks: [SavedTrackedMask], expected: [[Int]],
+                                         state: ProjectCoordinator) throws {
+        let manifests = try chunks.map { try MaskBundle.decode(state.artifact(digest: $0.manifestDigest)) }
+        guard manifests.map({ $0.samples.map(\.sampleIndex) }) == expected,
+              zip(manifests, manifests.dropFirst()).allSatisfy({ $0.samples.last == $1.samples.first }),
+              manifests[0].samples.count > 1, manifests[0].samples.last?.provenance.kind == .propagated else {
+            throw ContractError.invalid("Sequential tracking changed an exact cached presentation frame.")
+        }
+    }
+
+    private static func verifyContinuationRecovery(_ request: VideoMaskTracking.Request, root: URL,
+                                                   worker: WorkerClient) async throws {
+        let cancellation = CancelSecondCapture()
+        let state = try ProjectCoordinator(root: root, faultInjector: cancellation.inject)
+        let before = try state.trackedMasks(projectID: request.projectID, frame: request.anchor)
+        do {
+            _ = try await VideoMaskTracking.run(request, state: state, worker: worker, chunkFrameLimit: 2)
+            throw ContractError.invalid("The tracking continuation ignored cancellation.")
+        } catch is CancellationError {
+            let reopened = try ProjectCoordinator(root: root)
+            let prior = Set(before.map(\.id))
+            let after = try reopened.trackedMasks(projectID: request.projectID, frame: request.anchor).filter { !prior.contains($0.id) }
+            guard after.map(\.id) == [request.revisionID],
+                  let checkpoint = try reopened.trackedMaskChunk(projectID: request.projectID, clipID: request.clip.id,
+                                                                 regionID: request.regionID, revisionID: request.revisionID),
+                  try reopened.jobState(checkpoint.job) == .succeeded else {
+                throw ContractError.invalid("Cancellation did not keep exactly the previously committed chunk.")
+            }
+            let retry = VideoMaskTracking.Request(projectID: request.projectID, expectedRevision: request.expectedRevision,
+                clip: request.clip, anchor: request.anchor, regionID: request.regionID, priorManifestDigest: request.priorManifestDigest,
+                sourceRange: request.sourceRange, revisionID: UUIDv7.make())
+            let resumed = try await VideoMaskTracking.run(retry, state: reopened, worker: worker, chunkFrameLimit: 2)
+            try verifyBoundaries(resumed, expected: [[2, 3], [3, 4], [4, 5], [5, 6], [6, 7]], state: reopened)
+            guard resumed.first == checkpoint else { throw ContractError.invalid("Resume replaced its saved checkpoint.") }
+        }
+    }
+
+    private static func verifyUncertainBoundary(_ request: VideoMaskTracking.Request, state: ProjectCoordinator,
+                                                 worker: WorkerClient) async throws {
+        let before = try state.trackedMasks(projectID: request.projectID, frame: request.anchor)
+        do {
+            let store = VideoMaskTracking.TrackingStore(state: state)
+            let verification = Task.detached {
+                try await store.state.trackMaskRange(worker: worker, projectID: request.projectID,
+                    expectedRevision: request.expectedRevision, clipID: request.clip.id, regionID: request.regionID,
+                    approvedAnchorDigest: request.priorManifestDigest, revisionID: request.revisionID,
+                    sourceRange: request.sourceRange, chunkFrameLimit: 4) { frames, _, size in
+                        guard frames == 2..<6 else { throw ContractError.invalid("An uncertain boundary reached preparation.") }
+                        var blackPixels = [Float](repeating: 0, count: size.width * size.height * 4)
+                        for alpha in stride(from: 3, to: blackPixels.count, by: 4) { blackPixels[alpha] = 1 }
+                        let black = blackPixels.withUnsafeBytes { Data($0) }
+                        let white = [Float](repeating: 1, count: blackPixels.count).withUnsafeBytes { Data($0) }
+                        return [black, white, white, white]
+                    }
+            }
+            _ = try await verification.value
+            throw ContractError.invalid("Tracking incorrectly continued through an uncertain boundary.")
+        } catch {
+            let prior = Set(before.map(\.id))
+            let added = try state.trackedMasks(projectID: request.projectID, frame: request.anchor).filter { !prior.contains($0.id) }
+            guard error.localizedDescription.contains("uncertain boundary"), added.map(\.id) == [request.revisionID],
+                  added.first?.bundle.reviewState == .needsReview,
+                  added.first?.bundle.samples.last?.visibility == .unknown else { throw error }
+        }
+    }
+
+    private final class CancelSecondCapture: @unchecked Sendable {
+        private let lock = NSLock()
+        private var captures = 0
+
+        func inject(_ checkpoint: PersistenceCheckpoint) {
+            guard checkpoint == .afterTrackingCapture else { return }
+            let isSecond = lock.withLock {
+                captures += 1
+                return captures == 2
+            }
+            if isSecond { withUnsafeCurrentTask { $0?.cancel() } }
+        }
     }
 
     private static func verifyReviewAndCorrection(projectID: UUID, clip: ClipRecord, anchor: ManualMaskFrame,
@@ -166,7 +275,10 @@ enum VideoTrackingVerification {
             anchor: measuredFrame, regionID: newAnchor.id, priorManifestDigest: newAnchor.manifestDigest,
             sourceRange: plan.sourceRange, revisionID: UUIDv7.make(),
             additionalAnchorManifestDigests: plan.additionalAnchorManifestDigests)
-        let retracked = try await VideoMaskTracking.run(request, state: state, worker: worker)
+        let direct = try await VideoMaskTracking.run(request, state: state, worker: worker)
+        guard direct.count == 1, let retracked = direct.first else {
+            throw ContractError.invalid("The corrective tracking request must publish one chunk.")
+        }
         guard let updated = try state.trackedMasks(projectID: projectID, frame: measuredFrame).first(where: { $0.id == retracked.revisionID }),
               updated.bundle.maskTrackID == revision.bundle.maskTrackID, updated.frameRange == 2..<4,
               updated.bundle.samples.map(\.provenance.kind) == [.manualAnchor, .manualAnchor],
