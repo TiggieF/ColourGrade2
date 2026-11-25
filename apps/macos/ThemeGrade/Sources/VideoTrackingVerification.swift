@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import ThemeGradeContracts
+import ThemeGradeCore
 import ThemeGradeMasks
 import ThemeGradeMedia
 import ThemeGradePersistence
@@ -152,6 +153,7 @@ enum VideoTrackingVerification {
         try await verifyUncertainBoundary(request(try RationalRange(start: frames[2].pts, end: frames[8].pts), revision: revision),
                                           state: reopened, worker: worker)
 
+        let assembly = try verifyApprovedAssembly(chunks, request: forward, state: reopened, source: source)
         try reopened.verifyIntegrity()
         let portable = root.appending(path: "TrackedRanges.themegrade")
         _ = try reopened.exportProjectBundle(projectID: project.id, to: portable)
@@ -159,8 +161,78 @@ enum VideoTrackingVerification {
         _ = try imported.importBundle(from: portable)
         try verifyBoundaries(chunks, expected: [[2, 3, 4], [4, 5, 6]], state: imported)
         try imported.verifyIntegrity()
+        try await verifyAssembledExport(assembly, request: forward, state: imported, source: source,
+                                       destination: root.appending(path: "assembled-mask-master.mov"))
+        print("approved chunks assembled one exact five-frame VFR mask, reopened through portable import, and rendered a local ProRes master")
         print("sequential tracking preserved exact forward and backward VFR boundaries across reopen and portable import")
         print("a cancelled continuation preserved its earlier proposal for resume, and an uncertain boundary stopped further jobs")
+    }
+
+    private struct TrackingAssembly {
+        let digest: String
+        let gradeID: UUID
+    }
+
+    private static func verifyApprovedAssembly(_ chunks: [SavedTrackedMask], request: VideoMaskTracking.Request,
+                                               state: ProjectCoordinator, source: VideoSource) throws -> TrackingAssembly {
+        let anchor = request.anchor
+        let original = try state.clip(id: request.clip.id)
+        var digests: [String] = []
+        for chunk in chunks {
+            let proposal = try MaskBundle.decode(state.artifact(digest: chunk.manifestDigest))
+            guard let first = proposal.samples.first else { throw MaskBundleError.invalidReview }
+            let frame = ManualMaskFrame(clipID: anchor.clipID, mappingID: anchor.mappingID, sourceAssetID: anchor.sourceAssetID,
+                sourceMediaDigest: anchor.sourceMediaDigest, frameIndexDigest: anchor.frameIndexDigest,
+                orientation: anchor.orientation, orientedWidth: anchor.orientedWidth, orientedHeight: anchor.orientedHeight,
+                sampleIndex: first.sampleIndex, pts: first.pts)
+            let reviewed = try state.reviewMaskRevision(projectID: request.projectID, expectedRevision: request.expectedRevision,
+                frame: frame, regionID: request.regionID, priorManifestDigest: chunk.manifestDigest,
+                sourceRange: chunk.sourceRange, previewSourceURL: source.url)
+            guard let approved = try state.trackedMasks(projectID: request.projectID, frame: anchor)
+                .first(where: { $0.id == reviewed.maskRevisionID }) else { throw MaskBundleError.reviewRequired }
+            digests.append(approved.manifestDigest)
+        }
+        let combined = try state.assembleApprovedMaskChunks(projectID: request.projectID, expectedRevision: request.expectedRevision,
+            frame: anchor, regionID: request.regionID, manifestDigests: digests, previewSourceURL: source.url)
+        guard let approved = try state.trackedMasks(projectID: request.projectID, frame: anchor)
+            .first(where: { $0.id == combined.maskRevisionID }), approved.isAssembly,
+              approved.sourceRange == request.sourceRange, approved.frameRange == 2..<7,
+              try state.clip(id: request.clip.id) == original else { throw MaskBundleError.invalidReview }
+        var recipe = try state.recipe(gradeID: original.workingGradeID)
+        var local = OpsV1.identity
+        local.exposureEV = 0.5
+        recipe.localLayers = [LocalLayerV1(id: UUIDv7.make(), maskTrackID: approved.bundle.maskTrackID,
+            maskRevisionDigest: approved.manifestDigest, sourceRange: approved.sourceRange, opacity: 1, ops: local)]
+        let result = try state.commitManualGrade(projectID: request.projectID, expectedRevision: request.expectedRevision,
+            clipID: original.id, baseGradeID: original.workingGradeID, recipe: recipe, label: "Assembled tracked mask grade")
+        guard let gradeID = result.gradeID else { throw MaskBundleError.invalidReview }
+        return TrackingAssembly(digest: approved.manifestDigest, gradeID: gradeID)
+    }
+
+    private static func verifyAssembledExport(_ assembly: TrackingAssembly, request: VideoMaskTracking.Request,
+                                              state: ProjectCoordinator, source: VideoSource, destination: URL) async throws {
+        let frames = source.frameIndex.samples
+        let recipe = try state.recipe(gradeID: assembly.gradeID)
+        let plan = try state.freezeLocalGrade(gradeID: assembly.gradeID, sourceRange: request.sourceRange)
+        guard plan.dependencyDigests.contains(assembly.digest) else { throw MaskBundleError.reviewRequired }
+        for frame in frames[2..<7] {
+            let layers = try plan.samples(at: frame.pts, sampleIndex: frame.sampleIndex)
+            guard layers.count == 1, layers.first?.operations.exposureEV == 0.5,
+                  layers.first?.coverage.contains(where: { $0 != 0 }) == true else { throw MaskBundleError.invalidReview }
+        }
+        let geometry = try VideoOutputGeometry(sourceWidth: source.orientedWidth, sourceHeight: source.orientedHeight, review: false)
+        let rate = VideoStudio.exactEncoderRate(source)
+        let options = VideoEncodeOptions(width: geometry.width, height: geometry.height,
+            range: CMTimeRange(start: frames[2].time, end: frames[7].time), preset: .masterProRes422HQ, preserveAudio: false,
+            expectedFrameRateNumerator: rate.0, expectedFrameRateDenominator: rate.1, sourcePixelFormat: source.decoderPixelFormat)
+        let result = try VideoStudio.encodeVideo(source: source, recipe: recipe, renderer: ColorRenderer(backend: .cpu), lut: nil,
+            destination: destination, options: options, geometry: geometry, localGrade: plan)
+        let mastered = try await VideoMedia.inspect(destination)
+        guard result.frameCount == 5, mastered.sha256 == result.outputSHA256,
+              mastered.frameIndex.samples.map(\.duration) == frames[2..<7].map(\.duration),
+              try VideoMedia.sourceIdentity(source.url).digest == source.sha256 else {
+            throw ContractError.invalid("The master did not preserve the assembled VFR timing or original source bytes.")
+        }
     }
 
     private static func verifyBoundaries(_ chunks: [SavedTrackedMask], expected: [[Int]],
