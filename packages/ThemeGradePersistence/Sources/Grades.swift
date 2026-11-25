@@ -76,6 +76,7 @@ extension ProjectCoordinator {
     func verifiedGradeClosure(_ grade: GradeRecord, recipe: RecipeV1, asset: AssetRecord) throws -> GradeRecipeClosure {
         let closure = try gradeRecipeClosure(rootID: grade.id, parentID: grade.parentID, mappingID: grade.mappingID,
                                              rootRecipe: recipe, recipeDigest: grade.recipeDigest, asset: asset)
+        try verifyGradeArtifactBudget(closure)
         for (digest, node) in closure.nodes {
             _ = try verifyLUT(node.recipe)
             try validateLocalMaskBindings(node.recipe, asset: asset)
@@ -102,8 +103,9 @@ extension ProjectCoordinator {
               let vertices = manifest["vertex_blob_sha256"]?.stringValue else {
             throw PersistenceError.invalid("Missing or incompatible LUT manifest")
         }
-        let bytes = try artifact(digest: vertices)
-        guard bytes.count == lut.size * lut.size * lut.size * 12 else {
+        let vertexLength = lut.size * lut.size * lut.size * 12
+        let vertex = try required("SELECT byte_length FROM blob_records WHERE sha256=?", [.text(vertices)], label: "LUT vertices")
+        guard try vertex.int("byte_length") == vertexLength, try artifact(digest: vertices).count == vertexLength else {
             throw PersistenceError.invalid("LUT vertex buffer does not match manifest dimensions")
         }
         let binding = try db.query("SELECT child_sha256 FROM blob_edges WHERE parent_sha256=? AND child_sha256=?",
@@ -115,7 +117,6 @@ extension ProjectCoordinator {
     func insertGrade(id: UUID, parentID: UUID?, mappingID: UUID, project: ProjectRecord, recipe: RecipeV1,
                      provenance: String, label: String, now: String, unlocking: Set<UUID> = []) throws {
         try recipe.validated()
-        _ = try verifyLUT(recipe)
         let source = try asset(id: recipe.sourceAssetID)
         guard source.profile == recipe.inputProfileID else {
             throw PersistenceError.invalid("Recipe input profile differs from the source interpretation")
@@ -126,6 +127,8 @@ extension ProjectCoordinator {
         let recipeDigest = ContentDigest.sha256(bytes)
         let closure = try gradeRecipeClosure(rootID: id, parentID: parentID, mappingID: mappingID, rootRecipe: recipe,
                                              recipeDigest: recipeDigest, asset: source)
+        try verifyGradeArtifactBudget(closure)
+        _ = try verifyLUT(recipe)
         try validateLocalMaskBindings(recipe, asset: source)
         if !recipe.appearanceLocks.isEmpty {
             try validateAppearanceAdmission(closure, previous: previous, clipID: recipe.clipInstanceID,

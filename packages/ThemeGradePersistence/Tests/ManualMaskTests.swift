@@ -19,6 +19,12 @@ final class ManualMaskTests: XCTestCase {
             _ = try state.reviewMaskRevision(projectID: project.id, expectedRevision: 3, frame: frame,
                 regionID: proposed.id, priorManifestDigest: proposed.manifestDigest, sourceRange: proposed.sourceRange)
             let approved = try XCTUnwrap(state.manualMasks(projectID: project.id, frame: frame).only)
+            let fullRange = try XCTUnwrap(state.asset(id: frame.sourceAssetID).sourceRange)
+            XCTAssertThrowsError(try state.pinAppearance(projectID: project.id, expectedRevision: 3, clipID: frame.clipID,
+                baseGradeID: initial.workingGradeID, maskTrackID: proposedBundle.maskTrackID,
+                maskRevisionDigest: approved.manifestDigest, sourceRange: fullRange)) {
+                XCTAssertEqual($0 as? MaskBundleError, .invalidReview)
+            }
             let pin = try state.pinAppearance(projectID: project.id, expectedRevision: 3, clipID: frame.clipID,
                 baseGradeID: initial.workingGradeID, maskTrackID: proposedBundle.maskTrackID,
                 maskRevisionDigest: approved.manifestDigest, sourceRange: approved.sourceRange)
@@ -60,6 +66,48 @@ final class ManualMaskTests: XCTestCase {
             XCTAssertTrue(plan.dependencyDigests.contains(pinnedGrade.recipeDigest))
             XCTAssertEqual(try plan.frame(at: frame.pts, sampleIndex: frame.sampleIndex).nodes.count, 3)
 
+            let asset = try state.asset(id: frame.sourceAssetID)
+            let mappingDigest = try state.clipMappingDigest(clipID: frame.clipID, mappingID: frame.mappingID)
+            let mappingData = try CanonicalJSON.encode([
+                "source_range": CanonicalJSON.value(approved.sourceRange), "clip_mapping_digest": .string(mappingDigest)
+            ] as [String: JSONValue])
+            let mapping = try state.putArtifact(mappingData, mediaType: "application/json", role: "export_mapping",
+                                                dependencies: [mappingDigest])
+            let nestedRecipeDigest = try state.grade(id: nestedID).recipeDigest
+            let token = ProjectCoordinator.newID()
+            let clipID = JSONValue.string(frame.clipID.uuidString.lowercased())
+            let pins = plan.dependencyDigests + [nestedRecipeDigest, mapping, asset.probeDigest]
+            func snapshot(_ pins: [String]) throws -> Data {
+                try CanonicalJSON.encode([
+                    "schema_version": .string("1.0.0"), "project_id": .string(project.id.uuidString.lowercased()),
+                    "project_revision": .string("7"), "output_preset_id": .string("master_prores422hq_709"),
+                    "destination_token": .string(token.uuidString.lowercased()),
+                    "grade_bindings": .array([.object([
+                        "clip_instance_id": clipID, "grade_version_id": .string(nestedID.uuidString.lowercased()),
+                        "recipe_digest": .string(nestedRecipeDigest)
+                    ])]),
+                    "source_bindings": .array([.object([
+                        "source_asset_id": .string(asset.id.uuidString.lowercased()), "source_digest": .string(asset.sha256),
+                        "interpretation_digest": .string(asset.probeDigest), "frame_index_digest": .string(frame.frameIndexDigest)
+                    ])]),
+                    "timeline_mapping": .array([.object([
+                        "clip_instance_id": clipID, "clip_mapping_version_id": .string(frame.mappingID.uuidString.lowercased()),
+                        "mapping_digest": .string(mapping)
+                    ])]),
+                    "dependency_digests": .array(pins.map(JSONValue.string))
+                ] as [String: JSONValue])
+            }
+            let destination = root.appending(path: "Locked export.mov")
+            XCTAssertThrowsError(try state.beginVideoExport(projectID: project.id, expectedRevision: 7,
+                snapshot: snapshot(pins.filter { $0 != pinnedGrade.recipeDigest }), destination: destination, destinationToken: token)) {
+                XCTAssertEqual($0 as? PersistenceError, .invalid("Locked export is missing a frozen baseline or mask dependency"))
+            }
+            let snapshotBytes = try snapshot(pins)
+            let ticket = try state.beginVideoExport(projectID: project.id, expectedRevision: 7,
+                snapshot: snapshotBytes, destination: destination, destinationToken: token)
+            XCTAssertEqual(try state.jobInput(ticket), snapshotBytes)
+            _ = try state.cancelJob(ticket)
+
             let bundleURL = root.appending(path: "Locked.themegrade")
             _ = try state.exportProjectBundle(projectID: project.id, to: bundleURL, mediaPolicy: .linked)
             let imported = try ProjectCoordinator(root: root.appending(path: "Imported"))
@@ -73,6 +121,22 @@ final class ManualMaskTests: XCTestCase {
             XCTAssertEqual(nestedInputs.nodes.count, 3)
             XCTAssertEqual(nestedInputs.nodes[pinnedGrade.recipeDigest]?.appearanceLocks.only?.lock.id, lockID)
             try imported.verifyIntegrity()
+
+            let preview = try XCTUnwrap(Data(base64Encoded:
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII="))
+            let remembered = try state.rememberGrade(projectID: project.id, expectedRevision: 7,
+                clipID: frame.clipID, gradeID: nestedID, sourcePreview: preview, resultPreview: preview,
+                descriptor: Data("{}".utf8))
+            XCTAssertEqual(remembered.state, .succeeded)
+            let themeBundle = root.appending(path: "Locked theme.themegrade")
+            _ = try state.exportThemeBundle(themeID: project.themeID, versionID: XCTUnwrap(remembered.themeVersionID),
+                                            to: themeBundle, mediaPolicy: .linked)
+            let importedTheme = try ProjectCoordinator(root: root.appending(path: "Imported theme"))
+            _ = try importedTheme.importBundle(from: themeBundle)
+            XCTAssertTrue(try importedTheme.projects().isEmpty)
+            let themeReplay = try importedTheme.freezeLocalGrade(gradeID: nestedID, sourceRange: approved.sourceRange)
+            XCTAssertEqual(try themeReplay.frame(at: frame.pts, sampleIndex: frame.sampleIndex).nodes.count, 3)
+            try importedTheme.verifyIntegrity()
         }
     }
 
@@ -135,6 +199,43 @@ final class ManualMaskTests: XCTestCase {
                 maskRevisionDigest: masks[1].0, sourceRange: masks[1].2, baselineGradeVersionID: doubleLock)) {
                 XCTAssertEqual($0 as? AppearanceLockError, .invalidBaseline)
             }
+        }
+    }
+
+    func testAppearanceBaselineDepthAdmitsSixteenAndRejectsSeventeen() throws {
+        try withVideo { _, state, project, frame, _ in
+            _ = try state.saveManualMask(projectID: project.id, expectedRevision: 2, frame: frame,
+                label: "Protected", edits: [topLeftBox], viewport: MaskViewRect(x: 0, y: 0, width: 100, height: 100))
+            let proposed = try XCTUnwrap(state.manualMasks(projectID: project.id, frame: frame).only)
+            _ = try state.reviewMaskRevision(projectID: project.id, expectedRevision: 3, frame: frame,
+                regionID: proposed.id, priorManifestDigest: proposed.manifestDigest, sourceRange: proposed.sourceRange)
+            let mask = try XCTUnwrap(state.manualMasks(projectID: project.id, frame: frame).only)
+            let track = try MaskBundle.decode(state.artifact(digest: mask.manifestDigest)).maskTrackID
+            var working = try state.clip(id: frame.clipID).workingGradeID
+            var ancestor = working
+            var revision: Int64 = 3
+            for depth in 1...16 {
+                let pinned = try state.pinAppearance(projectID: project.id, expectedRevision: revision, clipID: frame.clipID,
+                    baseGradeID: working, maskTrackID: track, maskRevisionDigest: mask.manifestDigest,
+                    sourceRange: mask.sourceRange, baselineGradeVersionID: ancestor)
+                ancestor = try XCTUnwrap(pinned.gradeID)
+                revision += 1
+                if depth == 16 {
+                    let frozen = try state.freezeLocalGrade(gradeID: ancestor, sourceRange: mask.sourceRange)
+                    XCTAssertEqual(try frozen.frame(at: frame.pts, sampleIndex: frame.sampleIndex).nodes.count, 17)
+                }
+                let unlocked = try state.unlockAppearance(projectID: project.id, expectedRevision: revision,
+                    clipID: frame.clipID, baseGradeID: ancestor, lockIDs: [try XCTUnwrap(pinned.appearanceLockID)])
+                working = try XCTUnwrap(unlocked.gradeID)
+                revision += 1
+            }
+            XCTAssertThrowsError(try state.pinAppearance(projectID: project.id, expectedRevision: revision, clipID: frame.clipID,
+                baseGradeID: working, maskTrackID: track, maskRevisionDigest: mask.manifestDigest, sourceRange: mask.sourceRange,
+                baselineGradeVersionID: ancestor)) {
+                XCTAssertEqual($0 as? AppearanceLockError, .resourceLimit("Appearance baseline depth exceeds 16."))
+            }
+            XCTAssertEqual(try state.project(id: project.id).revision, revision)
+            XCTAssertEqual(try state.clip(id: frame.clipID).workingGradeID, working)
         }
     }
 
