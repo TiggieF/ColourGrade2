@@ -10,6 +10,7 @@ public struct FCPXMLDiagnostic: Error, LocalizedError, Equatable, Sendable {
         case unsafeXML
         case limitExceeded
         case mediaLocation
+        case mediaMismatch
     }
 
     public let kind: Kind
@@ -24,6 +25,7 @@ public struct FCPXMLDiagnostic: Error, LocalizedError, Equatable, Sendable {
         case .schema, .unsafeXML: "E_SCHEMA"
         case .unsupportedVersion: "E_VERSION"
         case .unsupportedFeature, .mediaLocation: "E_OUT_OF_SCOPE"
+        case .mediaMismatch: "E_UNSUPPORTED_MEDIA"
         case .limitExceeded: "E_RESOURCE_LIMIT"
         }
     }
