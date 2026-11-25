@@ -4,16 +4,16 @@ Planning revision 1.1.0. This is the canonical handoff for the specification and
 
 ## Current checkpoint
 
-Updated 25 November 2026. The active branch is `p0-p2`. The workspace is the implementation repository. `docs/spec` points to the original numbered specification directory. The runnable development build is `dist/ThemeGrade.app`.
+Updated 25 November 2026. The native P2 build is maintained on `p0-p2` and runs from `dist/ThemeGrade.app`. The `p0-p4` integration branch includes P2, portable FCPXML 1.10 preflight and native clip timing, plus the offline preference trainer. `docs/spec` points to the original numbered specification directory.
 
 | Item | State |
 |---|---|
 | Objective | Deliver the Apple Silicon Mac app through P4. The current acceptance focus is the P2 SDR video workflow and its P1 prerequisites. |
 | Implemented | P0 contract/worker/SQLite foundations and offline native replay. P1 still import, grading, compare/approve/remember, reference fit, isolated theme retrieval and still/LUT export. P2 exact frame index, shot analysis/edits, SDR master and review exports, source audio, previews, committed references, portable bundles, recovery and optional provider configuration. |
 | Verified | Native app ran on the target Mac, graded a generated still and a real NASA still, then reproduced each in a separate process. Native H.264/ProRes/VFR workflows, repeated occurrences, audio sample sync, handle boundaries, source hash checks, disk-full failure and recovery were exercised. The video viewer displayed a 1280 × 720 proxy and a 3840 × 2160 source-pixel view. Keyboard grading and clean playback pause were verified. See `docs/development-evidence.md` and `.build/evidence/` for exact runs. |
-| Status of the gates | G-P0 offline replay was demonstrated. P1 and P2 development workflows passed the packaged smokes. The 72-frame 4K overlap check and the first 60-second UHD export retained exact timing. G-P1 still needs VoiceOver and Reduce Motion evidence. G-P2 still needs the remaining sustained and interactive performance evidence. The UHD master missed its aspirational throughput target. |
+| Status of the gates | G-P0 offline replay was demonstrated. P1 and P2 development workflows passed the packaged smokes. Three UHD and three portrait 60-second masters each preserved all 1,440 frames and sample-accurate audio. The 10,000-frame sample and draft/seek benchmarks also completed. G-P1 still needs VoiceOver and Reduce Motion evidence. G-P2 still needs desktop presentation evidence. The UHD master missed its aspirational throughput target. |
 | Provider and release | Live provider capability is optional, disabled by default and unverified. This is an ad-hoc-signed development app. |
-| Next job | Complete the T-UI-03 walkthrough and the remaining P2-E performance protocol in document 12. Use the recorded 4K overlap and cancellation result as the baseline. Begin P3 local-control acceptance at TG-047 after G-P2. |
+| Next job | Finish the T-UI-03 walkthrough and display presentation checks on an unlocked Mac. Begin native P3 local-control acceptance at TG-047 after G-P2. Continue the held-out preference gates from TG-054 and replacement rendering at TG-061 once its mask-review dependency is met. |
 
 For replay and grading checks, inspect `apps/macos/ThemeGrade/Sources/StillWorkflowVerification.swift` and `VideoWorkflowVerification.swift`, then `tools/themegrade`. Read sections P1/P2 in 27 and G-P1/G-P2 in 23 for required evidence. For video export use `VideoExport.swift`, `ExportSnapshot.swift`, `packages/ThemeGradeMedia/Sources/VideoEncoder.swift` and `packages/ThemeGradePersistence/Sources/ExportRecovery.swift`. The repeated export logs are `.build/evidence/p2-60s-uhd.log` and `.build/evidence/p2-60s-portrait.log`.
 
