@@ -53,21 +53,49 @@ extension ProjectCoordinator {
     public func recipe(gradeID: UUID) throws -> RecipeV1 {
         try locked {
             let grade = try grade(id: gradeID)
-            let recipe = try CanonicalJSON.decode(RecipeV1.self, from: artifact(digest: grade.recipeDigest))
-            try recipe.validated()
+            let recipe = try readRecipe(digest: grade.recipeDigest)
             let asset = try asset(id: grade.sourceAssetID)
             guard recipe.sourceAssetID == grade.sourceAssetID, recipe.clipInstanceID == grade.clipID,
                   recipe.inputProfileID == asset.profile else {
                 throw PersistenceError.corrupt("Saved recipe no longer matches its bound source/profile")
             }
-            try verifyLUT(recipe)
-            try validateLocalMaskBindings(recipe, asset: asset)
+            _ = try verifiedGradeClosure(grade, recipe: recipe, asset: asset)
             return recipe
         }
     }
 
-    private func verifyLUT(_ recipe: RecipeV1) throws {
-        guard let lut = recipe.globalLUT else { return }
+    func readRecipe(digest: String) throws -> RecipeV1 {
+        let bytes = try artifact(digest: digest)
+        let recipe = try CanonicalJSON.decode(RecipeV1.self, from: bytes)
+        guard try CanonicalJSON.encode(recipe) == bytes else {
+            throw PersistenceError.corrupt("Saved recipe is not canonical")
+        }
+        return recipe
+    }
+
+    func verifiedGradeClosure(_ grade: GradeRecord, recipe: RecipeV1, asset: AssetRecord) throws -> GradeRecipeClosure {
+        let closure = try gradeRecipeClosure(rootID: grade.id, parentID: grade.parentID, mappingID: grade.mappingID,
+                                             rootRecipe: recipe, recipeDigest: grade.recipeDigest, asset: asset)
+        for (digest, node) in closure.nodes {
+            _ = try verifyLUT(node.recipe)
+            try validateLocalMaskBindings(node.recipe, asset: asset)
+            try requireGradeEdge(digest, asset.probeDigest, role: "source_interpretation")
+            for layer in node.recipe.localLayers {
+                try requireGradeEdge(digest, layer.maskRevisionDigest, role: "local_mask_revision")
+            }
+            if let lut = node.recipe.globalLUT {
+                try requireGradeEdge(digest, lut.sha256, role: "global_lut")
+            }
+            for lock in node.recipe.appearanceLocks {
+                try requireGradeEdge(digest, lock.maskRevisionDigest, role: "appearance_lock_mask_revision")
+                try requireGradeEdge(digest, lock.baselineRecipeDigest, role: "appearance_lock_baseline_recipe")
+            }
+        }
+        return closure
+    }
+
+    func verifyLUT(_ recipe: RecipeV1) throws -> (manifest: String, vertices: String)? {
+        guard let lut = recipe.globalLUT else { return nil }
         guard let manifest = try jsonArtifact(lut.sha256).objectValue,
               manifest["artifact_type"]?.stringValue == "lut3d",
               manifest["size"]?.intValue == Int64(lut.size),
@@ -81,20 +109,35 @@ extension ProjectCoordinator {
         let binding = try db.query("SELECT child_sha256 FROM blob_edges WHERE parent_sha256=? AND child_sha256=?",
                                    [.text(lut.sha256), .text(vertices)])
         guard !binding.isEmpty else { throw PersistenceError.invalid("LUT vertex blob is not retained by its manifest") }
+        return (lut.sha256, vertices)
     }
 
     func insertGrade(id: UUID, parentID: UUID?, mappingID: UUID, project: ProjectRecord, recipe: RecipeV1,
-                     provenance: String, label: String, now: String) throws {
+                     provenance: String, label: String, now: String, unlocking: Set<UUID> = []) throws {
         try recipe.validated()
-        try verifyLUT(recipe)
+        _ = try verifyLUT(recipe)
         let source = try asset(id: recipe.sourceAssetID)
         guard source.profile == recipe.inputProfileID else {
             throw PersistenceError.invalid("Recipe input profile differs from the source interpretation")
         }
+        let previous = try parentID.map { try readRecipe(digest: grade(id: $0).recipeDigest) }
+        if let previous { try validateLockTransition(recipe, previous: previous, unlocking: unlocking) }
+        let bytes = try CanonicalJSON.encode(recipe)
+        let recipeDigest = ContentDigest.sha256(bytes)
+        let closure = try gradeRecipeClosure(rootID: id, parentID: parentID, mappingID: mappingID, rootRecipe: recipe,
+                                             recipeDigest: recipeDigest, asset: source)
         try validateLocalMaskBindings(recipe, asset: source)
-        let recipeDigest = try registerJSON(recipe, role: "recipe", at: now)
+        if !recipe.appearanceLocks.isEmpty {
+            try validateAppearanceAdmission(closure, previous: previous, clipID: recipe.clipInstanceID,
+                                            mappingID: mappingID, asset: source)
+        }
+        try register(bytes, mediaType: "application/json", role: "recipe", at: now)
         for layer in recipe.localLayers { try edge(recipeDigest, layer.maskRevisionDigest, role: "local_mask_revision") }
         if let lut = recipe.globalLUT { try edge(recipeDigest, lut.sha256, role: "global_lut") }
+        for lock in recipe.appearanceLocks {
+            try edge(recipeDigest, lock.maskRevisionDigest, role: "appearance_lock_mask_revision")
+            try edge(recipeDigest, lock.baselineRecipeDigest, role: "appearance_lock_baseline_recipe")
+        }
         try edge(recipeDigest, source.probeDigest, role: "source_interpretation")
         let technical: WireValue = .object([
             "schema_version": "1.0.0", "input_profile_id": .string(recipe.inputProfileID.rawValue),
@@ -174,7 +217,7 @@ extension ProjectCoordinator {
         var history: [UUID] = []
         for row in try db.query("""
             SELECT event_type,payload_sha256 FROM project_events WHERE project_id=? AND semantic_change=1 AND
-                event_type IN ('SelectGradeVersion','CommitManualGrade','ApplyGradeProposal')
+                event_type IN ('SelectGradeVersion','CommitManualGrade','ApplyGradeProposal','PinAppearance','UnlockAppearance')
             ORDER BY project_revision
             """, [.uuid(clip.projectID)]) {
             let receipt = try JSONDecoder().decode(CommandReceipt.self, from: artifact(digest: row.text("payload_sha256")))

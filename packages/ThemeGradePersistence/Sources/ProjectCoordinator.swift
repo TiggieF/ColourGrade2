@@ -320,7 +320,7 @@ public final class ProjectCoordinator {
                 try store.verifyObject(row.text("sha256"), length: row.int("byte_length"))
             }
             for row in try db.query("SELECT id FROM grade_versions") {
-                _ = try recipe(gradeID: row.id("id"))
+                try verifyStoredAppearanceGrade(row.id("id"))
             }
             try verifyAcceptedGrades()
             try verifyExampleEvidence()

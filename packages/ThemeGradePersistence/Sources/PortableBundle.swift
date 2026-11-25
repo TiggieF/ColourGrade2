@@ -88,7 +88,16 @@ extension ProjectCoordinator {
             }
             try rows.start(table: "theme_versions", sql: "SELECT * FROM theme_versions WHERE id=? AND theme_id=?",
                            values: [.uuid(versionID), .uuid(themeID)])
-            try rows.complete()
+            try rows.complete(gradeMaskDigests: { digest in
+                let recipe = try readRecipe(digest: digest)
+                return Array(Set(recipe.localLayers.map(\.maskRevisionDigest) + recipe.appearanceLocks.map(\.maskRevisionDigest)))
+            }, maskReviewEvent: { row in
+                try maskBundle(row).samples.first?.provenance.reviewEventID
+            })
+            for row in rows.rows("grade_versions") {
+                guard let id = row["id"]?.uuidValue else { throw PersistenceError.corrupt("Invalid portable grade identity") }
+                try verifyStoredAppearanceGrade(id)
+            }
             snapshot = rows
             originals = try rows.rows("source_assets").map { item in
                 guard let id = item["id"]?.uuidValue else { throw PersistenceError.corrupt("Invalid source row identity") }
@@ -290,7 +299,7 @@ extension ProjectCoordinator {
                 }
                 for grade in records["grade_versions", default: []] {
                     guard let id = grade["id"]?.uuidValue else { throw PersistenceError.invalid("Invalid grade UUID") }
-                    _ = try recipe(gradeID: id)
+                    try verifyStoredAppearanceGrade(id)
                 }
                 try db.verify()
                 try verifyAcceptedGrades()

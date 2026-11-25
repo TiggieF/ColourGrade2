@@ -106,7 +106,8 @@ struct BundleRows {
         try start(table: table, sql: "SELECT * FROM \(table) WHERE \(field)=?", values: [value])
     }
 
-    mutating func complete() throws {
+    mutating func complete(gradeMaskDigests: (String) throws -> [String],
+                           maskReviewEvent: (SQLRow) throws -> UUID?) throws {
         var cursor = 0
         while cursor < pending.count {
             let (table, row) = pending[cursor]
@@ -134,8 +135,18 @@ struct BundleRows {
                 try select("clip_mapping_versions", by: "clip_instance_id", row["id"])
                 try select("grade_versions", by: "clip_instance_id", row["id"])
                 try select("regions", by: "clip_instance_id", row["id"])
+            case "grade_versions":
+                for digest in try gradeMaskDigests(row.text("recipe_sha256")) {
+                    try start(table: "regions", sql: """
+                        SELECT g.* FROM regions g JOIN mask_revisions r ON g.mask_track_id=r.mask_track_id
+                        WHERE g.clip_instance_id=? AND r.manifest_sha256=?
+                        """, values: [row["clip_instance_id"], .text(digest)])
+                    try select("mask_revisions", by: "manifest_sha256", .text(digest))
+                }
             case "mask_tracks":
                 try select("mask_revisions", by: "mask_track_id", row["id"])
+            case "mask_revisions":
+                if let reviewID = try maskReviewEvent(row) { try select("project_events", by: "id", .uuid(reviewID)) }
             case "source_assets":
                 try select("shots", by: "source_asset_id", row["id"])
             case "theme_versions":
