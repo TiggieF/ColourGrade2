@@ -14,6 +14,7 @@ from .artifacts import ArtifactAccess
 from .contracts import (
     ENGINE, SCHEMA, WorkerError, fields, integer, require, scope, text, uid, version,
 )
+from .mask_track import track_masks, tracking_available
 from .planner import ADAPTER_ID, LABEL, propose
 from .protocol import FrameDecoder, FramingError, JSONError, MAX_BODY, pack
 from .reference import fit
@@ -26,6 +27,7 @@ HANDLERS = {
     "analysis.retrieve": (retrieve, 120),
     "analysis.shot_histograms": (shot_histograms, 600),
     "analysis.shots": (analyze_shots, 600),
+    "mask.track": (track_masks, 600),
     "reference.fit": (fit, 60),
     "planner.propose": (propose, 60),
 }
@@ -99,7 +101,7 @@ class Worker:
             "worker_build": WORKER_BUILD, "python_runtime": platform.python_version(),
             "supported_schema_versions": [SCHEMA], "operation_version": ENGINE,
             "adapter_capabilities": {
-                "methods": sorted(HANDLERS),
+                "methods": sorted(method for method in HANDLERS if method != "mask.track" or tracking_available()),
                 "recorded_planner": {"adapter_id": ADAPTER_ID, "is_mock": True, "label": LABEL},
             },
             "maximum_message_bytes": limit,
