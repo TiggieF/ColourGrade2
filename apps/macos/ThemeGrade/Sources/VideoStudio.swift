@@ -8,6 +8,10 @@ import ThemeGradeMedia
 import ThemeGradePersistence
 import ThemeGradePlanning
 
+extension RecipeV1 {
+    var hasSpatialEdits: Bool { !localLayers.isEmpty || !appearanceLocks.isEmpty }
+}
+
 @MainActor
 @Observable
 final class VideoStudio {
@@ -504,7 +508,7 @@ final class VideoStudio {
     }
 
     private func previewLocalGrade(for recipe: RecipeV1) throws -> FrozenLocalGrade? {
-        guard !recipe.localLayers.isEmpty else {
+        guard recipe.hasSpatialEdits else {
             localPreview = nil
             return nil
         }
@@ -528,7 +532,7 @@ final class VideoStudio {
         lut: CubeLUT?, frame: VideoFrameSample?, localGrade: FrozenLocalGrade?,
         viewProfile: ColorProfile? = nil, finalWorkingLinear: Bool = false
     ) throws -> RenderedFrame {
-        guard !recipe.localLayers.isEmpty else {
+        guard recipe.hasSpatialEdits else {
             return try renderer.render(pixels, width: width, height: height, recipe: recipe, lut: lut,
                                        viewProfile: viewProfile, finalWorkingLinear: finalWorkingLinear)
         }
@@ -563,6 +567,7 @@ final class VideoStudio {
         ungraded.globalOps = .identity
         ungraded.globalLUT = nil
         ungraded.localLayers = []
+        ungraded.appearanceLocks = []
         let pixels = inspection?.pixels ?? proxy.rgba
         let width = inspection?.width ?? proxy.width
         let height = inspection?.height ?? proxy.height

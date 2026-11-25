@@ -88,7 +88,7 @@ struct FrozenVideoRetry {
     }
 
     func localPlan(state: ProjectCoordinator, recipe: RecipeV1) throws -> FrozenLocalGrade? {
-        guard !recipe.localLayers.isEmpty else { return nil }
+        guard recipe.hasSpatialEdits else { return nil }
         guard try state.grade(id: gradeID).mappingID == mappingID else { throw Self.bad }
         let plan = try state.freezeLocalGrade(gradeID: gradeID, sourceRange: mappingRange)
         guard Set(plan.dependencyDigests).isSubset(of: dependencies) else { throw Self.bad }

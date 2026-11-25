@@ -203,7 +203,7 @@ extension VideoStudio {
         guard try VideoMedia.sourceIdentity(source.url).digest == source.sha256 else {
             throw VideoMediaError.read("The source file changed after import.")
         }
-        if !recipe.localLayers.isEmpty {
+        if recipe.hasSpatialEdits {
             guard let localGrade else {
                 throw VideoMediaError.read("Local colour export requires an authenticated frozen mask plan.")
             }
