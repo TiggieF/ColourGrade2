@@ -41,3 +41,24 @@ The independent renderer benchmark used 20 warm-up and 200 timed frames, repeate
 ## Evidence files
 
 The current workspace retains bootstrap, test, benchmark and media evidence in `.build/evidence/` and trial outputs in `.build/workflow.*` and `.build/video-workflow.*`. The source repository does not include the downloaded NASA images or scratch media.
+
+## Integrated P0–P2 checkpoint
+
+The packaged regression matrix ran the generated still and real still end to end, including persisted same-theme retrieval and separate-process replay. The packaged still workflow also bound its frozen export to the verified codec capability, persisted the snapshot through the native export job and checked the output receipt.
+
+The final video smoke repeated H.264/AAC, ProRes HQ/PCM and portrait VFR. For M12, each trial created two independent clip occurrences bound to the same source asset. A different scoped grade and different output hash were verified for the second occurrence. For M14, a native 24 fps ProRes test requested 5/24 s on either side. It supplied 2/24 s of available lead-in and 5/24 s after the edit, with 11 exact output frames. Recovery tests covered interruption before completion, reconciliation after publication, cancelling a retry, rejecting an existing destination and retaining frozen settings after a live edit.
+
+The bundled capability report uses an actual generated encode/decode probe. It verifies tagged still import, PNG/JPEG output, TIFF variants, LUT and CPU/Metal paths, and video ProRes HQ+PCM and H.264+AAC output. Both video encoders reopened six exact 24 fps intervals and the audio impulse at sample 1000. First launch checks the build/OS-bound report before enabling export presets. Cloud remains off by default and live provider inference remains unverified. The deterministic native app works without provider credentials.
+
+### Concurrent 4K verification
+
+A separate 3-second, 72-frame 4K24 source ran a native full-resolution ProRes export alongside a 1280-pixel preview processing workload. Both delivered all 72 frames and callback evidence confirmed overlap. The joint interval was 28.594 s. Preview processing p95 was 400.76 ms. Peak RSS was 820,707,328 bytes, about 783 MiB. A subsequent export was cancelled after frame processing began and left no published output. The test used the Metal backend, a global recipe and no audio in this concurrency fixture. It measures preview processing rather than display presentation. Evidence is in `.build/evidence/uhd-concurrency.log`.
+
+### Acceptance limits
+
+- The native keyboard/AX work demonstrated import, named controls, exposure save, reopen and playback. A full VoiceOver and reduced-motion walkthrough remains unrun.
+- Native exports use the selected clip occurrence and its explicit source range. Multiple graded occurrences can produce separate deliverables. A single assembled multi-clip video is outside the verified workflow.
+- Sustained long-stream behaviour beyond the 72-frame concurrency sample and full interactive presentation timings remain unmeasured. The reported 4K export missed its proposed throughput target.
+- P3 tracked masks, appearance locks and learned preference ranking, plus P4/P5 editor integration and production distribution, remain future stages.
+
+Raw exact outputs and test counts are in `.build/evidence/smoke-p0-p2-{generated,real,video}.log`, `.build/evidence/final-native-tests.log`, `.build/evidence/final-worker-tests.log`, `.build/evidence/final-core-tests.log` and `.build/evidence/native-capabilities.json`.

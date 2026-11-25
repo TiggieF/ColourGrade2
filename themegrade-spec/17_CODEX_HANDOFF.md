@@ -1,23 +1,25 @@
 # ThemeGrade — Coding-Agent Handoff
 
-Planning revision 1.1.0. This is the canonical handoff. The workspace currently contains the specification pack. The task-runner commands below are deliverables for TG-001.
+Planning revision 1.1.0. This is the canonical handoff for the specification and its native implementation.
 
 ## Current checkpoint
 
-| Item | State on 25 November 2026 |
-|---|---|
-| Objective | Build a standalone Mac-first colourist that replays pinned grades and reuses explicit theme evidence. The first executable milestone is the G-P0 offline native replay. |
-| Work completed in this planning revision | Updated the [PRD](01_PRD.md), clarified dependencies/evidence in [the backlog](16_IMPLEMENTATION_BACKLOG.md), added [stage plans](27_STAGE_PLANS.md) and [settings ownership/defaults](28_SETTINGS_CATALOGUE.md), and refreshed the reading order, consolidated edition and [specification validation report](26_SPEC_VALIDATION.md). |
-| Source and Git state | `colourGrade/` and `themegrade-spec/` are outside Git. There is no implementation checkout, commit, branch or worktree to resume. Check again before scaffolding. |
-| Verified evidence | Planning revisions are checked in 26. No toolchain lock or native build exists in this pack. There is no running task or benchmark recorded. |
-| Decisions | Current ADRs govern the implementation. Presentation and product defaults added during planning are marked **Proposed** in 28. Offline P0 comes first. Provider, footage, host access and signing have their own later gates. |
-| Next eligible action | Start **TG-000**. Inventory the actual host and resolve candidate pins against the target profile. Save OS/architecture/SDK/toolchain versions, lock/provenance results and a platform matrix showing what can run where. Advance TG-001 once the bootstrap record and lock resolution satisfy the TG-000 row. If a pin or platform fails, retain the exact failure, resolve the affected dependency or record the missing environment, and continue the portable checks that can run. |
+Updated 25 November 2026. The active branch is `p0-p2`. The workspace is the implementation repository. `docs/spec` points to the original numbered specification directory. The runnable development build is `dist/ThemeGrade.app`.
 
-**Read first for TG-000.** Read the P0 entry and P0-A in 27, the TG-000 row in 16, sections 1–3 of [21_DEPENDENCIES_AND_LICENSES.md](21_DEPENDENCIES_AND_LICENSES.md), the repository layout in [04_SYSTEM_ARCHITECTURE.md](04_SYSTEM_ARCHITECTURE.md), and G-P0 in [23_RELEASE_GATES.md](23_RELEASE_GATES.md). If source exists when resuming, inspect its build wrappers, lock/manifest files and CI before creating replacements. No application acceptance, performance evaluation, paid inference or host/packaging gate has run in this workspace.
+| Item | State |
+|---|---|
+| Objective | Deliver the P0 foundation, P1 still workflow and P2 SDR video workflow as a native Apple Silicon app. |
+| Implemented | P0 contract/worker/SQLite foundations and offline native replay. P1 still import, grading, compare/approve/remember, reference fit, isolated theme retrieval and still/LUT export. P2 exact frame index, shot analysis/edits, SDR master and review exports, source audio, previews, committed references, portable bundles, recovery and optional provider configuration. |
+| Verified | Native app ran on the target Mac, graded a generated still and a real NASA still, then reproduced each in a separate process. Native H.264/ProRes/VFR workflows, repeated occurrences, audio sample sync, handle boundaries, source hash checks, disk-full failure and recovery were exercised. See `docs/development-evidence.md` and `.build/evidence/` for exact builds, tests, measurements and limitations. |
+| Status of the gates | G-P0 offline replay was demonstrated. P1 and P2 development workflows passed the packaged smokes. A 72-frame 4K overlap test preserved all preview and export frames, with verified cancellation. The formal P1/P2 evidence record still has unrun assistive-technology checks and measured limits. The 4K master missed its proposed throughput target. Verify the actual build and evidence before making any release claim. |
+| Provider and release | Live provider capability is optional, disabled by default and unverified. This is an ad-hoc-signed development app. |
+| Next job | Close the remaining P1/P2 checks in `docs/development-evidence.md` against the same packaged build. Confirm the VoiceOver/reduced-motion path on the tested Mac. Use the recorded 4K overlap and cancellation result as the performance baseline. The P3 frontier begins with TG-047 after G-P2. |
+
+For replay and grading checks, inspect `apps/macos/ThemeGrade/Sources/StillWorkflowVerification.swift` and `VideoWorkflowVerification.swift`, then `tools/themegrade`. Read sections P1/P2 in 27 and G-P1/G-P2 in 23 for required evidence. For video export use `VideoExport.swift`, `ExportSnapshot.swift`, `packages/ThemeGradeMedia/Sources/VideoEncoder.swift` and `packages/ThemeGradePersistence/Sources/ExportRecovery.swift`. No work is running when this checkpoint is recorded.
 
 ## 1. What to give a coding agent
 
-Place the Markdown pack at `docs/spec/` in a new repository. Keep the original files and source register so decisions remain traceable. Start with P0 and P1 from the backlog. The first useful output is a real standalone still-grading application with saved recipes and theme memory. Video, language, local masks and editor exchange follow in dependency order.
+Resume from the checkpoint above and verify Git, the packaged app and its evidence. The original specification files and source register are available through `docs/spec/`. The implementation prompt below records the original starting sequence for a fresh checkout.
 
 The first implementation does not need the user's camera, private footage, API key, Final Cut installation or a downloaded research model. It does need an appropriate development environment to build the Mac UI; portable core/worker/contract work can proceed elsewhere. Actual Mac/Metal/FCP gates must run on a Mac before being marked complete.
 

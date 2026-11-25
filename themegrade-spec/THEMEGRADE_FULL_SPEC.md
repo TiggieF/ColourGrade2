@@ -44,7 +44,7 @@ This consolidated edition brings together the PRD, staged implementation plan, s
 
 **A detailed product and engineering specification for a standalone, theme-specific AI colourist.**
 
-Planning revision **1.1.0**, **25 November 2026**. ThemeGrade is a provisional working name. This pack defines the product, implementation stages, settings, engineering contracts and evidence required for release. The active implementation task is TG-000. Application builds and performance tests are pending.
+Planning revision **1.1.0**, **25 November 2026**. ThemeGrade is a provisional working name. This pack defines the product, implementation stages, settings, engineering contracts and evidence required for release. The current build and evidence are recorded in the coding handoff.
 
 ### 1. The product in one paragraph
 
@@ -108,7 +108,7 @@ The consolidated `THEMEGRADE_FULL_SPEC.md` contains the numbered documents in or
 
 ### 4. How to begin coding
 
-For a product review, start with the PRD and its links to stage plans and settings. For implementation, start with [17_CODEX_HANDOFF.md](#document-17), then read the TG-000 row, P0 in the stage plans and the relevant dependency profiles. Preserve the spec under `docs/spec/` in the implementation repository. The first build should render a generated sRGB image, commit its grade, restart and reproduce it.
+For a product review, start with the PRD and its links to stage plans and settings. For implementation, start with [17_CODEX_HANDOFF.md](#document-17) and its current checkpoint. On a fresh checkout, TG-000 and the dependency profiles define bootstrap. G-P0 uses a generated sRGB image, a committed grade and verified replay after restart.
 
 Three implementation lanes can work in parallel after the contracts are frozen: colour/rendering, persistence/coordinator, and worker/protocol. They integrate through shared fixtures, not assumptions about each other's JSON or timing. The backlog names the actual dependencies and verification evidence for each task.
 
@@ -4319,24 +4319,26 @@ Allowed status values are not_started, in_progress, blocked, implemented_unverif
 
 ## ThemeGrade — Coding-Agent Handoff
 
-Planning revision 1.1.0. This is the canonical handoff. The workspace currently contains the specification pack. The task-runner commands below are deliverables for TG-001.
+Planning revision 1.1.0. This is the canonical handoff for the specification and its native implementation.
 
 ### Current checkpoint
 
-| Item | State on 25 November 2026 |
-|---|---|
-| Objective | Build a standalone Mac-first colourist that replays pinned grades and reuses explicit theme evidence. The first executable milestone is the G-P0 offline native replay. |
-| Work completed in this planning revision | Updated the [PRD](#document-01), clarified dependencies/evidence in [the backlog](#document-16), added [stage plans](#document-27) and [settings ownership/defaults](#document-28), and refreshed the reading order, consolidated edition and [specification validation report](#document-26). |
-| Source and Git state | `colourGrade/` and `themegrade-spec/` are outside Git. There is no implementation checkout, commit, branch or worktree to resume. Check again before scaffolding. |
-| Verified evidence | Planning revisions are checked in 26. No toolchain lock or native build exists in this pack. There is no running task or benchmark recorded. |
-| Decisions | Current ADRs govern the implementation. Presentation and product defaults added during planning are marked **Proposed** in 28. Offline P0 comes first. Provider, footage, host access and signing have their own later gates. |
-| Next eligible action | Start **TG-000**. Inventory the actual host and resolve candidate pins against the target profile. Save OS/architecture/SDK/toolchain versions, lock/provenance results and a platform matrix showing what can run where. Advance TG-001 once the bootstrap record and lock resolution satisfy the TG-000 row. If a pin or platform fails, retain the exact failure, resolve the affected dependency or record the missing environment, and continue the portable checks that can run. |
+Updated 25 November 2026. The active branch is `p0-p2`. The workspace is the implementation repository. `docs/spec` points to the original numbered specification directory. The runnable development build is `dist/ThemeGrade.app`.
 
-**Read first for TG-000.** Read the P0 entry and P0-A in 27, the TG-000 row in 16, sections 1–3 of [21_DEPENDENCIES_AND_LICENSES.md](#document-21), the repository layout in [04_SYSTEM_ARCHITECTURE.md](#document-04), and G-P0 in [23_RELEASE_GATES.md](#document-23). If source exists when resuming, inspect its build wrappers, lock/manifest files and CI before creating replacements. No application acceptance, performance evaluation, paid inference or host/packaging gate has run in this workspace.
+| Item | State |
+|---|---|
+| Objective | Deliver the P0 foundation, P1 still workflow and P2 SDR video workflow as a native Apple Silicon app. |
+| Implemented | P0 contract/worker/SQLite foundations and offline native replay. P1 still import, grading, compare/approve/remember, reference fit, isolated theme retrieval and still/LUT export. P2 exact frame index, shot analysis/edits, SDR master and review exports, source audio, previews, committed references, portable bundles, recovery and optional provider configuration. |
+| Verified | Native app ran on the target Mac, graded a generated still and a real NASA still, then reproduced each in a separate process. Native H.264/ProRes/VFR workflows, repeated occurrences, audio sample sync, handle boundaries, source hash checks, disk-full failure and recovery were exercised. See `docs/development-evidence.md` and `.build/evidence/` for exact builds, tests, measurements and limitations. |
+| Status of the gates | G-P0 offline replay was demonstrated. P1 and P2 development workflows passed the packaged smokes. A 72-frame 4K overlap test preserved all preview and export frames, with verified cancellation. The formal P1/P2 evidence record still has unrun assistive-technology checks and measured limits. The 4K master missed its proposed throughput target. Verify the actual build and evidence before making any release claim. |
+| Provider and release | Live provider capability is optional, disabled by default and unverified. This is an ad-hoc-signed development app. |
+| Next job | Close the remaining P1/P2 checks in `docs/development-evidence.md` against the same packaged build. Confirm the VoiceOver/reduced-motion path on the tested Mac. Use the recorded 4K overlap and cancellation result as the performance baseline. The P3 frontier begins with TG-047 after G-P2. |
+
+For replay and grading checks, inspect `apps/macos/ThemeGrade/Sources/StillWorkflowVerification.swift` and `VideoWorkflowVerification.swift`, then `tools/themegrade`. Read sections P1/P2 in 27 and G-P1/G-P2 in 23 for required evidence. For video export use `VideoExport.swift`, `ExportSnapshot.swift`, `packages/ThemeGradeMedia/Sources/VideoEncoder.swift` and `packages/ThemeGradePersistence/Sources/ExportRecovery.swift`. No work is running when this checkpoint is recorded.
 
 ### 1. What to give a coding agent
 
-Place the Markdown pack at `docs/spec/` in a new repository. Keep the original files and source register so decisions remain traceable. Start with P0 and P1 from the backlog. The first useful output is a real standalone still-grading application with saved recipes and theme memory. Video, language, local masks and editor exchange follow in dependency order.
+Resume from the checkpoint above and verify Git, the packaged app and its evidence. The original specification files and source register are available through `docs/spec/`. The implementation prompt below records the original starting sequence for a fresh checkout.
 
 The first implementation does not need the user's camera, private footage, API key, Final Cut installation or a downloaded research model. It does need an appropriate development environment to build the Mac UI; portable core/worker/contract work can proceed elsewhere. Actual Mac/Metal/FCP gates must run on a Mac before being marked complete.
 
@@ -5705,7 +5707,7 @@ The table below fingerprints the 28 current design documents. This report and th
 
 | Design file | SHA-256 |
 |---|---|
-| 00_START_HERE.md | `eb96f7031219c06d26886df8a84bf43300cce5bbdcb3b72a085b62aa2c848d26` |
+| 00_START_HERE.md | `c7aa5c482ce34cf80062d9824c91d78eb1b56ad0e142c80df9187a86fd8e2052` |
 | 01_PRD.md | `fbe716bc19ce7c8a4cd4361628524198271142c6b2844072b812e45cac7fb026` |
 | 02_SCOPE_AND_DECISIONS.md | `4b4652afca39e7ebbbf34c2c78aa4f6dc0dfaa9faab9ec5dedc3eddd95dc24cb` |
 | 03_UX_AND_WORKFLOWS.md | `d9bb610251bc3b3374e4c03be1d32f2222ad510dee679e8a21fdbb55f1fb127f` |
@@ -5722,7 +5724,7 @@ The table below fingerprints the 28 current design documents. This report and th
 | 14_QUALITY_AND_TEST_PLAN.md | `abbd8bd534922e47e69c81e3d6100febdcab68ca7332c3863aa1ea5e2da0bafc` |
 | 15_EVALUATION_AND_BENCHMARKS.md | `de7b2e73e3eac62c59147e02a966d00b42b353a4ba6282ce0de9686e321f051d` |
 | 16_IMPLEMENTATION_BACKLOG.md | `33acb4706699914f11c8b9abf08ddf861cbbc262e9cb16a22c39db9b916aac72` |
-| 17_CODEX_HANDOFF.md | `4fed6d80cdf0eead4d1c65508ab734aa3bcf57f464f586c4f57bcfada1016f24` |
+| 17_CODEX_HANDOFF.md | `2d4dc0d59427bc3289f0acb2866d9e5f89fa3e19855ca9bd3eae6b6550988364` |
 | 18_RISK_REGISTER.md | `467c7f06d38c6369fb3c26bd4e528ad127eb531bace7776ff94a089ef67af943` |
 | 19_REFERENCE_FIXTURES.md | `f30025ec37da21f3881e450d41710605cb521ff09ef601cb05558a7d40c072ce` |
 | 20_RESEARCH_AND_SOURCE_REGISTER.md | `068c7468d050bb742713cb4694edc97402cb914b16545de6c8682b9b346d6eb8` |
@@ -5747,7 +5749,7 @@ The revision check ran in the local workspace on Darwin arm64 with Python 3.9.0.
 | Settings coverage | 97 settings/policy rows across six areas, eight deferred capability families and eight settings acceptance cases. Proposed defaults are marked in 28. |
 | Consolidated edition | All 29 source documents appear in order, local anchors resolve and fenced content matches the source documents. All 28 current design-file hashes match the refreshed table. |
 
-The planning checks did not rerun the original embedded-code experiments. TG-000 bootstrap, native app, preview/export measurements, live provider, editor and distribution gates remain open.
+At the planning checkpoint, the embedded-code experiments remained historical evidence and all implementation gates were open. Document 17 holds the current implementation checkpoint.
 
 ---
 

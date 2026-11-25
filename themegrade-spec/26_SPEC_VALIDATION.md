@@ -62,7 +62,7 @@ The table below fingerprints the 28 current design documents. This report and th
 
 | Design file | SHA-256 |
 |---|---|
-| 00_START_HERE.md | `eb96f7031219c06d26886df8a84bf43300cce5bbdcb3b72a085b62aa2c848d26` |
+| 00_START_HERE.md | `c7aa5c482ce34cf80062d9824c91d78eb1b56ad0e142c80df9187a86fd8e2052` |
 | 01_PRD.md | `fbe716bc19ce7c8a4cd4361628524198271142c6b2844072b812e45cac7fb026` |
 | 02_SCOPE_AND_DECISIONS.md | `4b4652afca39e7ebbbf34c2c78aa4f6dc0dfaa9faab9ec5dedc3eddd95dc24cb` |
 | 03_UX_AND_WORKFLOWS.md | `d9bb610251bc3b3374e4c03be1d32f2222ad510dee679e8a21fdbb55f1fb127f` |
@@ -79,7 +79,7 @@ The table below fingerprints the 28 current design documents. This report and th
 | 14_QUALITY_AND_TEST_PLAN.md | `abbd8bd534922e47e69c81e3d6100febdcab68ca7332c3863aa1ea5e2da0bafc` |
 | 15_EVALUATION_AND_BENCHMARKS.md | `de7b2e73e3eac62c59147e02a966d00b42b353a4ba6282ce0de9686e321f051d` |
 | 16_IMPLEMENTATION_BACKLOG.md | `33acb4706699914f11c8b9abf08ddf861cbbc262e9cb16a22c39db9b916aac72` |
-| 17_CODEX_HANDOFF.md | `4fed6d80cdf0eead4d1c65508ab734aa3bcf57f464f586c4f57bcfada1016f24` |
+| 17_CODEX_HANDOFF.md | `2d4dc0d59427bc3289f0acb2866d9e5f89fa3e19855ca9bd3eae6b6550988364` |
 | 18_RISK_REGISTER.md | `467c7f06d38c6369fb3c26bd4e528ad127eb531bace7776ff94a089ef67af943` |
 | 19_REFERENCE_FIXTURES.md | `f30025ec37da21f3881e450d41710605cb521ff09ef601cb05558a7d40c072ce` |
 | 20_RESEARCH_AND_SOURCE_REGISTER.md | `068c7468d050bb742713cb4694edc97402cb914b16545de6c8682b9b346d6eb8` |
@@ -104,4 +104,4 @@ The revision check ran in the local workspace on Darwin arm64 with Python 3.9.0.
 | Settings coverage | 97 settings/policy rows across six areas, eight deferred capability families and eight settings acceptance cases. Proposed defaults are marked in 28. |
 | Consolidated edition | All 29 source documents appear in order, local anchors resolve and fenced content matches the source documents. All 28 current design-file hashes match the refreshed table. |
 
-The planning checks did not rerun the original embedded-code experiments. TG-000 bootstrap, native app, preview/export measurements, live provider, editor and distribution gates remain open.
+At the planning checkpoint, the embedded-code experiments remained historical evidence and all implementation gates were open. Document 17 holds the current implementation checkpoint.

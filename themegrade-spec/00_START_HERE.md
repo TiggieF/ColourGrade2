@@ -2,7 +2,7 @@
 
 **A detailed product and engineering specification for a standalone, theme-specific AI colourist.**
 
-Planning revision **1.1.0**, **25 November 2026**. ThemeGrade is a provisional working name. This pack defines the product, implementation stages, settings, engineering contracts and evidence required for release. The active implementation task is TG-000. Application builds and performance tests are pending.
+Planning revision **1.1.0**, **25 November 2026**. ThemeGrade is a provisional working name. This pack defines the product, implementation stages, settings, engineering contracts and evidence required for release. The current build and evidence are recorded in the coding handoff.
 
 ## 1. The product in one paragraph
 
@@ -66,7 +66,7 @@ The consolidated `THEMEGRADE_FULL_SPEC.md` contains the numbered documents in or
 
 ## 4. How to begin coding
 
-For a product review, start with the PRD and its links to stage plans and settings. For implementation, start with [17_CODEX_HANDOFF.md](17_CODEX_HANDOFF.md), then read the TG-000 row, P0 in the stage plans and the relevant dependency profiles. Preserve the spec under `docs/spec/` in the implementation repository. The first build should render a generated sRGB image, commit its grade, restart and reproduce it.
+For a product review, start with the PRD and its links to stage plans and settings. For implementation, start with [17_CODEX_HANDOFF.md](17_CODEX_HANDOFF.md) and its current checkpoint. On a fresh checkout, TG-000 and the dependency profiles define bootstrap. G-P0 uses a generated sRGB image, a committed grade and verified replay after restart.
 
 Three implementation lanes can work in parallel after the contracts are frozen: colour/rendering, persistence/coordinator, and worker/protocol. They integrate through shared fixtures, not assumptions about each other's JSON or timing. The backlog names the actual dependencies and verification evidence for each task.
 
