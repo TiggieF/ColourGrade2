@@ -23,7 +23,7 @@ enum FCPXMLNativePicture {
         }
         return FCPXMLPictureEvidence(sourceSHA256: source.sha256, width: source.orientedWidth, height: source.orientedHeight,
                                      frameIndex: source.frameIndex, decodedFirstPTS: decodedFirst, decodedLastPTS: decodedLast,
-                                     sourceTimecode: timecode, audio: source.audio)
+                                     sourceTimecode: timecode, audio: source.audio, nativeSource: source)
     }
 
     private static func checkLocalFile(_ url: URL) throws {

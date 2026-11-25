@@ -6,7 +6,7 @@ public struct FCPXMLDTD: Sendable {
     public static let version = "1.10"
 
     // Final Cut Pro Creator Studio 12.3 (450152), Interchange.framework.
-    private static let reviewedSHA256 = "32cbad28022f9a2033acdc25d0583b16d2e12745dc5efe4fa8f16e27aa59ff53"
+    public static let reviewedSHA256 = "32cbad28022f9a2033acdc25d0583b16d2e12745dc5efe4fa8f16e27aa59ff53"
     private static let byteCount = 40_480
     private let bytes: Data
 

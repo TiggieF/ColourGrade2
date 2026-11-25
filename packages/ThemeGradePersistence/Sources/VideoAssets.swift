@@ -8,7 +8,7 @@ public struct ShotRecord: Identifiable, Equatable, Sendable {
     public let segmentationDigest: String
 }
 
-private struct PreparedVideoAsset {
+struct PreparedVideoAsset {
     let sourceDigest: String
     let sourceLength: Int64
     let bookmark: Data
@@ -36,43 +36,54 @@ extension ProjectCoordinator {
             throw PersistenceError.invalid("Video import requires an identity recipe for the declared occurrence")
         }
         let prepared = try prepareVideoAsset(input)
-        let rangeValue = try WireValue.encode(prepared.range)
-        let indexDigest = prepared.frameIndexDigest
-        let interval = prepared.interval
         return try mutation(commandID: commandID, type: "ImportAsset", projectID: projectID, expectedRevision: expectedRevision,
                             payload: ["source_asset_id": .uuid(input.id), "clip_instance_id": .uuid(input.clipID),
                                       "import_manifest": .object(prepared.manifest), "location": .string(input.url.absoluteString),
                                       "recipe": WireValue.encode(recipe)]) { project, now in
             guard let project else { throw PersistenceError.missing("Project") }
             try registerVideoSource(input.id, prepared: prepared, at: now)
-
-            let mappingID = Self.newID()
-            let gradeID = Self.newID()
-            let mapping = try registerJSON(["schema_version": "1.0.0", "kind": "video", "source_range": rangeValue,
-                                            "frame_index_digest": .string(indexDigest),
-                                            "rate": .object(["numerator": "1", "denominator": "1"])] as [String: WireValue],
-                                           role: "clip_mapping", at: now)
-            try edge(mapping, indexDigest, role: "frame_index")
-            try db.execute("INSERT INTO clip_instances(id,project_id,source_asset_id,created_at) VALUES(?,?,?,?)",
-                           [.uuid(input.clipID), .uuid(projectID), .uuid(input.id), .text(now)])
-            try db.execute("""
-                INSERT INTO clip_mapping_versions(id,clip_instance_id,source_start_ticks,source_end_ticks,source_timescale,mapping_sha256,created_at)
-                VALUES(?,?,?,?,?,?,?)
-                """, [.uuid(mappingID), .uuid(input.clipID), .int(interval.start), .int(interval.end),
-                      .int(interval.scale), .text(mapping), .text(now)])
-            let shotMap = try registerJSON(["schema_version": "1.0.0", "kind": "initial", "source_range": rangeValue,
-                                            "frame_index_digest": .string(indexDigest)] as [String: WireValue],
-                                           role: "shot_segmentation", at: now)
-            try edge(shotMap, indexDigest, role: "frame_index")
-            try db.execute("INSERT INTO shots(id,source_asset_id,start_ticks,end_ticks,timescale,segmentation_sha256) VALUES(?,?,?,?,?,?)",
-                           [.uuid(Self.newID()), .uuid(input.id), .int(interval.start), .int(interval.end),
-                            .int(interval.scale), .text(shotMap)])
-            try insertGrade(id: gradeID, parentID: nil, mappingID: mappingID, project: project, recipe: recipe,
-                            provenance: "import_identity", label: "Original video", now: now)
-            try db.execute("UPDATE clip_instances SET current_mapping_version_id=?,working_grade_version_id=? WHERE id=?",
-                           [.uuid(mappingID), .uuid(gradeID), .uuid(input.clipID)])
-            return Mutation(bindings: ["clip": input.clipID, "source_asset": input.id, "grade": gradeID], semantic: true)
+            try insertInitialVideoShot(sourceID: input.id, prepared: prepared, at: now)
+            let occurrence = try insertVideoOccurrence(project: project, recipe: recipe, sourceRange: prepared.range,
+                                                       indexDigest: prepared.frameIndexDigest, at: now)
+            return Mutation(bindings: ["clip": input.clipID, "source_asset": input.id, "grade": occurrence.gradeID], semantic: true)
         }
+    }
+
+    func insertInitialVideoShot(sourceID: UUID, prepared: PreparedVideoAsset, at now: String) throws {
+        let interval = prepared.interval
+        let indexDigest = prepared.frameIndexDigest
+        let shotMap = try registerJSON(["schema_version": "1.0.0", "kind": "initial",
+                                       "source_range": try WireValue.encode(prepared.range),
+                                       "frame_index_digest": .string(indexDigest)] as [String: WireValue],
+                                      role: "shot_segmentation", at: now)
+        try edge(shotMap, indexDigest, role: "frame_index")
+        try db.execute("INSERT INTO shots(id,source_asset_id,start_ticks,end_ticks,timescale,segmentation_sha256) VALUES(?,?,?,?,?,?)",
+                       [.uuid(Self.newID()), .uuid(sourceID), .int(interval.start), .int(interval.end),
+                        .int(interval.scale), .text(shotMap)])
+    }
+
+    func insertVideoOccurrence(project: ProjectRecord, recipe: RecipeV1, sourceRange: RationalRange,
+                               indexDigest: String, at now: String) throws -> (mappingID: UUID, gradeID: UUID) {
+        let mappingID = Self.newID()
+        let gradeID = Self.newID()
+        let interval = try Self.indexedRange(sourceRange)
+        let mapping = try registerJSON(["schema_version": "1.0.0", "kind": "video",
+                                       "source_range": try WireValue.encode(sourceRange), "frame_index_digest": .string(indexDigest),
+                                       "rate": .object(["numerator": "1", "denominator": "1"])] as [String: WireValue],
+                                      role: "clip_mapping", at: now)
+        try edge(mapping, indexDigest, role: "frame_index")
+        try db.execute("INSERT INTO clip_instances(id,project_id,source_asset_id,created_at) VALUES(?,?,?,?)",
+                       [.uuid(recipe.clipInstanceID), .uuid(project.id), .uuid(recipe.sourceAssetID), .text(now)])
+        try db.execute("""
+            INSERT INTO clip_mapping_versions(id,clip_instance_id,source_start_ticks,source_end_ticks,source_timescale,mapping_sha256,created_at)
+            VALUES(?,?,?,?,?,?,?)
+            """, [.uuid(mappingID), .uuid(recipe.clipInstanceID), .int(interval.start), .int(interval.end),
+                  .int(interval.scale), .text(mapping), .text(now)])
+        try insertGrade(id: gradeID, parentID: nil, mappingID: mappingID, project: project, recipe: recipe,
+                        provenance: "import_identity", label: "Original video", now: now)
+        try db.execute("UPDATE clip_instances SET current_mapping_version_id=?,working_grade_version_id=? WHERE id=?",
+                       [.uuid(mappingID), .uuid(gradeID), .uuid(recipe.clipInstanceID)])
+        return (mappingID, gradeID)
     }
 
     public func importReferenceVideo(projectID: UUID, expectedRevision: Int64, asset: VideoAssetInput,
@@ -90,7 +101,7 @@ extension ProjectCoordinator {
         }
     }
 
-    private func prepareVideoAsset(_ input: VideoAssetInput) throws -> PreparedVideoAsset {
+    func prepareVideoAsset(_ input: VideoAssetInput) throws -> PreparedVideoAsset {
         let geometrySupported = input.width > 0 && input.height > 0 &&
             ((input.width <= 4096 && input.height <= 2160) || (input.width <= 2160 && input.height <= 4096))
         guard geometrySupported, [8, 10].contains(input.bitDepth), (1...8).contains(input.orientation),
@@ -127,7 +138,7 @@ extension ProjectCoordinator {
                                   interval: interval, manifest: manifest)
     }
 
-    private func registerVideoSource(_ id: UUID, prepared: PreparedVideoAsset, at time: String, reuse: Bool = false) throws {
+    func registerVideoSource(_ id: UUID, prepared: PreparedVideoAsset, at time: String, reuse: Bool = false) throws {
         _ = try register(prepared.frameIndexBytes, mediaType: "application/json", role: "frame_index", at: time)
         let probe = try registerJSON(prepared.manifest, role: "import_manifest", at: time)
         try edge(probe, prepared.frameIndexDigest, role: "frame_index")

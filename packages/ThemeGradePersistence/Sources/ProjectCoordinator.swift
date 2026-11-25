@@ -323,6 +323,7 @@ public final class ProjectCoordinator {
             try verifyAcceptedGrades()
             try verifyExampleEvidence()
             try verifyStoredMasks()
+            try verifyStoredFCPXMLImports()
         }
     }
 
