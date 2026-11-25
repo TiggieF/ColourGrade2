@@ -20,6 +20,9 @@ struct ThemeGradeApp: App {
         if ProcessInfo.processInfo.arguments.contains("--probe-capabilities") {
             NativeCapabilities.runCommand()
         }
+        if ProcessInfo.processInfo.arguments.contains("--verify-diagnostics-export") {
+            DiagnosticsExportVerification.run()
+        }
         if ProcessInfo.processInfo.arguments.contains("--verify-still-workflow") {
             StillWorkflowVerification.run()
         }
@@ -262,6 +265,7 @@ struct Workspace: View {
                     LabeledContent("FCPXML 1.10 schema",
                                    value: (try? FCPWorkspace.reviewedDTD()) == nil ? "Reviewed local schema required" : "Reviewed local schema verified")
                     LabeledContent("Projects", value: studio.root.path).textSelection(.enabled)
+                    DiagnosticsExport(capabilities: capabilities)
                     #if THEMEGRADE_PROVIDER_UI
                     CloudSettings(model: cloud)
                     #endif
