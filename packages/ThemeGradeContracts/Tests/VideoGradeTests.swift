@@ -2,6 +2,31 @@ import XCTest
 @testable import ThemeGradeContracts
 
 final class VideoGradeTests: XCTestCase {
+    func testAppearanceLockCodecUsesExactFieldsAndFixedEnforcement() throws {
+        let from = try RationalTime(ticks: 3, timescale: 24)
+        let until = try RationalTime(ticks: 4, timescale: 24)
+        let lock = AppearanceLockV1(id: UUIDv7.make(), maskTrackID: UUIDv7.make(),
+            maskRevisionDigest: String(repeating: "a", count: 64),
+            sourceRange: try RationalRange(start: from, end: until),
+            baselineGradeVersionID: UUIDv7.make(), baselineRecipeDigest: String(repeating: "b", count: 64))
+        var recipe = RecipeV1(sourceAssetID: UUIDv7.make(), clipInstanceID: UUIDv7.make(), inputProfileID: .rec709)
+        recipe.appearanceLocks = [lock]
+        let bytes = try CanonicalJSON.encode(recipe)
+        XCTAssertEqual(try CanonicalJSON.decode(RecipeV1.self, from: bytes), recipe)
+        guard case let .object(object) = try CanonicalJSON.value(lock) else {
+            return XCTFail("Expected an appearance-lock object")
+        }
+        XCTAssertEqual(Set(object.keys), ["lock_id", "mask_track_id", "mask_revision_digest", "source_range",
+                                          "baseline_grade_version_id", "baseline_recipe_digest", "enforcement"])
+        XCTAssertEqual(object["enforcement"], .string("restore_baseline"))
+        var invalid = object
+        invalid["strength"] = .number(0.25)
+        XCTAssertThrowsError(try CanonicalJSON.decode(AppearanceLockV1.self, from: CanonicalJSON.encode(invalid)))
+        invalid = object
+        invalid["enforcement"] = .string("soften")
+        XCTAssertThrowsError(try CanonicalJSON.decode(AppearanceLockV1.self, from: CanonicalJSON.encode(invalid)))
+    }
+
     func testTypedLocalLayersRoundTripWithOrderedExactRangeAndKeyframes() throws {
         var recipe = RecipeV1(sourceAssetID: UUIDv7.make(), clipInstanceID: UUIDv7.make(), inputProfileID: .rec709)
         let times = try (0...5).map { try RationalTime(ticks: Int64($0), timescale: 24) }

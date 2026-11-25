@@ -272,7 +272,7 @@ public struct RecipeV1: Codable, Equatable, Sendable {
     public var globalLUT: LUTReference?
     public var globalKeyframes: [GradeKeyframe] = []
     public var localLayers: [LocalLayerV1] = []
-    public var appearanceLocks: [JSONValue] = []
+    public var appearanceLocks: [AppearanceLockV1] = []
 
     public static let schemaVersion = "1.0.0"
     public static let engineVersion = "tg-color-1"
@@ -294,13 +294,15 @@ public struct RecipeV1: Codable, Equatable, Sendable {
         guard UUIDv7.isValid(sourceAssetID), UUIDv7.isValid(clipInstanceID) else {
             throw ContractError.invalid("Invalid recipe source or clip identity.")
         }
-        guard appearanceLocks.isEmpty else {
-            throw ContractError.unsupported("This build cannot replay appearance locks.")
+        guard localLayers.count <= 8, appearanceLocks.count <= 4 else {
+            throw ContractError.invalid("E_RESOURCE_LIMIT: A recipe allows up to eight local layers and four appearance locks.")
         }
-        guard localLayers.count <= 8, Set(localLayers.map(\.id)).count == localLayers.count else {
-            throw ContractError.invalid("Local layers must have unique identities and fit the recipe limit.")
+        guard Set(localLayers.map(\.id)).count == localLayers.count,
+              Set(appearanceLocks.map(\.id)).count == appearanceLocks.count else {
+            throw ContractError.invalid("Local layers and appearance locks must have unique identities.")
         }
         for layer in localLayers { try layer.validated() }
+        for lock in appearanceLocks { try lock.validated() }
         try GradeKeyframe.validate(globalKeyframes)
         try globalOps.validated()
         try globalLUT?.validated()
@@ -326,7 +328,7 @@ public struct RecipeV1: Codable, Equatable, Sendable {
         )
         globalKeyframes = try decode([GradeKeyframe].self, .keyframes)
         localLayers = try decode([LocalLayerV1].self, .layers)
-        appearanceLocks = try decode([JSONValue].self, .locks)
+        appearanceLocks = try decode([AppearanceLockV1].self, .locks)
         try validated()
     }
 
