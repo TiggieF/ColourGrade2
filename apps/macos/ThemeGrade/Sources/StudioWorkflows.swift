@@ -318,32 +318,34 @@ extension Studio {
         panel.nameFieldStringValue = URL(fileURLWithPath: asset.name).deletingPathExtension().lastPathComponent
             + "-graded." + preset.fileExtension
         panel.message = "\(preset.title) · sRGB · \(asset.width) × \(asset.height)"
-        guard panel.runModal() == .OK, let target = panel.url else { return }
-        perform { state in
-            // Freeze the immutable recipe, source binding, dimensions and encoder choices at enqueue.
-            let scope = try refreshScope()
-            let data = try coordinator.sourceData(assetID: asset.id)
-            let source = try StillMedia.open(data, declareSRGB: true)
-            let lookup = try lut(for: recipe)
-            guard let project, let clip else { return }
-            let outputBinding = OutputBinding(preset: preset.rawValue, outputProfile: .sRGB, mediaKind: "still",
-                container: preset == .png ? "png" : "jpeg", contentWidth: source.width, contentHeight: source.height,
-                encodedWidth: source.width, encodedHeight: source.height, alphaPolicy: preset == .png ? "preserve" : "opaque",
-                background: background, imageQuality: preset == .jpeg ? 0.95 : nil, video: .null, audio: .null, frameRate: .null,
-                platform: .object(["bit_depth": .number(preset == .png ? 16 : 8)]))
-            let frozen = try NativeExportSnapshot.freeze(state: state, project: project, clip: clip, asset: asset,
-                                                          recipe: recipe, output: outputBinding)
-            let job = try state.beginJob(projectID: scope.projectID, expectedRevision: scope.revision, method: "export", input: frozen)
-            launchNativeStillExport(state: state, ticket: job, filename: target.lastPathComponent, target: target) { staged in
-                let output = try renderer.render(source.rgba, width: source.width, height: source.height,
-                                                 recipe: recipe, lut: lookup, viewProfile: .sRGB)
-                try Task.checkCancellation()
-                let bytes = try StillMedia.encode(output.rgba, width: source.width, height: source.height,
-                                                  preset: preset, background: background)
-                try StillMedia.publish(bytes, to: staged)
-                return try CanonicalJSON.encode(JSONValue.object([
-                    "output_sha256": .string(ContentDigest.sha256(bytes)), "preset_id": .string(preset.rawValue)
-                ]))
+        panel.chooseWorkspaceURL { [weak self] target in
+            guard let self, self.clip?.id == recipe.clipInstanceID else { return }
+            perform { state in
+                // Freeze the immutable recipe, source binding, dimensions and encoder choices at enqueue.
+                let scope = try refreshScope()
+                let data = try coordinator.sourceData(assetID: asset.id)
+                let source = try StillMedia.open(data, declareSRGB: true)
+                let lookup = try lut(for: recipe)
+                guard let project, let clip else { return }
+                let outputBinding = OutputBinding(preset: preset.rawValue, outputProfile: .sRGB, mediaKind: "still",
+                    container: preset == .png ? "png" : "jpeg", contentWidth: source.width, contentHeight: source.height,
+                    encodedWidth: source.width, encodedHeight: source.height, alphaPolicy: preset == .png ? "preserve" : "opaque",
+                    background: background, imageQuality: preset == .jpeg ? 0.95 : nil, video: .null, audio: .null, frameRate: .null,
+                    platform: .object(["bit_depth": .number(preset == .png ? 16 : 8)]))
+                let frozen = try NativeExportSnapshot.freeze(state: state, project: project, clip: clip, asset: asset,
+                                                              recipe: recipe, output: outputBinding)
+                let job = try state.beginJob(projectID: scope.projectID, expectedRevision: scope.revision, method: "export", input: frozen)
+                launchNativeStillExport(state: state, ticket: job, filename: target.lastPathComponent, target: target) { staged in
+                    let output = try renderer.render(source.rgba, width: source.width, height: source.height,
+                                                     recipe: recipe, lut: lookup, viewProfile: .sRGB)
+                    try Task.checkCancellation()
+                    let bytes = try StillMedia.encode(output.rgba, width: source.width, height: source.height,
+                                                      preset: preset, background: background)
+                    try StillMedia.publish(bytes, to: staged)
+                    return try CanonicalJSON.encode(JSONValue.object([
+                        "output_sha256": .string(ContentDigest.sha256(bytes)), "preset_id": .string(preset.rawValue)
+                    ]))
+                }
             }
         }
     }
@@ -353,22 +355,24 @@ extension Studio {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "ThemeGrade LUT"
         panel.message = "Export a 3D .cube and colour profile manifest in a new folder."
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        guard let project, let clip, let asset else { return }
-        perform { state in
-            let binding = OutputBinding(preset: "lut_cube_global", outputProfile: recipe.outputProfileID,
-                mediaKind: "lut", container: "cube_bundle", contentWidth: nil, contentHeight: nil,
-                encodedWidth: nil, encodedHeight: nil, alphaPolicy: "opaque", background: nil,
-                imageQuality: nil, video: .null, audio: .null, frameRate: .null, platform: .object([:]))
-            let snapshot = try NativeExportSnapshot.freeze(state: state, project: project, clip: clip, asset: asset,
-                                                           recipe: recipe, output: binding)
-            let job = try state.beginJob(projectID: project.id, expectedRevision: project.revision, method: "export", input: snapshot)
-            let lookup = try lut(for: recipe)
-            launchNativeStillExport(state: state, ticket: job, filename: url.lastPathComponent, target: url) { staged in
-                let output = try renderer.exportCube(recipe: recipe, lut: lookup)
-                try Task.checkCancellation()
-                try StillMedia.publishBundle(["grade.cube": output.cube, "manifest.json": output.manifest], to: staged)
-                return output.manifest
+        panel.chooseWorkspaceURL { [weak self] url in
+            guard let self, self.clip?.id == recipe.clipInstanceID else { return }
+            guard let project, let clip, let asset else { return }
+            perform { state in
+                let binding = OutputBinding(preset: "lut_cube_global", outputProfile: recipe.outputProfileID,
+                    mediaKind: "lut", container: "cube_bundle", contentWidth: nil, contentHeight: nil,
+                    encodedWidth: nil, encodedHeight: nil, alphaPolicy: "opaque", background: nil,
+                    imageQuality: nil, video: .null, audio: .null, frameRate: .null, platform: .object([:]))
+                let snapshot = try NativeExportSnapshot.freeze(state: state, project: project, clip: clip, asset: asset,
+                                                               recipe: recipe, output: binding)
+                let job = try state.beginJob(projectID: project.id, expectedRevision: project.revision, method: "export", input: snapshot)
+                let lookup = try lut(for: recipe)
+                launchNativeStillExport(state: state, ticket: job, filename: url.lastPathComponent, target: url) { staged in
+                    let output = try renderer.exportCube(recipe: recipe, lut: lookup)
+                    try Task.checkCancellation()
+                    try StillMedia.publishBundle(["grade.cube": output.cube, "manifest.json": output.manifest], to: staged)
+                    return output.manifest
+                }
             }
         }
     }
