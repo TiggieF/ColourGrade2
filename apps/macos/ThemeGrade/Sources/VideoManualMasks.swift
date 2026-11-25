@@ -242,12 +242,20 @@ final class VideoMaskEditor {
                 sourceRange: range, revisionID: UUIDv7.make(), additionalAnchorManifestDigests: otherAnchors)
             video.issue = nil
             video.launchOperation(status: "Tracking frames \(frames.lowerBound + 1)–\(frames.upperBound)…") { video, operation in
-                let saved = try await VideoMaskTracking.run(request, state: state, worker: worker)
+                let chunks: [SavedTrackedMask]
+                do {
+                    chunks = try await VideoMaskTracking.run(request, state: state, worker: worker)
+                } catch {
+                    if (try? video.checkOperation(operation)) != nil { tracked.load(in: video, force: true) }
+                    throw error
+                }
                 try video.checkOperation(operation)
                 tracked.load(in: video, force: true)
-                tracked.select(saved.revisionID, in: video)
-                let spanCount = saved.reviewSpans.count
-                if spanCount == 0 {
+                tracked.select(chunks.first { $0.priorManifestDigest == request.priorManifestDigest }?.revisionID, in: video)
+                let spanCount = chunks.reduce(0) { $0 + $1.reviewSpans.count }
+                if chunks.count > 1 {
+                    video.status = "Saved \(chunks.count) tracking chunks for frames \(frames.lowerBound + 1)–\(frames.upperBound) · \(spanCount) review \(spanCount == 1 ? "span" : "spans")."
+                } else if spanCount == 0 {
                     video.status = "Saved tracked proposal for frames \(frames.lowerBound + 1)–\(frames.upperBound)."
                 } else {
                     video.status = "Saved tracked mask for frames \(frames.lowerBound + 1)–\(frames.upperBound) · \(spanCount) review \(spanCount == 1 ? "span" : "spans")."
