@@ -25,16 +25,32 @@ extension VideoStudio {
             if preserveAudio && source.audio?.supported == false {
                 throw VideoMediaError.unsupported("The source audio layout or rate is unsupported. Choose video-only export explicitly.")
             }
-            panel.message = "\(geometry.contentWidth) × \(geometry.contentHeight) · SDR Rec.709 · " +
-                (conversion ? "24 fps sample hold" : "Preserve source timing") + " · " +
-                (preserveAudio ? "Preserve audio programme" : "Video only")
-            guard panel.runModal() == .OK, let target = panel.url else { return }
             let samples = source.frameIndex.samples
+            guard samples.indices.contains(rangeStart) else { throw VideoMediaError.read("Select a valid export range.") }
             let start = samples[rangeStart].time
             let end = rangeEnd.flatMap { samples.indices.contains($0) ? samples[$0].time : nil } ?? source.frameIndex.coverage.end
             let baseRate = exactEncoderRate(source)
             let n: Int32 = conversion ? 24 : baseRate.0
             let d: Int32 = conversion ? 1 : baseRate.1
+            let frames = (rangeEnd ?? samples.count) - rangeStart
+            let rate = Double(n) / Double(d)
+            let duration = CMTimeGetSeconds(CMTimeSubtract(end, start))
+            let pixelCount = Double(geometry.width * geometry.height)
+            let estimate: String
+            if preset == .reviewH264 {
+                let videoRate = max(4_000_000, (pixelCount * rate * 0.12).rounded())
+                estimate = ByteCountFormatter.string(fromByteCount: Int64((videoRate + 192_000) * duration / 8 * 1.1),
+                                                      countStyle: .file)
+            } else {
+                let pcm = preserveAudio ? Double((source.audio?.sampleRate ?? 0) * (source.audio?.channels ?? 0) * 3) : 0
+                estimate = ByteCountFormatter.string(fromByteCount: Int64(pixelCount * 2.5 * Double(frames) + pcm * duration),
+                                                      countStyle: .file)
+            }
+            panel.message = "\(geometry.contentWidth) × \(geometry.contentHeight) · SDR Rec.709 · " +
+                (conversion ? "24 fps sample hold" : "Preserve source timing") + " · " +
+                (preserveAudio ? "Preserve audio programme" : "Video only") +
+                (preset == .reviewH264 ? "\nEstimated output: " : "\nUncompressed planning size: ") + estimate
+            guard panel.runModal() == .OK, let target = panel.url else { return }
             let options = VideoEncodeOptions(width: geometry.width, height: geometry.height,
                 range: CMTimeRange(start: start, end: end), preset: preset, preserveAudio: preserveAudio,
                 expectedFrameRateNumerator: n, expectedFrameRateDenominator: d,
@@ -43,13 +59,13 @@ extension VideoStudio {
                 contentWidth: geometry.contentWidth, contentHeight: geometry.contentHeight)
             let lut = try studio.lut(for: recipe)
             let master = preset == .masterProRes422HQ
-            let rate: JSONValue = .object(["numerator": .number(Double(n)), "denominator": .number(Double(d))])
+            let rateJSON: JSONValue = .object(["numerator": .number(Double(n)), "denominator": .number(Double(d))])
             let videoSettings = JSONValue.object([
                 "codec": .string(master ? "prores422hq" : "h264_high"), "bit_depth": .number(master ? 10 : 8),
                 "chroma_subsampling": .string(master ? "422" : "420"),
                 "average_bitrate_bps": master ? .null : .number(max(4_000_000,
                     (Double(geometry.width * geometry.height) * Double(n) / Double(d) * 0.12).rounded())),
-                "expected_frame_rate": rate, "gop_frames": .number(master ? 1 : ceil(2 * Double(n) / Double(d)))
+                "expected_frame_rate": rateJSON, "gop_frames": .number(master ? 1 : ceil(2 * Double(n) / Double(d)))
             ])
             let audio: JSONValue = preserveAudio ? source.audio.map { audio in
                 .object(["codec": .string(master ? "pcm_s24le" : "aac_lc"), "sample_rate": .number(Double(audio.sampleRate)),
@@ -61,7 +77,7 @@ extension VideoStudio {
             let output = OutputBinding(preset: preset.rawValue, outputProfile: .rec709, mediaKind: "video",
                 container: master ? "mov" : "mp4", contentWidth: geometry.contentWidth, contentHeight: geometry.contentHeight,
                 encodedWidth: geometry.width, encodedHeight: geometry.height, alphaPolicy: "opaque", background: nil,
-                imageQuality: nil, video: videoSettings, audio: audio, frameRate: conversion ? rate : .null,
+                imageQuality: nil, video: videoSettings, audio: audio, frameRate: conversion ? rateJSON : .null,
                 platform: .object(["pixel_format": .number(Double(preset.outputPixelFormat)), "colour_tags": .string("BT.709")]),
                 sourceRange: try RationalRange(start: RationalTime(start), end: RationalTime(end)))
             let token = UUIDv7.make()
@@ -129,7 +145,12 @@ extension VideoStudio {
             let access = stage.parent.startAccessingSecurityScopedResource()
             defer { if access { stage.parent.stopAccessingSecurityScopedResource() } }
             return try Self.encodeVideo(source: source, recipe: recipe, renderer: renderer, lut: lut,
-                                        destination: stage.output, options: options, geometry: geometry)
+                                        destination: stage.output, options: options, geometry: geometry) { [weak self] processed, total in
+                Task { @MainActor [weak self] in
+                    guard let self, self.operationJob?.jobID == job.jobID else { return }
+                    self.status = "Rendering source frames \(processed) of \(total)…"
+                }
+            }
         }
         operation = Task { [weak self] in
             defer {
@@ -164,13 +185,17 @@ extension VideoStudio {
 
     nonisolated static func encodeVideo(
         source: VideoSource, recipe: RecipeV1, renderer: ColorRenderer, lut: CubeLUT?,
-        destination: URL, options: VideoEncodeOptions, geometry: VideoOutputGeometry
+        destination: URL, options: VideoEncodeOptions, geometry: VideoOutputGeometry,
+        progress: (@Sendable (Int, Int) -> Void)? = nil
     ) throws -> VideoEncodingResult {
         let scoped = source.url.startAccessingSecurityScopedResource()
         defer { if scoped { source.url.stopAccessingSecurityScopedResource() } }
         guard try VideoMedia.sourceIdentity(source.url).digest == source.sha256 else {
             throw VideoMediaError.read("The source file changed after import.")
         }
+        let covered = source.frameIndex.samples.filter { options.range.containsTime($0.time) }.count
+        var rendered = 0
+        var lastReported = 0.0
         return try VideoEncoder.encode(source: source.url, destination: destination, options: options) { sample in
             try Task.checkCancellation()
             guard let pixel = sample.imageBuffer,
@@ -181,8 +206,15 @@ extension VideoStudio {
             let input = try VideoMedia.decode(pixel, orientation: source.orientation)
             let output = try renderer.render(input, width: source.orientedWidth, height: source.orientedHeight,
                                               recipe: recipe.resolved(at: frame.pts), lut: lut, finalWorkingLinear: true)
-            return try VideoOutputPixels.pack(output.rgba, sourceWidth: source.orientedWidth, sourceHeight: source.orientedHeight,
-                                              geometry: geometry, format: options.preset.outputPixelFormat)
+            let packed = try VideoOutputPixels.pack(output.rgba, sourceWidth: source.orientedWidth, sourceHeight: source.orientedHeight,
+                                                    geometry: geometry, format: options.preset.outputPixelFormat)
+            rendered += 1
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - lastReported >= 0.1 {
+                progress?(min(rendered, covered), covered)
+                lastReported = now
+            }
+            return packed
         }
     }
 }

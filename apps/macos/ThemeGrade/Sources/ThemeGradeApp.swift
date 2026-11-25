@@ -21,6 +21,9 @@ struct ThemeGradeApp: App {
         if ProcessInfo.processInfo.arguments.contains("--verify-still-workflow") {
             StillWorkflowVerification.run()
         }
+        if ProcessInfo.processInfo.arguments.contains("--verify-concurrent-video") {
+            ConcurrentVideoVerification.run()
+        }
         if ProcessInfo.processInfo.arguments.contains("--verify-video-workflow") {
             VideoWorkflowVerification.run()
         }
