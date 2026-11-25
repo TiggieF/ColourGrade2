@@ -122,12 +122,32 @@ enum StillWorkflowVerification {
                 }
                 print("Verified real-still reference fit with unselected controls preserved")
             }
+            let sourceRecord = try state.asset(id: clip.sourceAssetID)
+            let export = OutputBinding(preset: StillExportPreset.png.rawValue, outputProfile: .sRGB,
+                mediaKind: "still", container: "png", contentWidth: still.width, contentHeight: still.height,
+                encodedWidth: still.width, encodedHeight: still.height, alphaPolicy: "preserve",
+                background: nil, imageQuality: nil, video: .null, audio: .null, frameRate: .null,
+                platform: .object(["bit_depth": .number(16)]))
+            let snapshot = try NativeExportSnapshot.freeze(state: state, project: pinned, clip: clip, asset: sourceRecord,
+                                                            recipe: updated, output: export)
+            try snapshot.write(to: root.appendingPathComponent("export-snapshot.json"))
+            let frozenJob = try state.beginJob(projectID: pinned.id, expectedRevision: pinned.revision,
+                                                method: "export", input: snapshot)
+            guard try state.jobInput(frozenJob) == snapshot else {
+                throw ContractError.invalid("The still export job changed its frozen snapshot.")
+            }
             let pngBytes = try StillMedia.encode(encoded.rgba, width: still.width, height: still.height, preset: .png)
             let jpegBytes = try StillMedia.encode(encoded.rgba, width: still.width, height: still.height, preset: .jpeg,
                                                  background: [0, 0, 0])
             let exported = root.appendingPathComponent("graded.png")
             try StillMedia.publish(pngBytes, to: exported)
             try StillMedia.publish(jpegBytes, to: root.appendingPathComponent("graded.jpg"))
+            let resultDigest = ContentDigest.sha256(pngBytes)
+            guard try state.finishJob(frozenJob, output: CanonicalJSON.encode(JSONValue.object([
+                "output_sha256": .string(resultDigest)
+            ]))) == .succeeded else {
+                throw ContractError.invalid("The still export did not record its successful receipt.")
+            }
             let readback = try StillMedia.open(exported)
             guard readback.width == still.width, readback.height == still.height else {
                 throw ContractError.invalid("The published PNG dimensions changed.")
