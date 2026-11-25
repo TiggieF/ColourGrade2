@@ -482,6 +482,9 @@ public enum VideoEncoder {
         transform: (CMSampleBuffer) throws -> CVPixelBuffer,
         isCancelled: @Sendable () -> Bool = { false }
     ) throws -> VideoEncodingResult {
+        let admission = try VideoDecodeAdmission.acquire(isCancelled: isCancelled)
+        defer { withExtendedLifetime(admission) {} }
+
         try checkCancellation(isCancelled)
         try validate(options)
         guard source.isFileURL, destination.isFileURL,

@@ -389,9 +389,11 @@ public final class VideoFrameSource {
     let reader: AVAssetReader
     let output: AVAssetReaderTrackOutput
     let profile: VideoSource
+    private let admission: VideoDecodeAdmission
 
     init(asset: AVURLAsset, track: AVAssetTrack, source: VideoSource, startingAt: CMTime?) throws {
         profile = source
+        admission = try VideoDecodeAdmission.acquire()
         reader = try AVAssetReader(asset: asset)
         if let startingAt {
             reader.timeRange = CMTimeRange(start: startingAt, end: source.frameIndex.coverage.end)
@@ -409,11 +411,12 @@ public final class VideoFrameSource {
 
     public func frame() throws -> (pts: CMTime, rgba: [Float])? {
         try Task.checkCancellation()
-        guard let sample = output.copyNextSampleBuffer() else {
-            if let error = reader.error { throw error }
-            return nil
+        while let sample = output.copyNextSampleBuffer() {
+            if CMSampleBufferGetNumSamples(sample) == 0 { continue }
+            guard let pixels = sample.imageBuffer else { throw VideoMediaError.read("A decoded video frame is missing.") }
+            return (sample.presentationTimeStamp, try VideoMedia.decode(pixels, orientation: profile.orientation))
         }
-        guard let pixels = sample.imageBuffer else { throw VideoMediaError.read("A decoded video frame is missing.") }
-        return (sample.presentationTimeStamp, try VideoMedia.decode(pixels, orientation: profile.orientation))
+        if let error = reader.error { throw error }
+        return nil
     }
 }
