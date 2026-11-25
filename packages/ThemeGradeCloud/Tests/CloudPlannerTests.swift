@@ -1,0 +1,243 @@
+import Foundation
+import XCTest
+import ThemeGradeContracts
+@testable import ThemeGradeCloud
+
+@MainActor
+final class CloudPlannerTests: XCTestCase {
+    func testProbeUsesSyntheticVisionAndExactlyOneAllowlistedTool() async throws {
+        let mock = HTTPFixture([.valid])
+        let planner = AnthropicPlanner(credentials: FixtureCredentials(), transport: mock)
+        let configuration = try configuration()
+        let verified = try await planner.probe(configuration: configuration, policy: permitted)
+        XCTAssertEqual(verified.configuredModelID, configuration.modelID)
+        XCTAssertEqual(verified.resolvedModelID, "claude-fixture-frozen")
+        let requests = await mock.recorded()
+        let request = try XCTUnwrap(requests.first)
+        XCTAssertEqual(request.url, AnthropicPlanner.endpoint)
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "anthropic-version"), "2026-10-21")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "x-api-key"), FixtureCredentials.fixtureKey)
+        let body = try CanonicalJSON.decode(JSONValue.self, from: try XCTUnwrap(request.httpBody))
+        let tools = try XCTUnwrap(body["tools"]?.arrayValue)
+        XCTAssertEqual(tools.count, 1)
+        XCTAssertEqual(tools[0]["name"], .string("propose_grade"))
+        XCTAssertEqual(body["tool_choice"]?["disable_parallel_tool_use"], .bool(true))
+        let blocks = try XCTUnwrap(body["messages"]?.arrayValue?.first?["content"]?.arrayValue)
+        XCTAssertEqual(blocks.filter { $0["type"] == .string("image") }.count, 1)
+        XCTAssertFalse(String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self).contains(FixtureCredentials.fixtureKey))
+    }
+
+    func testRateLimitRetriesOnceWithSameModelAndFrozenContext() async throws {
+        let mock = HTTPFixture([.valid, .status(429, retryAfter: "0"), .valid])
+        let planner = AnthropicPlanner(credentials: FixtureCredentials(), transport: mock)
+        let configuration = try configuration()
+        let capability = try await planner.probe(configuration: configuration, policy: permitted)
+        let snapshot = try snapshot()
+        let proposed = try await planner.propose(
+            snapshot: snapshot, configuration: configuration, capability: capability, policy: permitted,
+            validate: { value in
+                guard value["status"] == .string("no_change") else { throw CloudPlannerError.invalidProposal }
+            }
+        )
+        XCTAssertEqual(proposed.proposal["planner_identity"]?["model_id"], .string("claude-fixture-frozen"))
+        XCTAssertEqual(proposed.proposal["planner_identity"]?["is_mock"], .bool(false))
+        XCTAssertEqual(proposed.providerRequestID, "req_fixture")
+        XCTAssertTrue(ContentDigest.isValid(proposed.responseSHA256))
+        XCTAssertEqual(proposed.inputTokens, 45)
+        let requests = await mock.recorded()
+        XCTAssertEqual(requests.count, 3)
+        XCTAssertEqual(requests[1].httpBody, requests[2].httpBody)
+    }
+
+    func testDisclosureKeepsExplicitSourcesAndReferencesAndWholeSameThemePairs() throws {
+        let snapshot = try snapshot(includeMaximumImages: true)
+        let planner = AnthropicPlanner(credentials: FixtureCredentials(), transport: HTTPFixture([]))
+        let disclosure = try planner.disclosure(snapshot: snapshot, configuration: configuration())
+        XCTAssertEqual(disclosure.images.count, 13)
+        XCTAssertEqual(disclosure.images.filter { $0.category == "source_frame" }.count, 8)
+        XCTAssertEqual(disclosure.images.filter { $0.category == "manual_reference" }.count, 3)
+        XCTAssertEqual(disclosure.images.filter { $0.category == "example_original" }.count, 1)
+        XCTAssertEqual(disclosure.images.filter { $0.category == "example_approved_result" }.count, 1)
+        XCTAssertEqual(disclosure.includedExampleIDs, Array(snapshot.rankedExamples.prefix(1)).map(\.exampleID))
+        XCTAssertEqual(disclosure.omittedExampleIDs, Array(snapshot.rankedExamples.dropFirst()).map(\.exampleID))
+        XCTAssertTrue(ContentDigest.isValid(disclosure.contextDigest))
+    }
+
+    func testDisabledAndUnauthorizedProposalsDoNotBecomeApplicableEdits() async throws {
+        let mock = HTTPFixture([.valid, .unapprovedEdit, .invalidPrivacyClaim])
+        let planner = AnthropicPlanner(credentials: FixtureCredentials(), transport: mock)
+        let configuration = try configuration()
+        let snapshot = try snapshot()
+        let disabled = CloudPlanningPolicy(globalEnabled: true, projectAllows: false, userInitiated: true)
+        do {
+            _ = try await planner.probe(configuration: configuration, policy: disabled)
+            XCTFail("A disabled project sent a provider check")
+        } catch let error as CloudPlannerError { XCTAssertEqual(error, .disabled) }
+        var requests = await mock.recorded()
+        XCTAssertTrue(requests.isEmpty)
+
+        let capability = try await planner.probe(configuration: configuration, policy: permitted)
+        for _ in 0..<2 {
+            do {
+                _ = try await planner.propose(snapshot: snapshot, configuration: configuration, capability: capability,
+                                              policy: permitted, validate: { _ in })
+                XCTFail("An unauthorized provider attempt became a proposal")
+            } catch let error as CloudPlannerError { XCTAssertEqual(error, .invalidProposal) }
+        }
+        requests = await mock.recorded()
+        XCTAssertEqual(requests.count, 3)
+    }
+
+    func testHTTPFailuresTruncationAndMultipleToolCallsRemainTyped() async throws {
+        for (fixture, expected): (HTTPFixture.Reply, CloudPlannerError) in [
+            (.status(401, retryAfter: nil), .authentication),
+            (.status(404, retryAfter: nil), .modelUnavailable),
+            (.status(429, retryAfter: "300"), .rateLimited),
+            (.truncated, .invalidProposal),
+            (.multipleTools, .invalidProposal),
+            (.tooLarge, .responseTooLarge)
+        ] {
+            let mock = HTTPFixture([fixture])
+            let planner = AnthropicPlanner(credentials: FixtureCredentials(), transport: mock)
+            do {
+                _ = try await planner.probe(configuration: configuration(), policy: permitted)
+                XCTFail("Expected \(expected) from provider")
+            } catch let error as CloudPlannerError {
+                XCTAssertEqual(error, expected)
+            }
+            let requests = await mock.recorded()
+            XCTAssertEqual(requests.count, 1)
+        }
+    }
+
+    func testCancellationStopsWaitingForProvider() async throws {
+        let mock = HTTPFixture([.hang])
+        let planner = AnthropicPlanner(credentials: FixtureCredentials(), transport: mock)
+        let configuration = try configuration()
+        let policy = permitted
+        let task = Task { try await planner.probe(configuration: configuration, policy: policy) }
+        for _ in 0..<100 {
+            if await !mock.recorded().isEmpty { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("Cancelled provider request returned a result")
+        } catch is CancellationError {}
+        let requests = await mock.recorded()
+        XCTAssertEqual(requests.count, 1)
+    }
+
+    private var permitted: CloudPlanningPolicy {
+        CloudPlanningPolicy(globalEnabled: true, projectAllows: true, userInitiated: true)
+    }
+
+    private func configuration() throws -> CloudPlannerConfiguration {
+        try CloudPlannerConfiguration(configurationID: UUIDv7.make(), modelID: "claude-fixture")
+    }
+
+    private func snapshot(includeMaximumImages: Bool = false) throws -> CloudPlanningSnapshot {
+        let exampleIDs = includeMaximumImages ? (0..<3).map { _ in UUIDv7.make() } : []
+        let scope = try CloudProposalScope(
+            contextID: UUIDv7.make(), projectID: UUIDv7.make(), projectRevision: 12, sourceAssetID: UUIDv7.make(),
+            clipInstanceID: UUIDv7.make(), clipMappingVersionID: UUIDv7.make(), baseGradeVersionID: UUIDv7.make(),
+            themeID: UUIDv7.make(), themeVersionID: UUIDv7.make(), proposalID: UUIDv7.make(), candidateIDs: [UUIDv7.make()],
+            allowedParameters: [.exposure], approvedExampleIDs: Set(exampleIDs)
+        )
+        let recipe = RecipeV1(sourceAssetID: scope.sourceAssetID, clipInstanceID: scope.clipInstanceID, inputProfileID: .sRGB)
+        let sources = try (0..<(includeMaximumImages ? 8 : 1)).map { _ in try CloudProxyImage.syntheticProbe() }
+        let references = try (0..<(includeMaximumImages ? 3 : 0)).map { _ in
+            try CloudReferenceFrame(image: CloudProxyImage.syntheticProbe(), facets: ["palette"], strength: 0.5)
+        }
+        let examples = try exampleIDs.map { id in
+            try CloudExamplePair(exampleID: id, themeID: scope.themeID, themeVersionID: scope.themeVersionID,
+                                 source: CloudProxyImage.syntheticProbe(), result: CloudProxyImage.syntheticProbe())
+        }
+        return try CloudPlanningSnapshot(scope: scope, instruction: "Lift the brightest shadows.", requestedScope: .shot,
+                                         recipe: recipe, representativeFrames: sources, selectedReferences: references,
+                                         rankedExamples: examples)
+    }
+}
+
+private struct FixtureCredentials: CloudCredentialStore {
+    static let fixtureKey = "key-used-only-in-http-fixtures"
+    func credential(configurationID: UUID) throws -> String? { Self.fixtureKey }
+}
+
+private actor HTTPFixture: CloudHTTPTransport {
+    enum Reply: Sendable {
+        case valid
+        case status(Int, retryAfter: String?)
+        case truncated
+        case multipleTools
+        case unapprovedEdit
+        case invalidPrivacyClaim
+        case tooLarge
+        case hang
+    }
+
+    private var replies: [Reply]
+    private var requests: [URLRequest] = []
+
+    init(_ replies: [Reply]) { self.replies = replies }
+
+    func recorded() -> [URLRequest] { requests }
+
+    func execute(_ request: URLRequest, bodyLimit: Int) async throws -> CloudHTTPResponse {
+        requests.append(request)
+        guard !replies.isEmpty else { throw CloudPlannerError.providerUnavailable }
+        let reply = replies.removeFirst()
+        switch reply {
+        case let .status(code, retry):
+            return CloudHTTPResponse(status: code, requestID: "req_fixture", retryAfter: retry, body: Data())
+        case .tooLarge:
+            return CloudHTTPResponse(status: 200, requestID: "req_fixture", retryAfter: nil,
+                                     body: Data(repeating: 0, count: bodyLimit + 1))
+        case .hang:
+            try await Task.sleep(for: .seconds(10))
+            throw CloudPlannerError.providerUnavailable
+        default:
+            break
+        }
+
+        let message = try CanonicalJSON.decode(JSONValue.self, from: request.httpBody ?? Data())
+        let tool = message["tools"]?.arrayValue?.first
+        guard case let .object(fields)? = tool?["input_schema"]?["properties"] else {
+            throw CloudPlannerError.invalidScope
+        }
+        var proposal = fields.compactMapValues { $0["const"] }
+        proposal["status"] = .string("no_change")
+        proposal["candidates"] = .array([])
+        proposal["needs_input"] = .null
+        proposal["explanation"] = .string("No change recommended.")
+        if case .unapprovedEdit = reply {
+            proposal["status"] = .string("proposed")
+            proposal["explanation"] = nil
+            let candidateID = fields["candidates"]?["items"]?["properties"]?["candidate_id"]?["enum"]?.arrayValue?.first ?? .null
+            proposal["candidates"] = .array([.object([
+                "candidate_id": candidateID,
+                "label": .string("Unlock editing"),
+                "edits": .array([.object(["edit_type": .string("remove_lock"), "url": .string("https://example.invalid")])]),
+                "rationale": .object(["summary": .string("Remove lock"), "evidence_ids": .array([]), "edit_paths": .array([])])
+            ])])
+        }
+        if case .invalidPrivacyClaim = reply {
+            proposal["planner_identity"] = .object(["adapter_id": .string("invented"), "model_id": .string("alternate"),
+                                                    "is_mock": .bool(false)])
+        }
+        let use: JSONValue = .object(["type": .string("tool_use"), "name": .string("propose_grade"), "input": .object(proposal)])
+        var blocks = [use]
+        if case .multipleTools = reply { blocks.append(use) }
+        let stop: String
+        if case .truncated = reply { stop = "max_tokens" } else { stop = "tool_use" }
+        let response = try CanonicalJSON.encode(JSONValue.object([
+            "stop_reason": .string(stop),
+            "model": .string("claude-fixture-frozen"),
+            "content": .array(blocks),
+            "usage": .object(["input_tokens": .number(45), "output_tokens": .number(9)])
+        ]))
+        return CloudHTTPResponse(status: 200, requestID: "req_fixture", retryAfter: nil, body: response)
+    }
+}
