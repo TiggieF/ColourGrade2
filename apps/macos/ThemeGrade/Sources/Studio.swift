@@ -20,6 +20,8 @@ final class Studio {
     var projects: [ProjectRecord] = []
     var themes: [ThemeRecord] = []
     var clips: [ClipRecord] = []
+    var finalCutTimeline: ImportedFCPXMLTimeline?
+    var finalCutAudioBundles: [UUID: URL] = [:]
     var versions: [GradeRecord] = []
     var project: ProjectRecord?
     var clip: ClipRecord?
@@ -115,8 +117,11 @@ final class Studio {
         project = try state.project(id: projectID)
         pendingRemember = try state.pendingRemember(projectID: projectID).first { !dismissedRememberIDs.contains($0.macroID) }
         clips = try state.clips(projectID: projectID)
+        finalCutTimeline = try state.importedFCPXMLTimeline(projectID: projectID)
         let selected = clipID ?? clip?.id
-        if let selection = clips.first(where: { $0.id == selected }) ?? clips.first {
+        let firstTimelineClip = finalCutTimeline?.items.compactMap(\.clipInstanceID).first
+        if let selection = clips.first(where: { $0.id == selected }) ??
+            clips.first(where: { $0.id == firstTimelineClip }) ?? clips.first {
             try loadClip(selection)
         } else {
             clearClip()
@@ -145,6 +150,7 @@ final class Studio {
         perform {
             clearClip()
             clearReferenceDisplay()
+            finalCutTimeline = nil
             project = try $0.project(id: id)
             try refreshProject()
             try restoreReference()

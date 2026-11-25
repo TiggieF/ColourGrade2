@@ -4,10 +4,19 @@ extension NSSavePanel {
     /// File choices share the active app window's sheet lifecycle.
     @MainActor
     func chooseWorkspaceURL(_ completion: @escaping @MainActor (URL) -> Void) {
-        guard let parent = NSApp.keyWindow ?? NSApp.mainWindow, !(parent is NSSavePanel) else { return }
+        chooseWorkspaceSelection { url in
+            if let url { completion(url) }
+        }
+    }
+
+    @MainActor
+    func chooseWorkspaceSelection(_ completion: @escaping @MainActor (URL?) -> Void) {
+        guard let parent = NSApp.keyWindow ?? NSApp.mainWindow, !(parent is NSSavePanel) else {
+            completion(nil)
+            return
+        }
         beginSheetModal(for: parent) { [weak self] response in
-            guard response == .OK, let url = self?.url else { return }
-            completion(url)
+            completion(response == .OK ? self?.url : nil)
         }
     }
 }

@@ -93,6 +93,22 @@ public enum FCPXMLTimelineMapper {
     }
 
     public static func map(_ document: FCPXMLDocument, probe: PictureProbe) async throws -> FCPXMLTimeline {
+        try await map(document, probe: probe, archivedIDs: nil)
+    }
+
+    /// Revalidates timing and media while reusing every archived picture occurrence ID.
+    public static func restore(_ document: FCPXMLDocument, occurrenceIDsByPath: [String: UUID]) async throws -> FCPXMLTimeline {
+        let picturePaths = Set(document.sequence.spine.filter { $0.kind == .assetClip }.map(\.elementPath))
+        guard Set(occurrenceIDsByPath.keys) == picturePaths,
+              Set(occurrenceIDsByPath.values).count == picturePaths.count,
+              occurrenceIDsByPath.values.allSatisfy(UUIDv7.isValid) else {
+            throw diagnostic(.schema, "The saved Final Cut occurrence IDs must correspond to every picture element.")
+        }
+        return try await map(document, probe: FCPXMLNativePicture.inspect, archivedIDs: occurrenceIDsByPath)
+    }
+
+    private static func map(_ document: FCPXMLDocument, probe: PictureProbe,
+                            archivedIDs: [String: UUID]?) async throws -> FCPXMLTimeline {
         let sequence = document.sequence
         let zero = try RationalTime(ticks: 0, timescale: 1)
         let origin = sequence.timecodeStart ?? zero
@@ -135,7 +151,16 @@ public enum FCPXMLTimelineMapper {
                         verified = try verify(evidence, asset: asset, document: document, item: item)
                         pictures[asset.id] = verified
                     }
-                    picture = try mapPicture(item, asset: asset, xmlRange: xmlRange, verified: verified)
+                    let occurrenceID: UUID
+                    if let archivedIDs {
+                        guard let savedID = archivedIDs[item.elementPath] else {
+                            throw failure(.schema, "The saved Final Cut picture occurrence ID is missing.", at: item)
+                        }
+                        occurrenceID = savedID
+                    } else {
+                        occurrenceID = UUIDv7.make()
+                    }
+                    picture = try mapPicture(item, clipInstanceID: occurrenceID, asset: asset, xmlRange: xmlRange, verified: verified)
                 }
                 mapped.append(FCPXMLMappedItem(item: item, timelineRange: timelineRange, picture: picture, connectedAudio: audio))
             } catch is FCPXMLTimeOverflow {
@@ -211,7 +236,8 @@ public enum FCPXMLTimelineMapper {
         return VerifiedPicture(evidence: evidence, coverage: try RationalRange(start: first.pts, end: nextPTS))
     }
 
-    private static func mapPicture(_ item: FCPXMLTimelineItem, asset: FCPXMLAsset, xmlRange: RationalRange,
+    private static func mapPicture(_ item: FCPXMLTimelineItem, clipInstanceID: UUID,
+                                   asset: FCPXMLAsset, xmlRange: RationalRange,
                                    verified: VerifiedPicture) throws -> FCPXMLPictureClip {
         if let format = item.attributes["tcFormat"], let timecode = verified.evidence.sourceTimecode,
            (format == "DF") != timecode.dropFrame {
@@ -231,7 +257,7 @@ public enum FCPXMLTimelineMapper {
               let first = verified.frameBoundary(sourceRange.start), let end = verified.frameBoundary(sourceRange.end) else {
             throw failure(.mediaMismatch, "The mapped source edit falls outside native picture coverage or between frame boundaries.", at: item)
         }
-        return FCPXMLPictureClip(clipInstanceID: UUIDv7.make(), assetID: asset.id, xmlSourceRange: xmlRange,
+        return FCPXMLPictureClip(clipInstanceID: clipInstanceID, assetID: asset.id, xmlSourceRange: xmlRange,
                                  sourceRange: sourceRange, sourceFrames: first..<end)
     }
 

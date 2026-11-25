@@ -48,6 +48,36 @@ public struct FCPXMLDocument: Sendable {
     public let sequence: FCPXMLSequence
 
     public var projectName: String? { projectAttributes["name"] }
+
+    /// Binds existing resource IDs to exact local files explicitly authorized by the caller.
+    /// The caller must hold access for the native probe and verify identity for saved projects.
+    public func authorizingMedia(_ selections: [String: URL]) throws -> FCPXMLDocument {
+        var bound = assets
+        for (id, selection) in selections {
+            guard let asset = assets[id] else {
+                throw diagnostic(.schema, "The selected original does not correspond to an XML asset.")
+            }
+            guard selection.isFileURL, selection.host == nil || selection.host == "" ||
+                  selection.host?.lowercased() == "localhost" else {
+                throw diagnostic(.mediaLocation, "Select an explicitly authorized local original media file.")
+            }
+            let canonical = selection.resolvingSymlinksInPath().standardizedFileURL
+            guard try canonical.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+                throw diagnostic(.mediaLocation, "The selected original media must be a regular file.")
+            }
+            let original: String
+            switch asset.originalMedia {
+            case let .requiresRelink(reference), let .authorizedLocal(reference, _): original = reference
+            }
+            bound[id] = FCPXMLAsset(id: asset.id, start: asset.start, duration: asset.duration,
+                formatID: asset.formatID, hasVideo: asset.hasVideo, audioChannels: asset.audioChannels,
+                audioRate: asset.audioRate, originalMedia: .authorizedLocal(original: original, url: canonical),
+                attributes: asset.attributes)
+        }
+        return FCPXMLDocument(version: version, originalXML: originalXML, validatedDTDSHA256: validatedDTDSHA256,
+            elementCount: elementCount, libraryAttributes: libraryAttributes, eventAttributes: eventAttributes,
+            projectAttributes: projectAttributes, formats: formats, assets: bound, sequence: sequence)
+    }
 }
 
 public struct FCPXMLFormat: Sendable {
