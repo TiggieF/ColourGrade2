@@ -39,11 +39,13 @@ struct Parameters {
     uint32_t sourceX;
     uint32_t sourceY;
     uint32_t outputWidth;
+    uint32_t hasLocks;
+    uint32_t preClamp;
 };
 
 static_assert(sizeof(OpsParameters) == 16 * sizeof(float));
 static_assert(sizeof(LayerParameters) == 20 * sizeof(float));
-static_assert(sizeof(Parameters) == 27 * sizeof(float));
+static_assert(sizeof(Parameters) == 29 * sizeof(float));
 
 constexpr const char *shader = R"metal(
 #include <metal_stdlib>
@@ -81,6 +83,8 @@ struct Parameters {
     uint sourceX;
     uint sourceY;
     uint outputWidth;
+    uint hasLocks;
+    uint preClamp;
 };
 
 constant float3 luminanceWeights = float3(0.2126f, 0.7152f, 0.0722f);
@@ -203,6 +207,7 @@ kernel void renderStill(const device float4 *source [[buffer(0)]],
                         constant Parameters &p [[buffer(4)]],
                         constant LayerParameters *layers [[buffer(5)]],
                         const device uchar *masks [[buffer(6)]],
+                        const device float4 *appearance [[buffer(7)]],
                         uint x [[thread_position_in_grid]]) {
     if (x >= p.count) return;
     float4 input = source[x];
@@ -254,10 +259,23 @@ kernel void renderStill(const device float4 *source [[buffer(0)]],
             }
         }
     }
+    if (p.hasLocks != 0) {
+        float4 lock = appearance[x];
+        if (lock.w == 1) {
+            c = lock.xyz;
+        } else if (lock.w != 0) {
+            float3 blend = (1 - lock.w) * c + lock.w * lock.xyz;
+            // Float32 products can round past an endpoint at the working-domain limit.
+            c = clamp(blend, min(c, lock.xyz), max(c, lock.xyz));
+            if ((flags[x] = workingError(c))) return;
+        }
+    }
     bits |= countChannels(c < 0) << 4;
     bits |= countChannels(c > 1) << 6;
-    c = clamp(c, 0.0f, 1.0f);
-    for (uint j = 0; j < 3; ++j) c[j] = encodeProfile(c[j], p.outputProfile);
+    if (p.preClamp == 0) {
+        c = clamp(c, 0.0f, 1.0f);
+        for (uint j = 0; j < 3; ++j) c[j] = encodeProfile(c[j], p.outputProfile);
+    }
     result[x] = float4(c, input.w);
     flags[x] = bits;
 }
@@ -326,7 +344,7 @@ public:
     void render(const TGCompiledRecipe &recipe, const TGFrameView &input,
                 TGFrameView &output, const TGRenderRequest &request,
                 const TGPreparedFrame &frame, std::span<const TGResolvedLocalLayer> layers,
-                TGRenderDiagnostics &diagnostics) override {
+                std::span<const TGResolvedAppearanceLock> locks, TGRenderDiagnostics &diagnostics) override {
         @autoreleasepool {
             size_t rowBytes = frame.width * 4 * sizeof(float);
             size_t bufferBudget = std::min<size_t>(device.maxBufferLength, 16 * 1024 * 1024);
@@ -362,6 +380,11 @@ public:
                                 layers[i].mask.data(), layers[i].mask.size());
                 }
             }
+            id<MTLBuffer> appearance = lut;
+            if (!locks.empty()) {
+                appearance = [device newBufferWithLength:batchBytes options:MTLResourceStorageModeShared];
+                if (!appearance) throw TGCoreError(TG_E_RESOURCE_LIMIT, "Cannot allocate Metal appearance lock buffer");
+            }
             Parameters p{};
             p.globalOps = parameters(recipe.ops);
             p.strength = static_cast<float>(recipe.lutStrength);
@@ -373,6 +396,8 @@ public:
             p.sourceHeight = static_cast<uint32_t>(input.height);
             p.sourceX = static_cast<uint32_t>(frame.sourceX);
             p.outputWidth = static_cast<uint32_t>(frame.width);
+            p.hasLocks = !locks.empty();
+            p.preClamp = frame.preClamp;
             for (size_t y = 0; y < frame.height; y += rowsPerBatch) {
                 @autoreleasepool {
                     tg_check_cancelled(request);
@@ -381,6 +406,22 @@ public:
                         const auto *pixels = reinterpret_cast<const uint8_t *>(input.rgba) +
                             (y + row + frame.sourceY) * input.stride_bytes + 4 * sizeof(float) * frame.sourceX;
                         std::memcpy(static_cast<uint8_t *>(source.contents) + row * rowBytes, pixels, rowBytes);
+                    }
+                    if (!locks.empty()) {
+                        auto *overlay = static_cast<float *>(appearance.contents);
+                        for (size_t row = 0; row < rows; ++row) {
+                            tg_check_cancelled(request);
+                            for (size_t col = 0; col < frame.width; ++col, overlay += 4) {
+                                const auto lock = tg_appearance_lock_pixel(
+                                    locks, input, frame.sourceX + col, frame.sourceY + y + row);
+                                if (lock.baseline) {
+                                    std::copy_n(lock.baseline, 3, overlay);
+                                } else {
+                                    std::fill_n(overlay, 3, 0.0f);
+                                }
+                                overlay[3] = static_cast<float>(lock.coverage);
+                            }
+                        }
                     }
                     p.count = static_cast<uint32_t>(rows * frame.width);
                     p.sourceY = static_cast<uint32_t>(frame.sourceY + y);
@@ -396,6 +437,7 @@ public:
                     [encoder setBytes:layerParameters.data()
                         length:std::max<size_t>(1, layers.size()) * sizeof(LayerParameters) atIndex:5];
                     [encoder setBuffer:masks offset:0 atIndex:6];
+                    [encoder setBuffer:appearance offset:0 atIndex:7];
                     auto groupSize = std::min(pipeline.maxTotalThreadsPerThreadgroup, 4 * pipeline.threadExecutionWidth);
                     [encoder dispatchThreads:MTLSizeMake(p.count, 1, 1)
                         threadsPerThreadgroup:MTLSizeMake(groupSize, 1, 1)];

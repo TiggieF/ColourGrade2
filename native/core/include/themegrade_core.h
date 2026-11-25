@@ -16,7 +16,7 @@ enum {
     TG_OK = 0, TG_E_SCHEMA = 1, TG_E_VERSION = 2, TG_E_UNSUPPORTED_MEDIA = 3,
     TG_E_COLOR_PROFILE_UNKNOWN = 4, TG_E_RESOURCE_LIMIT = 5, TG_E_INTERNAL = 6,
     TG_E_OUT_OF_SCOPE = 7, TG_E_ARTIFACT_MISSING = 8, TG_E_CANCELLED = 9,
-    TG_E_BACKEND_UNAVAILABLE = 10
+    TG_E_BACKEND_UNAVAILABLE = 10, TG_E_LOCK_CONFLICT = 11
 };
 
 typedef uint32_t TGProfile;
@@ -26,7 +26,7 @@ typedef uint32_t TGPurpose;
 enum { TG_PREVIEW = 1, TG_ANALYSIS = 2, TG_EXPORT = 3 };
 
 typedef uint32_t TGStage;
-enum { TG_PROFILE_ENCODED = 0, TG_WORKING_LINEAR = 1 };
+enum { TG_PROFILE_ENCODED = 0, TG_WORKING_LINEAR = 1, TG_PRE_CLAMP_WORKING_LINEAR = 2 };
 
 typedef struct TGError {
     uint32_t struct_size;
@@ -87,7 +87,7 @@ typedef struct TGRenderRequest {
     TGRenderDiagnostics *diagnostics;
 } TGRenderRequest;
 
-enum { TG_MAX_LOCAL_LAYERS_V1 = 8, TG_MAX_MASK_DIMENSION_V1 = 512 };
+enum { TG_MAX_LOCAL_LAYERS_V1 = 8, TG_MAX_APPEARANCE_LOCKS_V1 = 4, TG_MAX_MASK_DIMENSION_V1 = 512 };
 
 typedef struct TGResolvedLocalLayerV1 {
     uint32_t struct_size;
@@ -107,6 +107,36 @@ typedef struct TGResolvedLocalLayersV1 {
     size_t layer_count;
     const TGResolvedLocalLayerV1 *layers;
 } TGResolvedLocalLayersV1;
+
+typedef struct TGResolvedAppearanceBaselineV1 {
+    uint32_t struct_size;
+    const char *recipe_sha256;
+    TGFrameView working_linear;
+} TGResolvedAppearanceBaselineV1;
+
+typedef struct TGResolvedAppearanceLockV1 {
+    uint32_t struct_size;
+    const char *lock_id;
+    const char *baseline_recipe_sha256;
+    int64_t start_ticks;
+    int32_t start_timescale;
+    int64_t end_ticks;
+    int32_t end_timescale;
+    const uint8_t *mask_uint16le;
+    size_t mask_byte_length;
+    uint32_t mask_width;
+    uint32_t mask_height;
+} TGResolvedAppearanceLockV1;
+
+typedef struct TGResolvedAppearanceLocksV1 {
+    uint32_t struct_size;
+    int64_t source_ticks;
+    int32_t source_timescale;
+    size_t lock_count;
+    const TGResolvedAppearanceLockV1 *locks;
+    size_t baseline_count;
+    const TGResolvedAppearanceBaselineV1 *baselines;
+} TGResolvedAppearanceLocksV1;
 
 uint32_t tg_abi_version(void);
 TGEngine *tg_engine_create(const char *backend_id, TGError *error);
@@ -135,6 +165,21 @@ int tg_render_with_local_layers_v1(TGEngine *engine, const TGCompiledRecipe *rec
                                   const TGFrameView *input, TGFrameView *output,
                                   const TGRenderRequest *request,
                                   const TGResolvedLocalLayersV1 *local_layers, TGError *error);
+/* The caller verifies the immutable baseline DAG and mask provenance, then binds
+   the selected exact source sample. Baselines must be unique by recipe digest and
+   cover the full oriented input even for a tile. Pass straight RGBA float32 in
+   pre-clamp working linear (alpha is ignored). Optional local_layers precede locks.
+   All descriptors and buffers are borrowed for the call and must remain immutable
+   and disjoint from the writable output. TG_PRE_CLAMP_WORKING_LINEAR is supported
+   only here, with TG_ANALYSIS and no view override, to produce baseline buffers.
+   TG_E_LOCK_CONFLICT includes both IDs and half-open source ranges, and is
+   reported before output writes even if the overlap is outside a requested tile. */
+int tg_render_with_appearance_locks_v1(TGEngine *engine, const TGCompiledRecipe *recipe,
+                                      const TGFrameView *input, TGFrameView *output,
+                                      const TGRenderRequest *request,
+                                      const TGResolvedLocalLayersV1 *local_layers,
+                                      const TGResolvedAppearanceLocksV1 *appearance_locks, TGError *error);
+
 void tg_recipe_destroy(TGCompiledRecipe *recipe);
 void tg_engine_destroy(TGEngine *engine);
 
