@@ -37,6 +37,10 @@ case "${1:-}" in
     xcrun swift test
     ;;
   package)
+    provenance="$root/tools/package-provenance.py"
+    tracking=0
+    if [[ "${THEMEGRADE_PACKAGE_TRACKING:-0}" == 1 ]]; then tracking=1; fi
+    "$python" "$provenance" verify-inputs "$root"
     fixtures
     xcrun swift build -c "$configuration" --jobs 2 --product ThemeGrade
     xcrun swift build -c "$configuration" --jobs 2 --product AnalysisHost
@@ -57,31 +61,30 @@ case "${1:-}" in
     app="$package_staging/ThemeGrade.app"
     helper="$app/Contents/XPCServices/AnalysisHost.xpc"
     analysis="$helper/Contents/Resources"
-    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/Fixtures" "$helper/Contents/MacOS" \
+    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/Fixtures" \
+      "$app/Contents/Resources/Notices" "$helper/Contents/MacOS" \
       "$analysis/Analysis" "$analysis/AnalysisDependencies"
     install -m 755 "$binary" "$app/Contents/MacOS/ThemeGrade"
     install -m 644 apps/macos/ThemeGrade/Info.plist "$app/Contents/Info.plist"
     install -m 755 "$binaries/AnalysisHost" "$helper/Contents/MacOS/AnalysisHost"
     install -m 644 apps/macos/AnalysisHost/Info.plist "$helper/Contents/Info.plist"
-    ditto "$runtime" "$analysis/Python"
-    ditto services/analysis/themegrade_worker "$analysis/Analysis/themegrade_worker"
+    install -m 644 tools/package-notices/SQLite.txt "$app/Contents/Resources/Notices/SQLite.txt"
+    ditto --norsrc --noextattr "$runtime" "$analysis/Python"
+    ditto --norsrc --noextattr services/analysis/themegrade_worker "$analysis/Analysis/themegrade_worker"
     site="$root/.build/venv/lib/python3.11/site-packages"
-    ditto "$site/numpy" "$analysis/AnalysisDependencies/numpy"
-    for name in "$site"/numpy-*.dist-info; do
-      ditto "$name" "$analysis/AnalysisDependencies/$(basename "$name")"
-    done
-    tracking_version="opencv_python_headless-4.10.0.84.dist-info"
-    if [[ "${THEMEGRADE_PACKAGE_TRACKING:-0}" == 1 ]]; then
-      for name in cv2 "$tracking_version"; do
-        if [[ ! -d "$site/$name" ]]; then
-          printf '%s\n' "Pinned tracking dependency $name is missing from the local bootstrap environment." >&2
-          exit 1
-        fi
-        ditto "$site/$name" "$analysis/AnalysisDependencies/$name"
-      done
-    else
-      rm -rf "$analysis/AnalysisDependencies/cv2" "$analysis/AnalysisDependencies/$tracking_version"
+    packages=(numpy numpy-1.26.4.dist-info)
+    if [[ "$tracking" == 1 ]]; then
+      packages+=(cv2 opencv_python_headless-4.10.0.84.dist-info)
     fi
+    for name in "${packages[@]}"; do
+      if [[ ! -d "$site/$name" ]]; then
+        printf '%s\n' "Pinned dependency $name is missing from the local bootstrap environment." >&2
+        exit 1
+      fi
+      ditto --norsrc --noextattr "$site/$name" "$analysis/AnalysisDependencies/$name"
+    done
+    find "$analysis/Python" "$analysis/Analysis" -type d -name __pycache__ -prune -exec rm -rf {} +
+    "$python" "$provenance" prune-wheel-bytecode "$analysis/AnalysisDependencies"
     # The worker inherits the XPC service sandbox. Seal nested code before its enclosing bundle.
     codesign --force --sign - --entitlements apps/macos/AnalysisHost/Python.entitlements "$analysis/Python/bin/python3.11"
     codesign --force --sign - --entitlements apps/macos/AnalysisHost/AnalysisHost.entitlements "$helper"
@@ -105,13 +108,25 @@ print(json.dumps({"buildID": hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexd
 PY
     "$app/Contents/MacOS/ThemeGrade" --probe-capabilities "$root/.build/evidence/native-capabilities.json"
     install -m 644 .build/evidence/native-capabilities.json "$app/Contents/Resources/NativeCapabilities.json"
+    "$python" "$provenance" manifest "$app" "$root" "$runtime" "$configuration" "$tracking"
     codesign --force --sign - "$app"
     codesign --verify --deep --strict "$app"
+    "$python" "$provenance" verify-manifest "$app"
+    "$python" "$provenance" archive-evidence "$app" "$root/.build/evidence" "$root" "$site" "$tracking"
     if [[ -e "$bundle" || -L "$bundle" ]]; then
       mv "$bundle" "$package_staging/previous"
     fi
     "$python" -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$app" "$bundle"
     printf '%s\n' "$bundle"
+    ;;
+  verify-package)
+    [[ "$#" -le 2 ]] || { printf '%s\n' 'Usage: tools/themegrade verify-package [CHECKSUMS]' >&2; exit 64; }
+    "$python" tools/package-provenance.py verify-manifest "$bundle"
+    if [[ "$#" == 2 ]]; then
+      "$python" tools/package-provenance.py verify-bytes "$bundle" "$2"
+    fi
+    codesign --verify --deep --strict "$bundle"
+    printf '%s\n' "Verified development package: $bundle"
     ;;
   smoke)
     app="$bundle/Contents/MacOS/ThemeGrade"
@@ -151,5 +166,5 @@ PY
       "$root/.build/evidence/native-capabilities.json"
     ;;
   check-spec-links) "$python" tools/check-spec.py ;;
-  *) printf '%s\n' 'Usage: tools/themegrade bootstrap|contracts|fixtures|test-core|test-worker|test-native|package|smoke|smoke-video|benchmark|benchmark-video|benchmark-video-preview|probe-capabilities|check-spec-links' >&2; exit 64 ;;
+  *) printf '%s\n' 'Usage: tools/themegrade bootstrap|contracts|fixtures|test-core|test-worker|test-native|package|verify-package|smoke|smoke-video|benchmark|benchmark-video|benchmark-video-preview|probe-capabilities|check-spec-links' >&2; exit 64 ;;
 esac

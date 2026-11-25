@@ -1,0 +1,6 @@
+ThemeGrade's native coordinator statically links the SQLite amalgamation
+identified by the archive hash and source ID in third_party_manifest.json.
+
+The upstream SQLite source states that the author disclaims copyright
+to the SQLite source code. The SQLite project explains the public domain
+dedication at https://sqlite.org/copyright.html.

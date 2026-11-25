@@ -1,0 +1,452 @@
+"""Inventory ThemeGrade development package inputs and verify packaged bytes."""
+import argparse
+import base64
+import csv
+from datetime import datetime, timezone
+import email
+import hashlib
+import importlib.metadata
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+
+MANIFEST_PATH = "Contents/Resources/third_party_manifest.json"
+MAIN_EXECUTABLE = "Contents/MacOS/ThemeGrade"
+MANIFEST_EXCLUSIONS = {MANIFEST_PATH, MAIN_EXECUTABLE, "Contents/_CodeSignature",
+                       "Contents/_CodeSignature/CodeResources"}
+
+
+def sha256(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def json_bytes(value):
+    return (json.dumps(value, indent=2, sort_keys=True) + "\n").encode("utf-8")
+
+
+def write_bytes(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temporary:
+        pending = Path(temporary.name)
+    try:
+        pending.write_bytes(data)
+        pending.chmod(0o644)
+        pending.replace(path)
+    finally:
+        pending.unlink(missing_ok=True)
+
+
+def inventory(root, excluded=()):
+    if root.is_symlink() or not (root / "Contents").is_dir():
+        raise ValueError(f"Expected an app bundle: {root}")
+    root = root.resolve()
+    files = {}
+    for path in sorted(root.rglob("*")):
+        relative = path.relative_to(root).as_posix()
+        if relative in excluded:
+            continue
+        info = path.lstat()
+        mode = stat.S_IMODE(info.st_mode)
+        if stat.S_ISLNK(info.st_mode):
+            target = os.readlink(path)
+            if Path(target).is_absolute() or not path.resolve(strict=True).is_relative_to(root):
+                raise ValueError(f"Symlink leaves the bundle: {relative}")
+            files[relative] = {"kind": "symlink", "target": target}
+        elif stat.S_ISREG(info.st_mode):
+            files[relative] = {"kind": "file", "mode": mode, "bytes": info.st_size,
+                               "sha256": sha256(path)}
+        elif stat.S_ISDIR(info.st_mode):
+            files[relative] = {"kind": "directory", "mode": mode}
+        else:
+            raise ValueError(f"Unexpected file type: {relative}")
+    return files
+
+
+def compare_files(actual, expected):
+    changes = []
+    for label, names in (
+        ("added", actual.keys() - expected.keys()),
+        ("missing", expected.keys() - actual.keys()),
+        ("changed", {name for name in actual.keys() & expected.keys() if actual[name] != expected[name]}),
+    ):
+        changes.extend(f"{label}: {name}" for name in sorted(names))
+    if changes:
+        raise ValueError("Bundle checksum mismatch:\n" + "\n".join(changes[:10]))
+
+
+def write_checksums(app, destination):
+    write_bytes(destination, json_bytes({"format": "themegrade-package-checksums-1",
+                                         "files": inventory(app)}))
+
+
+def verify_checksums(app, catalog):
+    expected = json.loads(catalog.read_bytes())
+    if expected["format"] != "themegrade-package-checksums-1":
+        raise ValueError("Unsupported package checksum format")
+    compare_files(inventory(app), expected["files"])
+
+
+def tool_output(*arguments):
+    return subprocess.check_output(arguments, text=True).strip()
+
+
+def sqlite_inputs(root, pin):
+    archive = root / ".build/downloads" / pin["archive"]
+    actual_digest = sha256(archive)
+    if actual_digest != pin["sha256"]:
+        raise ValueError("Retained SQLite archive does not match the bootstrap pin")
+    directory = archive.stem
+    sources = {}
+    with zipfile.ZipFile(archive) as zipped:
+        for relative in ("sqlite3.c", "include/sqlite3.h", "include/sqlite3ext.h"):
+            path = root / "vendor/CSQLite" / relative
+            member = f"{directory}/{path.name}"
+            digest = hashlib.sha256(zipped.read(member)).hexdigest()
+            if digest != sha256(path):
+                raise ValueError(f"SQLite build input differs from its archive member: {relative}")
+            sources[f"vendor/CSQLite/{relative}"] = {"archiveMember": member, "sha256": digest}
+    header = (root / "vendor/CSQLite/include/sqlite3.h").read_text()
+    version = re.search(r'^#define SQLITE_VERSION +"([^"]+)"', header, re.MULTILINE)[1]
+    source_id = re.search(r'^#define SQLITE_SOURCE_ID +"([^"]+)"', header, re.MULTILINE)[1]
+    if version != pin["version"] or source_id != pin["sourceID"]:
+        raise ValueError("SQLite version or source ID differs from the packaging pin")
+    return {"url": pin["url"], "sha256": actual_digest, "status": "verified-retained-archive",
+            "files": sources}
+
+
+def locked_distributions(lock):
+    packages = {}
+    for line in lock.read_text().splitlines():
+        match = re.fullmatch(r"([a-z][a-z0-9-]*)==([0-9.]+) \\", line)
+        if match:
+            name, version = match.groups()
+            entry = {"version": version, "allowedArchiveSHA256": []}
+            packages[name] = entry
+        elif line.lstrip().startswith("--hash=sha256:"):
+            entry["allowedArchiveSHA256"].append(line.split("sha256:", 1)[1].split()[0])
+    return packages
+
+
+def wheel_evidence(dependencies, name, pin, lock, downloads):
+    distribution = pin["distribution"]
+    dist_info = f"{distribution.replace('-', '_')}-{pin['version']}.dist-info"
+    metadata = dependencies / dist_info
+    entry = lock[distribution]
+    if (entry["version"] != pin["version"] or pin["sha256"] not in entry["allowedArchiveSHA256"]
+            or f"Tag: {pin['tag']}" not in (metadata / "WHEEL").read_text().splitlines()):
+        raise ValueError(f"Staged wheel does not match the platform lock for {distribution}")
+    ignored = {f"{dist_info}/{name}" for name in ("INSTALLER", "REQUESTED", "RECORD")}
+    recorded = []
+    with (metadata / "RECORD").open(newline="") as record:
+        for relative, digest, length in csv.reader(record):
+            path = Path(relative)
+            if path.parts[0] not in (name, dist_info) or relative in ignored:
+                continue
+            if not digest.startswith("sha256=") or ".." in path.parts:
+                raise ValueError(f"Invalid wheel record for {relative}")
+            file = dependencies / path
+            encoded = base64.urlsafe_b64encode(bytes.fromhex(sha256(file))).decode().rstrip("=")
+            if encoded != digest.removeprefix("sha256=") or file.stat().st_size != int(length):
+                raise ValueError(f"Wheel file differs from RECORD: {relative}")
+            recorded.append([relative, digest, length])
+    record_bytes = json.dumps(sorted(recorded), separators=(",", ":")).encode()
+    record_digest = hashlib.sha256(record_bytes).hexdigest()
+    if record_digest != pin["wheelRecordSHA256"]:
+        raise ValueError(f"Wheel RECORD differs from the extracted archive pin for {distribution}")
+    staged = {path.relative_to(dependencies).as_posix()
+              for directory in (dependencies / name, metadata)
+              for path in directory.rglob("*") if path.is_file() or path.is_symlink()}
+    if staged - {row[0] for row in recorded} - ignored:
+        raise ValueError(f"Unexpected files in staged wheel: {distribution}")
+
+    archive = downloads / pin["url"].split("/")[-1]
+    evidence = {"url": pin["url"], "sha256": pin["sha256"], "wheelTag": pin["tag"],
+                "extractedWheelRecordSHA256": record_digest,
+                "status": "cached-archive-hash-and-verified-wheel-record"}
+    if archive.is_file():
+        if sha256(archive) != pin["sha256"]:
+            raise ValueError(f"Retained wheel archive does not match the lock for {distribution}")
+        evidence["status"] = "verified-retained-archive-and-wheel-record"
+    return evidence, dist_info
+
+
+def remove_local_bytecode(dependencies):
+    # Some wheels contain bytecode files in RECORD. Preserve these archive members.
+    archive_paths = set()
+    for record in dependencies.glob("*.dist-info/RECORD"):
+        with record.open(newline="") as stream:
+            archive_paths.update(row[0] for row in csv.reader(stream))
+    for cache in sorted(dependencies.rglob("__pycache__")):
+        if cache.is_symlink() or not cache.is_dir():
+            continue
+        for path in cache.glob("*.pyc"):
+            if path.relative_to(dependencies).as_posix() not in archive_paths:
+                path.unlink()
+        if not any(cache.iterdir()):
+            cache.rmdir()
+
+
+def license_paths(files, prefix):
+    return [name for name, item in files.items()
+            if name.startswith(prefix + "/") and item["kind"] == "file"
+            and (Path(name).name.lower().startswith(("license", "copying", "notice"))
+                 or "/licenses/" in name.lower())]
+
+
+def component(category, role, owner, upstream, version, paths, license_id, notices,
+              provenance, pending, patches=()):
+    return {"category": category, "role": role, "upstreamOwner": owner, "upstreamURL": upstream,
+            "version": version, "bundlePaths": paths, "licence": license_id, "licencePaths": notices,
+            "architecture": "arm64" if category in {"application", "worker", "native", "python"} else "not-applicable",
+            "patches": list(patches), "verification": "tools/themegrade verify-package",
+            "redistribution": {"status": "pending", "reason": pending}, "provenance": provenance}
+
+
+def embedded_manifest(app, root, runtime, configuration, tracking):
+    pins = json.loads((root / "tools/package-dependencies.json").read_bytes())
+    files = inventory(app, MANIFEST_EXCLUSIONS)
+    resources = "Contents/Resources"
+    helper = "Contents/XPCServices/AnalysisHost.xpc"
+    helper_executable = f"{helper}/Contents/MacOS/AnalysisHost"
+    helper_resources = f"{helper}/Contents/Resources"
+    python = f"{helper_resources}/Python"
+    python_executable = f"{python}/bin/python3.11"
+    dependencies = f"{helper_resources}/AnalysisDependencies"
+    sample = f"{resources}/Fixtures/tagged_srgb_2x2.png"
+    build = json.loads((app / resources / "BuildInfo.json").read_bytes())
+    capabilities_file = f"{resources}/NativeCapabilities.json"
+    capabilities = json.loads((app / capabilities_file).read_bytes())
+    if (capabilities["buildID"] != build["buildID"] or capabilities["commit"] != build["commit"]
+            or sha256(app / MAIN_EXECUTABLE) != build["buildID"]):
+        raise ValueError("Capability snapshot differs from the staged native build")
+
+    downloads = root / ".build/downloads"
+    archive = sqlite_inputs(root, pins["sqlite"])
+    symbols = set(tool_output("/usr/bin/nm", "-gjU", str(app / MAIN_EXECUTABLE)).splitlines())
+    if not {"_sqlite3_open_v2", "_sqlite3_libversion"} <= symbols:
+        raise ValueError("The staged app lacks the pinned coordinator SQLite symbols")
+    if pins["sqlite"]["sourceID"].encode() not in (app / MAIN_EXECUTABLE).read_bytes():
+        raise ValueError("The staged app lacks the pinned coordinator SQLite source ID")
+    project_notice = "Project owner release terms are pending."
+    first_party = {"sourceCommit": build["commit"], "sourceTreeDirty": build["sourceTreeDirty"]}
+    parts = {
+        "themegrade": component("application", "Native application and renderer", "ThemeGrade",
+                                "repository:apps/macos/ThemeGrade", build["commit"],
+                                [MAIN_EXECUTABLE, "Contents/Info.plist", f"{resources}/BuildInfo.json",
+                                 capabilities_file], "pending", [], first_party, project_notice),
+        "analysis-host": component("worker", "Sandboxed XPC bridge for Python analysis", "ThemeGrade",
+                                   "repository:apps/macos/AnalysisHost", build["commit"],
+                                   [helper_executable, f"{helper}/Contents/Info.plist"],
+                                   "pending", [], first_party, project_notice),
+        "themegrade-worker": component("worker", "Bundled analysis worker source", "ThemeGrade",
+                                       "repository:services/analysis/themegrade_worker", build["workerVersion"],
+                                       [f"{helper_resources}/Analysis/themegrade_worker"], "pending", [],
+                                       first_party, project_notice),
+        "sqlite": component("native", "SQLite statically linked into the native coordinator", "SQLite project",
+                            "https://sqlite.org/", pins["sqlite"]["version"], [MAIN_EXECUTABLE],
+                            "SQLite public domain dedication", [f"{resources}/Notices/SQLite.txt"],
+                            {"archive": archive, "sourceID": pins["sqlite"]["sourceID"],
+                             "linkedSymbolCheck": "sqlite3_open_v2, sqlite3_libversion",
+                             "hostBinaryInputs": "Package.swift CSQLite target"},
+                            "Release verification of the pinned SQLite build is pending."),
+        "tagged-srgb-sample": component("sample-media", "Synthetic sRGB onboarding image", "ThemeGrade",
+                                       "repository:fixtures/generate_fixture_inputs.py", "tg-fixture-generator-1",
+                                       [sample], "pending", [],
+                                       {**first_party, "acquisition": "Generated locally from literal RGB pixels",
+                                        "generatorSHA256": sha256(root / "fixtures/generate_fixture_inputs.py"),
+                                        "namedInput": "source_b", "sha256": files[sample]["sha256"]},
+                                       "Owner permission for redistributing the generated sample is pending."),
+    }
+
+    python_pin = pins["cpython"]
+    runtime_bin = runtime / "bin/python3.11"
+    if sha256(runtime_bin) != python_pin["bootstrapExecutableSHA256"]:
+        raise ValueError("Local CPython executable differs from the recorded bootstrap runtime")
+    runtime_probe = tool_output(str(runtime_bin), "-I", "-B", "-c",
+                                "import json, platform, pyexpat, sqlite3, ssl, sys, zlib; "
+                                "print(json.dumps(dict(version=platform.python_version(), build=sys.version, "
+                                "machine=platform.machine(), sqlite=sqlite3.sqlite_version, "
+                                "openssl=ssl.OPENSSL_VERSION, expat=pyexpat.EXPAT_VERSION, "
+                                "zlib=zlib.ZLIB_RUNTIME_VERSION)))")
+    observed = json.loads(runtime_probe)
+    if observed["version"] != python_pin["version"] or observed["machine"] != "arm64":
+        raise ValueError("Local CPython version or architecture differs from the packaging pin")
+    parts["cpython"] = component(
+        "python", "Relocatable runtime copied from the local uv bootstrap", "Python Software Foundation / Astral",
+        "https://github.com/astral-sh/python-build-standalone", python_pin["version"], [python],
+        "PSF-2.0 with additional component terms", license_paths(files, python),
+        {"revision": python_pin["revision"], "archive": {"url": python_pin["url"], "sha256": None,
+          "status": "pending-original-archive-bytes"}, "bootstrapExecutableSHA256": sha256(runtime_bin),
+         "packagedExecutableSHA256": files[python_executable]["sha256"], "localRuntime": observed,
+         "sourceURL": f"https://github.com/python/cpython/tree/v{python_pin['version']}"},
+        "Original archive bytes and full runtime component terms are pending.",
+        ["uv installation relocation", "ad-hoc signing of python3.11 with inherited sandbox entitlements"])
+    std_site = app / python / "lib/python3.11/site-packages"
+    for dist in sorted(std_site.glob("*.dist-info")):
+        metadata = email.message_from_bytes((dist / "METADATA").read_bytes())
+        name = metadata["Name"]
+        paths = [f"{python}/lib/python3.11/site-packages/{dist.name}",
+                 f"{python}/lib/python3.11/site-packages/{name}"]
+        parts[f"cpython-{name}"] = component(
+            "python", "Installer tooling present in the copied CPython runtime", "Python Packaging Authority",
+            f"https://pypi.org/project/{name}/", metadata["Version"], paths,
+            metadata.get("License-Expression", "pending"), license_paths(files, paths[0]),
+            {"parentComponent": "cpython"}, "Review of bundled installer and vendored components is pending.")
+
+    lock = locked_distributions(root / "tools/dev-requirements.lock")
+    installed_wheels = ["numpy", "cv2"] if tracking else ["numpy"]
+    for name in installed_wheels:
+        pin = pins["wheels"][name]
+        evidence, dist_info = wheel_evidence(app / dependencies, name, pin, lock, downloads)
+        paths = [f"{dependencies}/{name}", f"{dependencies}/{dist_info}"]
+        notices = [notice for path in paths for notice in license_paths(files, path)]
+        if name == "numpy":
+            upstream = "https://github.com/numpy/numpy"
+            owner, role = "NumPy developers", "Core numerical routines"
+            license_id = "BSD-3-Clause with embedded library terms"
+            pending = "Review of the bundled OpenBLAS and compiler runtime terms is pending."
+        else:
+            upstream = "https://github.com/opencv/opencv-python"
+            owner, role = "opencv-python maintainers / OpenCV team", "Optional Farneback tracking profile"
+            license_id = "MIT packaging and Apache-2.0 OpenCV with third-party terms"
+            pending = "Review of the bundled FFmpeg build, codec libraries and other wheel components is pending."
+        parts[pin["distribution"]] = component(
+            "python", role, owner, upstream, pin["version"], paths, license_id, notices,
+            {"archive": evidence}, pending)
+
+    for part in parts.values():
+        for path in part["bundlePaths"] + part["licencePaths"]:
+            if path != MAIN_EXECUTABLE and path not in files:
+                raise ValueError(f"Declared package path missing from staged inventory: {path}")
+    if not tracking and ((app / dependencies / "cv2").exists()
+                         or any((app / dependencies).glob("opencv_python*.dist-info"))):
+        raise ValueError("OpenCV was staged for the core packaging profile")
+
+    native_loads = {}
+    mach_o = [MAIN_EXECUTABLE, helper_executable, python_executable]
+    mach_o.extend(name for name, item in files.items()
+                  if item["kind"] == "file" and Path(name).suffix in (".so", ".dylib"))
+    for executable in mach_o:
+        output = tool_output("/usr/bin/otool", "-arch", "arm64", "-L", str(app / executable))
+        # otool lists a dylib's own install name before its dependency load commands.
+        first_load = 2 if executable.endswith(".dylib") else 1
+        native_loads[executable] = [line.strip() for line in output.splitlines()[first_load:]]
+    return {
+        "format": "themegrade-development-package-1",
+        "profile": "development-tracking" if tracking else "development-core",
+        "generatedUTC": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "target": {"architecture": "arm64", "minimumMacOS": os.environ["MACOSX_DEPLOYMENT_TARGET"]},
+        "toolchain": {"configuration": configuration, "Xcode": tool_output("xcodebuild", "-version"),
+                      "Swift": tool_output("xcrun", "swiftc", "--version"),
+                      "Clang": tool_output("xcrun", "clang", "--version"),
+                      "macOSSDK": tool_output("xcrun", "--sdk", "macosx", "--show-sdk-version"),
+                      "buildOS": tool_output("sw_vers"),
+                      "swiftPackageManifestSHA256": sha256(root / "Package.swift"),
+                      "developmentLockSHA256": sha256(root / "tools/dev-requirements.lock")},
+        "signing": {"type": "ad-hoc-development",
+                    "analysisHostEntitlementsSHA256": sha256(root / "apps/macos/AnalysisHost/AnalysisHost.entitlements"),
+                    "pythonEntitlementsSHA256": sha256(root / "apps/macos/AnalysisHost/Python.entitlements")},
+        "build": build,
+        "capabilities": {"path": capabilities_file, "schemaVersions": capabilities["schemaVersions"],
+                         "engineVersions": capabilities["engineVersions"],
+                         "trackingPayloadStaged": tracking, "workerRuntimeProbe": "pending in this package check"},
+        "releaseChecks": dict.fromkeys(
+            ["distributionSigning", "notarization", "cleanMachineInstall", "migrationRollback",
+             "minimumTargetRuntime", "redistributionReview"], "pending"),
+        "components": parts,
+        "linkedNativeLibraries": native_loads,
+        "platformLibraries": {"upstreamOwner": "Apple", "role": "macOS system frameworks and libraries",
+                              "disposition": "System-provided under Apple platform terms",
+                              "paths": sorted({entry.split(" (", 1)[0]
+                                               for loads in native_loads.values() for entry in loads
+                                               if entry.startswith(("/usr/lib/", "/System/Library/"))})},
+        "bundleFiles": files,
+        "outerSigningExclusions": sorted(MANIFEST_EXCLUSIONS),
+    }
+
+
+def verify_manifest(app):
+    manifest = json.loads((app / MANIFEST_PATH).read_bytes())
+    if manifest["format"] != "themegrade-development-package-1":
+        raise ValueError("Unsupported package manifest format")
+    compare_files(inventory(app, MANIFEST_EXCLUSIONS), manifest["bundleFiles"])
+
+
+def development_inventory(root, site, tracking):
+    packages = locked_distributions(root / "tools/dev-requirements.lock")
+    installed = {dist.metadata["Name"].lower().replace("_", "-"): dist.version
+                 for dist in importlib.metadata.distributions(path=[str(site)])}
+    for name, record in packages.items():
+        record["installedVersion"] = installed.get(name)
+        record["matchesPin"] = record["installedVersion"] == record["version"]
+        record["bundledFromEnvironment"] = name == "numpy" or (name == "opencv-python-headless" and tracking)
+    return {"format": "themegrade-development-environment-1",
+            "lockSHA256": sha256(root / "tools/dev-requirements.lock"), "packages": packages,
+            "unlockedInstalledPackages": {name: version for name, version in installed.items()
+                                          if name not in packages}}
+
+
+def archive_evidence(app, evidence, root, site, tracking):
+    document = json_bytes({"format": "themegrade-package-checksums-1", "files": inventory(app)})
+    digest = hashlib.sha256(document).hexdigest()
+    output = evidence / f"package-checksums-{digest}.json"
+    write_bytes(output, document)
+    development = evidence / f"package-development-{digest}.json"
+    write_bytes(development, json_bytes(development_inventory(root, site, tracking)))
+    print(f"Package checksums: {output}", file=sys.stderr)
+    print(f"Development environment: {development}", file=sys.stderr)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("checksums", "verify-bytes"):
+        subcommand = commands.add_parser(name)
+        subcommand.add_argument("app", type=Path)
+        subcommand.add_argument("catalog", type=Path)
+    commands.add_parser("prune-wheel-bytecode").add_argument("dependencies", type=Path)
+    commands.add_parser("verify-inputs").add_argument("root", type=Path)
+    commands.add_parser("verify-manifest").add_argument("app", type=Path)
+    manifest = commands.add_parser("manifest")
+    manifest.add_argument("app", type=Path)
+    manifest.add_argument("root", type=Path)
+    manifest.add_argument("runtime", type=Path)
+    manifest.add_argument("configuration")
+    manifest.add_argument("tracking", choices=("0", "1"))
+    evidence = commands.add_parser("archive-evidence")
+    evidence.add_argument("app", type=Path)
+    evidence.add_argument("destination", type=Path)
+    evidence.add_argument("root", type=Path)
+    evidence.add_argument("site", type=Path)
+    evidence.add_argument("tracking", choices=("0", "1"))
+    args = parser.parse_args()
+    if args.command == "checksums":
+        write_checksums(args.app, args.catalog)
+    elif args.command == "verify-bytes":
+        verify_checksums(args.app, args.catalog)
+    elif args.command == "verify-manifest":
+        verify_manifest(args.app)
+    elif args.command == "prune-wheel-bytecode":
+        remove_local_bytecode(args.dependencies)
+    elif args.command == "verify-inputs":
+        pins = json.loads((args.root / "tools/package-dependencies.json").read_bytes())
+        sqlite_inputs(args.root, pins["sqlite"])
+    elif args.command == "manifest":
+        manifest = embedded_manifest(args.app, args.root, args.runtime, args.configuration, args.tracking == "1")
+        write_bytes(args.app / MANIFEST_PATH, json_bytes(manifest))
+    elif args.command == "archive-evidence":
+        archive_evidence(args.app, args.destination, args.root, args.site, args.tracking == "1")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        sys.exit(str(error))
