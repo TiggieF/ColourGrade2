@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <future>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -245,6 +246,19 @@ void appearanceLockFixtures(TGEngine *engine) {
     expect(std::equal(result.begin(), result.begin() + 3, otherBaseline.begin()), "Disjoint left lock failed");
     close(result[4], 0.4);
     expect(result[12] == 0 && result[13] == baseline[13] && result[14] == 1, "Disjoint right lock failed");
+
+    // Different nonzero texels can still share a source pixel after interpolation.
+    const std::array<uint8_t, 4> oppositeTexel{255, 255, 0, 0};
+    locks[0].mask_uint16le = rightMask.data();
+    locks[0].mask_byte_length = rightMask.size();
+    locks[0].mask_width = 2;
+    locks[1].mask_uint16le = oppositeTexel.data();
+    locks[1].mask_byte_length = oppositeTexel.size();
+    locks[1].mask_width = 2;
+    result.fill(-123.0f);
+    expect(render(output) == TG_E_LOCK_CONFLICT, "Bilinear support of adjacent lock texels must overlap");
+    expect(std::all_of(result.begin(), result.end(), [](float sample) { return sample == -123.0f; }),
+           "Bilinear lock conflict wrote output");
 
     // A single UNORM16 count fades to zero at x=0.75. The other mask starts at x=0.7421875.
     // At source column 95 the first coverage is 0.0078125 / 65535, below the conflict threshold.
@@ -543,6 +557,84 @@ void lutFixtures(TGEngine *engine) {
     tg_recipe_destroy(identity);
 }
 
+void spatialRequestOrdering(TGEngine *engine) {
+    constexpr size_t width = 18, height = 10, sampleCount = 4;
+    using Pixels = std::array<float, width * height * 4>;
+    using Mask = std::array<uint8_t, 4 * 3 * 2>;
+    const std::array profiles{TGProfile(TG_PROFILE_SRGB), TGProfile(TG_PROFILE_REC709)};
+    const auto localOps = opsFromRecipe(recipe("0.75"));
+    std::array<TGCompiledRecipe *, 2> grades{
+        compile(engine, recipe("0.5")), compile(engine, recipe("-0.5", "rec709_bt1886_zero_black_v1"))
+    };
+    std::array<std::array<Pixels, sampleCount>, 2> source{}, expected{};
+    std::array<std::array<Mask, sampleCount>, 2> masks{};
+    for (size_t stream = 0; stream < source.size(); ++stream) {
+        for (size_t sample = 0; sample < sampleCount; ++sample) {
+            auto &pixels = source[stream][sample];
+            for (size_t i = 0; i < pixels.size(); i += 4) {
+                pixels[i] = 0.125f + 0.25f * stream;
+                pixels[i + 1] = float((i / 4 + 3 * sample) % 19) / 18;
+                pixels[i + 2] = 0.125f * (sample + 1);
+                pixels[i + 3] = i % 8 == 0 ? 0.25f : 1;
+            }
+            auto &mask = masks[stream][sample];
+            const size_t texel = (sample + 2 * stream) + 4 * stream;
+            mask[texel * 2] = mask[texel * 2 + 1] = 255;
+        }
+    }
+    constexpr size_t tileX = 5, tileY = 3, tileWidth = 7, tileHeight = 4;
+    auto render = [&](size_t stream, size_t sample, bool tile, Pixels &result) {
+        auto input = frame(source[stream][sample].data(), width, height, TG_PROFILE_SRGB);
+        auto output = frame(result.data(), tile ? tileWidth : width, tile ? tileHeight : height, profiles[stream]);
+        auto config = request();
+        config.source_ticks = static_cast<int64_t>(sample);
+        config.source_timescale = 24;
+        if (tile) {
+            config.region_x = tileX;
+            config.region_y = tileY;
+            config.region_width = tileWidth;
+            config.region_height = tileHeight;
+        }
+        const auto &mask = masks[stream][sample];
+        const auto layer = localLayer(localOps, 0.75, mask.data(), mask.size(), 4, 3);
+        const TGResolvedLocalLayersV1 packet{sizeof(packet), config.source_ticks, 24, 1, &layer};
+        TGError error{};
+        error.struct_size = sizeof(error);
+        expect(tg_render_with_local_layers_v1(engine, grades[stream], &input, &output, &config, &packet, &error)
+               == TG_OK, error.detail);
+    };
+    for (size_t stream = 0; stream < source.size(); ++stream) {
+        for (size_t sample = 0; sample < sampleCount; ++sample) {
+            render(stream, sample, false, expected[stream][sample]);
+        }
+    }
+    expect(expected[0][0] != expected[0][1] && expected[0][0] != expected[1][0],
+           "Spatial concurrency fixture must distinguish samples and render streams");
+    auto check = [&](size_t stream, size_t sample, bool tile) {
+        Pixels result{};
+        render(stream, sample, tile, result);
+        const auto &reference = expected[stream][sample];
+        const size_t stride = 4 * (tile ? tileWidth : width);
+        for (size_t y = 0; y < (tile ? tileHeight : height); ++y) {
+            const size_t start = (tile ? (y + tileY) * width + tileX : y * width) * 4;
+            expect(std::equal(result.begin() + y * stride, result.begin() + (y + 1) * stride,
+                              reference.begin() + start, [](float a, float b) {
+                                  return std::bit_cast<uint32_t>(a) == std::bit_cast<uint32_t>(b);
+                              }), "Spatial output differs by request order, ROI, or concurrent stream");
+        }
+    };
+    for (size_t sample : {3, 2, 1, 0, 2, 0, 3, 1}) check(0, sample, false);
+    auto first = std::async(std::launch::async, [&] {
+        for (size_t sample : {2, 0, 3, 1, 3, 1}) check(0, sample, true);
+    });
+    auto second = std::async(std::launch::async, [&] {
+        for (size_t sample : {1, 3, 0, 2, 1, 0}) check(1, sample, true);
+    });
+    first.get();
+    second.get();
+    for (auto *grade : grades) tg_recipe_destroy(grade);
+}
+
 void metalParity(TGEngine *cpu) {
 #ifdef __APPLE__
     TGError error{};
@@ -552,6 +644,7 @@ void metalParity(TGEngine *cpu) {
     signedLocalFixtures(metal);
     appearanceLockFixtures(metal);
     localMaskFixtures(metal);
+    spatialRequestOrdering(metal);
     auto wire = recipe("0.4", "rec709_bt1886_zero_black_v1", "[0.01,0.2,0.53,0.79,0.99]",
                        cubeReference(), "1.25", "1.12", "0.42", "-0.32", "[0.04,0,-0.03]", "[0.02,0.01,0]");
     auto *cpuRecipe = withCube(cpu, wire, false);
@@ -637,6 +730,7 @@ int main() {
     signedLocalFixtures(engine);
     appearanceLockFixtures(engine);
     localMaskFixtures(engine);
+    spatialRequestOrdering(engine);
     frameValidation(engine);
     lutFixtures(engine);
     metalParity(engine);

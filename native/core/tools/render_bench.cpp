@@ -35,6 +35,15 @@ constexpr std::string_view creativeOperations = R"([
     {"op_id":"saturation","params":{"amount":1.25}}
 ])";
 
+constexpr std::string_view reducedExposureOperations = R"([
+    {"op_id":"exposure","params":{"ev":-1}},
+    {"op_id":"balance","params":{"warmth":0,"tint":0}},
+    {"op_id":"contrast","params":{"amount":1}},
+    {"op_id":"curve","params":{"y":[0,0.25,0.5,0.75,1]}},
+    {"op_id":"split_tone","params":{"shadow_rgb":[0,0,0],"highlight_rgb":[0,0,0]}},
+    {"op_id":"saturation","params":{"amount":1}}
+])";
+
 std::string sha256(const void *bytes, size_t count) {
     if (count > UINT32_MAX) throw std::runtime_error("Hash size exceeds benchmark range");
     std::array<unsigned char, CC_SHA256_DIGEST_LENGTH> digest{};
@@ -71,12 +80,12 @@ std::string lutManifestDigest(const std::vector<float> &vertices) {
     return sha256(manifest.data(), manifest.size());
 }
 
-std::string recipe(std::string_view workload, std::string_view lutDigest) {
+std::string recipe(std::string_view operations, std::string_view lutDigest = {}) {
     std::string result = R"({"schema_version":"1.0.0","engine_version":"tg-color-1",
        "source_asset_id":"019bb0b5-0000-7000-8000-000000000001","clip_instance_id":"019bb0b5-0000-7000-8000-000000000002",
        "input_profile_id":"srgb_display_v1","working_space_id":"linear_rec709_d65","output_profile_id":"srgb_display_v1",
        "global_keyframes":[],"local_layers":[],"appearance_locks":[],"global_ops":)";
-    result += workload == "PFM-01" ? identityOperations : creativeOperations;
+    result += operations;
     result += R"(,"global_lut":)";
     if (lutDigest.empty()) {
         result += "null";
@@ -114,6 +123,118 @@ TGFrameView frame(std::vector<float> &rgba, size_t width, size_t height) {
             rgba.size() * sizeof(float), TG_PROFILE_SRGB, 1, 1};
 }
 
+std::vector<float> renderBaseline(TGEngine *engine, std::string_view bytes, const TGFrameView &source) {
+    TGError error{};
+    error.struct_size = sizeof(error);
+    TGCompiledRecipe *unowned = nullptr;
+    if (tg_recipe_compile(engine, reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size(),
+                          &unowned, &error) != TG_OK) throw std::runtime_error(error.detail);
+    std::unique_ptr<TGCompiledRecipe, decltype(&tg_recipe_destroy)> compiled(unowned, &tg_recipe_destroy);
+    std::vector<float> pixels(source.width * source.height * 4);
+    auto output = frame(pixels, source.width, source.height);
+    output.profile = TG_PROFILE_LINEAR;
+    TGRenderRequest request{};
+    request.struct_size = sizeof(request);
+    request.purpose = TG_ANALYSIS;
+    request.output_stage = TG_PRE_CLAMP_WORKING_LINEAR;
+    request.source_timescale = 24;
+    const TGResolvedAppearanceLocksV1 empty{sizeof(empty), 0, 24, 0, nullptr, 0, nullptr};
+    if (tg_render_with_appearance_locks_v1(engine, compiled.get(), &source, &output, &request,
+                                          nullptr, &empty, &error) != TG_OK) {
+        throw std::runtime_error(error.detail);
+    }
+    return pixels;
+}
+
+struct SpatialFixture {
+    uint32_t width = 0;
+    uint32_t height = 0;
+    std::vector<std::vector<uint8_t>> masks;
+    std::vector<TGResolvedLocalLayerV1> layers;
+    std::array<TGResolvedAppearanceLockV1, 2> locks{};
+    std::array<TGResolvedAppearanceBaselineV1, 2> baselines{};
+    std::array<std::string, 2> baselineDigests;
+    std::array<std::vector<float>, 2> baselinePixels;
+
+    SpatialFixture(std::string_view workload, TGEngine *engine, const TGFrameView &source, int64_t end) {
+        size_t count = workload == "PFM-04" ? 4 : workload == "PFM-05" ? 8 : 0;
+        const bool useLocks = workload == "PFM-06";
+        if (!count && !useLocks) return;
+        const double scale = std::min(1.0, 512.0 / static_cast<double>(std::max(source.width, source.height)));
+        width = static_cast<uint32_t>(std::lround(static_cast<double>(source.width) * scale));
+        height = static_cast<uint32_t>(std::lround(static_cast<double>(source.height) * scale));
+        if (width < 12 || height < 12) throw std::runtime_error("Spatial fixture requires a raster at least 12 by 12");
+        masks.resize(useLocks ? locks.size() : count, std::vector<uint8_t>(width * height * 2));
+        for (auto &mask : masks) {
+            if (useLocks) break;
+            layers.push_back({sizeof(TGResolvedLocalLayerV1),
+                reinterpret_cast<const uint8_t *>(creativeOperations.data()), creativeOperations.size(),
+                0.75, mask.data(), mask.size(), width, height});
+        }
+        if (!useLocks) return;
+
+        const std::array gradeBytes{recipe(identityOperations), recipe(reducedExposureOperations)};
+        const std::array<const char *, 2> ids{"019bb0b5-0000-7000-8000-000000000003",
+                                              "019bb0b5-0000-7000-8000-000000000004"};
+        for (size_t i = 0; i < locks.size(); ++i) {
+            baselineDigests[i] = sha256(gradeBytes[i].data(), gradeBytes[i].size());
+            baselinePixels[i] = renderBaseline(engine, gradeBytes[i], source);
+            auto view = frame(baselinePixels[i], source.width, source.height);
+            view.profile = TG_PROFILE_LINEAR;
+            baselines[i] = {sizeof(TGResolvedAppearanceBaselineV1), baselineDigests[i].c_str(), view};
+            locks[i] = {sizeof(TGResolvedAppearanceLockV1), ids[i], baselineDigests[i].c_str(),
+                        0, 24, end, 24, masks[i].data(), masks[i].size(), width, height};
+        }
+    }
+
+    void prepare(size_t sample) {
+        const size_t boxWidth = width / 4;
+        const size_t boxHeight = height / 3;
+        for (size_t i = 0; i < masks.size(); ++i) {
+            auto &mask = masks[i];
+            std::fill(mask.begin(), mask.end(), 0);
+            // Leave a gap between the two lock boxes after bilinear sampling.
+            const size_t x = !layers.empty() ? (sample + 13 * i) % (width - boxWidth + 1)
+                : i * (width - width / 3) + sample % (width / 3 - boxWidth + 1);
+            const size_t y = (sample * (i + 1) + 7 * i) % (height - boxHeight + 1);
+            for (size_t row = y; row < y + boxHeight; ++row) {
+                const size_t start = (row * width + x) * 2;
+                std::fill_n(mask.data() + start, boxWidth * 2, uint8_t{255});
+            }
+        }
+    }
+
+    int render(TGEngine *engine, const TGCompiledRecipe *recipe, const TGFrameView &input,
+               TGFrameView &output, const TGRenderRequest &request, TGError &error) const {
+        if (masks.empty()) return tg_render(engine, recipe, &input, &output, &request, &error);
+        if (!layers.empty()) {
+            const TGResolvedLocalLayersV1 packet{sizeof(packet), request.source_ticks, request.source_timescale,
+                                                 layers.size(), layers.data()};
+            return tg_render_with_local_layers_v1(engine, recipe, &input, &output, &request, &packet, &error);
+        }
+        const TGResolvedAppearanceLocksV1 packet{sizeof(packet), request.source_ticks, request.source_timescale,
+                                                 locks.size(), locks.data(), baselines.size(), baselines.data()};
+        return tg_render_with_appearance_locks_v1(engine, recipe, &input, &output, &request,
+                                                  nullptr, &packet, &error);
+    }
+
+    void writeDigests() const {
+        if (masks.empty()) return;
+        std::cout << ",\"mask_width\":" << width << ",\"mask_height\":" << height
+                  << ",\"local_layers\":" << layers.size() << ",\"appearance_locks\":"
+                  << (layers.empty() ? locks.size() : 0) << ",\"last_mask_sha256\":[";
+        for (size_t i = 0; i < masks.size(); ++i) {
+            if (i) std::cout << ',';
+            std::cout << '"' << sha256(masks[i].data(), masks[i].size()) << '"';
+        }
+        std::cout << "],\"baseline_recipe_wire_sha256\":[";
+        if (layers.empty()) {
+            std::cout << '"' << baselineDigests[0] << "\",\"" << baselineDigests[1] << '"';
+        }
+        std::cout << ']';
+    }
+};
+
 size_t integer(std::string_view text, size_t upper) {
     size_t result = 0;
     auto parsed = std::from_chars(text.data(), text.data() + text.size(), result);
@@ -137,13 +258,14 @@ void distribution(std::vector<double> values) {
 
 int main(int argc, char **argv) {
     if (argc < 5 || argc > 8) {
-        std::cerr << "Usage: tg-render-bench BACKEND PFM-01|PFM-02|PFM-03 WIDTH HEIGHT [WARMUPS] [FRAMES] [REPEATS]\n";
+        std::cerr << "Usage: tg-render-bench BACKEND PFM-01|PFM-02|PFM-03|PFM-04|PFM-05|PFM-06 WIDTH HEIGHT [WARMUPS] [FRAMES] [REPEATS]\n";
         return 2;
     }
     try {
         std::string_view workload = argv[2];
-        if (workload != "PFM-01" && workload != "PFM-02" && workload != "PFM-03") {
-            throw std::runtime_error("Unknown still workload");
+        constexpr std::array workloads{"PFM-01", "PFM-02", "PFM-03", "PFM-04", "PFM-05", "PFM-06"};
+        if (std::find(workloads.begin(), workloads.end(), workload) == workloads.end()) {
+            throw std::runtime_error("Unknown render workload");
         }
         size_t width = integer(argv[3], 32768);
         size_t height = integer(argv[4], 32768);
@@ -159,7 +281,7 @@ int main(int argc, char **argv) {
         if (!engine) throw std::runtime_error(error.detail);
         std::vector<float> lut = workload == "PFM-03" ? lutVertices() : std::vector<float>{};
         auto lutDigest = lut.empty() ? std::string{} : lutManifestDigest(lut);
-        auto recipeJSON = recipe(workload, lutDigest);
+        auto recipeJSON = recipe(workload == "PFM-01" ? identityOperations : creativeOperations, lutDigest);
         TGCompiledRecipe *unowned = nullptr;
         if (tg_recipe_compile(engine.get(), reinterpret_cast<const uint8_t *>(recipeJSON.data()), recipeJSON.size(),
                               &unowned, &error) != TG_OK) throw std::runtime_error(error.detail);
@@ -179,14 +301,17 @@ int main(int argc, char **argv) {
         TGRenderRequest request{};
         request.struct_size = sizeof(request);
         request.purpose = TG_PREVIEW;
-        request.source_timescale = 1;
+        request.source_timescale = 24;
         request.diagnostics = &diagnostics;
+        SpatialFixture spatial(workload, engine.get(), in, static_cast<int64_t>(warmups + frames));
         std::vector<double> abiMilliseconds;
         std::vector<double> gpuMilliseconds;
         for (size_t repeat = 0; repeat < repeats; ++repeat) {
             for (size_t step = 0; step < warmups + frames; ++step) {
+                spatial.prepare(step);
+                request.source_ticks = static_cast<int64_t>(step);
                 auto start = Clock::now();
-                int status = tg_render(engine.get(), compiled.get(), &in, &out, &request, &error);
+                int status = spatial.render(engine.get(), compiled.get(), in, out, request, error);
                 auto elapsed = std::chrono::duration<double, std::milli>(Clock::now() - start);
                 if (status != TG_OK) throw std::runtime_error(error.detail);
                 if (step < warmups) continue;
@@ -195,6 +320,9 @@ int main(int argc, char **argv) {
                     gpuMilliseconds.push_back(static_cast<double>(diagnostics.gpu_elapsed_nanoseconds) / 1e6);
                 }
             }
+        }
+        if (std::string_view(argv[1]) == "metal" && gpuMilliseconds.size() != frames * repeats) {
+            throw std::runtime_error("Metal did not report a completed GPU time for every measured frame");
         }
 
         std::cout << std::setprecision(9)
@@ -211,7 +339,8 @@ int main(int argc, char **argv) {
         distribution(abiMilliseconds);
         std::cout << ",\"gpu_command_ms\":";
         distribution(gpuMilliseconds);
-        std::cout << "}\n";
+        spatial.writeDigests();
+        std::cout << ",\"last_output_rgba_sha256\":\"" << sha256(output.data(), output.size() * sizeof(float)) << "\"}\n";
     } catch (const std::exception &failure) {
         std::cerr << failure.what() << '\n';
         return 1;
