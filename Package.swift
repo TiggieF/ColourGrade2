@@ -21,6 +21,8 @@ var targets: [Target] = [
     .testTarget(name: "ThemeGradeFCPXMLTests", dependencies: ["ThemeGradeFCPXML", "ThemeGradeContracts", "ThemeGradeMedia"],
                 path: "packages/ThemeGradeFCPXML/Tests"),
     .target(name: "ThemeGradePlanning", dependencies: ["ThemeGradeContracts"], path: "packages/ThemeGradePlanning/Sources"),
+    .executableTarget(name: "AnalysisHost", dependencies: ["ThemeGradePlanning", "ThemeGradeContracts"],
+                      path: "apps/macos/AnalysisHost/Sources"),
     .testTarget(name: "ThemeGradePlanningTests", dependencies: ["ThemeGradePlanning", "ThemeGradeContracts"],
                 path: "packages/ThemeGradePlanning/Tests")
 ]

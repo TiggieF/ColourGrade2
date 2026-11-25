@@ -83,11 +83,7 @@ final class Studio {
         let nativeMetal = try? ColorRenderer(backend: .metal)
         renderer = nativeMetal ?? (try? ColorRenderer(backend: .cpu))
         renderBackend = nativeMetal == nil ? .cpu : .metal
-        if let resources = Bundle.main.resourceURL {
-            worker = WorkerClient(root: base.appendingPathComponent("AnalysisStaging", isDirectory: true), resources: resources)
-        } else {
-            worker = nil
-        }
+        worker = WorkerClient(root: base.appendingPathComponent("AnalysisStaging", isDirectory: true), appBundle: .main)
         do { coordinator = try ProjectCoordinator(root: base) }
         catch { coordinator = nil; self.error = error.localizedDescription }
         refreshLibrary()
