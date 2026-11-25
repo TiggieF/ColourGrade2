@@ -90,9 +90,11 @@ public struct LocalLayerV1: Codable, Equatable, Identifiable, Sendable {
 
 extension GradeKeyframe {
     static func validate(_ anchors: [Self]) throws {
-        guard anchors.count <= 10_000,
-              zip(anchors, anchors.dropFirst()).allSatisfy({ $0.sourceTime < $1.sourceTime }) else {
-            throw ContractError.invalid("Keyframes must be unique, ordered and within the recipe limit.")
+        guard anchors.count <= 10_000 else {
+            throw ContractError.invalid("E_RESOURCE_LIMIT: A recipe allows up to 10,000 control keyframes.")
+        }
+        guard zip(anchors, anchors.dropFirst()).allSatisfy({ $0.sourceTime < $1.sourceTime }) else {
+            throw ContractError.invalid("Keyframes must be unique and ordered.")
         }
         for anchor in anchors { try anchor.ops.validated() }
     }
