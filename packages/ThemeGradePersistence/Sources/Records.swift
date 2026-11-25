@@ -75,6 +75,49 @@ public struct StillAssetInput: Sendable {
     }
 }
 
+public enum MediaKind: String, Codable, Sendable {
+    case still, video
+}
+
+public struct VideoAssetInput: Sendable {
+    public let id: UUID
+    public let clipID: UUID
+    public let url: URL
+    public let width: Int
+    public let height: Int
+    public let sourceStart: RationalTime
+    public let sourceEnd: RationalTime
+    public let frameIndex: Data
+    public let codec: String
+    public let bitDepth: Int
+    public let orientation: Int
+    public let profile: ColorProfile
+    public let typeIdentifier: String?
+    public let expectedSourceDigest: String?
+    public let expectedByteLength: Int64?
+
+    public init(id: UUID = UUIDv7.make(), clipID: UUID = UUIDv7.make(), url: URL, width: Int, height: Int,
+                sourceStart: RationalTime, sourceEnd: RationalTime, frameIndex: Data, codec: String,
+                bitDepth: Int, orientation: Int = 1, profile: ColorProfile = .rec709, typeIdentifier: String? = nil,
+                expectedSourceDigest: String? = nil, expectedByteLength: Int64? = nil) {
+        self.id = id
+        self.clipID = clipID
+        self.url = url
+        self.width = width
+        self.height = height
+        self.sourceStart = sourceStart
+        self.sourceEnd = sourceEnd
+        self.frameIndex = frameIndex
+        self.codec = codec
+        self.bitDepth = bitDepth
+        self.orientation = orientation
+        self.profile = profile
+        self.typeIdentifier = typeIdentifier
+        self.expectedSourceDigest = expectedSourceDigest
+        self.expectedByteLength = expectedByteLength
+    }
+}
+
 public struct AssetRecord: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let sha256: String
@@ -85,6 +128,9 @@ public struct AssetRecord: Identifiable, Equatable, Sendable {
     public let width: Int
     public let height: Int
     public let orientation: Int
+    public let mediaKind: MediaKind
+    public let frameIndexDigest: String?
+    public let sourceRange: RationalRange?
 }
 
 public struct ClipRecord: Identifiable, Equatable, Sendable {

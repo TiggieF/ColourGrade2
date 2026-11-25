@@ -143,6 +143,48 @@ final class CoordinatorTests: XCTestCase {
         }
     }
 
+    func testVideoOccurrenceBindsExactPresentationIndexAndSourceIdentity() throws {
+        try withTemporaryLibrary { root in
+            let state = try ProjectCoordinator(root: root)
+            let theme = try state.createTheme(name: "Video")
+            let project = try state.createProject(name: "VFR", themeID: theme.id)
+            let source = root.appending(path: "Fixture.mov")
+            let storedBytes = Data("Canonical coordinator test source bytes".utf8)
+            try storedBytes.write(to: source)
+            let start = try RationalTime(ticks: 3, timescale: 1000)
+            let end = try RationalTime(ticks: 63, timescale: 1000)
+            let index = Data("""
+                {"schema_version":"1.0.0","samples":[
+                    {"sample_index":0,"pts":{"ticks":"3","timescale":1000},"duration":{"ticks":"1","timescale":50},
+                     "decode_sample_reference":1,"is_sync_sample":true},
+                    {"sample_index":1,"pts":{"ticks":"23","timescale":1000},"duration":{"ticks":"1","timescale":25},
+                     "decode_sample_reference":0,"is_sync_sample":false}
+                ]}
+                """.utf8)
+            let input = VideoAssetInput(url: source, width: 320, height: 240, sourceStart: start, sourceEnd: end,
+                                        frameIndex: index, codec: "h264", bitDepth: 8,
+                                        expectedSourceDigest: ContentDigest.sha256(storedBytes))
+            let recipe = RecipeV1(sourceAssetID: input.id, clipInstanceID: input.clipID, inputProfileID: .rec709)
+            let receipt = try state.importVideo(projectID: project.id, expectedRevision: 1, asset: input, recipe: recipe)
+            XCTAssertEqual(receipt.afterRevision, 2)
+            let asset = try state.asset(id: input.id)
+            XCTAssertEqual(asset.mediaKind, .video)
+            XCTAssertEqual(asset.sourceRange?.start, start)
+            XCTAssertEqual(asset.sourceRange?.end, end)
+            XCTAssertEqual(try state.clipSourceRange(clipID: input.clipID), asset.sourceRange)
+            XCTAssertEqual(try state.shots(assetID: input.id).map(\.range), [asset.sourceRange])
+            let persisted = try state.artifact(digest: XCTUnwrap(asset.frameIndexDigest))
+            XCTAssertEqual(persisted, try CanonicalJSON.canonicalize(index))
+            XCTAssertEqual(try state.sourceURL(assetID: input.id).lastPathComponent, source.lastPathComponent)
+            let instruction = try state.recordInstruction(projectID: project.id, expectedRevision: 2, clipID: input.clipID,
+                                                          text: "Keep the original.", scope: .shot)
+            XCTAssertEqual(instruction.afterRevision, 3)
+            XCTAssertEqual(try state.feedback(projectID: project.id).last?.kind, "user_utterance")
+            XCTAssertEqual(try Data(contentsOf: source), storedBytes)
+            try state.verifyIntegrity()
+        }
+    }
+
     func testReferenceImportAndSelectionAreScopedAndVersioned() throws {
         try withTemporaryLibrary { root in
             let state = try ProjectCoordinator(root: root)

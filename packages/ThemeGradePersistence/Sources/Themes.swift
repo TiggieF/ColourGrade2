@@ -164,15 +164,15 @@ extension ProjectCoordinator {
             shotID = try required("SELECT id FROM shots WHERE source_asset_id=? ORDER BY id LIMIT 1",
                                   [.uuid(clip.sourceAssetID)], label: "Imported still shot").id("id")
         }
-        let rangePresent = clipID != nil
+        let range = try clipID.map { try Self.indexedRange(clipSourceRange(clipID: $0)) }
         let payloadDigest = try registerJSON(payload, role: "feedback_payload", at: now)
         try db.execute("""
             INSERT INTO feedback_events(id,kind,actor,explicit,scope,project_id,theme_id,theme_version_id,clip_instance_id,
                 shot_id,grade_version_id,start_ticks,end_ticks,timescale,payload_sha256,created_at)
             VALUES(?,?,'user',1,?,?,?,?,?,?,?,?,?,?,?,?)
             """, [.uuid(id), .text(kind), .text(scope.rawValue), .uuid(project?.id), .uuid(themeID), .uuid(version),
-                  .uuid(clipID), .uuid(shotID), .uuid(gradeID), rangePresent ? .int(0) : .null,
-                  rangePresent ? .int(1) : .null, rangePresent ? .int(1) : .null, .text(payloadDigest), .text(now)])
+                  .uuid(clipID), .uuid(shotID), .uuid(gradeID), .revision(range?.start),
+                  .revision(range?.end), .revision(range?.scale), .text(payloadDigest), .text(now)])
         return id
     }
 

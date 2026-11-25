@@ -1,0 +1,212 @@
+import Foundation
+import ThemeGradeContracts
+
+public struct ShotRecord: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let sourceAssetID: UUID
+    public let range: RationalRange
+    public let segmentationDigest: String
+}
+
+extension ProjectCoordinator {
+    private static let allowedVideoCodecs: Set<String> = [
+        "avc1", "h264", "H.264", "apcn", "apch", "prores422", "prores422hq", "ProRes 422", "ProRes 422 HQ",
+        "hvc1", "hev1", "hevc", "HEVC"
+    ]
+
+    public func importVideo(projectID: UUID, expectedRevision: Int64, asset input: VideoAssetInput, recipe: RecipeV1,
+                            commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
+        try Self.validateID(input.id)
+        try Self.validateID(input.clipID)
+        try recipe.validated()
+        guard recipe.sourceAssetID == input.id, recipe.clipInstanceID == input.clipID,
+              recipe.inputProfileID == input.profile, recipe.globalOps == .identity, recipe.globalLUT == nil,
+              recipe.globalKeyframes.isEmpty else {
+            throw PersistenceError.invalid("Video import requires an identity recipe for the declared occurrence")
+        }
+        let geometrySupported = input.width > 0 && input.height > 0 &&
+            ((input.width <= 4096 && input.height <= 2160) || (input.width <= 2160 && input.height <= 4096))
+        guard geometrySupported, [8, 10].contains(input.bitDepth), (1...8).contains(input.orientation),
+              input.profile == .rec709, Self.allowedVideoCodecs.contains(input.codec),
+              !input.frameIndex.isEmpty, input.frameIndex.count <= 64 * 1024 * 1024 else {
+            throw PersistenceError.invalid("Video does not fit the supported SDR codec, dimension or index profile")
+        }
+        let range = try RationalRange(start: input.sourceStart, end: input.sourceEnd)
+        let interval = try Self.indexedRange(range)
+        let duration = interval.end.subtractingReportingOverflow(interval.start)
+        guard !duration.overflow, duration.partialValue <= 1800 * interval.scale else {
+            throw PersistenceError.invalid("Video is longer than 30 source minutes")
+        }
+        let indexed = try CanonicalJSON.canonicalize(input.frameIndex)
+        try Self.verifyFrameIndex(indexed, sourceRange: range)
+        let indexDigest = ContentDigest.sha256(indexed)
+        let checked = try fingerprintFile(input.url)
+        guard checked.length > 0 else { throw PersistenceError.invalid("Empty video source") }
+        guard input.expectedSourceDigest.map({ $0 == checked.digest }) ?? true,
+              input.expectedByteLength.map({ $0 == checked.length }) ?? true else {
+            throw PersistenceError.conflict("Video changed since native media probing")
+        }
+        let bookmark = try bookmarkForSource(input.url)
+        let rangeValue = try WireValue.encode(range)
+        let manifest: [String: WireValue] = [
+            "schema_version": "1.0.0", "source_sha256": .string(checked.digest), "byte_length": .string(String(checked.length)),
+            "media_kind": "video", "name": .string(input.url.lastPathComponent), "container": .text(input.typeIdentifier),
+            "codec": .string(input.codec), "bit_depth": .int(Int64(input.bitDepth)),
+            "width": .int(Int64(input.width)), "height": .int(Int64(input.height)), "orientation": .int(Int64(input.orientation)),
+            "source_profile_id": .string(input.profile.rawValue), "profile_provenance": "verified_media",
+            "frame_index_sha256": .string(indexDigest), "source_range": rangeValue
+        ]
+        return try mutation(commandID: commandID, type: "ImportAsset", projectID: projectID, expectedRevision: expectedRevision,
+                            payload: ["source_asset_id": .uuid(input.id), "clip_instance_id": .uuid(input.clipID),
+                                      "import_manifest": .object(manifest), "location": .string(input.url.absoluteString),
+                                      "recipe": WireValue.encode(recipe)]) { project, now in
+            guard let project else { throw PersistenceError.missing("Project") }
+            _ = try register(indexed, mediaType: "application/json", role: "frame_index", at: now)
+            let probe = try registerJSON(manifest, role: "import_manifest", at: now)
+            try edge(probe, indexDigest, role: "frame_index")
+            try db.execute("""
+                INSERT INTO source_assets(id,source_sha256,media_kind,byte_length,probe_sha256,created_at) VALUES(?,?,'video',?,?,?)
+                """, [.uuid(input.id), .text(checked.digest), .int(checked.length), .text(probe), .text(now)])
+            try insertLocator(assetID: input.id, digest: checked.digest, bookmark: bookmark, at: now)
+
+            let mappingID = Self.newID()
+            let gradeID = Self.newID()
+            let mapping = try registerJSON(["schema_version": "1.0.0", "kind": "video", "source_range": rangeValue,
+                                            "frame_index_digest": .string(indexDigest),
+                                            "rate": .object(["numerator": "1", "denominator": "1"])] as [String: WireValue],
+                                           role: "clip_mapping", at: now)
+            try edge(mapping, indexDigest, role: "frame_index")
+            try db.execute("INSERT INTO clip_instances(id,project_id,source_asset_id,created_at) VALUES(?,?,?,?)",
+                           [.uuid(input.clipID), .uuid(projectID), .uuid(input.id), .text(now)])
+            try db.execute("""
+                INSERT INTO clip_mapping_versions(id,clip_instance_id,source_start_ticks,source_end_ticks,source_timescale,mapping_sha256,created_at)
+                VALUES(?,?,?,?,?,?,?)
+                """, [.uuid(mappingID), .uuid(input.clipID), .int(interval.start), .int(interval.end),
+                      .int(interval.scale), .text(mapping), .text(now)])
+            let shotMap = try registerJSON(["schema_version": "1.0.0", "kind": "initial", "source_range": rangeValue,
+                                            "frame_index_digest": .string(indexDigest)] as [String: WireValue],
+                                           role: "shot_segmentation", at: now)
+            try edge(shotMap, indexDigest, role: "frame_index")
+            try db.execute("INSERT INTO shots(id,source_asset_id,start_ticks,end_ticks,timescale,segmentation_sha256) VALUES(?,?,?,?,?,?)",
+                           [.uuid(Self.newID()), .uuid(input.id), .int(interval.start), .int(interval.end),
+                            .int(interval.scale), .text(shotMap)])
+            try insertGrade(id: gradeID, parentID: nil, mappingID: mappingID, project: project, recipe: recipe,
+                            provenance: "import_identity", label: "Original video", now: now)
+            try db.execute("UPDATE clip_instances SET current_mapping_version_id=?,working_grade_version_id=? WHERE id=?",
+                           [.uuid(mappingID), .uuid(gradeID), .uuid(input.clipID)])
+            return Mutation(bindings: ["clip": input.clipID, "source_asset": input.id, "grade": gradeID], semantic: true)
+        }
+    }
+
+    private static func verifyFrameIndex(_ data: Data, sourceRange: RationalRange) throws {
+        struct Index: Decodable {
+            struct Sample: Decodable {
+                let sampleIndex: Int
+                let pts: RationalTime
+                let duration: RationalTime
+                let decodeSampleReference: Int
+                let isSyncSample: Bool
+
+                enum CodingKeys: String, CodingKey {
+                    case sampleIndex = "sample_index", pts, duration
+                    case decodeSampleReference = "decode_sample_reference", isSyncSample = "is_sync_sample"
+                }
+            }
+
+            let schemaVersion: String
+            let samples: [Sample]
+
+            enum CodingKeys: String, CodingKey { case schemaVersion = "schema_version", samples }
+        }
+
+        let index = try CanonicalJSON.decode(Index.self, from: data)
+        guard index.schemaVersion == "1.0.0", !index.samples.isEmpty, index.samples.count <= 110_000,
+              index.samples.first?.pts == sourceRange.start else {
+            throw PersistenceError.invalid("Frame index begins outside the declared presentation range")
+        }
+        let zero = try RationalTime(ticks: 0, timescale: 1)
+        var previousPTS: RationalTime?
+        var lastEnd: RationalTime?
+        var refs = Set<Int>()
+        for (offset, sample) in index.samples.enumerated() {
+            guard sample.sampleIndex == offset, sample.duration > zero,
+                  sample.decodeSampleReference >= 0, sample.decodeSampleReference < index.samples.count,
+                  refs.insert(sample.decodeSampleReference).inserted,
+                  previousPTS.map({ $0 < sample.pts }) ?? true,
+                  lastEnd.map({ $0 == sample.pts }) ?? true else {
+                throw PersistenceError.invalid("Frame index has invalid presentation or decode ordering")
+            }
+            let scales = try commonTimeScale(sample.pts, sample.duration)
+            let end = scales.first.addingReportingOverflow(scales.second)
+            guard !end.overflow else { throw PersistenceError.invalid("Frame end exceeds the indexed time representation") }
+            lastEnd = try RationalTime(ticks: end.partialValue, timescale: Int32(scales.scale))
+            previousPTS = sample.pts
+        }
+        guard lastEnd == sourceRange.end else {
+            throw PersistenceError.invalid("Frame index ends outside the declared presentation range")
+        }
+    }
+
+    public func clipSourceRange(clipID: UUID) throws -> RationalRange {
+        try locked {
+            let row = try required("""
+                SELECT m.source_start_ticks,m.source_end_ticks,m.source_timescale FROM clip_instances c
+                JOIN clip_mapping_versions m ON m.id=c.current_mapping_version_id AND m.clip_instance_id=c.id WHERE c.id=?
+                """, [.uuid(clipID)], label: "Current clip source range")
+            return try RationalRange(start: RationalTime(ticks: row.int("source_start_ticks"), timescale: Int32(row.int("source_timescale"))),
+                                     end: RationalTime(ticks: row.int("source_end_ticks"), timescale: Int32(row.int("source_timescale"))))
+        }
+    }
+
+    static func indexedRange(_ range: RationalRange) throws -> (start: Int64, end: Int64, scale: Int64) {
+        let shared = try commonTimeScale(range.start, range.end)
+        return (shared.first, shared.second, shared.scale)
+    }
+
+    private static func commonTimeScale(_ first: RationalTime, _ second: RationalTime) throws
+    -> (first: Int64, second: Int64, scale: Int64) {
+        let a = Int64(first.timescale)
+        let b = Int64(second.timescale)
+        var x = a
+        var y = b
+        while y != 0 { (x, y) = (y, x % y) }
+        let scale = a / x * b
+        let start = first.ticks.multipliedReportingOverflow(by: scale / a)
+        let end = second.ticks.multipliedReportingOverflow(by: scale / b)
+        guard scale <= Int64(Int32.max), !start.overflow, !end.overflow else {
+            throw PersistenceError.invalid("Source range cannot be indexed exactly")
+        }
+        return (start.partialValue, end.partialValue, scale)
+    }
+
+    public func shots(assetID: UUID) throws -> [ShotRecord] {
+        try locked {
+            try db.query("SELECT * FROM shots WHERE source_asset_id=?", [.uuid(assetID)]).map { row in
+                let scale = try Int32(row.int("timescale"))
+                let range = try RationalRange(start: RationalTime(ticks: row.int("start_ticks"), timescale: scale),
+                                              end: RationalTime(ticks: row.int("end_ticks"), timescale: scale))
+                return try ShotRecord(id: row.id("id"), sourceAssetID: assetID, range: range,
+                                      segmentationDigest: row.text("segmentation_sha256"))
+            }.sorted { $0.range.start < $1.range.start }
+        }
+    }
+
+    public func recordInstruction(projectID: UUID, expectedRevision: Int64, clipID: UUID, text: String,
+                                  scope: FeedbackScope = .shot, commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
+        let text = text.precomposedStringWithCanonicalMapping
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.utf8.count <= 16000,
+              scope != .region else { throw PersistenceError.invalid("Instruction or scope is not supported") }
+        let feedback: [String: WireValue] = [
+            "schema_version": "1.0.0", "kind": "user_utterance", "text": .string(text), "context_id": .null
+        ]
+        return try mutation(commandID: commandID, type: "RecordFeedback", projectID: projectID, expectedRevision: expectedRevision,
+                            payload: ["clip_instance_id": .uuid(clipID), "scope": .string(scope.rawValue), "feedback": .object(feedback)]) {
+            project, now in
+            guard let project else { throw PersistenceError.missing("Project") }
+            let clip = try requireClip(clipID, projectID: projectID)
+            let event = try insertFeedback(kind: "user_utterance", scope: scope, project: project, clipID: clipID,
+                                           gradeID: clip.workingGradeID, payload: feedback, now: now)
+            return Mutation(bindings: ["clip": clipID, "feedback": event], semantic: true)
+        }
+    }
+}

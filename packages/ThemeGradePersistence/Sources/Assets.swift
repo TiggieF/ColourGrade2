@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 import ThemeGradeContracts
@@ -54,17 +55,74 @@ extension ProjectCoordinator {
                   let profile = ColorProfile(rawValue: profileRaw),
                   let width = manifest["width"]?.intValue,
                   let height = manifest["height"]?.intValue,
-                  let orientation = manifest["orientation"]?.intValue else {
-                throw PersistenceError.corrupt("Invalid still probe manifest")
+                  let orientation = manifest["orientation"]?.intValue,
+                  let mediaKind = MediaKind(rawValue: try row.text("media_kind")) else {
+                throw PersistenceError.corrupt("Invalid asset probe manifest")
+            }
+            let index = manifest["frame_index_sha256"]?.stringValue
+            let range: RationalRange?
+            if mediaKind == .video {
+                guard let value = manifest["source_range"], index != nil else {
+                    throw PersistenceError.corrupt("Video probe is missing its exact time range or frame index")
+                }
+                range = try CanonicalJSON.decode(RationalRange.self, from: CanonicalJSON.encode(value))
+            } else {
+                range = nil
             }
             return try AssetRecord(id: id, sha256: row.text("source_sha256"), byteLength: row.int("byte_length"),
                                    probeDigest: digest, name: filename, profile: profile, width: Int(width),
-                                   height: Int(height), orientation: Int(orientation))
+                                   height: Int(height), orientation: Int(orientation), mediaKind: mediaKind,
+                                   frameIndexDigest: index, sourceRange: range)
         }
     }
 
     public func sourceURL(assetID: UUID) throws -> URL {
-        try resolvedSource(assetID: assetID).url
+        try locked {
+            let original = try asset(id: assetID)
+            for location in try sourceLocations(assetID) {
+                guard let url = try? sourceLocationURL(row: location),
+                      let actual = try? fingerprintFile(url),
+                      actual.length == original.byteLength, actual.digest == original.sha256 else { continue }
+                return url
+            }
+            throw PersistenceError.missing("Relink \(original.name) to a file matching its original SHA-256")
+        }
+    }
+
+    func sourceLocations(_ assetID: UUID) throws -> [SQLRow] {
+        try db.query("SELECT * FROM source_locations WHERE source_asset_id=? ORDER BY last_verified_at DESC,id DESC",
+                     [.uuid(assetID)])
+    }
+
+    func fingerprintFile(_ url: URL) throws -> (digest: String, length: Int64) {
+        guard url.isFileURL else { throw PersistenceError.invalid("Expected a local source file") }
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { throw PersistenceError.missing("Source file \(url.lastPathComponent)") }
+        defer { close(fd) }
+        var before = stat()
+        guard fstat(fd, &before) == 0, (before.st_mode & S_IFMT) == S_IFREG else {
+            throw PersistenceError.invalid("Expected a regular source file")
+        }
+        var hasher = SHA256()
+        var count: Int64 = 0
+        var buffer = Data(count: 1_048_576)
+        while true {
+            let length = buffer.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+            if length < 0, errno == EINTR { continue }
+            guard length >= 0 else { throw PersistenceError.corrupt("Cannot read source while hashing") }
+            if length == 0 { break }
+            hasher.update(data: buffer.prefix(length))
+            count += Int64(length)
+        }
+        var after = stat()
+        guard fstat(fd, &after) == 0, after.st_size == count, before.st_size == count,
+              before.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec,
+              before.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec else {
+            throw PersistenceError.conflict("Source changed while it was being verified")
+        }
+        return (hasher.finalize().map { String(format: "%02x", $0) }.joined(), count)
     }
 
     public func sourceData(assetID: UUID) throws -> Data {
@@ -74,8 +132,7 @@ extension ProjectCoordinator {
     private func resolvedSource(assetID: UUID) throws -> (url: URL, bytes: Data) {
         try locked {
             let original = try asset(id: assetID)
-            let locations = try db.query("SELECT * FROM source_locations WHERE source_asset_id=? ORDER BY last_verified_at DESC,id DESC",
-                                         [.uuid(assetID)])
+            let locations = try sourceLocations(assetID)
             for location in locations {
                 guard let url = try? sourceLocationURL(row: location) else { continue }
                 let bytes: Data?
@@ -154,7 +211,7 @@ extension ProjectCoordinator {
         try insertLocator(assetID: asset.id, digest: digest, bookmark: bookmark, at: now)
     }
 
-    private func insertLocator(assetID: UUID, digest: String, bookmark: Data?, at time: String) throws {
+    func insertLocator(assetID: UUID, digest: String, bookmark: Data?, at time: String) throws {
         let path = "objects/sha256/\(digest.prefix(2))/\(digest.dropFirst(2).prefix(2))/\(digest)"
         try db.execute("""
             INSERT INTO source_locations(id,source_asset_id,locator_kind,bookmark,managed_relative_path,verified_sha256,last_verified_at)
@@ -232,9 +289,9 @@ extension ProjectCoordinator {
     public func relinkAsset(projectID: UUID, expectedRevision: Int64, assetID: UUID, url: URL,
                             commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
         let original = try asset(id: assetID)
-        let data = try readFile(url, maximumBytes: original.byteLength)
-        let digest = ContentDigest.sha256(data)
-        guard data.count == original.byteLength, digest == original.sha256 else {
+        let checked = try fingerprintFile(url)
+        let digest = checked.digest
+        guard checked.length == original.byteLength, digest == original.sha256 else {
             throw PersistenceError.conflict("Relink candidate differs from the original media")
         }
         let bookmark = try bookmarkForSource(url)

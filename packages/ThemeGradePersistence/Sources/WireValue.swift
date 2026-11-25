@@ -51,6 +51,11 @@ enum WireValue: Codable, ExpressibleByStringLiteral, ExpressibleByIntegerLiteral
         return nil
     }
 
+    var boolValue: Bool? {
+        if case let .bool(value) = self { return value }
+        return nil
+    }
+
     var arrayValue: [WireValue]? {
         if case let .array(value) = self { return value }
         return nil

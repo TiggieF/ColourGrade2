@@ -318,7 +318,7 @@ extension ProjectCoordinator {
             }
             var payload = request
             payload["technical_fingerprint"] = .string(fingerprint)
-            payload["source_range"] = Self.stillRange
+            payload["source_range"] = try WireValue.encode(clipSourceRange(clipID: clipID))
             let id = try insertFeedback(kind: "pairwise_judgment", scope: scope, project: project,
                                         clipID: clipID, gradeID: nil, payload: payload, now: now)
             try db.execute("""
