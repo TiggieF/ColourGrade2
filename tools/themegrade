@@ -102,10 +102,15 @@ PY
         2>&1 | tee "$trial/run-$run.log"
     done
     ;;
+  benchmark-video-preview)
+    [[ "$#" == 2 && -f "$2" ]] || { printf '%s\n' 'Usage: tools/themegrade benchmark-video-preview SOURCE' >&2; exit 64; }
+    trial="$(mktemp -d "$root/.build/benchmark-video-preview.XXXXXX")"
+    "$bundle/Contents/MacOS/ThemeGrade" --benchmark-video-preview "$trial" "$2"
+    ;;
   probe-capabilities)
     "$bundle/Contents/MacOS/ThemeGrade" --probe-capabilities \
       "$root/.build/evidence/native-capabilities.json"
     ;;
   check-spec-links) "$python" tools/check-spec.py ;;
-  *) printf '%s\n' 'Usage: tools/themegrade bootstrap|contracts|fixtures|test-core|test-worker|test-native|package|smoke|smoke-video|benchmark|benchmark-video|probe-capabilities|check-spec-links' >&2; exit 64 ;;
+  *) printf '%s\n' 'Usage: tools/themegrade bootstrap|contracts|fixtures|test-core|test-worker|test-native|package|smoke|smoke-video|benchmark|benchmark-video|benchmark-video-preview|probe-capabilities|check-spec-links' >&2; exit 64 ;;
 esac

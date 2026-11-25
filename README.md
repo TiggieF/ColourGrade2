@@ -4,7 +4,7 @@ ThemeGrade is a native Apple Silicon Mac app for offline still and SDR video gra
 
 Open `dist/ThemeGrade.app` after packaging. Choose **Open Sample** to try the still workflow. The **Import** menu opens either a still or the separate **Video Grading** window. The project library saves immutable grade versions, their source bindings and explicitly approved theme evidence.
 
-In Video Grading, **Fit** identifies when the viewer uses a proxy. Choose **100%** while paused to inspect the source at native pixel size. Playback switches back to Fit.
+In Video Grading, **Fit** identifies when the viewer uses a proxy. Choose **100%** while paused to inspect the source at native pixel size. Playback switches back to Fit. Exposure and saturation update the preview as a draft. **Save Scoped Grade** commits the draft.
 
 ## Develop on macOS
 
@@ -30,6 +30,6 @@ tools/make-video-fixtures
 tools/themegrade smoke-video "$PWD"/.build/video-fixtures/{cfr-h264.mp4,prores-hq.mov,portrait-vfr.mp4}
 ```
 
-Run `tools/themegrade benchmark-video /path/to/tagged-sdr-clip.mp4` for three isolated ProRes master exports. It retains the verified masters and timing, memory and thermal-state logs under `.build/benchmark-video.*`.
+Run `tools/themegrade benchmark-video /path/to/tagged-sdr-clip.mp4` for three ProRes master exports. It retains the verified masters and timing, memory and thermal-state logs under `.build/benchmark-video.*`. Run `tools/themegrade benchmark-video-preview /path/to/tagged-sdr-clip.mp4` to measure warm draft updates and uncached seeks through the native viewer model.
 
 Product stage and acceptance decisions live in [the specification](docs/spec/00_START_HERE.md). Use [the handoff](themegrade-spec/17_CODEX_HANDOFF.md) for the active checkpoint and [development evidence](docs/development-evidence.md) for verified results.

@@ -33,7 +33,7 @@ struct VideoWorkspace: View {
                     Menu("Export") {
                         Button("ProRes 422 HQ Master…") { video.exportVideo(.masterProRes422HQ) }
                         Button("H.264 Review Copy…") { video.exportVideo(.reviewH264) }
-                    }.disabled(video.operation != nil)
+                    }.disabled(video.operation != nil || video.hasDraftControls)
                 }
             }.padding(14)
             Divider()
@@ -98,10 +98,16 @@ struct VideoWorkspace: View {
                             ForEach(VideoStudio.VideoEditScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }
                         LabeledContent("Exposure", value: video.exposure.formatted(.number.precision(.fractionLength(2))) + " EV")
-                        Slider(value: $video.exposure, in: -4...4).accessibilityLabel("Video exposure")
+                        Slider(value: Binding(get: { video.exposure }, set: { video.previewDraft(exposure: $0) }),
+                               in: -4...4).accessibilityLabel("Video exposure")
                         LabeledContent("Saturation", value: video.saturation.formatted(.number.precision(.fractionLength(2))))
-                        Slider(value: $video.saturation, in: 0...2).accessibilityLabel("Video saturation")
+                        Slider(value: Binding(get: { video.saturation }, set: { video.previewDraft(saturation: $0) }),
+                               in: 0...2).accessibilityLabel("Video saturation")
                         Button("Save Scoped Grade") { video.applyGrade() }.buttonStyle(.borderedProminent)
+                        if video.hasDraftControls {
+                            Text("Unsaved adjustments").font(.caption).foregroundStyle(.secondary)
+                            Button("Discard Draft") { video.seek(video.sample) }
+                        }
                         if !video.cuts.isEmpty {
                             Button("Match Exposure Across Shots…") { sceneMatch = video.prepareSceneMatch() }
                                 .disabled(video.operation != nil)
@@ -121,10 +127,10 @@ struct VideoWorkspace: View {
                         Divider()
                         VideoExportRecoveryView(video: video)
                         VideoReferenceControls(video: video)
-                        VideoOfflineControls(video: video)
+                        VideoOfflineControls(video: video).disabled(video.hasDraftControls)
                         Button("Add Another Occurrence") { video.duplicateOccurrence() }.disabled(video.operation != nil)
                         #if THEMEGRADE_PROVIDER_UI
-                        VideoDirectionControls(video: video, cloud: cloud)
+                        VideoDirectionControls(video: video, cloud: cloud).disabled(video.hasDraftControls)
                         #endif
                     }.padding(14)
                 }.frame(minWidth: 250, idealWidth: 300, maxWidth: 360)

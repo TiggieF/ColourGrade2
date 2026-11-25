@@ -2,6 +2,22 @@ import XCTest
 @testable import ThemeGradeContracts
 
 final class VideoGradeTests: XCTestCase {
+    func testFirstShotEditHoldsUntilTheNextShotAndRestoresItsBaseline() throws {
+        let times = try (0..<20).map { try RationalTime(ticks: Int64($0), timescale: 1) }
+        let baseline = RecipeV1(sourceAssetID: UUIDv7.make(), clipInstanceID: UUIDv7.make(), inputProfileID: .rec709)
+        var firstShot = OpsV1.identity
+        firstShot.exposureEV = 1
+        let shot = try RationalRange(start: times[0], end: times[10])
+        let revised = try baseline.replacing(shot, with: firstShot, sampleTimes: times)
+        XCTAssertEqual(revised.globalKeyframes, [
+            GradeKeyframe(sourceTime: times[0], ops: firstShot, interpolation: .hold),
+            GradeKeyframe(sourceTime: times[10], ops: .identity, interpolation: .hold),
+        ])
+        for index in times.indices.reversed() {
+            XCTAssertEqual(revised.resolved(at: times[index]).globalOps, index < 10 ? firstShot : .identity)
+        }
+    }
+
     func testScopedEditKeepsEarlierAndLaterSampleStatesExactly() throws {
         let times = try (0..<16).map { try RationalTime(ticks: Int64($0) * 1001, timescale: 24000) }
         var recipe = RecipeV1(sourceAssetID: UUIDv7.make(), clipInstanceID: UUIDv7.make(), inputProfileID: .rec709)

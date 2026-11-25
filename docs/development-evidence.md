@@ -66,6 +66,13 @@ The viewer candidate's 72-frame overlap retest completed in 26.272 s, with 406.2
 
 The `tools/themegrade benchmark-video SOURCE` command runs three fresh app processes with the same global grade and uses the native ProRes writer with source audio enabled. It checks every reopened presentation interval and saves the build manifest, master, hashes, PCM sample count, wall time, thermal state and process RSS for each run. A short AAC fixture preflight retained 24 frames and 48,000 PCM samples.
 
+### P2 acceptance extensions
+
+- The first 60-second UHD master retained 1,440 exact 24 fps presentation intervals and 2,880,000 PCM samples. FFmpeg independently confirmed every interval and all 60 audio impulse positions, with zero sample offset. Export took 410.280 s, or 6.84× clip length. Peak RSS was 928,743,424 bytes and thermal state was nominal at both endpoints. The run used the `65dac9d` package. Development validation briefly overlapped the timed series. Record it as observed throughput on this Mac.
+- Direct Core Video tests cover all eight orientations, including mirrors, on an asymmetric source. The pre-render 10-bit ramp preserves all 1,024 values, including values outside the nominal range. The V16 and V17 exact-time cases cover hold restoration at a shot boundary and a scoped edit inside a linear interval.
+- The packaged importer rejected PQ, HLG and Log fixtures. It also rejected tagged SDR fixtures at 61 fps, 4160 pixels wide and 1801 seconds long before creating a project. The raw results are in `.build/evidence/p2-media-negative.log`.
+- The native worker connection has bounded writes and reads, one active worker slot, version and handler negotiation, and input staging limits. Native tests passed write timeout, cancellation during a blocked write, closed pipes and malformed JSON. The packaged worker still completed both still smokes and all six video fixture smokes. The latest native suite ran 46 tests, and the worker suite ran 13 tests.
+
 ### Acceptance limits
 
 - The native keyboard/AX work demonstrated import, named controls, exposure save, reopen, playback and scoped video edits. The full VoiceOver and Reduce Motion walkthrough required for G-P1 remains open.

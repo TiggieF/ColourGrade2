@@ -9,15 +9,17 @@ import ThemeGradePlanning
 
 @MainActor
 enum VideoWorkflowVerification {
-    static func run() -> Never {
+    static func run(previewOnly: Bool = false) -> Never {
         let arguments = ProcessInfo.processInfo.arguments
         Task {
             do {
+                guard arguments.count >= 4 else { throw ContractError.invalid("Supply an output folder and at least one video fixture.") }
                 let root = URL(fileURLWithPath: arguments[2], isDirectory: true)
                 let fixtureURLs = arguments.dropFirst(3).map { URL(fileURLWithPath: $0) }
                 guard !fixtureURLs.isEmpty else { throw ContractError.invalid("Supply at least one video fixture.") }
                 for url in fixtureURLs {
-                    try await exercise(url: url, output: root.appendingPathComponent(url.deletingPathExtension().lastPathComponent))
+                    try await exercise(url: url, output: root.appendingPathComponent(url.deletingPathExtension().lastPathComponent),
+                                       previewOnly: previewOnly)
                 }
                 exit(EXIT_SUCCESS)
             } catch {
@@ -29,7 +31,7 @@ enum VideoWorkflowVerification {
         fatalError("Video verification run loop exited.")
     }
 
-    private static func exercise(url: URL, output: URL) async throws {
+    private static func exercise(url: URL, output: URL, previewOnly: Bool) async throws {
         let readStart = ContinuousClock.now
         let source = try await VideoMedia.inspect(url)
         let indexTime = readStart.duration(to: .now)
@@ -47,6 +49,10 @@ enum VideoWorkflowVerification {
         let original = RecipeV1(sourceAssetID: inputs.id, clipInstanceID: inputs.clipID, inputProfileID: .rec709)
         _ = try state.importVideo(projectID: project.id, expectedRevision: project.revision, asset: inputs, recipe: original)
         try app.refreshProject(choose: inputs.clipID)
+        if previewOnly {
+            try await measureViewer(app, source: source)
+            return
+        }
         guard let clip = app.clip, let record = app.asset, let current = app.project,
               record.mediaKind == .video, let digest = record.frameIndexDigest, let time = record.sourceRange else {
             throw ContractError.invalid("Persisted video source metadata are incomplete.")
@@ -165,4 +171,79 @@ enum VideoWorkflowVerification {
         print("Verified M12 same source \(repeated.sourceAssetID), independent clip IDs and render digests")
     }
 
+    private static func measureViewer(_ app: Studio, source: VideoSource) async throws {
+        let video = VideoStudio(studio: app)
+        defer { video.close() }
+        video.reopenSelected()
+        try await waitForPreview(video)
+        let basePixels = try previewDigest(video.image)
+        let baseGrade = app.clip?.workingGradeID
+        video.previewDraft(exposure: 1)
+        try await waitForPreview(video)
+        guard video.hasDraftControls, try previewDigest(video.image) != basePixels,
+              app.clip?.workingGradeID == baseGrade else {
+            throw ContractError.invalid("A draft adjustment did not change the preview independently of the saved grade.")
+        }
+        video.seek(video.sample)
+        try await waitForPreview(video)
+        guard !video.hasDraftControls, try previewDigest(video.image) == basePixels else {
+            throw ContractError.invalid("Discarding the draft did not restore the saved pixels.")
+        }
+
+        var draftTimings: [Double] = []
+        for index in 0..<120 {
+            let started = ContinuousClock.now
+            video.previewDraft(exposure: index.isMultiple(of: 2) ? -0.75 : 0.75)
+            try await waitForPreview(video)
+            if index >= 20 { draftTimings.append(elapsedMilliseconds(since: started)) }
+        }
+        guard app.clip?.workingGradeID == baseGrade else {
+            throw ContractError.invalid("Preview timing unexpectedly persisted a draft grade.")
+        }
+        video.applyGrade()
+        try await waitForPreview(video)
+        guard !video.hasDraftControls, app.clip?.workingGradeID != baseGrade,
+              video.recipe?.resolved(at: source.frameIndex.samples[video.sample].pts).globalOps.exposureEV == 0.75 else {
+            throw ContractError.invalid("The scoped save did not persist the final draft.")
+        }
+        printTiming("Warm draft to viewer image", draftTimings)
+
+        guard video.frameCount >= 2 else { return }
+        var seekTimings: [Double] = []
+        for index in 1...120 {
+            let frame = index % video.frameCount
+            let started = ContinuousClock.now
+            video.seek(frame)
+            try await waitForPreview(video)
+            guard video.sample == frame else { throw ContractError.invalid("The benchmark requested the wrong frame.") }
+            if index > 20 { seekTimings.append(elapsedMilliseconds(since: started)) }
+        }
+        printTiming("Uncached seek to viewer image", seekTimings)
+        print("Source \(source.sha256), \(source.orientedWidth)×\(source.orientedHeight), \(video.frameCount) frames")
+    }
+
+    private static func waitForPreview(_ video: VideoStudio) async throws {
+        let limit = ContinuousClock.now + .seconds(10)
+        while video.image == nil || video.preparingPreview || video.showingPreviousPreview {
+            if let issue = video.issue { throw ContractError.invalid(issue) }
+            guard ContinuousClock.now < limit else { throw ContractError.invalid("The viewer did not resolve the requested preview.") }
+            try await Task.sleep(for: .milliseconds(1))
+        }
+    }
+
+    private static func previewDigest(_ image: CGImage?) throws -> String {
+        guard let data = image?.dataProvider?.data else { throw ContractError.invalid("The viewer image has no pixels.") }
+        return ContentDigest.sha256(data as Data)
+    }
+
+    private static func elapsedMilliseconds(since started: ContinuousClock.Instant) -> Double {
+        let elapsed = started.duration(to: .now).components
+        return Double(elapsed.seconds) * 1_000 + Double(elapsed.attoseconds) / 1e15
+    }
+
+    private static func printTiming(_ label: String, _ timings: [Double]) {
+        let sorted = timings.sorted()
+        let median = (sorted[49] + sorted[50]) / 2
+        print("\(label): \(sorted.count) measured requests, median \(median) ms, p95 \(sorted[94]) ms, p99 \(sorted[98]) ms")
+    }
 }

@@ -33,6 +33,7 @@ final class VideoStudio {
     var shotMapDigest: String?
     var exposure = 0.0
     var saturation = 1.0
+    private(set) var hasDraftControls = false
     var preserveAudio = true
     var reviewCFR = false
     var scope = VideoEditScope.shot
@@ -147,6 +148,7 @@ final class VideoStudio {
             cuts = []
             shotMapDigest = nil
             sample = 0
+            hasDraftControls = false
             diagnostics = ""
             status = ""
             return
@@ -199,10 +201,15 @@ final class VideoStudio {
         let generation = UUID()
         focusGeneration = generation
         sample = target
+        let saved = recipe.resolved(at: frame.pts)
         if restoreSavedControls { updateControls(frame) }
+        var draft = saved
+        draft.globalOps.exposureEV = exposure
+        draft.globalOps.saturation = saturation
+        hasDraftControls = draft.globalOps != saved.globalOps
         do {
             pendingPreview = try PreviewRequest(generation: generation, source: source, frame: frame,
-                recipe: recipe.resolved(at: frame.pts), renderer: renderer, lut: studio.lut(for: recipe),
+                recipe: draft, renderer: renderer, lut: studio.lut(for: recipe),
                 sourcePixels: inspectSourcePixels)
             preparingPreview = true
             drainPreviews(after: previousPlayback)
@@ -211,6 +218,13 @@ final class VideoStudio {
             preparingPreview = false
             issue = error.localizedDescription
         }
+    }
+
+    func previewDraft(exposure: Double? = nil, saturation: Double? = nil) {
+        guard selectionMatches, source != nil else { return }
+        if let exposure { self.exposure = exposure }
+        if let saturation { self.saturation = saturation }
+        seek(sample, restoreSavedControls: false)
     }
 
     func setSourceInspection(_ enabled: Bool) {
@@ -460,6 +474,7 @@ final class VideoStudio {
         let ops = recipe.resolved(at: frame.pts).globalOps
         exposure = ops.exposureEV
         saturation = ops.saturation
+        hasDraftControls = false
     }
 
     struct RenderedPreview: Sendable {
@@ -475,12 +490,20 @@ final class VideoStudio {
         sourcePixels: Bool = false
     ) throws -> RenderedPreview {
         let proxy = VideoMedia.preview(rgba, source: source)
+        return try renderPreview(proxy: proxy, recipe: recipe, renderer: renderer, lut: lut,
+            inspection: sourcePixels ? (rgba, source.orientedWidth, source.orientedHeight) : nil)
+    }
+
+    nonisolated static func renderPreview(
+        proxy: StillImage, recipe: RecipeV1, renderer: ColorRenderer, lut: CubeLUT?,
+        inspection: (pixels: [Float], width: Int, height: Int)? = nil
+    ) throws -> RenderedPreview {
         var ungraded = recipe
         ungraded.globalOps = .identity
         ungraded.globalLUT = nil
-        let pixels = sourcePixels ? rgba : proxy.rgba
-        let width = sourcePixels ? source.orientedWidth : proxy.width
-        let height = sourcePixels ? source.orientedHeight : proxy.height
+        let pixels = inspection?.pixels ?? proxy.rgba
+        let width = inspection?.width ?? proxy.width
+        let height = inspection?.height ?? proxy.height
         let original: CGImage
         do {
             let old = try renderer.render(pixels, width: width, height: height, recipe: ungraded, viewProfile: .sRGB)
@@ -491,7 +514,7 @@ final class VideoStudio {
                                       lut: lut, viewProfile: .sRGB)
         return try RenderedPreview(proxy: proxy, original: original,
                                    graded: StillMedia.displayImage(new.rgba, width: width, height: height),
-                                   diagnostics: new.diagnostics, sourcePixels: sourcePixels)
+                                   diagnostics: new.diagnostics, sourcePixels: inspection != nil)
     }
 
     nonisolated static func stats(_ diagnostics: RenderDiagnostics) -> String {
@@ -549,9 +572,15 @@ private struct PreviewRequest: Sendable {
 
 private actor VideoViewportDecoder {
     private var playback: (generation: UUID, reader: VideoFrameSource)?
+    private var recentProxy: (sourceDigest: String, pts: RationalTime, image: StillImage)?
 
     func preview(_ request: PreviewRequest) async throws -> VideoStudio.RenderedPreview {
         try Task.checkCancellation()
+        if !request.sourcePixels, let recentProxy, recentProxy.sourceDigest == request.source.sha256,
+           recentProxy.pts == request.frame.pts {
+            return try VideoStudio.renderPreview(proxy: recentProxy.image, recipe: request.recipe,
+                                                 renderer: request.renderer, lut: request.lut)
+        }
         let reader = try await VideoMedia.openFrameSource(request.source, startingAt: request.frame.time)
         while let frame = try reader.frame() {
             try Task.checkCancellation()
@@ -559,9 +588,11 @@ private actor VideoViewportDecoder {
             guard frame.pts == request.frame.time else {
                 throw VideoMediaError.read("The exact requested sample was not decoded.")
             }
-            return try VideoStudio.renderPreview(frame.rgba, source: request.source, recipe: request.recipe,
-                                                 renderer: request.renderer, lut: request.lut,
-                                                 sourcePixels: request.sourcePixels)
+            let result = try VideoStudio.renderPreview(frame.rgba, source: request.source, recipe: request.recipe,
+                                                        renderer: request.renderer, lut: request.lut,
+                                                        sourcePixels: request.sourcePixels)
+            recentProxy = (request.source.sha256, request.frame.pts, result.proxy)
+            return result
         }
         throw VideoMediaError.read("The selected presentation sample is missing.")
     }
