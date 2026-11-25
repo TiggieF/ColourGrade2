@@ -301,6 +301,12 @@ enum VideoWorkflowVerification {
         }
         print("Verified saved local grade in native viewer, shuffled CPU/Metal frames and three-frame ProRes export retry after a later edit.")
         print("Frozen mask \(approved.manifestDigest); master \(encoded.outputSHA256); evidence \(output.path)")
+        if ProcessInfo.processInfo.environment["THEMEGRADE_VERIFY_APPEARANCE_LOCKS"] == "1" {
+            try await AppearanceLockVerification.run(state: reopened, projectID: project.id, clipID: clip.id,
+                baselineID: savedClip.workingGradeID, maskTrackID: manifest.maskTrackID, mask: approved, source: source,
+                asset: record, exportRange: exportRange, options: options, geometry: geometry, output: binding,
+                destination: output.appendingPathComponent("lock-master.mov"), inside: inside, outside: outside)
+        }
     }
 
     private static func verifyOccurrences(
