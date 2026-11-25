@@ -125,7 +125,16 @@ public struct WorkerClient: Sendable {
         method: String, scope: WorkerScope, payload: JSONValue, inputs: [WorkerInput] = []
     ) throws -> JSONValue {
         try run(method: method, jobID: scope.jobID, attemptID: scope.attemptID, scope: scope.json,
-                payload: payload, inputs: inputs)
+                payload: payload, inputs: inputs) { result, _ in result }
+    }
+
+    /// The native consumer reads approved derivative paths while this attempt still owns them.
+    public func runMaskTracking<Result>(
+        scope: WorkerScope, payload: JSONValue, inputs: [WorkerInput],
+        consume: (JSONValue, URL) throws -> Result
+    ) throws -> Result {
+        try run(method: "mask.track", jobID: scope.jobID, attemptID: scope.attemptID, scope: scope.json,
+                payload: payload, inputs: inputs, consume: consume)
     }
 
     public func runPreferenceFixture(
@@ -152,13 +161,13 @@ public struct WorkerClient: Sendable {
             ])
         ])
         return try run(method: "preference.train", jobID: jobID, attemptID: attemptID, scope: scope,
-                       payload: payload, inputs: [input])
+                       payload: payload, inputs: [input]) { result, _ in result }
     }
 
-    private func run(
+    private func run<Result>(
         method: String, jobID: UUID, attemptID: UUID, scope: JSONValue,
-        payload: JSONValue, inputs: [WorkerInput]
-    ) throws -> JSONValue {
+        payload: JSONValue, inputs: [WorkerInput], consume: (JSONValue, URL) throws -> Result
+    ) throws -> Result {
         guard FileManager.default.isExecutableFile(atPath: python.path) else { throw WorkerError.unavailable }
         try Task.checkCancellation()
         guard Self.workerSlot.wait(timeout: .now()) == .success else { throw WorkerError.busy }
@@ -231,12 +240,13 @@ public struct WorkerClient: Sendable {
         }
         let timeout: TimeInterval
         switch method {
-        case "analysis.shots", "analysis.shot_histograms": timeout = 600
+        case "analysis.shots", "analysis.shot_histograms", "mask.track": timeout = 600
         case "analysis.describe", "analysis.retrieve", "preference.train": timeout = 120
         default: timeout = 60
         }
+        let result: JSONValue
         do {
-            return try transport.call(method, params: .object([
+            result = try transport.call(method, params: .object([
                 "schema_version": .string("1.0.0"), "scope": scope, "payload": payload
             ]), timeout: timeout)
         } catch is CancellationError {
@@ -246,6 +256,8 @@ public struct WorkerClient: Sendable {
             ]), before: ProcessInfo.processInfo.systemUptime + 0.025, checkTask: false)
             throw CancellationError()
         }
+        try Task.checkCancellation()
+        return try consume(result, attempt)
     }
 }
 
