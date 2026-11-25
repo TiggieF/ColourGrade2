@@ -55,11 +55,12 @@ public struct StillAssetInput: Sendable {
     public let typeIdentifier: String?
     public let bitDepth: Int?
     public let iccDigest: String?
+    public let expectedSourceDigest: String?
 
     public init(id: UUID = UUIDv7.make(), clipID: UUID = UUIDv7.make(), url: URL,
                 width: Int, height: Int, profile: ColorProfile, orientation: Int = 1,
                 managed: Bool = false, declaredProfile: Bool = false, typeIdentifier: String? = nil,
-                bitDepth: Int? = nil, iccDigest: String? = nil) {
+                bitDepth: Int? = nil, iccDigest: String? = nil, expectedSourceDigest: String? = nil) {
         self.id = id
         self.clipID = clipID
         self.url = url
@@ -72,6 +73,7 @@ public struct StillAssetInput: Sendable {
         self.typeIdentifier = typeIdentifier
         self.bitDepth = bitDepth
         self.iccDigest = iccDigest
+        self.expectedSourceDigest = expectedSourceDigest
     }
 }
 
@@ -328,5 +330,74 @@ public enum JobState: String, Codable, Sendable {
         case .succeeded, .failed, .cancelled, .interrupted, .stale: true
         default: false
         }
+    }
+}
+
+extension CommandReceipt {
+    private enum ReceiptKey: String, CodingKey {
+        case schemaVersion = "schema_version", commandID = "command_id", commandDigest = "command_digest", status
+        case projectID = "project_id", beforeRevision = "before_revision", afterRevision = "after_revision"
+        case affectedIDs = "affected_entity_ids", committedAt = "committed_at", bindings, candidateBindings = "candidate_bindings"
+    }
+
+    private enum EarlierKey: String, CodingKey {
+        case commandID, commandDigest, projectID, beforeRevision, afterRevision, affectedIDs, committedAt
+        case bindings, candidateBindings
+    }
+
+    public var status: String { "committed" }
+
+    public init(from decoder: Decoder) throws {
+        let row = try decoder.container(keyedBy: ReceiptKey.self)
+        if row.contains(.schemaVersion) {
+            guard try row.decode(String.self, forKey: .schemaVersion) == "1.0.0",
+                  try row.decode(String.self, forKey: .status) == "committed" else {
+                throw PersistenceError.corrupt("Invalid command receipt version or status")
+            }
+            func parseRevision(_ key: ReceiptKey) throws -> Int64? {
+                guard let value = try row.decodeIfPresent(String.self, forKey: key) else { return nil }
+                guard let revision = Int64(value), revision >= 0, String(revision) == value else {
+                    throw PersistenceError.corrupt("Invalid command receipt revision")
+                }
+                return revision
+            }
+            commandID = try UUIDv7.parse(row.decode(String.self, forKey: .commandID))
+            commandDigest = try row.decode(String.self, forKey: .commandDigest)
+            projectID = try row.decodeIfPresent(String.self, forKey: .projectID).map(UUIDv7.parse)
+            beforeRevision = try parseRevision(.beforeRevision)
+            afterRevision = try parseRevision(.afterRevision)
+            affectedIDs = try row.decode([String].self, forKey: .affectedIDs).map(UUIDv7.parse)
+            committedAt = try row.decode(String.self, forKey: .committedAt)
+            bindings = try row.decode([String: String].self, forKey: .bindings).mapValues(UUIDv7.parse)
+            candidateBindings = try row.decode([String: String].self, forKey: .candidateBindings).mapValues(UUIDv7.parse)
+        } else {
+            // Development databases from the first persistence build used Swift property names.
+            let earlier = try decoder.container(keyedBy: EarlierKey.self)
+            commandID = try earlier.decode(UUID.self, forKey: .commandID)
+            commandDigest = try earlier.decode(String.self, forKey: .commandDigest)
+            projectID = try earlier.decodeIfPresent(UUID.self, forKey: .projectID)
+            beforeRevision = try earlier.decodeIfPresent(Int64.self, forKey: .beforeRevision)
+            afterRevision = try earlier.decodeIfPresent(Int64.self, forKey: .afterRevision)
+            affectedIDs = try earlier.decode([UUID].self, forKey: .affectedIDs)
+            committedAt = try earlier.decode(String.self, forKey: .committedAt)
+            bindings = try earlier.decode([String: UUID].self, forKey: .bindings)
+            candidateBindings = try earlier.decode([String: UUID].self, forKey: .candidateBindings)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var fields = encoder.container(keyedBy: ReceiptKey.self)
+        func lower(_ id: UUID) -> String { id.uuidString.lowercased() }
+        try fields.encode("1.0.0", forKey: .schemaVersion)
+        try fields.encode(status, forKey: .status)
+        try fields.encode(lower(commandID), forKey: .commandID)
+        try fields.encode(commandDigest, forKey: .commandDigest)
+        try fields.encode(projectID.map(lower), forKey: .projectID)
+        try fields.encode(beforeRevision.map(String.init), forKey: .beforeRevision)
+        try fields.encode(afterRevision.map(String.init), forKey: .afterRevision)
+        try fields.encode(affectedIDs.map(lower), forKey: .affectedIDs)
+        try fields.encode(committedAt, forKey: .committedAt)
+        try fields.encode(bindings.mapValues(lower), forKey: .bindings)
+        try fields.encode(candidateBindings.mapValues(lower), forKey: .candidateBindings)
     }
 }

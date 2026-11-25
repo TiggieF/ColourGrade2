@@ -164,8 +164,12 @@ extension ProjectCoordinator {
         }
         let bytes = try readFile(asset.url)
         guard !bytes.isEmpty else { throw PersistenceError.invalid("Empty source file") }
+        let digest = ContentDigest.sha256(bytes)
+        guard asset.expectedSourceDigest.map({ $0 == digest }) ?? true else {
+            throw PersistenceError.conflict("Still image changed since its native media probe")
+        }
         let bookmark = asset.managed ? nil : try bookmarkForSource(asset.url)
-        return (ContentDigest.sha256(bytes), bytes, bookmark)
+        return (digest, bytes, bookmark)
     }
 
     private func probe(_ asset: StillAssetInput, digest: String, length: Int) -> [String: WireValue] {

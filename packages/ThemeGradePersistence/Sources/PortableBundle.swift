@@ -293,6 +293,7 @@ extension ProjectCoordinator {
                     _ = try recipe(gradeID: id)
                 }
                 try db.verify()
+                try verifyAcceptedGrades()
                 try verifyExampleEvidence()
             }
             return PortableBundleResult(projectID: projectID, themeID: themeID, themeVersionID: versionID,

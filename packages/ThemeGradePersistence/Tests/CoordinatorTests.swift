@@ -43,6 +43,10 @@ final class CoordinatorTests: XCTestCase {
 
             let saved = try commit(adjusted)
             XCTAssertEqual(saved.afterRevision, 3)
+            let wire = try CanonicalJSON.encode(saved)
+            let receipt = try XCTUnwrap(JSONSerialization.jsonObject(with: wire) as? [String: Any])
+            XCTAssertEqual(receipt["before_revision"] as? String, "2")
+            XCTAssertEqual(receipt["command_id"] as? String, command.uuidString.lowercased())
             XCTAssertEqual(try commit(adjusted), saved)
             XCTAssertThrowsError(try commit(fixture.recipe)) {
                 XCTAssertEqual($0 as? PersistenceError, .conflict("IDEMPOTENCY_MISMATCH"))
@@ -140,6 +144,36 @@ final class CoordinatorTests: XCTestCase {
             XCTAssertEqual(try reopened.resumeRemember(macroID: macro).state, .pendingAdoption)
             XCTAssertEqual(try reopened.resumeRemember(macroID: macro, expectedProjectRevision: 4).state, .succeeded)
             XCTAssertEqual(try reopened.feedback(projectID: fixture.project.id).filter { $0.scope == .theme }.count, 1)
+        }
+    }
+
+    func testReviewedPredecessorChangeKeepsExistingRuleAndSingleExampleEvidence() throws {
+        try withTemporaryLibrary { root in
+            enum Interrupted: Error { case afterDraft }
+            var interrupt = false
+            let state = try ProjectCoordinator(root: root) { checkpoint in
+                if interrupt, checkpoint == .afterThemeStep(2) { throw Interrupted.afterDraft }
+            }
+            let fixture = try importFixture(state, root: root)
+            let macro = UUIDv7.make()
+            interrupt = true
+            XCTAssertThrowsError(try state.rememberGrade(projectID: fixture.project.id, expectedRevision: 2,
+                                                         clipID: fixture.clip.id, gradeID: fixture.clip.workingGradeID,
+                                                         sourcePreview: fixture.png, resultPreview: fixture.png,
+                                                         descriptor: Data("{}".utf8), macroID: macro))
+            let reopened = try ProjectCoordinator(root: root)
+            let rule = ThemeRuleInput(target: "saturation", preference: "Prefer quieter colours")
+            let changed = try reopened.confirmThemeRule(themeID: fixture.project.themeID,
+                                                        expectedVersionID: fixture.project.themeVersionID, rule: rule)
+            let newHeader = try XCTUnwrap(changed.themeVersionID)
+            XCTAssertEqual(try reopened.resumeRemember(macroID: macro).state, .pendingPredecessor)
+            XCTAssertEqual(try reopened.resumeRemember(macroID: macro).state, .pendingPredecessor)
+            let adopted = try reopened.resumeRemember(macroID: macro, expectedThemeVersionID: newHeader)
+            XCTAssertEqual(adopted.state, .succeeded)
+            let rebased = try XCTUnwrap(adopted.themeVersionID)
+            XCTAssertEqual(try reopened.themeRules(themeID: fixture.project.themeID, versionID: rebased).map(\.input), [rule])
+            XCTAssertEqual(try reopened.feedback(projectID: fixture.project.id).filter { $0.scope == .theme }.count, 1)
+            XCTAssertEqual(try reopened.approvedExamples(projectID: fixture.project.id).count, 1)
         }
     }
 
@@ -347,12 +381,16 @@ final class CoordinatorTests: XCTestCase {
                                                   resultPreview: fixture.png, descriptor: Data("{}".utf8))
             XCTAssertEqual(changed.state, .succeeded)
             let project = try state.createProject(name: "Pinned evidence", themeID: fixture.project.themeID)
+            let unrelated = try state.createTheme(name: "Private unrelated look")
+            _ = try state.pinTheme(projectID: fixture.project.id, expectedRevision: changed.projectRevision,
+                                   themeID: unrelated.id, themeVersionID: unrelated.currentVersionID)
             let bundle = root.appending(path: "Pair.themegrade")
             _ = try state.exportProjectBundle(projectID: project.id, to: bundle, mediaPolicy: .includeSources)
             let imported = try ProjectCoordinator(root: root.appending(path: "Imported"))
             let bundleResult = try imported.importBundle(from: bundle)
             XCTAssertTrue(bundleResult.linkedAssetIDs.isEmpty)
             XCTAssertEqual(try imported.projects().map(\.id), [project.id])
+            XCTAssertEqual(try imported.themes().map(\.id), [fixture.project.themeID])
             let example = try XCTUnwrap(imported.approvedExamples(projectID: project.id).first)
             XCTAssertEqual(example.gradeID, fixture.clip.workingGradeID)
             XCTAssertEqual(try imported.recipe(gradeID: example.gradeID), fixture.recipe)
@@ -375,6 +413,23 @@ final class CoordinatorTests: XCTestCase {
             let imported = try ProjectCoordinator(root: root.appending(path: "Imported"))
             XCTAssertThrowsError(try imported.importBundle(from: bundle))
             XCTAssertTrue(try imported.projects().isEmpty)
+        }
+    }
+
+    func testOnlineBackupReopensPinnedRecipeAndItsArtifacts() throws {
+        try withTemporaryLibrary { root in
+            let state = try ProjectCoordinator(root: root.appending(path: "Library"))
+            let fixture = try importFixture(state, root: root)
+            var recipe = fixture.recipe
+            recipe.globalOps.contrast = 1.2
+            let saved = try state.commitManualGrade(projectID: fixture.project.id, expectedRevision: 2,
+                                                    clipID: fixture.clip.id, baseGradeID: fixture.clip.workingGradeID, recipe: recipe)
+            let backup = root.appending(path: "Backup")
+            try state.makeBackup(to: backup)
+            let unlocked = try ProjectCoordinator(root: backup)
+            XCTAssertEqual(try unlocked.recipe(gradeID: XCTUnwrap(saved.gradeID)), recipe)
+            XCTAssertEqual(try unlocked.sourceData(assetID: fixture.clip.sourceAssetID), fixture.png)
+            try unlocked.verifyIntegrity()
         }
     }
 

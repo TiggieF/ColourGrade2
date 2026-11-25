@@ -316,15 +316,20 @@ public final class ProjectCoordinator {
             for row in try db.query("SELECT id FROM grade_versions") {
                 _ = try recipe(gradeID: row.id("id"))
             }
-            let invalidApprovals = try db.query("""
-                SELECT c.id FROM clip_instances c LEFT JOIN feedback_events f ON f.id=c.accepted_feedback_id
-                WHERE c.accepted_grade_version_id IS NOT NULL AND
-                   (f.id IS NULL OR f.kind<>'grade_approved' OR f.actor<>'user' OR f.explicit<>1 OR
-                    f.clip_instance_id<>c.id OR f.grade_version_id<>c.accepted_grade_version_id)
-                """)
-            guard invalidApprovals.isEmpty else { throw PersistenceError.corrupt("Invalid accepted grade evidence") }
+            try verifyAcceptedGrades()
             try verifyExampleEvidence()
         }
+    }
+
+    func verifyAcceptedGrades() throws {
+    let invalidApprovals = try db.query("""
+        SELECT c.id FROM clip_instances c LEFT JOIN feedback_events f ON f.id=c.accepted_feedback_id
+        WHERE c.accepted_grade_version_id IS NOT NULL AND
+           (f.id IS NULL OR f.kind<>'grade_approved' OR f.actor<>'user' OR f.explicit<>1 OR
+            f.clip_instance_id IS NULL OR f.clip_instance_id<>c.id OR f.grade_version_id IS NULL
+                OR f.grade_version_id<>c.accepted_grade_version_id)
+        """)
+    guard invalidApprovals.isEmpty else { throw PersistenceError.corrupt("Invalid accepted grade evidence") }
     }
 
     func verifyExampleEvidence() throws {
