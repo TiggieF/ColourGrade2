@@ -38,6 +38,7 @@ public struct FCPXMLDiagnostic: Error, LocalizedError, Equatable, Sendable {
 public struct FCPXMLDocument: Sendable {
     public let version: String
     public let originalXML: Data
+    public let validatedDTDSHA256: String?
     public let elementCount: Int
     public let libraryAttributes: [String: String]?
     public let eventAttributes: [String: String]?
