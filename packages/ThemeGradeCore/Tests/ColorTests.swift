@@ -1,0 +1,83 @@
+import Foundation
+import XCTest
+import ThemeGradeContracts
+@testable import ThemeGradeCore
+
+final class ColorTests: XCTestCase {
+    func testNativeWrapperUsesDistinctViewAndExportEncodings() throws {
+        let renderer = try ColorRenderer()
+        var recipe = newStill(output: .rec709)
+        recipe.globalOps.exposureEV = 1
+        let source: [Float] = [0.38857286, 0.38857286, 0.38857286, 0.375]
+        let encoded = try renderer.render(source, width: 1, height: 1, recipe: recipe)
+        let preview = try renderer.render(source, width: 1, height: 1, recipe: recipe, viewProfile: .sRGB)
+        let linear = try renderer.render(source, width: 1, height: 1, recipe: recipe, finalWorkingLinear: true)
+        XCTAssertEqual(encoded.rgba[0], 0.5612310, accuracy: 0.000002)
+        XCTAssertEqual(preview.rgba[0], 0.5370987, accuracy: 0.000002)
+        XCTAssertEqual(linear.rgba[0], 0.25, accuracy: 0.000002)
+        XCTAssertEqual(encoded.rgba[3], source[3])
+        XCTAssertEqual(encoded.diagnostics.pixelCount, 1)
+        XCTAssertEqual(encoded.diagnostics.clippedFraction, 0)
+    }
+
+    func testCubeDomainAndContentAddressedReplay() throws {
+        let cube = identityCube()
+        let lut = try CubeLUT.parse(cube, inputProfile: .sRGB, outputProfile: .sRGB)
+        let restored = try CubeLUT.load(manifest: lut.manifest, vertices: lut.canonicalVertices)
+        XCTAssertEqual(lut.digest, restored.digest)
+        XCTAssertEqual(lut.size, 17)
+        XCTAssertThrowsError(try CubeLUT.parse(cube, inputProfile: .rec709, outputProfile: .sRGB))
+        XCTAssertThrowsError(try CubeLUT.parse(cube.dropLast(12), inputProfile: .sRGB, outputProfile: .sRGB))
+        let wrongDomain = String(decoding: cube, as: UTF8.self).replacingOccurrences(
+            of: "DOMAIN_MAX 1 1 1", with: "DOMAIN_MAX 2 1 1"
+        )
+        XCTAssertThrowsError(try CubeLUT.parse(Data(wrongDomain.utf8), inputProfile: .sRGB, outputProfile: .sRGB))
+        var corrupted = lut.canonicalVertices
+        corrupted[corrupted.startIndex] = 0xff
+        XCTAssertThrowsError(try CubeLUT.load(manifest: lut.manifest, vertices: corrupted))
+
+        var recipe = newStill()
+        recipe.globalLUT = try lut.reference()
+        let renderer = try ColorRenderer()
+        let source: [Float] = [0.07, 0.24, 0.51, 1]
+        XCTAssertThrowsError(try renderer.render(source, width: 1, height: 1, recipe: recipe))
+        let output = try renderer.render(source, width: 1, height: 1, recipe: recipe, lut: restored)
+        for (expected, actual) in zip(source, output.rgba) {
+            XCTAssertEqual(expected, actual, accuracy: 0.000002)
+        }
+    }
+
+    func testCubeExportChecksWrittenTableAndRejectsLocalOrTemporalTransforms() throws {
+        let renderer = try ColorRenderer()
+        var recipe = newStill()
+        let published = try renderer.exportCube(recipe: recipe)
+        XCTAssertEqual(published.size, 17)
+        XCTAssertLessThanOrEqual(published.maximumError, 0.005)
+        XCTAssertLessThanOrEqual(published.p99Error, 0.0015)
+        XCTAssertNotNil(try JSONSerialization.jsonObject(with: published.manifest))
+        try published.validateWrittenCube(published.cube)
+        XCTAssertThrowsError(try published.validateWrittenCube(published.cube.dropLast()))
+        recipe.globalKeyframes = [.null]
+        XCTAssertThrowsError(try renderer.exportCube(recipe: recipe))
+        let projected = try renderer.exportCube(recipe: recipe, globalOnly: true)
+        let manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: projected.manifest) as? [String: Any])
+        XCTAssertEqual(manifest["grade_scope"] as? String, "global_only")
+    }
+
+    private func newStill(output: ColorProfile = .sRGB) -> RecipeV1 {
+        RecipeV1(sourceAssetID: UUIDv7.make(), clipInstanceID: UUIDv7.make(),
+                 inputProfileID: .sRGB, outputProfileID: output)
+    }
+
+    private func identityCube() -> Data {
+        var text = "TITLE \"Fixture #1\"\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\nLUT_3D_SIZE 17\n"
+        for blue in 0...16 {
+            for green in 0...16 {
+                for red in 0...16 {
+                    text += "\(Double(red) / 16) \(Double(green) / 16) \(Double(blue) / 16)\n"
+                }
+            }
+        }
+        return Data(text.utf8)
+    }
+}

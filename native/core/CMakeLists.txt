@@ -1,0 +1,25 @@
+cmake_minimum_required(VERSION 3.23)
+project(ThemeGradeCore LANGUAGES CXX)
+
+add_library(themegrade_core src/core.cpp src/recipe_json.cpp)
+target_include_directories(themegrade_core PUBLIC include)
+target_compile_features(themegrade_core PUBLIC cxx_std_20)
+target_compile_options(themegrade_core PRIVATE -Wall -Wextra -Wpedantic -ffp-contract=off)
+
+if(APPLE)
+    enable_language(OBJCXX)
+    target_sources(themegrade_core PRIVATE src/metal_backend.mm)
+    set_property(TARGET themegrade_core PROPERTY OBJCXX_STANDARD 20)
+    target_compile_options(themegrade_core PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
+    target_link_libraries(themegrade_core PRIVATE "-framework Foundation" "-framework Metal")
+endif()
+
+add_executable(tg-render tools/render_cli.cpp)
+target_link_libraries(tg-render PRIVATE themegrade_core)
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(tg-core-tests tests/core_tests.cpp)
+    target_link_libraries(tg-core-tests PRIVATE themegrade_core)
+    add_test(NAME themegrade-core COMMAND tg-core-tests)
+endif()

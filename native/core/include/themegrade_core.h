@@ -1,0 +1,110 @@
+#ifndef THEMEGRADE_CORE_H
+#define THEMEGRADE_CORE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct TGEngine TGEngine;
+typedef struct TGCompiledRecipe TGCompiledRecipe;
+
+typedef uint32_t TGStatus;
+enum {
+    TG_OK = 0, TG_E_SCHEMA = 1, TG_E_VERSION = 2, TG_E_UNSUPPORTED_MEDIA = 3,
+    TG_E_COLOR_PROFILE_UNKNOWN = 4, TG_E_RESOURCE_LIMIT = 5, TG_E_INTERNAL = 6,
+    TG_E_OUT_OF_SCOPE = 7, TG_E_ARTIFACT_MISSING = 8, TG_E_CANCELLED = 9,
+    TG_E_BACKEND_UNAVAILABLE = 10
+};
+
+typedef uint32_t TGProfile;
+enum { TG_PROFILE_DEFAULT = 0, TG_PROFILE_SRGB = 1, TG_PROFILE_REC709 = 2, TG_PROFILE_LINEAR = 3 };
+
+typedef uint32_t TGPurpose;
+enum { TG_PREVIEW = 1, TG_ANALYSIS = 2, TG_EXPORT = 3 };
+
+typedef uint32_t TGStage;
+enum { TG_PROFILE_ENCODED = 0, TG_WORKING_LINEAR = 1 };
+
+typedef struct TGError {
+    uint32_t struct_size;
+    TGStatus code;
+    char detail[256];
+} TGError;
+
+typedef struct TGFrameView {
+    uint32_t struct_size;
+    float *rgba;
+    size_t width;
+    size_t height;
+    size_t stride_bytes;
+    size_t capacity_bytes;
+    TGProfile profile;
+    uint32_t top_left_normalized;
+    uint32_t straight_alpha;
+} TGFrameView;
+
+typedef struct TGDecodeProvenance {
+    uint32_t struct_size;
+    TGProfile source_profile;
+    const char *source_sha256;
+    const char *conversion_id;
+    int64_t source_ticks;
+    int32_t source_timescale;
+} TGDecodeProvenance;
+
+typedef struct TGRenderDiagnostics {
+    uint32_t struct_size;
+    uint64_t input_range_clipped;
+    uint64_t lut_domain_clipped;
+    uint64_t negative_channels;
+    uint64_t above_one_channels;
+    uint64_t pixels_clipped;
+    uint64_t pixel_count;
+} TGRenderDiagnostics;
+
+typedef int (*TGCancelCheck)(void *context);
+
+typedef struct TGRenderRequest {
+    uint32_t struct_size;
+    TGPurpose purpose;
+    TGStage input_stage;
+    TGStage output_stage;
+    TGProfile view_profile;
+    int64_t source_ticks;
+    int32_t source_timescale;
+    size_t region_x;
+    size_t region_y;
+    size_t region_width;
+    size_t region_height;
+    const char *source_sha256;
+    const TGDecodeProvenance *decode_provenance;
+    TGCancelCheck cancel;
+    void *cancel_context;
+    TGRenderDiagnostics *diagnostics;
+} TGRenderRequest;
+
+uint32_t tg_abi_version(void);
+TGEngine *tg_engine_create(const char *backend_id, TGError *error);
+int tg_recipe_compile(TGEngine *engine, const uint8_t *json, size_t length,
+                      TGCompiledRecipe **out_recipe, TGError *error);
+
+/* The caller verifies the canonical artifact manifest and vertex-blob SHA-256
+   before binding. The compiled recipe checks its pinned manifest digest,
+   size and bounds and owns its own copy of the verified float32 vertices. */
+int tg_recipe_bind_lut(const TGCompiledRecipe *recipe, const char *manifest_sha256,
+                       const float *rgb_vertices, size_t value_count,
+                       TGCompiledRecipe **out_recipe, TGError *error);
+
+int tg_render(TGEngine *engine, const TGCompiledRecipe *recipe,
+              const TGFrameView *input, TGFrameView *output,
+              const TGRenderRequest *request, TGError *error);
+void tg_recipe_destroy(TGCompiledRecipe *recipe);
+void tg_engine_destroy(TGEngine *engine);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
