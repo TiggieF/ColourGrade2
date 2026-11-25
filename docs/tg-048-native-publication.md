@@ -1,6 +1,6 @@
 # TG-048 native tracked-mask publication
 
-The coordinator can execute and publish one Farneback chunk against a natively approved, unfeathered manual anchor in one saved video occurrence and shot. It derives exact frame times and durations from the saved frame index, freezes the occurrence mapping, source, grade, theme, prior mask and proxy hashes, and validates the worker manifest, anchor lineage and each coverage and confidence plane.
+The coordinator can execute and publish one Farneback chunk against a natively approved, unfeathered manual anchor in one saved video occurrence and shot. Corrective tracking associates additional approved anchors with the original track. The coordinator derives exact frame times and durations from the saved frame index, freezes the occurrence mapping, source, grade, theme, prior mask and proxy hashes, and validates the worker manifest, anchor lineage and each coverage and confidence plane.
 
 The job reaches success in the same SQLite transaction that creates the immutable proposed or needs-review revision. The transaction records the tracker configuration, exact review spans, prior revision and frozen job snapshot. It preserves the project revision and saved grade. Failure before commit leaves the new revision unpublished. The same revision ID and request replay the original publication. A different request with that revision ID, or a second proposal for the same prior and interval, is rejected.
 
@@ -28,6 +28,6 @@ trial="$(mktemp -d .build/video-tracking.XXXXXX)"
   .build/video-fixtures/rotated-vfr.mp4 "$TRACKING_RESOURCES"
 ```
 
-The check imports a generated rotated H.264 VFR source, reviews a manual anchor, and publishes frames 2–4 at exact PTS 1/30, 2/15 and 1/6 seconds. It reopens the library, verifies the original anchor and both propagation directions, and reads all coverage and confidence planes at 288 × 512. It also verifies rejection of off-index boundaries, stale project context, changed source bytes and unavailable worker resources. Cancellation after worker capture leaves no published revision.
+The check imports a generated rotated H.264 VFR source, reviews a manual anchor, and publishes frames 2–4 at exact PTS 1/30, 2/15 and 1/6 seconds. It reopens the library, verifies the original anchor and both propagation directions, and reads all coverage and confidence planes at 288 × 512. It verifies exact partial approval and a corrective two-anchor retrack. It also verifies rejection of off-index boundaries, stale project context, changed source bytes and unavailable worker resources. Cancellation after worker capture leaves no published revision.
 
-Multi-chunk assembly, tracked-span review and correction, local mask rendering, final export and desktop acceptance remain open.
+Tracked revisions expose playhead overlays and review markers. Choose an exact interval to approve, mark that interval explicitly invisible, or add and approve a corrective anchor before retracking. Local grades bind the saved review digest for playback and final export. Multi-chunk assembly and desktop acceptance remain open.
