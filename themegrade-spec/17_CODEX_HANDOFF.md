@@ -4,18 +4,21 @@ Planning revision 1.1.0. This is the canonical handoff for the specification and
 
 ## Current checkpoint
 
-Updated 25 November 2026. The native P2 build is maintained on `p0-p2` and runs from `dist/ThemeGrade.app`. The `p0-p4` integration branch includes P2, portable FCPXML 1.10 preflight and native clip timing, the offline preference trainer and manual mask geometry. `docs/spec` points to the original numbered specification directory.
+Updated 25 November 2026. The native P2 build is maintained on `p0-p2` and runs from `dist/ThemeGrade.app`. It uses one workspace for stills, video, and Settings. P3 and P4 development uses the `p0-p4` integration branch at `../colourGrade-p0-p4`. `docs/spec` points to the original numbered specification directory.
 
 | Item | State |
 |---|---|
-| Objective | Deliver the Apple Silicon Mac app through P4. The current acceptance focus is the P2 SDR video workflow and its P1 prerequisites. |
+| Objective | Deliver the Apple Silicon Mac app through P4. Finish the desktop acceptance checks and connect the P3 mask workflow to native rendering before the P4 release gates. |
 | Implemented | P0 contract/worker/SQLite foundations and offline native replay. P1 still import, grading, compare/approve/remember, reference fit, isolated theme retrieval and still/LUT export. P2 exact frame index, shot analysis/edits, SDR master and review exports, source audio, previews, committed references, portable bundles, recovery and optional provider configuration. |
 | Verified | Native app ran on the target Mac, graded a generated still and a real NASA still, then reproduced each in a separate process. Native H.264/ProRes/VFR workflows, repeated occurrences, audio sample sync, handle boundaries, source hash checks, disk-full failure and recovery were exercised. The video viewer displayed a 1280 × 720 proxy and a 3840 × 2160 source-pixel view. Keyboard grading and clean playback pause were verified. See `docs/development-evidence.md` and `.build/evidence/` for exact runs. |
 | Status of the gates | G-P0 offline replay was demonstrated. P1 and P2 development workflows passed the packaged smokes. Three UHD and three portrait 60-second masters each preserved all 1,440 frames and sample-accurate audio. The 10,000-frame sample and draft/seek benchmarks also completed. G-P1 still needs VoiceOver and Reduce Motion evidence. G-P2 still needs desktop presentation evidence. The UHD master missed its aspirational throughput target. |
 | Provider and release | Live provider capability is optional, disabled by default and unverified. This is an ad-hoc-signed development app. |
-| Next job | Finish the T-UI-03 walkthrough and display presentation checks on an unlocked Mac. Begin native P3 local-control acceptance at TG-047 after G-P2. Continue the held-out preference gates from TG-054 and replacement rendering at TG-061 once its mask-review dependency is met. |
+| P3 and P4 integration | The single-window workspace includes manual mask drawing and exact-frame authoring on the integration branch. Headless tests cover reopen and portable replay, bounded OpenCV tracking and native streaming verification, and the inactive fixture-only ranker registry. FCPXML preflight and native clip timing are implemented. |
+| Next job | Bind verified tracking chunks to the native job result and durable mask revisions. Complete TG-049 review and its event authentication before wiring local layers and final export. The VoiceOver, Reduce Motion and actual display-presentation checks remain open. |
 
 For replay and grading checks, inspect `apps/macos/ThemeGrade/Sources/StillWorkflowVerification.swift` and `VideoWorkflowVerification.swift`, then `tools/themegrade`. Read sections P1/P2 in 27 and G-P1/G-P2 in 23 for required evidence. For video export use `VideoExport.swift`, `ExportSnapshot.swift`, `packages/ThemeGradeMedia/Sources/VideoEncoder.swift` and `packages/ThemeGradePersistence/Sources/ExportRecovery.swift`. The repeated export logs are `.build/evidence/p2-60s-uhd.log` and `.build/evidence/p2-60s-portrait.log`.
+
+For the next P3 slice, start with 06 sections 4, 5, and 8, 09 mask storage, and tasks TG-048 through TG-050 in 16. Read `packages/ThemeGradeMasks/Sources/MaskBundle.swift`, `packages/ThemeGradePersistence/Sources/ManualMasks.swift` and `TrackedMaskCapture.swift`, then `services/analysis/themegrade_worker/mask_track.py`. Keep desktop checks in the existing main app window and use headless smokes for other builds.
 
 ## 1. What to give a coding agent
 
