@@ -33,7 +33,9 @@ extension Studio {
         } else { inputs = [] }
         _ = try coordinator.setReferenceSelection(projectID: project.id, expectedRevision: project.revision, references: inputs)
         self.project = try coordinator.project(id: project.id)
-        candidates = []
+        let showingComparison = candidates.contains { $0.gradeID == activeCandidate }
+        resetComparison()
+        if showingComparison { cancelDraft() }
     }
 
     func toggleFacet(_ facet: ReferenceFacet) {
@@ -65,6 +67,7 @@ extension Studio {
 
     private func fitReference(_ target: StillImage, id: UUID, label: String) {
         guard let recipe, let image = preview, worker != nil else { return }
+        let allowed = facets
         perform { _ in
             let current = try refreshScope()
             let source = Self.workerImage("source.rgba", image, role: "source")
@@ -86,35 +89,21 @@ extension Studio {
                 "reference_image": reference.image(width: target.width, height: target.height, profile: .sRGB),
                 "base_recipe": try CanonicalJSON.decode(JSONValue.self, from: encoded),
                 "base_recipe_digest": .string(ContentDigest.sha256(encoded)), "reference_id": .uuid(id),
-                "options": .object(["allowed_facets": .array(facets.map(\.rawValue).sorted().map(JSONValue.string)),
+                "options": .object(["allowed_facets": .array(allowed.map(\.rawValue).sorted().map(JSONValue.string)),
                                     "strength": .number(strength)]),
                 "fit_bounds": .object([:]), "source_time": .object(["ticks": .string("0"), "timescale": .number(1)]),
                 "global_lut_vertices": globalLUT
             ])
             launchWorker(method: "reference.fit", scope: current, payload: payload, inputs: inputs,
-                         status: "Matching reference…") { [weak self] output, state, bound in
+                         status: "Matching reference…") { [weak self] output, state, _ in
                 guard let self, let ops = output["candidate_ops"] else { throw WorkerError.protocolFailure }
-                let allowed = Set(self.facets)
                 var fitted = recipe
                 fitted.globalOps = try CanonicalJSON.decode(OpsV1.self, from: CanonicalJSON.encode(ops))
                 try self.assertValidFacets(base: recipe.globalOps, fit: fitted.globalOps, allowed: allowed)
                 guard fitted != recipe else { self.status = "The fit kept the current grade."; return }
-                // Two independently retained grades share the original recipe, source and comparison frame.
-                let a = ProposedGrade(recipe: fitted, label: label)
-                let b = ProposedGrade(recipe: recipe, label: "Current treatment")
-                let receipt = try state.materializeCandidates(
-                    projectID: bound.projectID, expectedRevision: bound.revision, clipID: bound.clipInstanceID,
-                    baseGradeID: bound.gradeID, candidates: [a, b], provenance: "deterministic_reference_fit_v1"
-                )
-                self.candidates = try [a, b].map { item in
-                    guard let gradeID = receipt.candidateGrades[item.id] else { throw WorkerError.protocolFailure }
-                    return CandidateViewModel(id: item.id, gradeID: gradeID, label: item.label)
-                }
-                self.candidateBaseID = bound.gradeID
-                self.candidateRevision = bound.revision
-                self.viewerMode = .result
-                self.previewVersion(self.candidates[0].gradeID)
-                self.status = "Reference comparison ready"
+                let fit = ProposedGrade(recipe: fitted, label: label)
+                let current = ProposedGrade(recipe: recipe, label: "Current treatment")
+                try self.prepareStillComparison([fit, current], provenance: "deterministic_reference_fit_v1", state: state)
             }
         }
     }
@@ -131,59 +120,6 @@ extension Studio {
             fit.shadowRGB == base.shadowRGB && fit.highlightRGB == base.highlightRGB
         ]
         guard unchanged.allSatisfy({ $0 }) else { throw WorkerError.protocolFailure }
-    }
-
-    func recordedComparison() {
-        guard let recipe, let project, let clip else { return }
-        perform {
-            var gentle = recipe
-            gentle.globalOps.contrast = max(0.5, recipe.globalOps.contrast - 0.1)
-            var firm = recipe
-            firm.globalOps.contrast = min(1.5, recipe.globalOps.contrast + 0.1)
-            let a = ProposedGrade(recipe: gentle, label: "Gentler contrast")
-            let b = ProposedGrade(recipe: firm, label: "Firmer contrast")
-            let receipt = try $0.materializeCandidates(
-                projectID: project.id, expectedRevision: project.revision, clipID: clip.id,
-                baseGradeID: clip.workingGradeID, candidates: [a, b], provenance: "recorded_mock_v1"
-            )
-            candidates = try [a, b].map {
-                guard let id = receipt.candidateGrades[$0.id] else { throw WorkerError.protocolFailure }
-                return CandidateViewModel(id: $0.id, gradeID: id, label: $0.label)
-            }
-            candidateBaseID = clip.workingGradeID
-            candidateRevision = project.revision
-            viewerMode = .result
-            previewVersion(candidates[0].gradeID)
-            status = "Recorded demo responses"
-        }
-    }
-
-    func applyCandidate(_ item: CandidateViewModel) {
-        guard let project, let clip, let base = candidateBaseID else { return }
-        guard candidateRevision == project.revision, base == clip.workingGradeID else {
-            error = "This comparison is based on an earlier edit."
-            return
-        }
-        perform {
-            _ = try $0.applyCandidate(projectID: project.id, expectedRevision: project.revision,
-                                      clipID: clip.id, baseGradeID: base, gradeID: item.gradeID)
-            activeCandidate = nil
-            try refreshProject()
-            status = "Candidate applied"
-        }
-    }
-
-    func compare(_ choice: ComparisonChoice) {
-        guard candidates.count == 2, let project, let clip else { return }
-        perform {
-            _ = try $0.recordComparison(projectID: project.id, expectedRevision: project.revision,
-                                        clipID: clip.id, leftGradeID: candidates[0].gradeID,
-                                        rightGradeID: candidates[1].gradeID, choice: choice,
-                                        scope: compareForTheme ? .theme : .shot,
-                                        reason: compareReason.isEmpty ? nil : compareReason)
-            compareReason = ""
-            status = "Comparison recorded"
-        }
     }
 
     func rememberWorking() {

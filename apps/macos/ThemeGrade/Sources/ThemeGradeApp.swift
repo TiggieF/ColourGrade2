@@ -666,8 +666,8 @@ struct Workspace: View {
                 Text("No approved examples in the pinned theme.").font(.caption).foregroundStyle(.secondary)
             }
             Divider()
-            Button("Recorded Demo Responses") { studio.recordedComparison() }
-                .disabled(studio.recipe == nil)
+            Button("Compare Treatments") { studio.compareTreatments() }
+                .disabled(studio.recipe == nil || studio.isBusy || studio.draft != nil)
         }
     }
 
@@ -702,27 +702,34 @@ struct Workspace: View {
     private var candidateTray: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                ForEach(Array(studio.candidates.enumerated()), id: \.element.id) { index, candidate in
+                ForEach(studio.candidates) { candidate in
+                    let side = studio.comparisonLabel(gradeID: candidate.gradeID)
                     Button {
-                        studio.previewVersion(candidate.gradeID)
+                        studio.showComparisonCandidate(candidate.gradeID)
                     } label: {
-                        Label(candidate.label, systemImage: index == 0 ? "a.circle" : "b.circle")
-                    }.accessibilityLabel("Preview \(index == 0 ? "A" : "B"), \(candidate.label)")
+                        Text(side.map { "\($0) · \(candidate.label)" } ?? candidate.label)
+                    }.accessibilityLabel("Preview \(side.map { "\($0), " } ?? "")\(candidate.label)")
                     Button("Apply") { studio.applyCandidate(candidate) }
+                        .accessibilityLabel("Apply \(candidate.label)")
                 }
                 Spacer()
-                Button("Keep Current") { studio.cancelDraft() }
+                Button("Keep Current") { studio.keepCurrentTreatment() }
             }
-            HStack {
-                Button("Prefer A") { studio.compare(.left) }
-                Button("Prefer B") { studio.compare(.right) }
-                Button("Equal") { studio.compare(.tie) }
-                Button("Neither") { studio.compare(.neither) }
-                Spacer()
-                Toggle("Remember for Theme", isOn: $studio.compareForTheme)
+            if studio.comparisonPair != nil {
+                HStack {
+                    Button("Prefer A") { studio.compare(.left) }
+                    Button("Prefer B") { studio.compare(.right) }
+                    Button("Equal") { studio.compare(.tie) }
+                    Button("Neither") { studio.compare(.neither) }
+                    Button("Skip") { studio.skipComparison() }
+                    Spacer()
+                    Toggle("Remember for Theme", isOn: $studio.compareForTheme)
+                }
+                TextField("Optional comparison reason", text: $studio.compareReason)
+                    .accessibilityLabel("Comparison reason")
+            } else if studio.canCompareAgain {
+                Button("Next Comparison") { studio.requestNextComparison() }
             }
-            TextField("Optional comparison reason", text: $studio.compareReason)
-                .accessibilityLabel("Comparison reason")
         }.padding(12).background(.regularMaterial)
     }
 
