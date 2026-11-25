@@ -4,7 +4,7 @@ Planning revision 1.1.0. This is the canonical handoff for the specification and
 
 ## Current checkpoint
 
-Updated 25 November 2026. The native P2 build is maintained on `p0-p2` and runs from `dist/ThemeGrade.app`. The `p0-p4` integration branch includes P2, portable FCPXML 1.10 preflight and native clip timing, plus the offline preference trainer. `docs/spec` points to the original numbered specification directory.
+Updated 25 November 2026. The native P2 build is maintained on `p0-p2` and runs from `dist/ThemeGrade.app`. The `p0-p4` integration branch includes P2, portable FCPXML 1.10 preflight and native clip timing, the offline preference trainer and manual mask geometry. `docs/spec` points to the original numbered specification directory.
 
 | Item | State |
 |---|---|
