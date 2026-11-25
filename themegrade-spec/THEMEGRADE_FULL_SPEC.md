@@ -4325,7 +4325,7 @@ Planning revision 1.1.0. This is the canonical handoff for the specification and
 
 ### Current checkpoint
 
-Updated 25 November 2026. The native P2 build is maintained on `p0-p2` and runs from `dist/ThemeGrade.app`. It uses one workspace for stills, video, and Settings. P3 and P4 development uses `p0-p4` at `../colourGrade-p0-p4`. The verified integration package at `370a865` is in that checkout at `.build/p4-lock-analysis-verified/ThemeGrade.app`. `docs/spec` points to the original numbered specification directory.
+Updated 25 November 2026. The native P2 build is maintained on `p0-p2` and runs from `dist/ThemeGrade.app`. It uses one workspace for stills, video, and Settings. P3 and P4 development uses `p0-p4` at `../colourGrade-p0-p4`. The verified integration package at `4a90ef4` is in that checkout at `.build/p4-diagnostics-verified/ThemeGrade.app`. `docs/spec` points to the original numbered specification directory.
 
 | Item | State |
 |---|---|
@@ -4335,7 +4335,7 @@ Updated 25 November 2026. The native P2 build is maintained on `p0-p2` and runs 
 | Status of the gates | G-P0 offline replay was demonstrated. P1 and P2 development workflows passed the packaged smokes. Three UHD and three portrait 60-second masters each preserved all 1,440 frames and sample-accurate audio. The 10,000-frame sample and draft/seek benchmarks also completed. G-P1 still needs VoiceOver and Reduce Motion evidence. G-P2 still needs desktop presentation evidence. The UHD master missed its aspirational throughput target. |
 | Provider and release | Live provider capability is optional, disabled by default and unverified. This is an ad-hoc-signed development app. |
 | Host access | Final Cut Pro Creator Studio 12.3 reached the subscription screen on macOS 27.0.1. The editor session remains pending. The standard Applications directories had no Resolve bundle and the signing inventory had no Developer ID Application identity. |
-| P3 and P4 integration | The video inspector in the main window supports reviewed tracked masks, ordered local layers, and appearance locks. Locks pin a saved ancestor, preserve full RGB under solid coverage, and require explicit unlock. Export authenticates the same mask and baseline graph used in preview. Final Cut import and return use attached panels and preserve the occurrence timings, replacement media and recovery state. The development package runs the bundled worker through sandboxed AnalysisHost.xpc. |
+| P3 and P4 integration | The video inspector in the main window supports reviewed tracked masks, ordered local layers, and appearance locks. Locks pin a saved ancestor, preserve full RGB under solid coverage, and require explicit unlock. Export authenticates the same mask and baseline graph used in preview. Final Cut import and return use attached panels and preserve the occurrence timings, replacement media and recovery state. The development package runs the bundled worker through sandboxed AnalysisHost.xpc. Settings previews and saves a report with allowlisted build and capability fields. |
 | Next job | Integrate TG-052 region-aware planning and TG-048 sequential tracking jobs, then verify them through the native workspace. Candidate comparison still needs frozen native inputs and the TG-056 evaluation. The fixture-trained ranker is inactive. VoiceOver, Reduce Motion, display presentation, host access and distribution certification remain open. |
 
 For replay and grading checks, inspect `apps/macos/ThemeGrade/Sources/StillWorkflowVerification.swift` and `VideoWorkflowVerification.swift`, then `tools/themegrade`. Read sections P1/P2 in 27 and G-P1/G-P2 in 23 for required evidence. For video export use `VideoExport.swift`, `ExportSnapshot.swift`, `packages/ThemeGradeMedia/Sources/VideoEncoder.swift` and `packages/ThemeGradePersistence/Sources/ExportRecovery.swift`. The repeated export logs are `.build/evidence/p2-60s-uhd.log` and `.build/evidence/p2-60s-portrait.log`.
@@ -5730,7 +5730,7 @@ The table below fingerprints the 28 current design documents. This report and th
 | 14_QUALITY_AND_TEST_PLAN.md | `abbd8bd534922e47e69c81e3d6100febdcab68ca7332c3863aa1ea5e2da0bafc` |
 | 15_EVALUATION_AND_BENCHMARKS.md | `de7b2e73e3eac62c59147e02a966d00b42b353a4ba6282ce0de9686e321f051d` |
 | 16_IMPLEMENTATION_BACKLOG.md | `33acb4706699914f11c8b9abf08ddf861cbbc262e9cb16a22c39db9b916aac72` |
-| 17_CODEX_HANDOFF.md | `8a0066da23d212492e4f05c256d66fa744185bfc47c60a63b1e09dc892986e07` |
+| 17_CODEX_HANDOFF.md | `5a980cbd6aee1bfa83e00a4256a2c593e1d52d6fa2f12f683dd3df7548dc2dd0` |
 | 18_RISK_REGISTER.md | `467c7f06d38c6369fb3c26bd4e528ad127eb531bace7776ff94a089ef67af943` |
 | 19_REFERENCE_FIXTURES.md | `f30025ec37da21f3881e450d41710605cb521ff09ef601cb05558a7d40c072ce` |
 | 20_RESEARCH_AND_SOURCE_REGISTER.md | `068c7468d050bb742713cb4694edc97402cb914b16545de6c8682b9b346d6eb8` |
