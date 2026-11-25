@@ -56,9 +56,11 @@ public struct FCPXMLReturn: Sendable {
 }
 
 public enum FCPXMLReturnWriter {
-    /// Builds an independent document and handoff report. The caller owns output publication.
+    /// Builds an independent document and handoff report. Replacements inside a
+    /// supplied bundle use relative media paths that survive publication by rename.
     public static func build(_ plan: FCPXMLReturnPlan, replacements: [FCPXMLRenderedReplacement],
-                             authorizedMediaRoots: [URL], validatingWith dtd: FCPXMLDTD) async throws -> FCPXMLReturn {
+                             authorizedMediaRoots: [URL], bundleDirectory: URL? = nil,
+                             validatingWith dtd: FCPXMLDTD) async throws -> FCPXMLReturn {
         let timeline = plan.timeline
         let original = timeline.document
         guard original.validatedDTDSHA256 == dtd.sha256 else {
@@ -77,7 +79,8 @@ public enum FCPXMLReturnWriter {
             throw diagnostic(.mediaMismatch, "Replacement evidence must match every frozen occurrence, source, grade and handle range.")
         }
 
-        let local = try FCPXMLLocalInput(authorizedRoots: authorizedMediaRoots)
+        let bundle = try bundleDirectory.map(FCPXMLLocalInput.MediaRoot.init)
+        let local = try FCPXMLLocalInput(authorizedRoots: authorizedMediaRoots, bundle: bundle)
         let originalURLs = Set(original.assets.values.compactMap(authorizedURL))
         var outputURLs: Set<URL> = []
         var reservedIDs = Set(original.assets.keys).union(original.formats.keys)
@@ -127,7 +130,8 @@ public enum FCPXMLReturnWriter {
                 let clipEnd = try clipStart.adding(mapped.item.duration)
                 let retainedTimecode = try preservesTimecode(source: source, replacement: verified, artifact: artifact)
                 let assetName = asset.attributes["name"] ?? originalURL.deletingPathExtension().lastPathComponent
-                resources.addChild(replacementAsset(assetID, name: assetName, formatID: formatID, url: url,
+                let reference = try replacementReference(for: url, inside: bundle, local: local, owner: owner)
+                resources.addChild(replacementAsset(assetID, name: assetName, formatID: formatID, reference: reference,
                                                     start: origin, duration: duration, audio: artifact.audio))
                 spine.addChild(try storyElement(mapped.item, replacementID: assetID, clipStart: clipStart,
                                                 origin: origin, timecode: verified.sourceTimecode))
@@ -135,7 +139,7 @@ public enum FCPXMLReturnWriter {
                 occurrences.append(FCPXMLReturnOccurrence(binding: artifact.binding, clipName: mapped.item.name,
                     enabled: mapped.item.enabled, timelineRange: mapped.timelineRange, originalMediaURL: originalURL,
                     originalXMLSourceRange: picture.xmlSourceRange, originalTimecode: source.sourceTimecode,
-                    replacementAssetID: assetID, replacementMediaURL: url, replacementSHA256: verified.sourceSHA256,
+                    replacementAssetID: assetID, replacementMediaURL: reference, replacementSHA256: verified.sourceSHA256,
                     codec: "prores422hq", colorProfile: .rec709, width: verified.width, height: verified.height,
                     frameDuration: format.frameDuration, frameCount: verified.frameIndex.samples.count,
                     presentationRange: artifact.presentationRange, replacementXMLSourceRange: try RationalRange(start: clipStart, end: clipEnd),
@@ -167,7 +171,7 @@ public enum FCPXMLReturnWriter {
         doctype.name = "fcpxml"
         output.dtd = doctype
         let xml = output.xmlData(options: [.nodePrettyPrint, .nodeCompactEmptyElement])
-        let reparsed = try FCPXMLPreflight.read(xml, authorizedMediaRoots: authorizedMediaRoots, validatingWith: dtd)
+        let reparsed = try FCPXMLPreflight.read(xml, local: local, dtd: dtd)
         let verifiedPictures = picturesByURL
         let remapped = try await FCPXMLTimelineMapper.map(reparsed) { url in
             guard let evidence = verifiedPictures[url] else {
@@ -213,7 +217,23 @@ public enum FCPXMLReturnWriter {
         }
     }
 
-    private static func replacementAsset(_ id: String, name: String, formatID: String, url: URL,
+    private static func replacementReference(for url: URL, inside bundle: FCPXMLLocalInput.MediaRoot?,
+                                             local: FCPXMLLocalInput, owner: XMLElement) throws -> URL {
+        guard let bundle else { return url }
+        guard let components = bundle.relativeComponents(for: url.pathComponents),
+              components.first == "Media", components.count >= 2 else {
+            throw diagnostic(.mediaLocation, "A replacement must be inside the export bundle's Media directory.", at: owner)
+        }
+        var parts = URLComponents()
+        parts.path = components.joined(separator: "/")
+        guard let relative = parts.url,
+              case let .authorizedLocal(_, resolved) = try local.media(relative.relativeString, from: owner), resolved == url else {
+            throw diagnostic(.mediaLocation, "The replacement could not be resolved from its relative bundle path.", at: owner)
+        }
+        return relative
+    }
+
+    private static func replacementAsset(_ id: String, name: String, formatID: String, reference: URL,
                                          start: RationalTime, duration: RationalTime,
                                          audio: FCPXMLReplacementAudio?) -> Foundation.XMLElement {
         var attributes = ["id": id, "name": name, "start": xmlTime(start),
@@ -225,7 +245,7 @@ public enum FCPXMLReturnWriter {
             attributes["audioChannels"] = String(audio.channels)
         }
         let asset = element("asset", attributes)
-        asset.addChild(element("media-rep", ["kind": "original-media", "src": url.absoluteString]))
+        asset.addChild(element("media-rep", ["kind": "original-media", "src": reference.relativeString]))
         return asset
     }
 

@@ -41,6 +41,9 @@ struct ThemeGradeApp: App {
         if ProcessInfo.processInfo.arguments.contains("--verify-video-tracking") {
             VideoTrackingVerification.run()
         }
+        if ProcessInfo.processInfo.arguments.contains("--verify-final-cut-return") {
+            FCPEditorExportVerification.run()
+        }
         if ProcessInfo.processInfo.arguments.contains("--verify-reopen") {
             StillWorkflowVerification.reopen()
         }

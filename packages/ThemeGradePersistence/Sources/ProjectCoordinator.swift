@@ -7,6 +7,7 @@ public enum PersistenceCheckpoint: Sendable, Equatable {
     case beforeCommandCommit
     case afterThemeStep(Int)
     case afterVideoPublication
+    case afterEditorPublication
     case afterTrackingCapture
 }
 
@@ -58,6 +59,7 @@ public final class ProjectCoordinator {
         db = connection
         store = try ContentStore(root: self.root)
         try initializeVideoExportRecovery()
+        try initializeFCPXMLReturnRecovery()
         try recoverInterruptedJobs()
     }
 
