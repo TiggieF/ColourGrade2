@@ -132,7 +132,8 @@ extension ProjectCoordinator {
                                                   role: "mask_implementation", at: now)
             let config: [String: WireValue] = [
                 "schema_version": "1.0.0", "maximum_dimension": .int(Int64(MaskRasterSize.maximumDimension)),
-                "coverage": "u16le_top_left", "sampling": "texel_centers", "feather": "gaussian_zero_exterior_v1"
+                "coverage": "u16le_top_left", "sampling": "texel_centers", "feather": "gaussian_zero_exterior_v1",
+                "capture_sha256": .string(captureDigest)
             ]
             let configDigest = try registerJSON(config, role: "mask_adapter_config", at: now)
             let binding = MaskSourceBinding(sourceAssetID: frame.sourceAssetID, sourceMediaDigest: frame.sourceMediaDigest,
@@ -153,6 +154,7 @@ extension ProjectCoordinator {
             try edge(manifest, implementation, role: "mask_implementation")
             try edge(manifest, configDigest, role: "mask_adapter_config")
             try edge(manifest, captureDigest, role: "manual_mask_capture")
+            try edge(configDigest, captureDigest, role: "manual_mask_capture")
 
             let span = try Self.indexedRange(range)
             try db.execute("INSERT INTO mask_tracks(id,source_asset_id,shot_id,created_at) VALUES(?,?,?,?)",
@@ -256,6 +258,10 @@ extension ProjectCoordinator {
             throw PersistenceError.corrupt("Manual mask does not match the saved source frame")
         }
         let mapping = try capture.validatedMapping(frame: frame)
+        let captureDigest = ContentDigest.sha256(try CanonicalJSON.encode(capture))
+        guard try jsonArtifact(bundle.adapterConfigDigest).objectValue?["capture_sha256"]?.stringValue == captureDigest else {
+            throw PersistenceError.corrupt("Manual mask manifest does not bind its authoring context")
+        }
         let exact = MaskFrameIdentity(sampleIndex: frame.sampleIndex, pts: frame.pts)
         try bundle.validateCoverage([exact], boundTo: binding, forFinalExport: false)
         let dependencies = try db.query("SELECT role,child_sha256 FROM blob_edges WHERE parent_sha256=?", [.text(digest)])
