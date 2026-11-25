@@ -24,6 +24,16 @@ final class WorkerTransportTests: XCTestCase {
         }
     }
 
+    func testMalformedReplyIsReportedAsAWorkerProtocolFailure() throws {
+        let requests = Pipe()
+        let responses = Pipe()
+        try responses.fileHandleForWriting.write(contentsOf: Data("Content-Length: 1\r\n\r\n{".utf8))
+        var transport = try RPCTransport(writer: requests.fileHandleForWriting, reader: responses.fileHandleForReading)
+        XCTAssertThrowsError(try transport.call("analysis.fixture", params: .null, timeout: 0.2)) { error in
+            guard case WorkerError.protocolFailure = error else { return XCTFail("Expected a protocol failure, got \(error).") }
+        }
+    }
+
     @MainActor
     func testCancelledWriteReturnsWhileWorkerIsUnresponsive() async throws {
         let requests = Pipe()

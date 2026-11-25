@@ -290,7 +290,11 @@ struct RPCTransport {
         while pending.count < length { try fill(before: deadline) }
         let body = pending.prefix(length)
         pending.removeFirst(length)
-        return try CanonicalJSON.decode(JSONValue.self, from: Data(body))
+        do {
+            return try CanonicalJSON.decode(JSONValue.self, from: Data(body))
+        } catch {
+            throw WorkerError.protocolFailure
+        }
     }
 
     private mutating func fill(before deadline: TimeInterval) throws {
