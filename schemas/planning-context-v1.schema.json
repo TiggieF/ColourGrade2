@@ -23,6 +23,52 @@
       ],
       "type": "object"
     },
+    "LocalLayer": {
+      "additionalProperties": false,
+      "properties": {
+        "keyframes": {
+          "items": {
+            "$ref": "#/$defs/GradeAnchor"
+          },
+          "maxItems": 10000,
+          "minItems": 0,
+          "type": "array"
+        },
+        "layer_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "mask_revision_digest": {
+          "pattern": "^[a-f0-9]{64}$",
+          "type": "string"
+        },
+        "mask_track_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "opacity": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "ops": {
+          "$ref": "#/$defs/Ops"
+        },
+        "source_range": {
+          "$ref": "#/$defs/TimeRange"
+        }
+      },
+      "required": [
+        "layer_id",
+        "mask_track_id",
+        "mask_revision_digest",
+        "source_range",
+        "opacity",
+        "ops",
+        "keyframes"
+      ],
+      "type": "object"
+    },
     "LutRef": {
       "additionalProperties": false,
       "properties": {
@@ -685,7 +731,11 @@
           ]
         },
         "local_layers": {
-          "maxItems": 0,
+          "items": {
+            "$ref": "#/$defs/LocalLayer"
+          },
+          "maxItems": 8,
+          "minItems": 0,
           "type": "array"
         },
         "output_profile_id": {

@@ -84,14 +84,15 @@ extension VideoStudio {
                         platform: .object(["pixel_format": .number(Double(preset.outputPixelFormat)), "colour_tags": .string("BT.709")]),
                         sourceRange: try RationalRange(start: RationalTime(start), end: RationalTime(end)))
                     let token = UUIDv7.make()
-                    let snapshot = try NativeExportSnapshot.freeze(state: state, project: project, clip: clip, asset: record,
-                                                                    recipe: recipe, output: output, destinationToken: token)
+                    let frozen = try NativeExportSnapshot.prepare(state: state, project: project, clip: clip, asset: record,
+                                                                   recipe: recipe, output: output, destinationToken: token)
                     let job = try state.beginVideoExport(projectID: project.id, expectedRevision: project.revision,
-                                                         snapshot: snapshot, destination: target, destinationToken: token)
+                                                         snapshot: frozen.snapshot, destination: target, destinationToken: token)
                     do {
                         let stage = try state.reserveVideoStage(job)
                         runReservedVideoExport(source: source, recipe: recipe, renderer: renderer, lut: lut, options: options,
-                                               geometry: geometry, job: job, stage: stage, state: state)
+                                               geometry: geometry, job: job, stage: stage, state: state,
+                                               localGrade: frozen.localGrade)
                     } catch {
                         try? state.failVideoExport(job, reason: error.localizedDescription)
                         throw error
@@ -113,6 +114,7 @@ extension VideoStudio {
                 throw VideoMediaError.read("The frozen export recipe could not be verified.")
             }
             let lut = try studio.lut(for: recipe)
+            let localGrade = try frozen.localPlan(state: state, recipe: recipe)
             let stageInput = try state.sourceURL(assetID: frozen.asset.id)
             let inspect = Task.detached(priority: .userInitiated) { try await VideoMedia.inspect(stageInput) }
             status = "Verifying the original source for export retry…"
@@ -127,7 +129,8 @@ extension VideoStudio {
                     do {
                         let stage = try state.reserveVideoStage(next)
                         self.runReservedVideoExport(source: source, recipe: recipe, renderer: renderer, lut: lut,
-                            options: plan.options, geometry: plan.geometry, job: next, stage: stage, state: state)
+                            options: plan.options, geometry: plan.geometry, job: next, stage: stage, state: state,
+                            localGrade: localGrade)
                     } catch {
                         try? state.failVideoExport(next, reason: error.localizedDescription)
                         throw error
@@ -142,7 +145,8 @@ extension VideoStudio {
 
     private func runReservedVideoExport(
         source: VideoSource, recipe: RecipeV1, renderer: ColorRenderer, lut: CubeLUT?, options: VideoEncodeOptions,
-        geometry: VideoOutputGeometry, job: JobTicket, stage: ReservedVideoStage, state: ProjectCoordinator
+        geometry: VideoOutputGeometry, job: JobTicket, stage: ReservedVideoStage, state: ProjectCoordinator,
+        localGrade: FrozenLocalGrade?
     ) {
         operationJob = job
         status = "Rendering frozen \(options.preset == .masterProRes422HQ ? "master" : "review") export…"
@@ -150,7 +154,8 @@ extension VideoStudio {
             let access = stage.parent.startAccessingSecurityScopedResource()
             defer { if access { stage.parent.stopAccessingSecurityScopedResource() } }
             return try Self.encodeVideo(source: source, recipe: recipe, renderer: renderer, lut: lut,
-                                        destination: stage.output, options: options, geometry: geometry) { [weak self] processed, total in
+                                        destination: stage.output, options: options, geometry: geometry,
+                                        localGrade: localGrade) { [weak self] processed, total in
                 Task { @MainActor [weak self] in
                     guard let self, self.operationJob?.jobID == job.jobID else { return }
                     self.status = "Rendering source frames \(processed) of \(total)…"
@@ -190,13 +195,22 @@ extension VideoStudio {
 
     nonisolated static func encodeVideo(
         source: VideoSource, recipe: RecipeV1, renderer: ColorRenderer, lut: CubeLUT?,
-        destination: URL, options: VideoEncodeOptions, geometry: VideoOutputGeometry,
+        destination: URL, options: VideoEncodeOptions, geometry: VideoOutputGeometry, localGrade: FrozenLocalGrade? = nil,
         progress: (@Sendable (Int, Int) -> Void)? = nil
     ) throws -> VideoEncodingResult {
         let scoped = source.url.startAccessingSecurityScopedResource()
         defer { if scoped { source.url.stopAccessingSecurityScopedResource() } }
         guard try VideoMedia.sourceIdentity(source.url).digest == source.sha256 else {
             throw VideoMediaError.read("The source file changed after import.")
+        }
+        if !recipe.localLayers.isEmpty {
+            guard let localGrade else {
+                throw VideoMediaError.read("Local colour export requires an authenticated frozen mask plan.")
+            }
+            let sourceRange = try RationalRange(start: RationalTime(options.range.start), end: RationalTime(options.range.end))
+            let index = ContentDigest.sha256(try CanonicalJSON.encode(source.frameIndex))
+            try localGrade.validateExport(recipe: recipe, sourceDigest: source.sha256, frameIndexDigest: index,
+                                          sourceRange: sourceRange)
         }
         let covered = source.frameIndex.samples.filter { options.range.containsTime($0.time) }.count
         var rendered = 0
@@ -209,8 +223,9 @@ extension VideoStudio {
                 throw VideoMediaError.read("Export decode differs from the frozen presentation index.")
             }
             let input = try VideoMedia.decode(pixel, orientation: source.orientation)
-            let output = try renderer.render(input, width: source.orientedWidth, height: source.orientedHeight,
-                                              recipe: recipe.resolved(at: frame.pts), lut: lut, finalWorkingLinear: true)
+            let output = try renderGradedVideoFrame(input, width: source.orientedWidth, height: source.orientedHeight,
+                recipe: recipe.resolved(at: frame.pts), renderer: renderer, lut: lut, frame: frame,
+                localGrade: localGrade, finalWorkingLinear: true)
             let packed = try VideoOutputPixels.pack(output.rgba, sourceWidth: source.orientedWidth, sourceHeight: source.orientedHeight,
                                                     geometry: geometry, format: options.preset.outputPixelFormat)
             rendered += 1

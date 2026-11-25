@@ -136,7 +136,19 @@ public final class ColorRenderer: @unchecked Sendable {
         guard localLayers.count <= Int(TG_MAX_LOCAL_LAYERS_V1) else {
             throw RenderError(code: UInt32(TG_E_RESOURCE_LIMIT), detail: "At most eight local layers are supported.")
         }
-        return try renderFrame(pixels, width: width, height: height, recipe: recipe, lut: lut,
+        var nativeRecipe = recipe
+        if !recipe.localLayers.isEmpty {
+            try recipe.validated()
+            let active = recipe.activeLocalLayers(at: sourceTime)
+            guard active.count == localLayers.count,
+                  zip(active, localLayers).allSatisfy({ layer, packet in
+                      layer.opacity == packet.opacity && layer.operations(at: sourceTime) == packet.operations
+                  }) else {
+                throw RenderError(code: UInt32(TG_E_SCHEMA), detail: "Resolved local layers differ from the saved recipe.")
+            }
+            nativeRecipe.localLayers = []
+        }
+        return try renderFrame(pixels, width: width, height: height, recipe: nativeRecipe, lut: lut,
                                viewProfile: viewProfile, finalWorkingLinear: finalWorkingLinear, purpose: purpose,
                                local: (sourceTime, localLayers))
     }

@@ -22,22 +22,93 @@ public struct GradeKeyframe: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey { case sourceTime = "source_time"; case ops, interpolation }
 }
 
-public extension RecipeV1 {
-    func resolved(at time: RationalTime) -> RecipeV1 {
-        var resolved = self
-        resolved.globalKeyframes = []
+public struct LocalLayerV1: Codable, Equatable, Identifiable, Sendable {
+    public let id: UUID
+    public var maskTrackID: UUID
+    public var maskRevisionDigest: String
+    public var sourceRange: RationalRange
+    public var opacity: Double
+    public var ops: OpsV1
+    public var keyframes: [GradeKeyframe]
+
+    public init(id: UUID, maskTrackID: UUID, maskRevisionDigest: String, sourceRange: RationalRange,
+                opacity: Double, ops: OpsV1, keyframes: [GradeKeyframe] = []) {
+        self.id = id
+        self.maskTrackID = maskTrackID
+        self.maskRevisionDigest = maskRevisionDigest
+        self.sourceRange = sourceRange
+        self.opacity = opacity
+        self.ops = ops
+        self.keyframes = keyframes
+    }
+
+    public func operations(at time: RationalTime) -> OpsV1? {
+        guard sourceRange.start <= time, time < sourceRange.end else { return nil }
+        return GradeKeyframe.operations(at: time, baseline: ops, anchors: keyframes)
+    }
+
+    func validated() throws {
+        guard UUIDv7.isValid(id), UUIDv7.isValid(maskTrackID), ContentDigest.isValid(maskRevisionDigest),
+              opacity.isFinite, (0...1).contains(opacity) else {
+            throw ContractError.invalid("Invalid local colour layer identity, mask digest or opacity.")
+        }
+        try ops.validated()
+        try GradeKeyframe.validate(keyframes)
+    }
+
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case id = "layer_id", track = "mask_track_id", revision = "mask_revision_digest"
+        case range = "source_range", opacity, ops, keyframes
+    }
+
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.strictContainer(Set(CodingKeys.allCases.map(\.rawValue)))
+        func decode<T: Decodable>(_ type: T.Type, _ key: CodingKeys) throws -> T {
+            try fields.decode(type, forKey: Field(key.rawValue))
+        }
+        try self.init(id: UUIDv7.parse(decode(String.self, .id)),
+                      maskTrackID: UUIDv7.parse(decode(String.self, .track)),
+                      maskRevisionDigest: decode(String.self, .revision),
+                      sourceRange: decode(RationalRange.self, .range),
+                      opacity: decode(Double.self, .opacity), ops: decode(OpsV1.self, .ops),
+                      keyframes: decode([GradeKeyframe].self, .keyframes))
+        try validated()
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        try validated()
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(id.uuidString.lowercased(), forKey: .id)
+        try fields.encode(maskTrackID.uuidString.lowercased(), forKey: .track)
+        try fields.encode(maskRevisionDigest, forKey: .revision)
+        try fields.encode(sourceRange, forKey: .range)
+        try fields.encode(opacity, forKey: .opacity)
+        try fields.encode(ops, forKey: .ops)
+        try fields.encode(keyframes, forKey: .keyframes)
+    }
+}
+
+extension GradeKeyframe {
+    static func validate(_ anchors: [Self]) throws {
+        guard anchors.count <= 10_000,
+              zip(anchors, anchors.dropFirst()).allSatisfy({ $0.sourceTime < $1.sourceTime }) else {
+            throw ContractError.invalid("Keyframes must be unique, ordered and within the recipe limit.")
+        }
+        for anchor in anchors { try anchor.ops.validated() }
+    }
+
+    static func operations(at time: RationalTime, baseline: OpsV1, anchors: [Self]) -> OpsV1 {
         var lo = 0
-        var hi = globalKeyframes.count
+        var hi = anchors.count
         while lo < hi {
             let mid = lo + (hi - lo) / 2
-            if globalKeyframes[mid].sourceTime <= time { lo = mid + 1 }
+            if anchors[mid].sourceTime <= time { lo = mid + 1 }
             else { hi = mid }
         }
-        guard lo != 0 else { return resolved }
-        let before = globalKeyframes[lo - 1]
-        resolved.globalOps = before.ops
-        guard before.interpolation == .linear, before.sourceTime != time, lo < globalKeyframes.count else { return resolved }
-        let after = globalKeyframes[lo]
+        guard lo != 0 else { return baseline }
+        let before = anchors[lo - 1]
+        guard before.interpolation == .linear, before.sourceTime != time, lo < anchors.count else { return before.ops }
+        let after = anchors[lo]
 
         func exactDifference(_ left: RationalTime, _ right: RationalTime) -> Double {
             let a = left.ticks.multipliedFullWidth(by: Int64(right.timescale))
@@ -48,8 +119,20 @@ public extension RecipeV1 {
             return numerator / Double(Int64(left.timescale) * Int64(right.timescale))
         }
         let weight = exactDifference(time, before.sourceTime) / exactDifference(after.sourceTime, before.sourceTime)
-        resolved.globalOps = before.ops.interpolating(to: after.ops, weight: weight)
+        return before.ops.interpolating(to: after.ops, weight: weight)
+    }
+}
+
+public extension RecipeV1 {
+    func resolved(at time: RationalTime) -> RecipeV1 {
+        var resolved = self
+        resolved.globalKeyframes = []
+        resolved.globalOps = GradeKeyframe.operations(at: time, baseline: globalOps, anchors: globalKeyframes)
         return resolved
+    }
+
+    func activeLocalLayers(at time: RationalTime) -> [LocalLayerV1] {
+        localLayers.filter { $0.sourceRange.start <= time && time < $0.sourceRange.end }
     }
 
     /// Replace one half-open interval on the source sample grid, preserving every unaffected sample.
