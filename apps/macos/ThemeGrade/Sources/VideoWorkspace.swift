@@ -180,7 +180,7 @@ struct VideoWorkspace: View {
                         VideoOfflineControls(video: video).disabled(video.hasDraftControls)
                         Button("Add Another Occurrence") { video.duplicateOccurrence() }.disabled(video.operation != nil)
                         #if THEMEGRADE_PROVIDER_UI
-                        VideoDirectionControls(video: video, cloud: cloud).disabled(video.hasDraftControls)
+                        VideoDirectionControls(video: video, cloud: cloud, region: localGradeMask).disabled(video.hasDraftControls)
                         #endif
                     }.padding(14)
                 }.frame(minWidth: 250, idealWidth: 300, maxWidth: 360)

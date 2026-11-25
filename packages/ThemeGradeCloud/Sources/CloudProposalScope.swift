@@ -1,65 +1,7 @@
 import Foundation
 import ThemeGradeContracts
 
-public enum CloudGradeParameter: String, Sendable, CaseIterable {
-    case exposure = "/global_ops/0/params/ev"
-    case warmth = "/global_ops/1/params/warmth"
-    case tint = "/global_ops/1/params/tint"
-    case contrast = "/global_ops/2/params/amount"
-    case curve = "/global_ops/3/params/y"
-    case shadowRGB = "/global_ops/4/params/shadow_rgb"
-    case highlightRGB = "/global_ops/4/params/highlight_rgb"
-    case saturation = "/global_ops/5/params/amount"
-
-    private var bounds: ClosedRange<Double> {
-        switch self {
-        case .exposure: -4...4
-        case .warmth, .tint: -1...1
-        case .contrast: 0.5...1.5
-        case .curve: 0...1
-        case .shadowRGB, .highlightRGB: -0.1...0.1
-        case .saturation: 0...2
-        }
-    }
-
-    private var count: Int? {
-        switch self {
-        case .curve: 5
-        case .shadowRGB, .highlightRGB: 3
-        default: nil
-        }
-    }
-
-    fileprivate var schema: JSONValue {
-        let number: JSONValue = .object([
-            "type": .string("number"), "minimum": .number(bounds.lowerBound), "maximum": .number(bounds.upperBound)
-        ])
-        return count.map { .object([
-            "type": .string("array"), "items": number, "minItems": .number(Double($0)), "maxItems": .number(Double($0))
-        ]) } ?? number
-    }
-
-    fileprivate func permits(_ value: JSONValue?) -> Bool {
-        func permitsNumber(_ value: JSONValue) -> Bool {
-            guard case let .number(number) = value else { return false }
-            return bounds.contains(number) && (number != 0 || number.sign == .plus)
-        }
-        if let count {
-            guard let numbers = value?.arrayValue, numbers.count == count, numbers.allSatisfy(permitsNumber) else {
-                return false
-            }
-            if self == .curve {
-                let values = numbers.compactMap { value -> Double? in
-                    if case let .number(number) = value { return number }
-                    return nil
-                }
-                return zip(values, values.dropFirst()).allSatisfy { $0.0 <= $0.1 }
-            }
-            return true
-        }
-        return value.map(permitsNumber) ?? false
-    }
-}
+public typealias CloudGradeParameter = PlannerGradeParameter
 
 public struct CloudProposalScope: Sendable {
     public let contextID: UUID
@@ -80,6 +22,7 @@ public struct CloudProposalScope: Sendable {
     public let evidenceIDs: Set<UUID>
     public let ambiguityOptionIDs: Set<UUID>
     public let maximumEdits: Int
+    public let regionTarget: RegionPlanningTarget?
 
     public init(
         contextID: UUID, projectID: UUID, projectRevision: Int64, sourceAssetID: UUID, clipInstanceID: UUID,
@@ -87,7 +30,7 @@ public struct CloudProposalScope: Sendable {
         candidateIDs: [UUID], allowedParameters: Set<CloudGradeParameter> = Set(CloudGradeParameter.allCases),
         allowedLUTs: [LUTReference] = [], mayClearGlobalLUT: Bool = false,
         approvedExampleIDs: Set<UUID> = [], evidenceIDs: Set<UUID> = [], ambiguityOptionIDs: Set<UUID> = [],
-        maximumEdits: Int = 32
+        maximumEdits: Int = 32, regionTarget: RegionPlanningTarget? = nil
     ) throws {
         let identifiers = [contextID, projectID, sourceAssetID, clipInstanceID, clipMappingVersionID, baseGradeVersionID,
                            themeID, themeVersionID, proposalID] + candidateIDs + Array(approvedExampleIDs)
@@ -96,7 +39,8 @@ public struct CloudProposalScope: Sendable {
               projectRevision >= 0, (1...3).contains(candidateIDs.count),
               Set(candidateIDs).count == candidateIDs.count, (1...32).contains(maximumEdits),
               allowedLUTs.count <= 32, approvedExampleIDs.count <= 3, evidenceIDs.count <= 64,
-              ambiguityOptionIDs.count <= 32 else {
+              ambiguityOptionIDs.count <= 32,
+              regionTarget?.baselineGradeVersionID.map({ $0 == baseGradeVersionID }) ?? true else {
             throw CloudPlannerError.invalidScope
         }
         for lut in allowedLUTs { try lut.validated() }
@@ -111,13 +55,14 @@ public struct CloudProposalScope: Sendable {
         self.themeVersionID = themeVersionID
         self.proposalID = proposalID
         self.candidateIDs = candidateIDs
-        self.allowedParameters = allowedParameters
-        self.allowedLUTs = allowedLUTs
-        self.mayClearGlobalLUT = mayClearGlobalLUT
+        self.allowedParameters = regionTarget == nil ? allowedParameters : []
+        self.allowedLUTs = regionTarget == nil ? allowedLUTs : []
+        self.mayClearGlobalLUT = regionTarget == nil && mayClearGlobalLUT
         self.approvedExampleIDs = approvedExampleIDs
         self.evidenceIDs = evidenceIDs
         self.ambiguityOptionIDs = ambiguityOptionIDs
         self.maximumEdits = maximumEdits
+        self.regionTarget = regionTarget
     }
 
     var bindings: [String: JSONValue] {
@@ -149,12 +94,13 @@ public struct CloudProposalScope: Sendable {
                 "edit_type": constant("set_global_lut"), "lut": .object(["oneOf": .array(permittedLUTs)])
             ]))
         }
-        if !includedExampleIDs.isEmpty {
+        if regionTarget == nil, !includedExampleIDs.isEmpty {
             edits.append(schemaObject([
                 "edit_type": constant("select_reference"), "approved_example_id": idSchema(includedExampleIDs)
             ]))
         }
 
+        if let regionTarget { edits += regionEditSchema(regionTarget) }
         let editCases: JSONValue = edits.isEmpty ? .bool(false) : .object(["oneOf": .array(edits)])
         let evidence = evidenceIDs.subtracting(approvedExampleIDs.subtracting(includedExampleIDs))
         let candidate = schemaObject([
@@ -247,6 +193,13 @@ public struct CloudProposalScope: Sendable {
     }
 
     private func validateEdit(_ value: JSONValue, includedExampleIDs: Set<UUID>) throws -> String? {
+        if let regionTarget {
+            do {
+                let operation = try RegionPlannerEdit(wire: value)
+                try regionTarget.validate(operation)
+                return operation.rationalePath
+            } catch { throw CloudPlannerError.invalidProposal }
+        }
         guard case let .object(edit) = value else { throw CloudPlannerError.invalidProposal }
         switch edit["edit_type"]?.stringValue {
         case "set_global_parameter":
@@ -274,6 +227,73 @@ public struct CloudProposalScope: Sendable {
             throw CloudPlannerError.invalidProposal
         }
     }
+    public func regionCandidates(_ proposal: JSONValue) throws -> [RegionPlannerCandidate] {
+        guard let target = regionTarget, bindings.allSatisfy({ proposal[$0.key] == $0.value }),
+              proposal["status"] == .string("proposed"),
+              let candidates = proposal["candidates"]?.arrayValue,
+              (1...candidateIDs.count).contains(candidates.count) else { throw CloudPlannerError.invalidProposal }
+        return try candidates.map { candidate in
+            guard let id = candidate["candidate_id"]?.stringValue.flatMap(UUID.init(uuidString:)),
+                  candidateIDs.contains(id), let label = candidate["label"]?.stringValue,
+                  let values = candidate["edits"]?.arrayValue, (1...maximumEdits).contains(values.count) else {
+                throw CloudPlannerError.invalidProposal
+            }
+            do {
+                let edits = try values.map { value in
+                    let edit = try RegionPlannerEdit(wire: value)
+                    try target.validate(edit)
+                    return edit
+                }
+                return RegionPlannerCandidate(id: id, label: label, edits: edits)
+            } catch { throw CloudPlannerError.invalidProposal }
+        }
+    }
+
+}
+
+private func regionEditSchema(_ target: RegionPlanningTarget) -> [JSONValue] {
+    let localLayerIDs = idSchema(Set(target.editableLayerIDs))
+    let opacity: JSONValue = .object(["type": .string("number"), "minimum": .number(0), "maximum": .number(1)])
+    let time = schemaObject([
+        "ticks": .object(["type": .string("string"), "pattern": .string("^-?(0|[1-9][0-9]*)$")]),
+        "timescale": .object(["type": .string("integer"), "minimum": .number(1), "maximum": .number(Double(Int32.max))])
+    ])
+    let mask: [String: JSONValue] = [
+        "mask_track_id": constant(target.maskTrackID.uuidString.lowercased()),
+        "mask_revision_digest": constant(target.maskRevisionDigest),
+        "source_range": schemaObject(["start": time, "end": time])
+    ]
+    var cases = [JSONValue]()
+    if !target.editableLayerIDs.isEmpty {
+        cases += PlannerGradeParameter.allCases.map { path in
+            schemaObject(["edit_type": constant("set_local_parameter"), "layer_id": localLayerIDs,
+                          "path": constant(path.localPath), "value": path.schema])
+        }
+        cases.append(schemaObject(["edit_type": constant("set_local_opacity"), "layer_id": localLayerIDs, "value": opacity]))
+    }
+    if let layerID = target.newLayerID {
+        let operations = [
+            ("exposure", ["ev": PlannerGradeParameter.exposure.schema]),
+            ("balance", ["warmth": PlannerGradeParameter.warmth.schema, "tint": PlannerGradeParameter.tint.schema]),
+            ("contrast", ["amount": PlannerGradeParameter.contrast.schema]),
+            ("curve", ["y": PlannerGradeParameter.curve.schema]),
+            ("split_tone", ["shadow_rgb": PlannerGradeParameter.shadowRGB.schema,
+                             "highlight_rgb": PlannerGradeParameter.highlightRGB.schema]),
+            ("saturation", ["amount": PlannerGradeParameter.saturation.schema])
+        ].map { id, parameters in schemaObject(["op_id": constant(id), "params": schemaObject(parameters)]) }
+        let ops = arraySchema(.object(["oneOf": .array(operations)]), min: 6, max: 6)
+        cases.append(schemaObject(mask.merging([
+            "edit_type": constant("add_local_layer"), "layer_id": constant(layerID.uuidString.lowercased()),
+            "opacity": opacity, "ops": ops
+        ]) { left, _ in left }))
+    }
+    if let baseline = target.baselineGradeVersionID {
+        cases.append(schemaObject(mask.merging([
+            "edit_type": constant("request_appearance_lock"),
+            "baseline_grade_version_id": constant(baseline.uuidString.lowercased())
+        ]) { left, _ in left }))
+    }
+    return cases
 }
 
 private func schemaObject(_ required: [String: JSONValue], optional: [String: JSONValue] = [:]) -> JSONValue {
