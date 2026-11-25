@@ -1,0 +1,23 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p .build/video-fixtures
+tag="setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
+x264="colorprim=bt709:transfer=bt709:colormatrix=bt709"
+color=(-color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv)
+ffmpeg -hide_banner -loglevel error -y \
+  -f lavfi -i "testsrc2=size=192x108:rate=24:duration=1" \
+  -f lavfi -i "aevalsrc=if(eq(n\,4800)\,0.8\,0):s=48000:d=1" \
+  -vf "$tag" -c:v libx264 -x264-params "$x264" -pix_fmt yuv420p "${color[@]}" -c:a aac -b:a 96k -movflags +write_colr+faststart \
+  .build/video-fixtures/cfr-h264.mp4
+ffmpeg -hide_banner -loglevel error -y \
+  -f lavfi -i "testsrc2=size=192x108:rate=24:duration=1" \
+  -f lavfi -i "aevalsrc=if(eq(n\,4800)\,0.8\,0):s=48000:d=1" \
+  -vf "$tag" -c:v prores_ks -profile:v 3 -pix_fmt yuv422p10le "${color[@]}" -c:a pcm_s24le -movflags +write_colr \
+  .build/video-fixtures/prores-hq.mov
+ffmpeg -hide_banner -loglevel error -y \
+  -f lavfi -i "testsrc2=size=108x192:rate=30:duration=1" \
+  -vf "select='not(mod(n,4)) + not(mod(n,4)-1)',$tag" -fps_mode vfr \
+  -c:v libx264 -x264-params "$x264" -bf 0 -pix_fmt yuv420p "${color[@]}" -movflags +write_colr \
+  .build/video-fixtures/portrait-vfr.mp4
+shasum -a 256 .build/video-fixtures/*.mov .build/video-fixtures/*.mp4

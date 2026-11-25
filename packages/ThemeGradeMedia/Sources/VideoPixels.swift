@@ -1,0 +1,121 @@
+import CoreVideo
+import Foundation
+
+public struct VideoOutputGeometry: Sendable {
+    public let width: Int
+    public let height: Int
+    public let contentWidth: Int
+    public let contentHeight: Int
+
+    public init(sourceWidth: Int, sourceHeight: Int, review: Bool) throws {
+        guard sourceWidth > 0, sourceHeight > 0 else {
+            throw VideoMediaError.unsupported("Video export dimensions are invalid.")
+        }
+        if review {
+            let portrait = sourceHeight > sourceWidth
+            let maxWidth = portrait ? 1080 : 1920, maxHeight = portrait ? 1920 : 1080
+            let scale = min(1, Double(maxWidth) / Double(sourceWidth), Double(maxHeight) / Double(sourceHeight))
+            contentWidth = max(1, Int((Double(sourceWidth) * scale).rounded(.toNearestOrAwayFromZero)))
+            contentHeight = max(1, Int((Double(sourceHeight) * scale).rounded(.toNearestOrAwayFromZero)))
+            width = contentWidth + contentWidth % 2
+            height = contentHeight + contentHeight % 2
+        } else {
+            guard sourceWidth.isMultiple(of: 2) else {
+                throw VideoMediaError.unsupported("The 4:2:2 master requires an even source width.")
+            }
+            width = sourceWidth
+            height = sourceHeight
+            contentWidth = sourceWidth
+            contentHeight = sourceHeight
+        }
+    }
+}
+
+public enum VideoOutputPixels {
+    public static func pack(
+        _ linear: [Float], sourceWidth: Int, sourceHeight: Int, geometry: VideoOutputGeometry, format: OSType
+    ) throws -> CVPixelBuffer {
+        guard linear.count == sourceWidth * sourceHeight * 4,
+              [kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange,
+               kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange].contains(format) else {
+            throw VideoMediaError.unsupported("Invalid packed video output format.")
+        }
+        var buffer: CVPixelBuffer?
+        let status = CVPixelBufferCreate(nil, geometry.width, geometry.height, format,
+                                         [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &buffer)
+        guard status == kCVReturnSuccess, let buffer,
+              CVPixelBufferLockBaseAddress(buffer, []) == kCVReturnSuccess else {
+            throw VideoMediaError.read("Could not allocate a video output buffer.")
+        }
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        guard let luma = CVPixelBufferGetBaseAddressOfPlane(buffer, 0), let chroma = CVPixelBufferGetBaseAddressOfPlane(buffer, 1) else {
+            throw VideoMediaError.read("Video output planes are unavailable.")
+        }
+        let w = geometry.width, h = geometry.height
+        let lumaStride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0)
+        let chromaStride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 1)
+        let high = format == kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange
+        let vertical = high ? 1 : 2
+        let factor = high ? 4.0 : 1.0
+        let xScale = Double(sourceWidth) / Double(geometry.contentWidth)
+        let yScale = Double(sourceHeight) / Double(geometry.contentHeight)
+
+        func channels(_ x: Int, _ y: Int) -> (Double, Double, Double) {
+            let x = min(x, geometry.contentWidth - 1)
+            let y = min(y, geometry.contentHeight - 1)
+            var r = 0.0, g = 0.0, b = 0.0
+            if xScale == 1 && yScale == 1 {
+                let index = (y * sourceWidth + x) * 4
+                (r, g, b) = (Double(linear[index]), Double(linear[index + 1]), Double(linear[index + 2]))
+            } else {
+                let left = Double(x) * xScale, right = Double(x + 1) * xScale
+                let top = Double(y) * yScale, bottom = Double(y + 1) * yScale
+                for sy in Int(top)..<min(sourceHeight, Int(ceil(bottom))) {
+                    for sx in Int(left)..<min(sourceWidth, Int(ceil(right))) {
+                        let coverage = (min(right, Double(sx + 1)) - max(left, Double(sx)))
+                            * (min(bottom, Double(sy + 1)) - max(top, Double(sy))) / (xScale * yScale)
+                        let index = (sy * sourceWidth + sx) * 4
+                        r += coverage * Double(linear[index])
+                        g += coverage * Double(linear[index + 1])
+                        b += coverage * Double(linear[index + 2])
+                    }
+                }
+            }
+            let red = pow(max(0, min(1, r)), 1 / 2.4)
+            let green = pow(max(0, min(1, g)), 1 / 2.4)
+            let blue = pow(max(0, min(1, b)), 1 / 2.4)
+            let l = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+            return (l, (blue - l) / 1.8556, (red - l) / 1.5748)
+        }
+
+        func write(_ plane: UnsafeMutableRawPointer, _ stride: Int, _ x: Int, _ y: Int, _ code: Double) {
+            if high {
+                plane.storeBytes(of: UInt16(clamping: Int(code.rounded())) << 6,
+                                 toByteOffset: y * stride + x * 2, as: UInt16.self)
+            } else {
+                plane.storeBytes(of: UInt8(clamping: Int(code.rounded())), toByteOffset: y * stride + x, as: UInt8.self)
+            }
+        }
+        for row in stride(from: 0, to: h, by: vertical) {
+            try Task.checkCancellation()
+            for col in stride(from: 0, to: w, by: 2) {
+                var cb = 0.0, cr = 0.0
+                for yy in row..<min(row + vertical, h) {
+                    for xx in col..<min(col + 2, w) {
+                        let encoded = channels(xx, yy)
+                        write(luma, lumaStride, xx, yy, (16 + 219 * encoded.0) * factor)
+                        cb += encoded.1
+                        cr += encoded.2
+                    }
+                }
+                let samples = Double(min(h - row, vertical) * min(w - col, 2))
+                write(chroma, chromaStride, col, row / vertical, (128 + 224 * cb / samples) * factor)
+                write(chroma, chromaStride, col + 1, row / vertical, (128 + 224 * cr / samples) * factor)
+            }
+        }
+        CVBufferSetAttachment(buffer, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, .shouldPropagate)
+        CVBufferSetAttachment(buffer, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2, .shouldPropagate)
+        CVBufferSetAttachment(buffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
+        return buffer
+    }
+}

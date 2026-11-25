@@ -1,0 +1,393 @@
+{
+  "$defs": {
+    "Edit": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/SetParameter"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "edit_type": {
+              "const": "set_global_lut"
+            },
+            "lut": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LutRef"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "edit_type",
+            "lut"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "approved_example_id": {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            "edit_type": {
+              "const": "select_reference"
+            }
+          },
+          "required": [
+            "edit_type",
+            "approved_example_id"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "GradeProposal": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "proposed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "candidates": {
+                "minItems": 1
+              },
+              "needs_input": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "no_change"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "candidates": {
+                "maxItems": 0
+              },
+              "needs_input": {
+                "type": "null"
+              }
+            },
+            "required": [
+              "explanation"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "needs_input"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "candidates": {
+                "maxItems": 0
+              },
+              "needs_input": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      ],
+      "properties": {
+        "base_grade_version_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "candidates": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "candidate_id": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "edits": {
+                "items": {
+                  "$ref": "#/$defs/Edit"
+                },
+                "maxItems": 32,
+                "minItems": 1,
+                "type": "array"
+              },
+              "label": {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              "rationale": {
+                "additionalProperties": false,
+                "properties": {
+                  "edit_paths": {
+                    "items": {
+                      "maxLength": 256,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "maxItems": 32,
+                    "minItems": 0,
+                    "type": "array"
+                  },
+                  "evidence_ids": {
+                    "items": {
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                      "type": "string"
+                    },
+                    "maxItems": 16,
+                    "minItems": 0,
+                    "type": "array"
+                  },
+                  "summary": {
+                    "maxLength": 2000,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "summary",
+                  "evidence_ids",
+                  "edit_paths"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "candidate_id",
+              "label",
+              "edits",
+              "rationale"
+            ],
+            "type": "object"
+          },
+          "maxItems": 3,
+          "minItems": 0,
+          "type": "array"
+        },
+        "clip_instance_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "context_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "expected_project_revision": {
+          "pattern": "^(0|[1-9][0-9]*)$",
+          "type": "string"
+        },
+        "explanation": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "needs_input": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "option_ids": {
+                  "items": {
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                    "type": "string"
+                  },
+                  "maxItems": 4,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "question": {
+                  "maxLength": 2000,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "reason_code": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "reason_code",
+                "question",
+                "option_ids"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "planner_identity": {
+          "additionalProperties": false,
+          "properties": {
+            "adapter_id": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            "is_mock": {
+              "type": "boolean"
+            },
+            "model_id": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "adapter_id",
+            "model_id",
+            "is_mock"
+          ],
+          "type": "object"
+        },
+        "proposal_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "source_asset_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "proposed",
+            "no_change",
+            "needs_input"
+          ]
+        },
+        "theme_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "theme_version_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "proposal_id",
+        "context_id",
+        "expected_project_revision",
+        "base_grade_version_id",
+        "theme_id",
+        "theme_version_id",
+        "source_asset_id",
+        "clip_instance_id",
+        "status",
+        "candidates",
+        "needs_input",
+        "planner_identity"
+      ],
+      "type": "object"
+    },
+    "LutRef": {
+      "additionalProperties": false,
+      "properties": {
+        "input_domain": {
+          "const": "srgb_encoded_v1"
+        },
+        "sha256": {
+          "pattern": "^[a-f0-9]{64}$",
+          "type": "string"
+        },
+        "size": {
+          "enum": [
+            17,
+            33,
+            65
+          ]
+        },
+        "strength": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "sha256",
+        "size",
+        "strength",
+        "input_domain"
+      ],
+      "type": "object"
+    },
+    "SetParameter": {
+      "additionalProperties": false,
+      "properties": {
+        "edit_type": {
+          "const": "set_global_parameter"
+        },
+        "path": {
+          "enum": [
+            "/global_ops/0/params/ev",
+            "/global_ops/1/params/warmth",
+            "/global_ops/1/params/tint",
+            "/global_ops/2/params/amount",
+            "/global_ops/3/params/y",
+            "/global_ops/4/params/shadow_rgb",
+            "/global_ops/4/params/highlight_rgb",
+            "/global_ops/5/params/amount"
+          ]
+        },
+        "purpose": {
+          "enum": [
+            "technical_correction",
+            "aesthetic"
+          ]
+        },
+        "value": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 5,
+              "minItems": 3,
+              "type": "array"
+            }
+          ]
+        }
+      },
+      "required": [
+        "edit_type",
+        "path",
+        "value",
+        "purpose"
+      ],
+      "title": "SetParameterV1",
+      "type": "object"
+    }
+  },
+  "$ref": "#/$defs/GradeProposal",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

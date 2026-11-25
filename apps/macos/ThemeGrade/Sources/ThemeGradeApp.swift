@@ -1,0 +1,578 @@
+import AppKit
+import SwiftUI
+import ThemeGradeContracts
+import ThemeGradeMedia
+import ThemeGradePersistence
+import ThemeGradePlanning
+
+@main
+struct ThemeGradeApp: App {
+    @State private var studio: Studio
+    #if THEMEGRADE_PROVIDER_UI
+    @State private var cloud = CloudSettingsModel()
+    #endif
+
+    init() {
+        if ProcessInfo.processInfo.arguments.contains("--verify-still-workflow") {
+            StillWorkflowVerification.run()
+        }
+        if ProcessInfo.processInfo.arguments.contains("--verify-video-workflow") {
+            VideoWorkflowVerification.run()
+        }
+        if ProcessInfo.processInfo.arguments.contains("--verify-reopen") {
+            StillWorkflowVerification.reopen()
+        }
+        _studio = State(initialValue: Studio())
+    }
+
+    var body: some Scene {
+        WindowGroup("ThemeGrade") {
+            Workspace(studio: studio)
+                .frame(minWidth: 1024, minHeight: 700)
+        }
+        .defaultSize(width: 1380, height: 850)
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("Import Still…") { studio.pickStill() }.keyboardShortcut("o")
+                Button("Open Sample") { studio.openSample() }
+                Button("Open ThemeGrade Bundle…") { studio.importProjectBundle() }
+                Menu("Save Project Bundle") {
+                    Button("Linked Originals…") { studio.exportProjectBundle(includingSources: false) }
+                    Button("Include Original Sources…") { studio.exportProjectBundle(includingSources: true) }
+                }.disabled(studio.project == nil)
+
+            }
+            CommandGroup(replacing: .undoRedo) {
+                Button("Undo Grade") { studio.history(redo: false) }.keyboardShortcut("z")
+                Button("Redo Grade") { studio.history(redo: true) }.keyboardShortcut("z", modifiers: [.command, .shift])
+            }
+            CommandGroup(after: .saveItem) {
+                Button("Save Grade") { studio.commitDraft() }.keyboardShortcut("s")
+            }
+        }
+        Window("Video Grading", id: "video") {
+            #if THEMEGRADE_PROVIDER_UI
+            VideoWorkspace(studio: studio, cloud: cloud)
+            #else
+            VideoWorkspace(studio: studio)
+            #endif
+        }
+        .defaultSize(width: 1280, height: 800)
+        Settings {
+            Form {
+                Text("ThemeGrade • Development build")
+                LabeledContent("Renderer", value: studio.renderBackend == .metal ? "Metal" : "CPU")
+                LabeledContent("Working space", value: "Linear Rec.709 D65")
+                LabeledContent("Still format", value: "SDR sRGB")
+                LabeledContent("Projects", value: studio.root.path)
+                    .textSelection(.enabled)
+                #if THEMEGRADE_PROVIDER_UI
+                CloudSettings(model: cloud)
+                #endif
+            }
+            .padding(24)
+            .frame(width: 460)
+        }
+    }
+}
+
+struct Workspace: View {
+    @Bindable var studio: Studio
+    @Environment(\.openWindow) private var openWindow
+    @State private var section = Inspector.adjustments
+    @State private var library = Library.projects
+    @State private var name = ""
+    @State private var rename: ThemeRecord?
+    @State private var inspectedTheme: ThemeRecord?
+    @State private var nameAction: NameAction?
+    @State private var confirmRemember = false
+    @State private var showSafeArea = false
+
+    enum Library: String, CaseIterable { case projects = "Projects", themes = "Themes" }
+    enum Inspector: String, CaseIterable { case adjustments = "Adjustments", reference = "Reference", history = "History" }
+    enum NameAction: String { case project = "New Project", theme = "New Theme", rename = "Rename Theme" }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            topBar
+            Divider()
+            HSplitView {
+                sidebar.frame(minWidth: 190, idealWidth: 222, maxWidth: 290)
+                VStack(spacing: 0) {
+                    viewerControls
+                    viewer
+                    if !studio.candidates.isEmpty { candidateTray }
+                }.frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+                inspector.frame(minWidth: 270, idealWidth: 320, maxWidth: 410)
+            }
+            Divider()
+            statusBar
+        }
+        .onExitCommand { studio.cancelDraft() }
+        .sheet(isPresented: Binding(get: { inspectedTheme != nil }, set: { if !$0 { inspectedTheme = nil } })) {
+            if let inspectedTheme {
+                VStack {
+                    ThemeEvidenceView(studio: studio, theme: inspectedTheme)
+                    Button("Done") { self.inspectedTheme = nil }.padding(.bottom, 12)
+                }
+            }
+        }
+        .alert(nameAction?.rawValue ?? "Name", isPresented: Binding(
+            get: { nameAction != nil }, set: { if !$0 { nameAction = nil } }
+        )) {
+            TextField("Name", text: $name)
+            Button("Save") { submitName() }
+            Button("Cancel", role: .cancel) {}
+        }
+        .alert("Choose the source colour profile before grading", isPresented: Binding(
+            get: { studio.profileRequest != nil }, set: { if !$0 { studio.profileRequest = nil } }
+        )) {
+            Button("Declare sRGB") {
+                if let request = studio.profileRequest {
+                    studio.profileRequest = nil
+                    studio.importStill(request.url, asReference: request.reference, declareSRGB: true)
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Use this declaration only if you know the JPEG is encoded as sRGB.")
+        }
+        .confirmationDialog("Add to \(studio.currentTheme?.name ?? "theme")?", isPresented: $confirmRemember,
+                            titleVisibility: .visible) {
+            Button("Add to theme") { studio.rememberWorking() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Save this original and result pair as explicit theme evidence for future proposals in this project. Existing grades keep their saved versions.")
+        }
+        .alert("ThemeGrade", isPresented: Binding(
+            get: { studio.error != nil }, set: { if !$0 { studio.error = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(studio.error ?? "")
+        }
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 14) {
+            Image(systemName: "circle.lefthalf.filled")
+                .font(.system(size: 23, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(studio.project?.name ?? "ThemeGrade").font(.headline).lineLimit(1)
+                if let theme = studio.currentTheme {
+                    Text(theme.name).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            Menu {
+                Button("Import Still…") { studio.pickStill() }
+                Button("Video Grading…") { openWindow(id: "video") }
+            } label: { Label("Import", systemImage: "plus") }
+            Button { studio.history(redo: false) } label: { Image(systemName: "arrow.uturn.backward") }
+                .help("Undo Grade").accessibilityLabel("Undo Grade").disabled(studio.clip == nil)
+            Button { studio.history(redo: true) } label: { Image(systemName: "arrow.uturn.forward") }
+                .help("Redo Grade").accessibilityLabel("Redo Grade").disabled(studio.clip == nil)
+            Menu {
+                Button("16-bit sRGB PNG…") { studio.exportStill(.png) }
+                Button("sRGB JPEG…") { studio.exportStill(.jpeg) }
+                Button("sRGB JPEG on Black…") { studio.exportStill(.jpeg, background: [0, 0, 0]) }
+                Button("sRGB JPEG on White…") { studio.exportStill(.jpeg, background: [1, 1, 1]) }
+                Divider()
+                Button("3D LUT and Manifest…") { studio.exportLUT() }
+            } label: {
+                Label("Export", systemImage: "square.and.arrow.up")
+            }.disabled(studio.recipe == nil || studio.photo == nil)
+        }
+        .padding(.horizontal, 18).padding(.vertical, 13)
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Picker("Library", selection: $library) {
+                ForEach(Library.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.labelsHidden().pickerStyle(.segmented).padding(12)
+            if library == .projects {
+                List {
+                    Section("Projects") {
+                        ForEach(studio.projects, id: \.id) { item in
+                            Button { studio.selectProject(item.id) } label: {
+                                Label(item.name, systemImage: studio.project?.id == item.id ? "folder.fill" : "folder")
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                    if !studio.clips.isEmpty {
+                        Section("Clips") {
+                            ForEach(studio.clips, id: \.id) { item in
+                                Button {
+                                    studio.selectClip(item.id)
+                                    if studio.asset?.mediaKind == .video { openWindow(id: "video") }
+                                } label: {
+                                    Label(studio.clipName(item), systemImage: studio.clip?.id == item.id ? "photo.fill" : "photo")
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }.listStyle(.sidebar)
+                Button {
+                    name = ""; nameAction = .project
+                } label: { Label("New Project", systemImage: "plus.circle") }
+                    .buttonStyle(.plain).padding(12)
+            } else {
+                List(studio.themes, id: \.id) { item in
+                    HStack {
+                        Button {
+                            if !item.archived { studio.pinTheme(item.id) }
+                        } label: {
+                            Label(item.name, systemImage: item.archived ? "archivebox" : "swatchpalette")
+                        }.buttonStyle(.plain)
+                            .disabled(item.archived || studio.project == nil)
+                        Spacer()
+                        Menu {
+                            Button("Inspect Versions and Evidence…") { inspectedTheme = item }
+                            Button("Rename…") { rename = item; name = item.name; nameAction = .rename }
+                            Button(item.archived ? "Unarchive" : "Archive") { studio.archiveTheme(item) }
+                            Button("Duplicate Confirmed Rules") { studio.duplicateTheme(item) }
+                        } label: { Image(systemName: "ellipsis.circle") }
+                            .menuStyle(.borderlessButton)
+                            .accessibilityLabel("Theme actions for \(item.name)")
+                    }
+                }.listStyle(.sidebar)
+                Button {
+                    name = ""; nameAction = .theme
+                } label: { Label("New Theme", systemImage: "plus.circle") }
+                    .buttonStyle(.plain).padding(12)
+            }
+        }
+    }
+
+    private var viewerControls: some View {
+        HStack(spacing: 10) {
+            Picker("Viewer", selection: $studio.viewerMode) {
+                ForEach(Studio.ViewerMode.allCases) { mode in
+                    Text(mode.rawValue).tag(mode).disabled(mode == .reference && studio.referenceImage == nil)
+                }
+            }.labelsHidden().pickerStyle(.segmented).fixedSize()
+            Spacer()
+            Menu(studio.fullResolution ? "Source pixels" : "Fit") {
+                Button("Fit Preview") { studio.showPixels(false) }
+                Button("Inspect Source Pixels") { studio.showPixels(true) }
+                Toggle("Mobile Safe Area", isOn: $showSafeArea)
+            }.fixedSize()
+        }.padding(.horizontal, 13).padding(.vertical, 10)
+    }
+
+    private var viewer: some View {
+        GeometryReader { canvas in
+            ZStack {
+                Color(nsColor: .black)
+                if studio.resultImage != nil || studio.referenceImage != nil {
+                    switch studio.viewerMode {
+                    case .original: viewerPhoto(studio.originalImage)
+                    case .result: viewerPhoto(studio.resultImage)
+                    case .reference: viewerPhoto(studio.referenceImage)
+                    case .split:
+                        viewerPhoto(studio.resultImage)
+                        viewerPhoto(studio.originalImage)
+                            .clipShape(.rect)
+                            .mask(alignment: .leading) {
+                                Rectangle().frame(width: canvas.size.width * studio.comparisonPosition)
+                            }
+                        Rectangle().fill(.white.opacity(0.85)).frame(width: 1)
+                            .position(x: canvas.size.width * studio.comparisonPosition, y: canvas.size.height / 2)
+                            .accessibilityHidden(true)
+                        VStack { Spacer()
+                            Slider(value: $studio.comparisonPosition, in: 0...1)
+                                .accessibilityLabel("Before and after divider")
+                                .accessibilityValue(Text("\(Int(studio.comparisonPosition * 100)) percent"))
+                                .frame(maxWidth: 220)
+                                .padding(12)
+                        }
+                    }
+                    if showSafeArea {
+                        RoundedRectangle(cornerRadius: 4).strokeBorder(.white.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4, 5]))
+                            .frame(width: min(canvas.size.width * 0.8, canvas.size.height * 9 / 16), height: canvas.size.height * 0.88)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                } else {
+                    VStack(spacing: 14) {
+                        Image(systemName: studio.asset == nil ? "photo.on.rectangle.angled" : "link.badge.plus")
+                            .font(.system(size: 38, weight: .light)).foregroundStyle(.secondary)
+                        Text(studio.asset == nil ? "Choose a still to grade" : (studio.asset?.mediaKind == .video ? "Video clip selected" : "The source file is unavailable."))
+                            .font(.title2.weight(.medium))
+                        HStack(spacing: 12) {
+                            if studio.asset == nil {
+                                Button("Import Still…") { studio.pickStill() }.buttonStyle(.borderedProminent)
+                                Button("Open Sample") { studio.openSample() }
+                            } else if studio.asset?.mediaKind == .video {
+                                Button("Open Video Grading") { openWindow(id: "video") }.buttonStyle(.borderedProminent)
+                            } else {
+                                Button("Locate Original…") { studio.relink() }.buttonStyle(.borderedProminent)
+                            }
+                        }
+                    }
+                    .environment(\.colorScheme, .dark)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func viewerPhoto(_ image: CGImage?) -> some View {
+        if let image {
+            if studio.fullResolution {
+                ScrollView([.horizontal, .vertical]) {
+                    Image(decorative: image, scale: 1).interpolation(.none)
+                }
+            } else {
+                Image(decorative: image, scale: 1).resizable().scaledToFit()
+            }
+        }
+    }
+
+    private var inspector: some View {
+        VStack(spacing: 0) {
+            Picker("Inspector", selection: $section) {
+                ForEach(Inspector.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.segmented).labelsHidden().padding(12)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    switch section {
+                    case .adjustments: adjustments
+                    case .reference: referenceControls
+                    case .history: history
+                    }
+                }
+                .padding(.horizontal, 14).padding(.bottom, 16)
+            }
+        }
+    }
+
+    private var adjustments: some View {
+        Group {
+            HStack {
+                Text("Global grade").font(.headline)
+                Spacer()
+                Button(studio.bypass ? "Show Grade" : "Bypass") { studio.toggleBypass() }
+                Button("Reset") { studio.reset() }
+            }
+            controls("Exposure", \.exposureEV, in: -4...4, unit: " EV")
+            controls("Warmth", \.warmth, in: -1...1)
+            controls("Tint", \.tint, in: -1...1)
+            controls("Contrast", \.contrast, in: 0.5...1.5)
+            controls("Saturation", \.saturation, in: 0...2)
+            DisclosureGroup("Tone Curve") {
+                ForEach(0..<5) { index in
+                    adjustment("Point \(index + 1)", value: studio.visibleOps.curve[index], bounds: 0...1) {
+                        let n = $0
+                        studio.edit { ops in
+                            let lower = index == 0 ? 0 : ops.curve[index - 1]
+                            let upper = index == 4 ? 1 : ops.curve[index + 1]
+                            ops.curve[index] = min(upper, max(lower, n))
+                        }
+                    }
+                }
+            }
+            DisclosureGroup("Split Tone") {
+                ForEach(0..<3) { index in
+                    let channel = ["Red", "Green", "Blue"][index]
+                    adjustment("Shadow " + channel, value: studio.visibleOps.shadowRGB[index], bounds: -0.1...0.1) { value in
+                        studio.edit { $0.shadowRGB[index] = value }
+                    }
+                    adjustment("Highlight " + channel, value: studio.visibleOps.highlightRGB[index], bounds: -0.1...0.1) { value in
+                        studio.edit { $0.highlightRGB[index] = value }
+                    }
+                }
+            }
+            HStack {
+                Button("Import 3D LUT…") { studio.importLUT() }
+                if studio.recipe?.globalLUT != nil { Button("Remove LUT") { studio.removeLUT() } }
+            }
+            if let lookup = (studio.draft ?? studio.recipe)?.globalLUT {
+                adjustment("LUT Strength", value: lookup.strength, bounds: 0...1, set: studio.setLUTStrength)
+            }
+            Divider()
+            Button("Approve This Grade") { studio.approveWorking() }
+            Button("Remember for This Theme…") { confirmRemember = true }
+                .disabled(studio.isBusy)
+        }.disabled(studio.recipe == nil || studio.photo == nil)
+    }
+
+    private func controls(
+        _ label: String, _ key: WritableKeyPath<OpsV1, Double>, in range: ClosedRange<Double>, unit: String = ""
+    ) -> some View {
+        adjustment(label, value: studio.visibleOps[keyPath: key], bounds: range, unit: unit) { value in
+            studio.edit { $0[keyPath: key] = value }
+        }
+    }
+
+    private func adjustment(
+        _ label: String, value: Double, bounds: ClosedRange<Double>, unit: String = "", set: @escaping (Double) -> Void
+    ) -> some View {
+        VStack(spacing: 4) {
+            HStack {
+                Text(label)
+                Spacer()
+                Text(value.formatted(.number.precision(.fractionLength(2))) + unit)
+                    .monospacedDigit().foregroundStyle(.secondary)
+            }.font(.subheadline)
+            Slider(value: Binding(get: { value }, set: set), in: bounds, onEditingChanged: { dragging in
+                if !dragging { studio.commitDraft(label: label) }
+            }).accessibilityLabel(label)
+        }
+    }
+
+    private var referenceControls: some View {
+        Group {
+            HStack {
+                Button("Choose Reference…") { studio.pickStill(asReference: true) }
+                if studio.reference != nil { Button("Clear") { studio.removeReference() } }
+            }
+            if studio.reference != nil {
+                Text("Match selected facets").font(.headline)
+                ForEach(ReferenceFacet.allCases) { facet in
+                    Toggle(facet.title, isOn: Binding(get: { studio.facets.contains(facet) },
+                                                      set: { _ in studio.toggleFacet(facet) }))
+                }
+                Text("Unselected controls stay unchanged. Colour changes can still affect perceived brightness or contrast.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Slider(value: $studio.strength, in: 0...1, onEditingChanged: { editing in
+                    if !editing { studio.perform { _ in try studio.saveReferenceOptions() } }
+                }).accessibilityLabel("Reference strength")
+                Button("Match Reference") { studio.fitSelectedReference() }
+                    .buttonStyle(.borderedProminent).disabled(studio.isBusy || studio.photo == nil)
+            }
+            Divider()
+            HStack {
+                Text("Approved Examples").font(.headline)
+                Spacer()
+                Button("Find Relevant") { studio.suggestExamples() }.disabled(studio.photo == nil || studio.isBusy)
+            }
+            ForEach(studio.approvedExamples, id: \.id) { example in
+                let images = studio.exampleImages(example)
+                HStack(spacing: 6) {
+                    galleryImage(images.0, label: "Original")
+                    galleryImage(images.1, label: "Approved")
+                }
+                HStack {
+                    Button("Replay") { studio.replayExample(example) }
+                    Button("Adapt") { studio.fitApprovedExample(example) }.disabled(studio.isBusy || studio.photo == nil)
+                }
+            }
+            if studio.approvedExamples.isEmpty {
+                Text("No approved examples in the pinned theme.").font(.caption).foregroundStyle(.secondary)
+            }
+            Divider()
+            Button("Recorded Demo Responses") { studio.recordedComparison() }
+                .disabled(studio.recipe == nil)
+        }
+    }
+
+    private func galleryImage(_ image: CGImage?, label: String) -> some View {
+        VStack(spacing: 4) {
+            if let image {
+                Image(decorative: image, scale: 1).resizable().scaledToFit().frame(height: 56)
+            } else {
+                Text("Unavailable").font(.caption2)
+            }
+            Text(label).font(.caption2).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity)
+    }
+
+    private var history: some View {
+        Group {
+            ForEach(studio.versions, id: \.id) { grade in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(grade.label).font(.headline)
+                    if grade.id == studio.clip?.workingGradeID { Text("Working grade").font(.caption).foregroundStyle(.secondary) }
+                    if grade.id == studio.clip?.acceptedGradeID { Text("Approved").font(.caption).foregroundStyle(.secondary) }
+                    HStack {
+                        Button("Preview") { studio.previewVersion(grade.id) }
+                        Button("Apply") { studio.applyVersion(grade.id) }
+                    }
+                    Divider()
+                }
+            }
+        }
+    }
+
+    private var candidateTray: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                ForEach(Array(studio.candidates.enumerated()), id: \.element.id) { index, candidate in
+                    Button {
+                        studio.previewVersion(candidate.gradeID)
+                    } label: {
+                        Label(candidate.label, systemImage: index == 0 ? "a.circle" : "b.circle")
+                    }.accessibilityLabel("Preview \(index == 0 ? "A" : "B"), \(candidate.label)")
+                    Button("Apply") { studio.applyCandidate(candidate) }
+                }
+                Spacer()
+                Button("Keep Current") { studio.cancelDraft() }
+            }
+            HStack {
+                Button("Prefer A") { studio.compare(.left) }
+                Button("Prefer B") { studio.compare(.right) }
+                Button("Equal") { studio.compare(.tie) }
+                Button("Neither") { studio.compare(.neither) }
+                Spacer()
+                Toggle("Remember for Theme", isOn: $studio.compareForTheme)
+            }
+            TextField("Optional comparison reason", text: $studio.compareReason)
+                .accessibilityLabel("Comparison reason")
+        }.padding(12).background(.regularMaterial)
+    }
+
+    private var statusBar: some View {
+        HStack(spacing: 9) {
+            if studio.isBusy { ProgressView().controlSize(.small) }
+            Text(studio.status).lineLimit(1)
+            if studio.isBusy { Button("Cancel") { studio.cancelAnalysis() } }
+            Spacer()
+            if !studio.diagnosticCounts.isEmpty {
+                Text(studio.diagnosticCounts).monospacedDigit()
+                Text(studio.fullResolution ? "Source pixels" : "sRGB preview")
+            }
+            Text(studio.renderBackend == .metal ? "Metal" : "CPU")
+        }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 14).padding(.vertical, 7)
+    }
+
+    private func submitName() {
+        let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return }
+        switch nameAction {
+        case .project: studio.createProject(value)
+        case .theme: studio.createTheme(value)
+        case .rename: if let rename { studio.renameTheme(rename, name: value) }
+        case nil: break
+        }
+    }
+}
+
+extension Studio {
+    func clipName(_ item: ClipRecord) -> String {
+        (try? coordinator?.asset(id: item.sourceAssetID).name) ?? "Still"
+    }
+
+    func replayExample(_ example: ApprovedExampleRecord) {
+        perform {
+            let grade = try $0.grade(id: example.gradeID)
+            if let ownClip = clips.first(where: { $0.id == grade.clipID }) {
+                selectClip(ownClip.id)
+                viewerMode = .result
+                previewVersion(example.gradeID)
+            } else {
+                let replay = try $0.recipe(gradeID: example.gradeID)
+                let source = try StillMedia.open($0.sourceData(assetID: example.sourceAssetID), declareSRGB: true).preview()
+                guard let renderer else { throw WorkerError.unavailable }
+                let frame = try renderer.render(source.rgba, width: source.width, height: source.height,
+                                                recipe: replay, lut: lut(for: replay), viewProfile: .sRGB)
+                referenceImage = try StillMedia.displayImage(frame.rgba, width: source.width, height: source.height)
+                viewerMode = .reference
+                status = "Replaying the approved grade on its original still"
+            }
+        }
+    }
+}

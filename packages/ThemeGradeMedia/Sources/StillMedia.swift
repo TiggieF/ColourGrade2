@@ -30,7 +30,7 @@ public struct StillImage: Sendable {
 
     public var floatData: Data { rgba.withUnsafeBytes { Data($0) } }
 
-    public func preview(maxEdge: Int = 1280) -> StillImage {
+    public func preview(maxEdge: Int = 1280, profile: ColorProfile = .sRGB) -> StillImage {
         let edge = max(width, height)
         guard edge > maxEdge, maxEdge > 0 else { return self }
         let scale = Double(maxEdge) / Double(edge)
@@ -38,6 +38,8 @@ public struct StillImage: Sendable {
         let outputHeight = max(1, Int((Double(height) * scale).rounded()))
         let stepX = Double(width) / Double(outputWidth)
         let stepY = Double(height) / Double(outputHeight)
+        func decode(_ value: Double) -> Double { profile == .sRGB ? StillMedia.linear(value) : pow(max(0, min(value, 1)), 2.4) }
+        func encode(_ value: Double) -> Double { profile == .sRGB ? StillMedia.sRGB(value) : pow(value, 1 / 2.4) }
         var pixels = [Float](repeating: 0, count: outputWidth * outputHeight * 4)
         for y in 0..<outputHeight {
             let top = Double(y) * stepY
@@ -52,18 +54,18 @@ public struct StillImage: Sendable {
                             * (min(right, Double(sx + 1)) - max(left, Double(sx)))
                         let i = (sy * width + sx) * 4
                         let covered = Double(rgba[i + 3]) * weight
-                        red += StillMedia.linear(Double(rgba[i])) * covered
-                        green += StillMedia.linear(Double(rgba[i + 1])) * covered
-                        blue += StillMedia.linear(Double(rgba[i + 2])) * covered
+                        red += decode(Double(rgba[i])) * covered
+                        green += decode(Double(rgba[i + 1])) * covered
+                        blue += decode(Double(rgba[i + 2])) * covered
                         alpha += covered
                     }
                 }
                 let index = (y * outputWidth + x) * 4
                 pixels[index + 3] = Float(alpha / (stepX * stepY))
                 if alpha > 1e-8 {
-                    pixels[index] = Float(StillMedia.sRGB(red / alpha))
-                    pixels[index + 1] = Float(StillMedia.sRGB(green / alpha))
-                    pixels[index + 2] = Float(StillMedia.sRGB(blue / alpha))
+                    pixels[index] = Float(encode(red / alpha))
+                    pixels[index + 1] = Float(encode(green / alpha))
+                    pixels[index + 2] = Float(encode(blue / alpha))
                 }
             }
         }
@@ -88,7 +90,10 @@ public enum StillMedia {
     public static func open(_ url: URL, declareSRGB: Bool = false) throws -> StillImage {
         let accessible = url.startAccessingSecurityScopedResource()
         defer { if accessible { url.stopAccessingSecurityScopedResource() } }
-        let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
+        return try open(Data(contentsOf: url, options: .mappedIfSafe), declareSRGB: declareSRGB)
+    }
+
+    public static func open(_ bytes: Data, declareSRGB: Bool = false) throws -> StillImage {
         guard let source = CGImageSourceCreateWithData(bytes as CFData, nil), CGImageSourceGetCount(source) == 1,
               let identifier = CGImageSourceGetType(source) as String?,
               [UTType.png.identifier, UTType.jpeg.identifier, UTType.tiff.identifier].contains(identifier),
@@ -232,18 +237,23 @@ public enum StillMedia {
             throw StillMediaError.exportFailed("Choose a background for the transparent image before exporting JPEG.")
         }
         let maxCode = depth == 16 ? 65535.0 : 255.0
-        var bytes = Data(capacity: rgba.count * depth / 8)
-        for index in stride(from: 0, to: rgba.count, by: 4) {
-            let a = Double(rgba[index + 3])
-            for channel in 0..<4 {
-                var value = Double(rgba[index + channel])
-                if opaque && channel == 3 { value = 1 }
-                if opaque, channel < 3, a < 1, let background {
-                    value = sRGB(a * linear(value) + (1 - a) * background[channel])
+        let byteStride = depth / 8
+        var bytes = Data(count: rgba.count * byteStride)
+        bytes.withUnsafeMutableBytes { storage in
+            let output = storage.bindMemory(to: UInt8.self)
+            for index in stride(from: 0, to: rgba.count, by: 4) {
+                let alpha = Double(rgba[index + 3])
+                for channel in 0..<4 {
+                    var value = Double(rgba[index + channel])
+                    if opaque && channel == 3 { value = 1 }
+                    if opaque, channel < 3, alpha < 1, let background {
+                        value = sRGB(alpha * linear(value) + (1 - alpha) * background[channel])
+                    }
+                    let code = UInt16(floor(max(0, min(1, value)) * maxCode + 0.5))
+                    let i = (index + channel) * byteStride
+                    output[i] = UInt8(truncatingIfNeeded: code)
+                    if depth == 16 { output[i + 1] = UInt8(code >> 8) }
                 }
-                let code = UInt16(floor(max(0, min(1, value)) * maxCode + 0.5))
-                bytes.append(UInt8(truncatingIfNeeded: code))
-                if depth == 16 { bytes.append(UInt8(code >> 8)) }
             }
         }
         let order = depth == 16 ? CGBitmapInfo.byteOrder16Little.rawValue : 0
@@ -270,6 +280,28 @@ public enum StillMedia {
         try handle.synchronize()
         guard Darwin.link(temporary.path, final.path) == 0 else {
             throw StillMediaError.exportFailed("Export could not publish a new file at this destination. Choose an unused name.")
+        }
+    }
+
+    public static func publishBundle(_ files: [String: Data], to destination: URL) throws {
+        let parent = destination.deletingLastPathComponent().resolvingSymlinksInPath()
+        let final = parent.appendingPathComponent(destination.lastPathComponent)
+        let temporary = parent.appendingPathComponent(".themegrade-" + UUID().uuidString)
+        let manager = FileManager.default
+        try manager.createDirectory(at: temporary, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? manager.removeItem(at: temporary) }
+        for (name, data) in files {
+            guard !name.isEmpty, ![".", ".."].contains(name), !name.contains("/") else {
+                throw StillMediaError.exportFailed("Invalid bundle member name.")
+            }
+            let file = temporary.appendingPathComponent(name)
+            try publish(data, to: file)
+            guard try Data(contentsOf: file) == data else {
+                throw StillMediaError.exportFailed("The written bundle member could not be verified.")
+            }
+        }
+        guard Darwin.renamex_np(temporary.path, final.path, UInt32(RENAME_EXCL)) == 0 else {
+            throw StillMediaError.exportFailed("Choose a new folder name for the LUT and manifest.")
         }
     }
 

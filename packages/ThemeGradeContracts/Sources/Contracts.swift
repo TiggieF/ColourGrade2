@@ -55,7 +55,7 @@ public enum UUIDv7 {
     }
 }
 
-public struct RationalTime: Codable, Equatable, Sendable, Comparable {
+public struct RationalTime: Codable, Hashable, Sendable, Comparable {
     public let ticks: Int64
     public let timescale: Int32
 
@@ -270,7 +270,7 @@ public struct RecipeV1: Codable, Equatable, Sendable {
     public var outputProfileID: ColorProfile
     public var globalOps: OpsV1
     public var globalLUT: LUTReference?
-    public var globalKeyframes: [JSONValue] = []
+    public var globalKeyframes: [GradeKeyframe] = []
     public var localLayers: [JSONValue] = []
     public var appearanceLocks: [JSONValue] = []
 
@@ -294,9 +294,14 @@ public struct RecipeV1: Codable, Equatable, Sendable {
         guard UUIDv7.isValid(sourceAssetID), UUIDv7.isValid(clipInstanceID) else {
             throw ContractError.invalid("Invalid recipe source or clip identity.")
         }
-        guard globalKeyframes.isEmpty, localLayers.isEmpty, appearanceLocks.isEmpty else {
-            throw ContractError.unsupported("This still-grading build cannot replay time-varying or local recipes.")
+        guard localLayers.isEmpty, appearanceLocks.isEmpty else {
+            throw ContractError.unsupported("This build cannot replay local recipes.")
         }
+        guard globalKeyframes.count <= 10_000,
+              zip(globalKeyframes, globalKeyframes.dropFirst()).allSatisfy({ $0.sourceTime < $1.sourceTime }) else {
+            throw ContractError.invalid("Keyframes must be unique, ordered and within the recipe limit.")
+        }
+        for anchor in globalKeyframes { try anchor.ops.validated() }
         try globalOps.validated()
         try globalLUT?.validated()
     }
@@ -319,7 +324,7 @@ public struct RecipeV1: Codable, Equatable, Sendable {
             globalOps: decode(OpsV1.self, .ops),
             globalLUT: fields.decodeIfPresent(LUTReference.self, forKey: Field(CodingKeys.lut.rawValue))
         )
-        globalKeyframes = try decode([JSONValue].self, .keyframes)
+        globalKeyframes = try decode([GradeKeyframe].self, .keyframes)
         localLayers = try decode([JSONValue].self, .layers)
         appearanceLocks = try decode([JSONValue].self, .locks)
         try validated()

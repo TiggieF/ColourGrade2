@@ -1,0 +1,253 @@
+{
+  "$defs": {
+    "Digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "EntityId": {
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "FrameRate": {
+      "additionalProperties": false,
+      "properties": {
+        "denominator": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "numerator": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "numerator",
+        "denominator"
+      ],
+      "type": "object"
+    },
+    "GradeBinding": {
+      "additionalProperties": false,
+      "properties": {
+        "clip_instance_id": {
+          "$ref": "#/$defs/EntityId"
+        },
+        "grade_version_id": {
+          "$ref": "#/$defs/EntityId"
+        },
+        "recipe_digest": {
+          "$ref": "#/$defs/Digest"
+        }
+      },
+      "required": [
+        "clip_instance_id",
+        "grade_version_id",
+        "recipe_digest"
+      ],
+      "type": "object"
+    },
+    "RationalTime": {
+      "additionalProperties": false,
+      "properties": {
+        "ticks": {
+          "pattern": "^(0|-?[1-9][0-9]*)$",
+          "type": "string"
+        },
+        "timescale": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ticks",
+        "timescale"
+      ],
+      "type": "object"
+    },
+    "Revision": {
+      "pattern": "^(0|[1-9][0-9]*)$",
+      "type": "string"
+    },
+    "SourceBinding": {
+      "additionalProperties": false,
+      "properties": {
+        "frame_index_digest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "interpretation_digest": {
+          "$ref": "#/$defs/Digest"
+        },
+        "source_asset_id": {
+          "$ref": "#/$defs/EntityId"
+        },
+        "source_digest": {
+          "$ref": "#/$defs/Digest"
+        }
+      },
+      "required": [
+        "source_asset_id",
+        "source_digest",
+        "interpretation_digest",
+        "frame_index_digest"
+      ],
+      "type": "object"
+    },
+    "TimelineBinding": {
+      "additionalProperties": false,
+      "properties": {
+        "clip_instance_id": {
+          "$ref": "#/$defs/EntityId"
+        },
+        "clip_mapping_version_id": {
+          "$ref": "#/$defs/EntityId"
+        },
+        "mapping_digest": {
+          "$ref": "#/$defs/Digest"
+        }
+      },
+      "required": [
+        "clip_instance_id",
+        "clip_mapping_version_id",
+        "mapping_digest"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "audio_policy": {
+      "enum": [
+        "preserve_programme",
+        "omit"
+      ]
+    },
+    "dependency_digests": {
+      "items": {
+        "$ref": "#/$defs/Digest"
+      },
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "destination_token": {
+      "$ref": "#/$defs/EntityId"
+    },
+    "encoder_capability_id": {
+      "$ref": "#/$defs/EntityId"
+    },
+    "encoding_settings_digest": {
+      "$ref": "#/$defs/Digest"
+    },
+    "export_id": {
+      "$ref": "#/$defs/EntityId"
+    },
+    "frame_rate": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FrameRate"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "grade_bindings": {
+      "items": {
+        "$ref": "#/$defs/GradeBinding"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
+    "handle_duration": {
+      "$ref": "#/$defs/RationalTime"
+    },
+    "output_conversion_plan_digest": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Digest"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "output_preset_id": {
+      "enum": [
+        "still_png16_srgb",
+        "still_jpeg_srgb",
+        "master_prores422hq_709",
+        "review_h264_709",
+        "lut_cube_global",
+        "editor_prores_replacements"
+      ]
+    },
+    "output_profile_id": {
+      "enum": [
+        "srgb_display_v1",
+        "rec709_bt1886_zero_black_v1"
+      ]
+    },
+    "project_id": {
+      "$ref": "#/$defs/EntityId"
+    },
+    "project_revision": {
+      "$ref": "#/$defs/Revision"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "source_bindings": {
+      "items": {
+        "$ref": "#/$defs/SourceBinding"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
+    "timeline_mapping": {
+      "items": {
+        "$ref": "#/$defs/TimelineBinding"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
+    "timing_mode": {
+      "enum": [
+        "preserve_source_timing",
+        "cfr_sample_hold"
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "export_id",
+    "project_id",
+    "project_revision",
+    "grade_bindings",
+    "source_bindings",
+    "timeline_mapping",
+    "dependency_digests",
+    "output_preset_id",
+    "output_profile_id",
+    "output_conversion_plan_digest",
+    "encoding_settings_digest",
+    "timing_mode",
+    "frame_rate",
+    "audio_policy",
+    "handle_duration",
+    "encoder_capability_id",
+    "destination_token"
+  ],
+  "title": "ExportSnapshotV1",
+  "type": "object"
+}

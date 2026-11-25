@@ -20,13 +20,27 @@ if hasSources("native/core/src") {
         .target(name: "TGNativeCore", path: "native/core", sources: ["src"], publicHeadersPath: "include",
                 cxxSettings: [.unsafeFlags(["-fobjc-arc", "-ffp-contract=off"])],
                 linkerSettings: [.linkedFramework("Foundation"), .linkedFramework("Metal")]),
-        .target(name: "ThemeGradeCore", dependencies: ["TGNativeCore", "ThemeGradeContracts"], path: "packages/ThemeGradeCore", sources: ["Sources"])
+        .target(name: "ThemeGradeCore", dependencies: ["TGNativeCore", "ThemeGradeContracts"], path: "packages/ThemeGradeCore", exclude: ["Tests"], sources: ["Sources"])
     ]
+}
+if hasSources("packages/ThemeGradeCore/Tests") {
+    targets.append(.testTarget(name: "ThemeGradeCoreTests", dependencies: ["ThemeGradeCore", "ThemeGradeContracts"],
+                               path: "packages/ThemeGradeCore/Tests"))
+}
+if hasSources("packages/ThemeGradeCloud/Sources") {
+    targets.append(.target(name: "ThemeGradeCloud", dependencies: ["ThemeGradeContracts"],
+                           path: "packages/ThemeGradeCloud/Sources"))
+    if hasSources("packages/ThemeGradeCloud/Tests") {
+        targets.append(.testTarget(name: "ThemeGradeCloudTests", dependencies: ["ThemeGradeCloud", "ThemeGradeContracts"],
+                                   path: "packages/ThemeGradeCloud/Tests"))
+    }
 }
 if hasSources("packages/ThemeGradePersistence/Sources") {
     targets += [
         .target(name: "CSQLite", path: "vendor/CSQLite", publicHeadersPath: "include",
-                cSettings: [.define("SQLITE_THREADSAFE", to: "1"), .define("SQLITE_OMIT_LOAD_EXTENSION")]),
+                cSettings: [.define("SQLITE_THREADSAFE", to: "1"), .define("SQLITE_OMIT_LOAD_EXTENSION"),
+                            .unsafeFlags(["-Wno-ambiguous-macro"]),
+                            .unsafeFlags(["-O1"], .when(configuration: .release))]),
         .target(name: "ThemeGradePersistence", dependencies: ["CSQLite", "ThemeGradeContracts"],
                 path: "packages/ThemeGradePersistence/Sources"),
         .testTarget(name: "ThemeGradePersistenceTests", dependencies: ["ThemeGradePersistence", "ThemeGradeContracts"],
@@ -36,8 +50,10 @@ if hasSources("packages/ThemeGradePersistence/Sources") {
 if hasSources("apps/macos/ThemeGrade/Sources/ThemeGradeApp.swift")
     && hasSources("native/core/src") && hasSources("packages/ThemeGradePersistence/Sources") {
     targets.append(.executableTarget(name: "ThemeGrade",
-        dependencies: ["ThemeGradeContracts", "ThemeGradeCore", "ThemeGradeMedia", "ThemeGradePlanning", "ThemeGradePersistence"],
-        path: "apps/macos/ThemeGrade/Sources"))
+        dependencies: ["ThemeGradeContracts", "ThemeGradeCore", "ThemeGradeMedia", "ThemeGradePlanning", "ThemeGradePersistence", "ThemeGradeCloud"],
+        path: "apps/macos/ThemeGrade/Sources",
+        swiftSettings: hasSources("apps/macos/ThemeGrade/Sources/VideoDirectionControls.swift")
+            ? [.define("THEMEGRADE_PROVIDER_UI")] : []))
 }
 if hasSources("packages/ThemeGradeMedia/Tests") {
     targets.append(.testTarget(name: "ThemeGradeMediaTests", dependencies: ["ThemeGradeMedia"],

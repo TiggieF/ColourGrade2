@@ -1,0 +1,32 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root="$PWD"
+mkdir -p .build/downloads .build/evidence vendor/CSQLite/include
+python_name=cpython-3.11.18-macos-aarch64-none
+uv python install 3.11.18 --install-dir .build/python --no-bin
+python=".build/python/$python_name/bin/python3.11"
+if [ ! -x .build/venv/bin/python ]; then uv venv --python "$python" .build/venv; fi
+uv pip sync --python .build/venv/bin/python --require-hashes tools/dev-requirements.lock
+zip=".build/downloads/sqlite-amalgamation-3510300.zip"
+if [ ! -f "$zip" ]; then
+  curl --fail --location --silent --show-error https://www.sqlite.org/2026/sqlite-amalgamation-3510300.zip -o "$zip"
+fi
+expected=acb1e6f5d832484bf6d32b681e858c38add8b2acdfd42ac5df24b8afb46552b4
+printf '%s  %s\n' "$expected" "$zip" | shasum -a 256 -c -
+unzip -p "$zip" sqlite-amalgamation-3510300/sqlite3.c > vendor/CSQLite/sqlite3.c
+unzip -p "$zip" sqlite-amalgamation-3510300/sqlite3.h > vendor/CSQLite/include/sqlite3.h
+unzip -p "$zip" sqlite-amalgamation-3510300/sqlite3ext.h > vendor/CSQLite/include/sqlite3ext.h
+{
+  date -u
+  sw_vers
+  uname -m
+  xcodebuild -version
+  xcrun --sdk macosx --show-sdk-version
+  xcrun swift --version
+  xcrun clang++ --version
+  "$python" --version
+  .build/venv/bin/cmake --version
+  awk '/^#define SQLITE_(VERSION|SOURCE_ID) +"/ {print}' vendor/CSQLite/include/sqlite3.h
+  shasum -a 256 "$zip" tools/dev-requirements.lock "$python"
+} | tee "$root/.build/evidence/bootstrap.txt"

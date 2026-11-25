@@ -1,0 +1,75 @@
+{
+  "$defs": {
+    "FrameIndex": {
+      "additionalProperties": false,
+      "properties": {
+        "samples": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "decode_sample_reference": {
+                "maximum": 108000,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "duration": {
+                "$ref": "#/$defs/Time"
+              },
+              "is_sync_sample": {
+                "type": "boolean"
+              },
+              "pts": {
+                "$ref": "#/$defs/Time"
+              },
+              "sample_index": {
+                "maximum": 108000,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "sample_index",
+              "pts",
+              "duration",
+              "decode_sample_reference",
+              "is_sync_sample"
+            ],
+            "type": "object"
+          },
+          "maxItems": 108000,
+          "minItems": 1,
+          "type": "array"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "schema_version",
+        "samples"
+      ],
+      "type": "object"
+    },
+    "Time": {
+      "additionalProperties": false,
+      "properties": {
+        "ticks": {
+          "pattern": "^(0|-?[1-9][0-9]*)$",
+          "type": "string"
+        },
+        "timescale": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ticks",
+        "timescale"
+      ],
+      "type": "object"
+    }
+  },
+  "$ref": "#/$defs/FrameIndex",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

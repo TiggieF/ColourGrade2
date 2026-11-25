@@ -1,0 +1,447 @@
+import AppKit
+import Foundation
+import Observation
+import ThemeGradeContracts
+import ThemeGradeCore
+import ThemeGradeMedia
+import ThemeGradePersistence
+import ThemeGradePlanning
+import UniformTypeIdentifiers
+
+@MainActor
+@Observable
+final class Studio {
+    let root: URL
+    let coordinator: ProjectCoordinator?
+    let renderer: ColorRenderer?
+    let renderBackend: RenderBackend
+    let worker: WorkerClient?
+
+    var projects: [ProjectRecord] = []
+    var themes: [ThemeRecord] = []
+    var clips: [ClipRecord] = []
+    var versions: [GradeRecord] = []
+    var project: ProjectRecord?
+    var clip: ClipRecord?
+    var asset: AssetRecord?
+    var recipe: RecipeV1?
+    var draft: RecipeV1?
+    var photo: StillImage?
+    var preview: StillImage?
+    var originalImage: CGImage?
+    var resultImage: CGImage?
+    var referenceImage: CGImage?
+    var reference: StillImage?
+    var referenceAssetID: UUID?
+    var referenceSampleIndex: Int?
+    var referenceID = UUIDv7.make()
+    var fullResolution = false
+    var bypass = false
+    var comparisonPosition = 0.5
+    var viewerMode: ViewerMode = .result
+    var status = ""
+    var error: String?
+    var currentOperation: Task<Void, Never>?
+    var operationID: UUID?
+    var profileRequest: (url: URL, reference: Bool)?
+    var facets = Set(ReferenceFacet.allCases)
+    var strength = 1.0
+    var candidates: [CandidateViewModel] = []
+    var candidateBaseID: UUID?
+    var candidateRevision: Int64?
+    var approvedExamples: [ApprovedExampleRecord] = []
+    var activeJob: JobTicket?
+    var activeCandidate: UUID?
+    var compareReason = ""
+    var compareForTheme = false
+    var diagnosticCounts = ""
+
+    enum ViewerMode: String, CaseIterable, Identifiable {
+        case result = "Result", original = "Original", split = "Split", reference = "Reference"
+        var id: String { rawValue }
+    }
+
+    struct CandidateViewModel: Identifiable {
+        var id: UUID
+        var gradeID: UUID
+        var label: String
+    }
+
+    init(root: URL? = nil) {
+        let base = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("ThemeGrade", isDirectory: true)
+        self.root = base
+        let nativeMetal = try? ColorRenderer(backend: .metal)
+        renderer = nativeMetal ?? (try? ColorRenderer(backend: .cpu))
+        renderBackend = nativeMetal == nil ? .cpu : .metal
+        if let resources = Bundle.main.resourceURL {
+            worker = WorkerClient(root: base.appendingPathComponent("AnalysisStaging", isDirectory: true), resources: resources)
+        } else {
+            worker = nil
+        }
+        do { coordinator = try ProjectCoordinator(root: base) }
+        catch { coordinator = nil; self.error = error.localizedDescription }
+        refreshLibrary()
+        if let active = projects.first { selectProject(active.id) }
+    }
+
+    var visibleOps: OpsV1 { (draft ?? recipe)?.globalOps ?? .identity }
+    var isBusy: Bool { currentOperation != nil }
+    var currentTheme: ThemeRecord? { themes.first { $0.id == project?.themeID } }
+    var workingVersion: GradeRecord? { versions.first { $0.id == clip?.workingGradeID } }
+
+    func perform(_ action: (ProjectCoordinator) throws -> Void) {
+        guard let coordinator else { return }
+        do { try action(coordinator) }
+        catch { self.error = error.localizedDescription }
+    }
+
+    func refreshLibrary() {
+        perform { state in
+            projects = try state.projects()
+            themes = try state.themes(includeArchived: true)
+        }
+    }
+
+    func refreshProject(choose clipID: UUID? = nil) throws {
+        guard let state = coordinator, let projectID = project?.id else { return }
+        project = try state.project(id: projectID)
+        clips = try state.clips(projectID: projectID)
+        let selected = clipID ?? clip?.id
+        if let selection = clips.first(where: { $0.id == selected }) ?? clips.first {
+            try loadClip(selection)
+        } else {
+            clearClip()
+        }
+        refreshLibrary()
+    }
+
+    func clearClip() {
+        clip = nil
+        asset = nil
+        recipe = nil
+        draft = nil
+        photo = nil
+        preview = nil
+        versions = []
+        originalImage = nil
+        resultImage = nil
+        activeCandidate = nil
+        candidates = []
+    }
+
+    func selectProject(_ id: UUID) {
+        cancelAnalysis()
+        perform {
+            clearClip()
+            clearReferenceDisplay()
+            project = try $0.project(id: id)
+            try refreshProject()
+            try restoreReference()
+            refreshExamples()
+        }
+    }
+
+    func selectClip(_ id: UUID) {
+        cancelAnalysis()
+        guard let item = clips.first(where: { $0.id == id }) else { return }
+        perform { _ in try loadClip(item) }
+    }
+
+    private func loadClip(_ item: ClipRecord) throws {
+        guard let coordinator else { return }
+        let changed = item.id != clip?.id
+        if changed { candidates = []; viewerMode = .result }
+        clip = item
+        draft = nil
+        activeCandidate = nil
+        versions = try coordinator.grades(clipID: item.id)
+        recipe = try coordinator.recipe(gradeID: item.workingGradeID)
+        let record = try coordinator.asset(id: item.sourceAssetID)
+        asset = record
+        if record.mediaKind == .video {
+            photo = nil
+            preview = nil
+            resultImage = nil
+            originalImage = nil
+            return
+        }
+        if changed || photo?.sourceDigest != record.sha256 {
+            photo = nil
+            preview = nil
+            resultImage = nil
+            originalImage = nil
+            let still = try StillMedia.open(coordinator.sourceData(assetID: item.sourceAssetID), declareSRGB: true)
+            guard still.sourceDigest == record.sha256 else { throw ContractError.invalid("The source file has changed.") }
+            photo = still
+            preview = still.preview()
+        }
+        try renderViewer()
+    }
+
+    func createProject(_ name: String, themeID: UUID? = nil) {
+        perform {
+            let selected = themeID ?? themes.first(where: { !$0.archived })?.id
+            let theme = try selected ?? $0.createTheme(name: "Untitled Theme").id
+            let created = try $0.createProject(name: name, themeID: theme)
+            selectProject(created.id)
+            status = "Project created"
+        }
+    }
+
+    func createTheme(_ name: String) {
+        perform {
+            _ = try $0.createTheme(name: name)
+            refreshLibrary()
+            status = "Theme created"
+        }
+    }
+
+    func pickStill(asReference: Bool = false) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.png, .jpeg, .tiff]
+        panel.allowsMultipleSelection = false
+        panel.message = asReference ? "Choose a reference still." : "Choose a still to grade."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        importStill(url, asReference: asReference)
+    }
+
+    func importStill(_ url: URL, asReference: Bool = false, declareSRGB: Bool = false) {
+        guard let coordinator else { return }
+        do {
+            let imported = try StillMedia.open(url, declareSRGB: declareSRGB)
+            if project == nil { createProject(url.deletingPathExtension().lastPathComponent) }
+            guard let project else { return }
+            let input = StillAssetInput(url: url, width: imported.width, height: imported.height,
+                                        profile: .sRGB, orientation: imported.orientation,
+                                        managed: url.deletingLastPathComponent() == root,
+                                        declaredProfile: imported.profileWasDeclared, expectedSourceDigest: imported.sourceDigest)
+            if asReference {
+                _ = try coordinator.importReference(projectID: project.id, expectedRevision: project.revision, asset: input)
+                referenceAssetID = input.id
+                referenceSampleIndex = nil
+                referenceID = UUIDv7.make()
+                reference = imported.preview()
+                try makeReferenceImage()
+                try saveReferenceOptions()
+                status = "Reference selected"
+            } else {
+                let identity = RecipeV1(sourceAssetID: input.id, clipInstanceID: input.clipID, inputProfileID: .sRGB)
+                _ = try coordinator.importStill(projectID: project.id, expectedRevision: project.revision,
+                                                asset: input, recipe: identity)
+                try refreshProject(choose: input.clipID)
+                status = "Imported \(url.lastPathComponent)"
+            }
+        } catch StillMediaError.needsProfile {
+            profileRequest = (url, asReference)
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    func openSample() {
+        guard let sample = Bundle.main.url(forResource: "tagged_srgb_2x2", withExtension: "png", subdirectory: "Fixtures")
+                ?? Bundle.main.url(forResource: "sample", withExtension: "png") else {
+            error = "The bundled sample is unavailable."
+            return
+        }
+        importStill(sample)
+    }
+
+    func relink() {
+        guard let project, let asset, let clip else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.png, .jpeg, .tiff]
+        panel.message = "Locate the original file. Its full content hash must match."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        perform {
+            _ = try $0.relinkAsset(projectID: project.id, expectedRevision: project.revision, assetID: asset.id, url: url)
+            photo = nil
+            try refreshProject(choose: clip.id)
+            status = "Source relinked"
+        }
+    }
+
+    func edit(_ update: (inout OpsV1) -> Void) {
+        guard var next = draft ?? recipe else { return }
+        update(&next.globalOps)
+        do {
+            try next.validated()
+            draft = next
+            bypass = false
+            activeCandidate = nil
+            if viewerMode == .original || viewerMode == .reference { viewerMode = .result }
+            try renderViewer()
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func commitDraft(label: String = "Manual adjustment") {
+        guard let draft, let current = recipe else { return }
+        self.draft = nil
+        if draft == current { return }
+        commit(draft, label: label)
+    }
+
+    func commit(_ proposed: RecipeV1, label: String) {
+        guard let project, let clip else { return }
+        perform {
+            _ = try $0.commitManualGrade(projectID: project.id, expectedRevision: project.revision,
+                                         clipID: clip.id, baseGradeID: clip.workingGradeID, recipe: proposed, label: label)
+            try refreshProject()
+            status = "Grade saved"
+        }
+    }
+
+    func cancelDraft() {
+        guard draft != nil || activeCandidate != nil else { return }
+        draft = nil
+        activeCandidate = nil
+        perform { _ in try renderViewer() }
+    }
+
+    func reset() {
+        guard var reset = recipe else { return }
+        reset.globalOps = .identity
+        reset.globalLUT = nil
+        commit(reset, label: "Reset adjustments")
+    }
+
+    func showPixels(_ enabled: Bool) {
+        fullResolution = enabled
+        perform { _ in try renderViewer() }
+    }
+
+    func toggleBypass() {
+        bypass.toggle()
+        perform { _ in try renderViewer() }
+    }
+
+    func previewVersion(_ id: UUID) {
+        perform {
+            let saved = try $0.recipe(gradeID: id)
+            activeCandidate = id
+            try renderViewer(override: saved)
+        }
+    }
+
+    func applyVersion(_ id: UUID) {
+        guard let project, let clip else { return }
+        perform {
+            _ = try $0.selectGrade(projectID: project.id, expectedRevision: project.revision, clipID: clip.id, gradeID: id)
+            try refreshProject()
+            status = "Grade applied"
+        }
+    }
+
+    func history(redo: Bool) {
+        guard let project, let clip else { return }
+        perform {
+            if redo {
+                _ = try $0.redoGrade(projectID: project.id, expectedRevision: project.revision, clipID: clip.id)
+            } else {
+                _ = try $0.undoGrade(projectID: project.id, expectedRevision: project.revision, clipID: clip.id)
+            }
+            try refreshProject()
+        }
+    }
+
+    func approveWorking() {
+        guard let project, let clip else { return }
+        perform {
+            _ = try $0.approveGrade(projectID: project.id, expectedRevision: project.revision, clipID: clip.id,
+                                    gradeID: clip.workingGradeID, scope: .shot)
+            try refreshProject()
+            status = "Grade approved for this shot"
+        }
+    }
+
+    func lut(for recipe: RecipeV1) throws -> CubeLUT? {
+        guard let value = recipe.globalLUT, let coordinator else { return nil }
+        let manifest = try coordinator.artifact(digest: value.sha256)
+        let keys = try CanonicalJSON.decode(JSONValue.self, from: manifest)
+        guard let vertexDigest = keys["vertex_blob_sha256"]?.stringValue else {
+            throw ContractError.invalid("The LUT manifest has no vertex artifact.")
+        }
+        return try CubeLUT.load(manifest: manifest, vertices: coordinator.artifact(digest: vertexDigest))
+    }
+
+    func importLUT() {
+        guard var recipe else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "cube") ?? .data]
+        panel.message = "Only 3D LUTs with sRGB-encoded input and output are supported."
+        panel.prompt = "Use as sRGB LUT"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        perform {
+            let cube = try CubeLUT.parse(Data(contentsOf: url), inputProfile: .sRGB, outputProfile: .sRGB)
+            let vertices = try $0.putArtifact(cube.canonicalVertices, mediaType: "application/octet-stream", role: "lut_vertices")
+            let manifest = try $0.putArtifact(cube.manifest, mediaType: "application/json", role: "lut", dependencies: [vertices])
+            guard manifest == cube.digest else { throw ContractError.invalid("The LUT artifact identity changed.") }
+            recipe.globalLUT = LUTReference(sha256: manifest, size: cube.size, strength: 1)
+            commit(recipe, label: "Import 3D LUT")
+        }
+    }
+
+    func setLUTStrength(_ strength: Double) {
+        guard var next = draft ?? recipe, next.globalLUT != nil else { return }
+        next.globalLUT?.strength = strength
+        draft = next
+        perform { _ in try renderViewer() }
+    }
+
+    func removeLUT() {
+        guard var recipe else { return }
+        recipe.globalLUT = nil
+        commit(recipe, label: "Remove LUT")
+    }
+
+    func renderViewer(override: RecipeV1? = nil) throws {
+        guard let sample = fullResolution ? photo : preview, let chosen = override ?? draft ?? recipe else { return }
+        guard let renderer else { throw ContractError.unsupported("The renderer could not start.") }
+        if originalImage?.width != sample.width || originalImage?.height != sample.height {
+            originalImage = try StillMedia.displayImage(sample.rgba, width: sample.width, height: sample.height)
+        }
+        if bypass { resultImage = originalImage; return }
+        let frame = try renderer.render(sample.rgba, width: sample.width, height: sample.height,
+                                        recipe: chosen, lut: lut(for: chosen), viewProfile: .sRGB)
+        resultImage = try StillMedia.displayImage(frame.rgba, width: sample.width, height: sample.height)
+        diagnosticCounts = "\(sample.width) × \(sample.height)"
+    }
+
+    func refreshScope() throws -> WorkerScope {
+        guard let project, let clip, let asset else { throw WorkerError.unavailable }
+        return WorkerScope(projectID: project.id, revision: project.revision, sourceAssetID: asset.id,
+                           sourceDigest: asset.sha256, clipInstanceID: clip.id, mappingID: clip.mappingID,
+                           gradeID: clip.workingGradeID, themeID: project.themeID, themeVersionID: project.themeVersionID)
+    }
+
+    func assertCurrent(_ scope: WorkerScope) throws {
+        guard project?.id == scope.projectID, project?.revision == scope.revision,
+              clip?.id == scope.clipInstanceID, clip?.workingGradeID == scope.gradeID,
+              project?.themeVersionID == scope.themeVersionID else {
+            throw ContractError.invalid("A preview finished for an earlier edit.")
+        }
+    }
+
+    func cancelAnalysis() {
+        if let activeJob { _ = try? coordinator?.cancelJob(activeJob) }
+        activeJob = nil
+        currentOperation?.cancel()
+        if currentOperation != nil { status = "Cancelled" }
+        currentOperation = nil
+        operationID = nil
+    }
+
+    func clearReferenceDisplay() {
+        reference = nil
+        referenceImage = nil
+        referenceAssetID = nil
+        referenceSampleIndex = nil
+        referenceID = UUIDv7.make()
+    }
+
+    func makeReferenceImage() throws {
+        guard let reference else { referenceImage = nil; return }
+        referenceImage = try StillMedia.displayImage(reference.rgba, width: reference.width, height: reference.height)
+    }
+}

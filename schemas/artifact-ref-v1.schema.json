@@ -1,0 +1,50 @@
+{
+  "$defs": {
+    "Artifact": {
+      "additionalProperties": false,
+      "properties": {
+        "byte_length": {
+          "pattern": "^(0|[1-9][0-9]*)$",
+          "type": "string"
+        },
+        "media_type": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "relative_path": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "source",
+            "preview",
+            "reference",
+            "mask",
+            "descriptor",
+            "manifest",
+            "proposal",
+            "metrics",
+            "model"
+          ]
+        },
+        "sha256": {
+          "pattern": "^[a-f0-9]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sha256",
+        "relative_path",
+        "byte_length",
+        "media_type",
+        "role"
+      ],
+      "type": "object"
+    }
+  },
+  "$ref": "#/$defs/Artifact",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

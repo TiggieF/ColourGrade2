@@ -31,11 +31,12 @@ public struct WorkerScope: Sendable {
     public let gradeID: UUID
     public let themeID: UUID
     public let themeVersionID: UUID
+    public let sourceRange: RationalRange?
 
     public init(
         jobID: UUID = UUIDv7.make(), attemptID: UUID = UUIDv7.make(), contextID: UUID = UUIDv7.make(),
         projectID: UUID, revision: Int64, sourceAssetID: UUID, sourceDigest: String, clipInstanceID: UUID,
-        mappingID: UUID, gradeID: UUID, themeID: UUID, themeVersionID: UUID
+        mappingID: UUID, gradeID: UUID, themeID: UUID, themeVersionID: UUID, sourceRange: RationalRange? = nil
     ) {
         self.jobID = jobID
         self.attemptID = attemptID
@@ -49,6 +50,7 @@ public struct WorkerScope: Sendable {
         self.gradeID = gradeID
         self.themeID = themeID
         self.themeVersionID = themeVersionID
+        self.sourceRange = sourceRange
     }
 
     public var json: JSONValue {
@@ -58,7 +60,7 @@ public struct WorkerScope: Sendable {
             "source_asset_id": .uuid(sourceAssetID), "source_sha256": .string(sourceDigest),
             "clip_instance_id": .uuid(clipInstanceID), "clip_mapping_version_id": .uuid(mappingID),
             "base_grade_version_id": .uuid(gradeID), "theme_id": .uuid(themeID),
-            "theme_version_id": .uuid(themeVersionID), "source_range": .null
+            "theme_version_id": .uuid(themeVersionID), "source_range": sourceRange.flatMap { try? CanonicalJSON.value($0) } ?? .null
         ])
     }
 }
@@ -173,7 +175,7 @@ public struct WorkerClient: Sendable {
         } catch is CancellationError {
             try? transport.send("worker.cancel", id: UUIDv7.make(), params: .object([
                 "job_id": .uuid(scope.jobID), "attempt_id": .uuid(scope.attemptID),
-                "reason": .string("user_cancelled")
+                "reason": .string("user_cancelled"), "schema_version": .string("1.0.0")
             ]))
             throw CancellationError()
         }

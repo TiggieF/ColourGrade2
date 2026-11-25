@@ -1,0 +1,25 @@
+{
+  "$defs": {
+    "Time": {
+      "additionalProperties": false,
+      "properties": {
+        "ticks": {
+          "pattern": "^(0|-?[1-9][0-9]*)$",
+          "type": "string"
+        },
+        "timescale": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ticks",
+        "timescale"
+      ],
+      "type": "object"
+    }
+  },
+  "$ref": "#/$defs/Time",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

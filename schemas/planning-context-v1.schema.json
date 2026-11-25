@@ -1,0 +1,762 @@
+{
+  "$defs": {
+    "GradeAnchor": {
+      "additionalProperties": false,
+      "properties": {
+        "interpolation": {
+          "enum": [
+            "hold",
+            "linear"
+          ]
+        },
+        "ops": {
+          "$ref": "#/$defs/Ops"
+        },
+        "source_time": {
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "required": [
+        "source_time",
+        "ops",
+        "interpolation"
+      ],
+      "type": "object"
+    },
+    "LutRef": {
+      "additionalProperties": false,
+      "properties": {
+        "input_domain": {
+          "const": "srgb_encoded_v1"
+        },
+        "sha256": {
+          "pattern": "^[a-f0-9]{64}$",
+          "type": "string"
+        },
+        "size": {
+          "enum": [
+            17,
+            33,
+            65
+          ]
+        },
+        "strength": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "sha256",
+        "size",
+        "strength",
+        "input_domain"
+      ],
+      "type": "object"
+    },
+    "Ops": {
+      "items": false,
+      "maxItems": 6,
+      "minItems": 6,
+      "prefixItems": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op_id": {
+              "const": "exposure"
+            },
+            "params": {
+              "additionalProperties": false,
+              "properties": {
+                "ev": {
+                  "maximum": 4,
+                  "minimum": -4,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "ev"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "op_id",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op_id": {
+              "const": "balance"
+            },
+            "params": {
+              "additionalProperties": false,
+              "properties": {
+                "tint": {
+                  "maximum": 1,
+                  "minimum": -1,
+                  "type": "number"
+                },
+                "warmth": {
+                  "maximum": 1,
+                  "minimum": -1,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "warmth",
+                "tint"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "op_id",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op_id": {
+              "const": "contrast"
+            },
+            "params": {
+              "additionalProperties": false,
+              "properties": {
+                "amount": {
+                  "maximum": 1.5,
+                  "minimum": 0.5,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "amount"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "op_id",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op_id": {
+              "const": "curve"
+            },
+            "params": {
+              "additionalProperties": false,
+              "properties": {
+                "y": {
+                  "items": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "maxItems": 5,
+                  "minItems": 5,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "y"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "op_id",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op_id": {
+              "const": "split_tone"
+            },
+            "params": {
+              "additionalProperties": false,
+              "properties": {
+                "highlight_rgb": {
+                  "items": {
+                    "maximum": 0.1,
+                    "minimum": -0.1,
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "shadow_rgb": {
+                  "items": {
+                    "maximum": 0.1,
+                    "minimum": -0.1,
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "shadow_rgb",
+                "highlight_rgb"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "op_id",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "op_id": {
+              "const": "saturation"
+            },
+            "params": {
+              "additionalProperties": false,
+              "properties": {
+                "amount": {
+                  "maximum": 2,
+                  "minimum": 0,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "amount"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "op_id",
+            "params"
+          ],
+          "type": "object"
+        }
+      ],
+      "type": "array"
+    },
+    "PlanningContext": {
+      "additionalProperties": false,
+      "properties": {
+        "allowed_targets": {
+          "items": {
+            "type": "object"
+          },
+          "maxItems": 128,
+          "minItems": 0,
+          "type": "array"
+        },
+        "approved_examples": {
+          "items": {
+            "type": "object"
+          },
+          "maxItems": 3,
+          "minItems": 0,
+          "type": "array"
+        },
+        "base_grade_version_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "base_recipe_sha256": {
+          "pattern": "^[a-f0-9]{64}$",
+          "type": "string"
+        },
+        "budget": {
+          "additionalProperties": false,
+          "properties": {
+            "deadline_ms": {
+              "maximum": 60000,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "max_candidates": {
+              "maximum": 3,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "max_edits": {
+              "maximum": 32,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "max_output_tokens": {
+              "maximum": 4096,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "max_candidates",
+            "max_edits",
+            "max_output_tokens",
+            "deadline_ms"
+          ],
+          "type": "object"
+        },
+        "capabilities": {
+          "required": [
+            "render_limits"
+          ],
+          "type": "object"
+        },
+        "clip_instance_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "clip_mapping_version_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "confirmed_rules": {
+          "items": {
+            "type": "object"
+          },
+          "maxItems": 128,
+          "minItems": 0,
+          "type": "array"
+        },
+        "context_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "current_recipe": {
+          "$ref": "#/$defs/Recipe"
+        },
+        "instruction_text": {
+          "maxLength": 16000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "job_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "operation_schema_version": {
+          "const": "tg-color-1"
+        },
+        "project_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "project_revision": {
+          "pattern": "^(0|[1-9][0-9]*)$",
+          "type": "string"
+        },
+        "reference_selection_version_id": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "representative_frames": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "analysis_profile_id": {
+                "const": "srgb_display_v1"
+              },
+              "frame_id": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "height": {
+                "maximum": 32768,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "image_sha256": {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              "source_time": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "width": {
+                "maximum": 32768,
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "frame_id",
+              "source_time",
+              "image_sha256",
+              "width",
+              "height",
+              "analysis_profile_id"
+            ],
+            "type": "object"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "type": "array"
+        },
+        "requested_scope": {
+          "enum": [
+            "region",
+            "shot",
+            "project",
+            "theme"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "selected_references": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "analysis_profile_id": {
+                "const": "srgb_display_v1"
+              },
+              "frame_index_digest": {
+                "anyOf": [
+                  {
+                    "pattern": "^[a-f0-9]{64}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "height": {
+                "maximum": 32768,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "image_sha256": {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              "interpretation_digest": {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              "media_kind": {
+                "enum": [
+                  "still",
+                  "video"
+                ]
+              },
+              "options": {
+                "additionalProperties": false,
+                "properties": {
+                  "allowed_facets": {
+                    "items": {
+                      "enum": [
+                        "palette",
+                        "exposure",
+                        "contrast",
+                        "shadow_depth",
+                        "highlight_softness",
+                        "saturation",
+                        "skin_treatment"
+                      ]
+                    },
+                    "maxItems": 7,
+                    "minItems": 1,
+                    "type": "array",
+                    "uniqueItems": true
+                  },
+                  "strength": {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "allowed_facets",
+                  "strength"
+                ],
+                "type": "object"
+              },
+              "origin": {
+                "const": "manual_reference"
+              },
+              "reference_id": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "sample_index": {
+                "anyOf": [
+                  {
+                    "maximum": 108000,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "source_asset_id": {
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
+              },
+              "source_profile_id": {
+                "enum": [
+                  "srgb_display_v1",
+                  "rec709_bt1886_zero_black_v1"
+                ]
+              },
+              "source_sha256": {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              "source_time": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "width": {
+                "maximum": 32768,
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "reference_id",
+              "origin",
+              "source_asset_id",
+              "source_sha256",
+              "media_kind",
+              "interpretation_digest",
+              "source_profile_id",
+              "source_time",
+              "sample_index",
+              "frame_index_digest",
+              "image_sha256",
+              "width",
+              "height",
+              "analysis_profile_id",
+              "options"
+            ],
+            "type": "object"
+          },
+          "maxItems": 3,
+          "minItems": 0,
+          "type": "array"
+        },
+        "source_asset_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "source_range": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TimeRange"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_sha256": {
+          "pattern": "^[a-f0-9]{64}$",
+          "type": "string"
+        },
+        "theme_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "theme_version_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "unresolved_inferences": {
+          "items": {
+            "type": "object"
+          },
+          "maxItems": 8,
+          "minItems": 0,
+          "type": "array"
+        },
+        "user_feedback_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "context_id",
+        "job_id",
+        "project_id",
+        "clip_instance_id",
+        "source_asset_id",
+        "project_revision",
+        "source_sha256",
+        "clip_mapping_version_id",
+        "base_grade_version_id",
+        "base_recipe_sha256",
+        "theme_id",
+        "theme_version_id",
+        "source_range",
+        "user_feedback_id",
+        "instruction_text",
+        "requested_scope",
+        "allowed_targets",
+        "representative_frames",
+        "reference_selection_version_id",
+        "selected_references",
+        "approved_examples",
+        "confirmed_rules",
+        "unresolved_inferences",
+        "current_recipe",
+        "operation_schema_version",
+        "capabilities",
+        "budget"
+      ],
+      "type": "object"
+    },
+    "Recipe": {
+      "additionalProperties": false,
+      "properties": {
+        "appearance_locks": {
+          "maxItems": 0,
+          "type": "array"
+        },
+        "clip_instance_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "engine_version": {
+          "const": "tg-color-1"
+        },
+        "global_keyframes": {
+          "items": {
+            "$ref": "#/$defs/GradeAnchor"
+          },
+          "maxItems": 10000,
+          "minItems": 0,
+          "type": "array"
+        },
+        "global_lut": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LutRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "global_ops": {
+          "$ref": "#/$defs/Ops"
+        },
+        "input_profile_id": {
+          "enum": [
+            "srgb_display_v1",
+            "rec709_bt1886_zero_black_v1"
+          ]
+        },
+        "local_layers": {
+          "maxItems": 0,
+          "type": "array"
+        },
+        "output_profile_id": {
+          "enum": [
+            "srgb_display_v1",
+            "rec709_bt1886_zero_black_v1"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "source_asset_id": {
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "type": "string"
+        },
+        "working_space_id": {
+          "const": "linear_rec709_d65"
+        }
+      },
+      "required": [
+        "schema_version",
+        "engine_version",
+        "source_asset_id",
+        "clip_instance_id",
+        "input_profile_id",
+        "output_profile_id",
+        "working_space_id",
+        "global_ops",
+        "global_keyframes",
+        "global_lut",
+        "local_layers",
+        "appearance_locks"
+      ],
+      "type": "object"
+    },
+    "Time": {
+      "additionalProperties": false,
+      "properties": {
+        "ticks": {
+          "pattern": "^(0|-?[1-9][0-9]*)$",
+          "type": "string"
+        },
+        "timescale": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ticks",
+        "timescale"
+      ],
+      "type": "object"
+    },
+    "TimeRange": {
+      "additionalProperties": false,
+      "properties": {
+        "end": {
+          "$ref": "#/$defs/Time"
+        },
+        "start": {
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "type": "object"
+    }
+  },
+  "$ref": "#/$defs/PlanningContext",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

@@ -1,0 +1,78 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root="$PWD"
+mkdir -p .build/evidence
+export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+export MACOSX_DEPLOYMENT_TARGET=14.0
+python="$root/.build/venv/bin/python"
+runtime="$root/.build/python/cpython-3.11.18-macos-aarch64-none"
+cmake="$root/.build/venv/bin/cmake"
+configuration="${THEMEGRADE_BUILD_CONFIGURATION:-release}"
+
+fixtures() {
+  "$python" fixtures/generate_fixture_inputs.py --out .build/fixtures
+}
+
+case "${1:-}" in
+  bootstrap) exec tools/bootstrap ;;
+  contracts)
+    xcrun swift test --filter ContractTests
+    "$python" tools/check-spec.py
+    "$python" tools/build-schemas.py --check
+    ;;
+  fixtures) fixtures ;;
+  test-core)
+    "$cmake" -S native/core -B .build/cmake-core -DCMAKE_OSX_SYSROOT="$SDKROOT" \
+      -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DCMAKE_CXX_COMPILER="$(xcrun --find clang++)"
+    "$cmake" --build .build/cmake-core --parallel
+    "$root/.build/venv/bin/ctest" --test-dir .build/cmake-core -V
+    xcrun swift test --filter ColorTests
+    ;;
+  test-worker)
+    PYTHONPATH="$root/services/analysis" "$python" -m unittest discover -s services/analysis/tests -v
+    ;;
+  test-native)
+    xcrun swift test
+    ;;
+  package)
+    fixtures
+    xcrun swift build -c "$configuration" --jobs 2 --product ThemeGrade
+    binary="$(xcrun swift build -c "$configuration" --show-bin-path)/ThemeGrade"
+    app="$root/dist/ThemeGrade.app"
+    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/Fixtures" \
+      "$app/Contents/Resources/Analysis" "$app/Contents/Resources/AnalysisDependencies" 
+    install -m 755 "$binary" "$app/Contents/MacOS/ThemeGrade"
+    install -m 644 apps/macos/ThemeGrade/Info.plist "$app/Contents/Info.plist"
+    ditto "$runtime" "$app/Contents/Resources/Python"
+    ditto services/analysis/themegrade_worker "$app/Contents/Resources/Analysis/themegrade_worker"
+    site="$root/.build/venv/lib/python3.11/site-packages"
+    ditto "$site/numpy" "$app/Contents/Resources/AnalysisDependencies/numpy"
+    for name in "$site"/numpy-*.dist-info; do
+      ditto "$name" "$app/Contents/Resources/AnalysisDependencies/$(basename "$name")"
+    done
+    "$python" tools/stage-sample.py .build/fixtures "$app/Contents/Resources/Fixtures/tagged_srgb_2x2.png"
+    codesign --force --sign - "$app"
+    codesign --verify --strict "$app"
+    printf '%s\n' "$app"
+    ;;
+  smoke)
+    app="$root/dist/ThemeGrade.app/Contents/MacOS/ThemeGrade"
+    trial="$(mktemp -d "$root/.build/workflow.XXXXXX")"
+    "$app" --verify-still-workflow "$trial" ${2:+"$2"} ${3:+"$3"}
+    "$app" --verify-reopen "$trial"
+    ;;
+  smoke-video)
+    app="$root/dist/ThemeGrade.app/Contents/MacOS/ThemeGrade"
+    trial="$(mktemp -d "$root/.build/video-workflow.XXXXXX")"
+    shift
+    "$app" --verify-video-workflow "$trial" "$@"
+    ;;
+  benchmark)
+    app="$root/dist/ThemeGrade.app/Contents/MacOS/ThemeGrade"
+    trial="$(mktemp -d "$root/.build/benchmark.XXXXXX")"
+    "$app" --verify-still-workflow "$trial" ${2:+"$2"} ${3:+"$3"}
+    ;;
+  check-spec-links) "$python" tools/check-spec.py ;;
+  *) printf '%s\n' 'Usage: tools/themegrade bootstrap|contracts|fixtures|test-core|test-worker|test-native|package|smoke|smoke-video|benchmark|check-spec-links' >&2; exit 64 ;;
+esac

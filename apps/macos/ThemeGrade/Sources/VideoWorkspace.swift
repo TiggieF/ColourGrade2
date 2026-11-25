@@ -1,0 +1,136 @@
+import SwiftUI
+import ThemeGradePersistence
+
+struct VideoWorkspace: View {
+    @State private var model: VideoStudio
+    #if THEMEGRADE_PROVIDER_UI
+    let cloud: CloudSettingsModel
+
+    init(studio: Studio, cloud: CloudSettingsModel) {
+        _model = State(wrappedValue: VideoStudio(studio: studio))
+        self.cloud = cloud
+    }
+    #else
+
+    init(studio: Studio) { _model = State(wrappedValue: VideoStudio(studio: studio)) }
+
+    #endif
+
+    var body: some View {
+        @Bindable var video = model
+        VStack(spacing: 0) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Video Grading").font(.headline)
+                    Text(video.source?.url.lastPathComponent ?? "SDR Rec.709").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Import Video…") { video.pick() }
+                if video.source != nil {
+                    Button("Detect Shots") { video.analyze() }.disabled(video.operation != nil)
+                    Menu("Export") {
+                        Button("ProRes 422 HQ Master…") { video.exportVideo(.masterProRes422HQ) }
+                        Button("H.264 Review Copy…") { video.exportVideo(.reviewH264) }
+                    }.disabled(video.operation != nil)
+                }
+            }.padding(14)
+            Divider()
+            HSplitView {
+                VStack(spacing: 0) {
+                    ZStack {
+                        Color.black
+                        if let image = video.previewing {
+                            Image(decorative: image, scale: 1).resizable().scaledToFit()
+                        } else {
+                            Button("Import a Rec.709 Clip…") { video.pick() }
+                                .buttonStyle(.borderedProminent)
+                        }
+                    }
+                    HStack {
+                        Button { video.seek(max(0, video.sample - 1)) } label: { Image(systemName: "backward.end") }
+                            .accessibilityLabel("Previous presentation frame")
+                        Button { video.play() } label: { Image(systemName: video.playing ? "pause.fill" : "play.fill") }
+                            .accessibilityLabel(video.playing ? "Pause" : "Play")
+                        Button { video.seek(min(video.frameCount - 1, video.sample + 1)) } label: { Image(systemName: "forward.end") }
+                            .accessibilityLabel("Next presentation frame")
+                        Slider(value: Binding(get: { Double(video.sample) }, set: { video.seek(Int($0)) }),
+                               in: 0...Double(max(1, video.frameCount - 1)), step: 1)
+                            .accessibilityLabel("Presentation frame")
+                        Text(video.currentTimeLabel).monospacedDigit()
+                        Toggle("Original", isOn: $video.showOriginal).toggleStyle(.button)
+                    }.padding(12).disabled(video.source == nil)
+                    if video.frameCount > 0 { timeline }
+                }.frame(minWidth: 560)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Picker("Adjustment scope", selection: $video.scope) {
+                            ForEach(VideoStudio.VideoEditScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }
+                        LabeledContent("Exposure", value: video.exposure.formatted(.number.precision(.fractionLength(2))) + " EV")
+                        Slider(value: $video.exposure, in: -4...4).accessibilityLabel("Video exposure")
+                        LabeledContent("Saturation", value: video.saturation.formatted(.number.precision(.fractionLength(2))))
+                        Slider(value: $video.saturation, in: 0...2).accessibilityLabel("Video saturation")
+                        Button("Save Scoped Grade") { video.applyGrade() }.buttonStyle(.borderedProminent)
+                        if !video.cuts.isEmpty {
+                            Button("Match Exposure Across Shots…") { video.matchSceneExposure() }
+                                .disabled(video.operation != nil)
+                        }
+                        Divider()
+                        Button(video.cuts.contains(video.sample) ? "Remove Cut Here" : "Add Cut Here") { video.setCut() }
+                            .disabled(video.sample == 0)
+                        HStack {
+                            Button("Set In") { video.setRangeStart() }
+                            Button("Set Out") { video.setRangeEnd() }
+                        }
+                        Text("Frames \(video.rangeStart + 1)–\(video.rangeEnd ?? video.frameCount)").font(.caption)
+                        Divider()
+                        Toggle("Preserve source audio", isOn: $video.preserveAudio)
+                        Toggle("Review copy at 24 fps CFR", isOn: $video.reviewCFR)
+                        if video.reviewCFR { Text("Review export may repeat or drop frames.").font(.caption).foregroundStyle(.secondary) }
+                        Divider()
+                        VideoReferenceControls(video: video)
+                        #if THEMEGRADE_PROVIDER_UI
+                        VideoDirectionControls(video: video, cloud: cloud)
+                        #endif
+                    }.padding(14)
+                }.frame(minWidth: 250, idealWidth: 300, maxWidth: 360)
+                    .disabled(video.source == nil)
+            }
+            Divider()
+            HStack {
+                if video.operation != nil { ProgressView().controlSize(.small) }
+                Text(video.status).foregroundStyle(.secondary)
+                Spacer()
+                if video.operation != nil { Button("Cancel") { video.cancel() } }
+                if !video.diagnostics.isEmpty { Text(video.diagnostics).monospacedDigit() }
+                if video.frameCount > 0 {
+                    Text("Frame \(video.sample + 1) of \(video.frameCount)").monospacedDigit().foregroundStyle(.secondary)
+                }
+            }.font(.caption).padding(10)
+        }
+        .frame(minWidth: 1024, minHeight: 700)
+        .onAppear { if model.source == nil { model.reopenSelected() } }
+        .onDisappear { model.stop(); model.cancel() }
+        .onChange(of: video.studio.clip?.id) {
+            if video.studio.clip?.id != video.clip?.id && video.operation == nil { video.reopenSelected() }
+        }
+        .alert("Video Grading", isPresented: Binding(get: { video.issue != nil }, set: { if !$0 { video.issue = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(video.issue ?? "") }
+    }
+
+    private var timeline: some View {
+        GeometryReader { layout in
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 4).fill(.quaternary)
+                ForEach(model.cuts.sorted(), id: \.self) { cut in
+                    Rectangle().fill(.secondary).frame(width: 2)
+                        .offset(x: layout.size.width * CGFloat(cut) / CGFloat(model.frameCount))
+                }
+                Rectangle().fill(Color.accentColor).frame(width: 2)
+                    .offset(x: layout.size.width * CGFloat(model.sample) / CGFloat(model.frameCount))
+            }
+        }.frame(height: 18).padding(.horizontal, 12).padding(.bottom, 10)
+            .accessibilityLabel("Shot map, \(model.cuts.count) boundaries")
+    }
+}
