@@ -4334,12 +4334,12 @@ Updated 25 November 2026. The native P2 build is maintained on `p0-p2` and runs 
 | Verified | Native app ran on the target Mac, graded a generated still and a real NASA still, then reproduced each in a separate process. Native H.264/ProRes/VFR workflows, repeated occurrences, audio sample sync, handle boundaries, source hash checks, disk-full failure and recovery were exercised. The video viewer displayed a 1280 × 720 proxy and a 3840 × 2160 source-pixel view. Keyboard grading and clean playback pause were verified. See `docs/development-evidence.md` and `.build/evidence/` for exact runs. |
 | Status of the gates | G-P0 offline replay was demonstrated. P1 and P2 development workflows passed the packaged smokes. Three UHD and three portrait 60-second masters each preserved all 1,440 frames and sample-accurate audio. The 10,000-frame sample and draft/seek benchmarks also completed. G-P1 still needs VoiceOver and Reduce Motion evidence. G-P2 still needs desktop presentation evidence. The UHD master missed its aspirational throughput target. |
 | Provider and release | Live provider capability is optional, disabled by default and unverified. This is an ad-hoc-signed development app. |
-| P3 and P4 integration | The single-window integration workspace includes manual mask drawing, exact-frame authoring and explicit review of a saved manual anchor. The native coordinator can publish one verified OpenCV chunk from an approved anchor as an immutable proposal with its job receipt and review spans. Headless tests cover review-event authentication, reopen and portable replay. Deterministic comparison selection is implemented and needs frozen native input evidence. The fixture-only ranker registry remains inactive. FCPXML preflight and native clip timing are implemented. |
-| Next job | Connect the native decoder to the tracking coordinator using exact indexed source frames, then add tracked-span review and correction. Connect authenticated masks to local layers and final export. The VoiceOver, Reduce Motion and actual display-presentation checks remain open. |
+| P3 and P4 integration | The single-window integration workspace includes manual mask drawing, exact-frame authoring and explicit review of a saved manual anchor. An approved anchor can drive one exact AVFoundation/OpenCV tracking chunk and publish an immutable proposal with its job receipt and review spans. The CPU and Metal renderer accepts resolved ordered local layers. Deterministic comparison selection still needs frozen native input evidence, and the fixture-only ranker registry remains inactive. Final Cut import persists distinct occurrences, gaps and the original XML. The return writer checks per-occurrence ProRes evidence and produces a new DTD-validated timeline, manifest and handoff report. |
+| Next job | Add the tracked-span overlay, review markers and correction/retrack workflow. Bind typed local layers to exact, authenticated mask samples and wire the renderer into viewer and final export. Connect workspace import, restore saved occurrence IDs after reopen, and publish Final Cut replacements from native export jobs. The VoiceOver, Reduce Motion and actual display-presentation checks remain open. |
 
 For replay and grading checks, inspect `apps/macos/ThemeGrade/Sources/StillWorkflowVerification.swift` and `VideoWorkflowVerification.swift`, then `tools/themegrade`. Read sections P1/P2 in 27 and G-P1/G-P2 in 23 for required evidence. For video export use `VideoExport.swift`, `ExportSnapshot.swift`, `packages/ThemeGradeMedia/Sources/VideoEncoder.swift` and `packages/ThemeGradePersistence/Sources/ExportRecovery.swift`. The repeated export logs are `.build/evidence/p2-60s-uhd.log` and `.build/evidence/p2-60s-portrait.log`.
 
-For the next P3 slice, start with 06 sections 4, 5, and 8, 09 mask storage, and tasks TG-048 through TG-050 in 16. Read `packages/ThemeGradeMasks/Sources/MaskBundle.swift`, `packages/ThemeGradePersistence/Sources/MaskReviews.swift`, `TrackedMaskCapture.swift` and `TrackedMaskPublication.swift`, then `docs/tg-048-native-publication.md` in `p0-p4`. Keep desktop checks in the existing main app window and use headless smokes for other builds.
+For the next P3 slice, start with 06 sections 4, 5, 6 and 8, 05 section 5, 09 mask storage, and tasks TG-048 through TG-050 in 16. Read `docs/tg-048-native-publication.md`, `apps/macos/ThemeGrade/Sources/VideoManualMasks.swift`, `packages/ThemeGradePersistence/Sources/MaskReviews.swift` and `TrackedMaskPublication.swift`, and `packages/ThemeGradeCore/Sources/ColorRenderer.swift` in `p0-p4`. For FCP handoff, see 11 sections 5 and 6, `packages/ThemeGradePersistence/Sources/FCPXMLProjectImport.swift` and `packages/ThemeGradeFCPXML/Sources/FCPXMLReturnPlan.swift` and `FCPXMLReturnWriter.swift`. Keep desktop checks in the existing main app window and use headless smokes for other builds.
 
 ### 1. What to give a coding agent
 
@@ -5729,7 +5729,7 @@ The table below fingerprints the 28 current design documents. This report and th
 | 14_QUALITY_AND_TEST_PLAN.md | `abbd8bd534922e47e69c81e3d6100febdcab68ca7332c3863aa1ea5e2da0bafc` |
 | 15_EVALUATION_AND_BENCHMARKS.md | `de7b2e73e3eac62c59147e02a966d00b42b353a4ba6282ce0de9686e321f051d` |
 | 16_IMPLEMENTATION_BACKLOG.md | `33acb4706699914f11c8b9abf08ddf861cbbc262e9cb16a22c39db9b916aac72` |
-| 17_CODEX_HANDOFF.md | `01f26e4796c7a7c4ec2cfe71ea61ccb4924885e10408f423bd692e1a484371cc` |
+| 17_CODEX_HANDOFF.md | `62d41643a86f72c6848c9139680fe66a2bf6e8a0583c4e653d4db28e0006b935` |
 | 18_RISK_REGISTER.md | `467c7f06d38c6369fb3c26bd4e528ad127eb531bace7776ff94a089ef67af943` |
 | 19_REFERENCE_FIXTURES.md | `f30025ec37da21f3881e450d41710605cb521ff09ef601cb05558a7d40c072ce` |
 | 20_RESEARCH_AND_SOURCE_REGISTER.md | `068c7468d050bb742713cb4694edc97402cb914b16545de6c8682b9b346d6eb8` |
@@ -5739,7 +5739,7 @@ The table below fingerprints the 28 current design documents. This report and th
 | 24_TRACEABILITY_MATRIX.md | `d0254e28cef549f519045de7555231487c58ebb15fee0fe92e389446247d32ca` |
 | 25_ADVANCED_EXTENSIONS.md | `1a0b9bd0ef80eb1f038494554cf0cf11a8a8bda02c9b3e1654547eaed04826f0` |
 | 27_STAGE_PLANS.md | `d8c1d6cbd5a95e5497196173a8012d8f045fe4f37ea00bd38af346aaa21c330c` |
-| 28_SETTINGS_CATALOGUE.md | `561e2f34d55f418642f0b114ca125f2fdfd685eb3e199ce10eac479d69e39269` |
+| 28_SETTINGS_CATALOGUE.md | `32cb4ae6f74cba8d15b31e77dc4fa724096b22fa6849c6e0f1dd300755cbec79` |
 
 ### 6. Planning revision verification
 
@@ -5926,7 +5926,7 @@ Planning revision 1.1.0, 25 November 2026. This is the implementation inventory 
 
 Defaults marked **Proposed** fill product or presentation gaps for implementation review. **Explicit** means the user must make the indicated choice. **Derived** means resolve and display the actual value where useful. **Gated** means expose an enabled control only under its tested capability. Other defaults and bounds are sourced from the indicated contracts. Applicable controls reject invalid numeric or enum input through the domain validator. Preflight shows a disabled option's reason and an available supported route when useful.
 
-The settings window groups app preferences and policy. The viewer and inspector hold editing controls. Import, Export and Editor Exchange own decisions made for a particular asset or job. Theme management holds theme actions. Settings and About expose the build/capability summary. This routing adds no second store for canonical recipe, feedback or export state.
+The Settings view groups app preferences and policy in the main workspace. The viewer and inspector hold editing controls. Import, Export and Editor Exchange own decisions made for a particular asset or job. Theme management holds theme actions. Settings and About expose the build and capability summary. This routing keeps canonical recipe, feedback and export state in their existing owners.
 
 ### 2. Viewer, accessibility and local workflow
 
@@ -6014,7 +6014,7 @@ Owners are [05_COLOR_ENGINE.md](#document-05), [06_VIDEO_AND_MASKS.md](#document
 | Keyframe interpolation | Per-shot compile uses `hold`. Valid authored transitions use `hold` or `linear`. | Recipe, P2 global/P3 local. Complete OpsV1, exact PTS and deterministic behaviour at boundaries; terminate interpolation at cuts under 06. |
 | Region selection | Manual polygon/box/brush with additive/subtractive corrections. Optional model click/box suggestions **gated**. | Mask artifact, P3. Coordinates use the orientation-normalized source. |
 | Mask feather | **Proposed** 0 px for new manual masks; valid radius [0,32] in mask pixels. | Mask revision, P3. Store the processed plane and parameters. Map the overlay through the recorded view-to-source transform. |
-| Mask tracking and anchor | Manual anchor path; pinned baseline `farneback_v1` for propagation. Optional `sam2_adapter` **gated**. | Analysis job/artifact, P3. Correct anchors, explicitly mark invisibility or restrict source range. Store immutable revision and provenance. |
+| Mask tracking and anchor | Manual anchor path. The development build opts into the pinned `farneback_v1` worker with `THEMEGRADE_PACKAGE_TRACKING=1`. Optional `sam2_adapter` **gated**. | Analysis job/artifact, P3. Correct anchors, explicitly mark invisibility or restrict source range. Store immutable revision and provenance. |
 | Tracking review | `proposed`, `needs_review`, `approved`, `rejected`; individual sample visibility `visible`, `invisible`, `unknown`. | Mask revision, P3. Review exact span; final export requires approved coverage. Confidence is a diagnostic. |
 | Local layer enable/range | Select a validated mask revision and exact half-open range. A layer is inactive outside its range. | Recipe, P3. Range and keyframe edits create new versions; scope remains explicit. |
 | Local layer opacity/order | **Proposed** initial 1; finite [0,1]. Apply in explicit array order. | Recipe, P3. Uses full OpsV1. LUT is global only. |
