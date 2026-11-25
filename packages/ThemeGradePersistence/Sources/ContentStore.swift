@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 import ThemeGradeContracts
@@ -125,6 +126,86 @@ struct ContentStore {
         }
         guard fsync(folder) == 0 else { throw Self.fileError("Sync published content object") }
         return digest
+    }
+
+    func copyObject(_ digest: String, length: Int64, to destination: ContentStore) throws {
+        _ = try objectURL(digest)
+        let folder = try openBucket(digest, create: false)
+        defer { close(folder) }
+        let fd = openat(folder, digest, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else {
+            if errno == ENOENT { throw PersistenceError.missing("Artifact \(digest)") }
+            throw Self.fileError("Open content object")
+        }
+        defer { close(fd) }
+        try destination.putDescriptor(fd, digest: digest, length: length)
+    }
+
+    func copyExternalFile(_ url: URL, digest: String, length: Int64) throws {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { throw Self.fileError("Open original for copy") }
+        defer { close(fd) }
+        try putDescriptor(fd, digest: digest, length: length)
+    }
+
+    private func putDescriptor(_ input: Int32, digest: String, length: Int64) throws {
+        _ = try objectURL(digest)
+        guard length >= 0 else { throw PersistenceError.invalid("Invalid artifact length") }
+        let folder = try openBucket(digest, create: true)
+        defer { close(folder) }
+        let temporary = ".stage-\(UUID().uuidString.lowercased())"
+        let fd = openat(folder, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw Self.fileError("Stage copied object") }
+        defer {
+            close(fd)
+            unlinkat(folder, temporary, 0)
+        }
+        try Self.verifyAndCopy(input, length: length, digest: digest, output: fd)
+        guard fsync(fd) == 0 else { throw Self.fileError("Sync copied object") }
+        if linkat(folder, temporary, folder, digest, 0) != 0 {
+            guard errno == EEXIST else { throw Self.fileError("Publish copied object") }
+            let existing = openat(folder, digest, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+            guard existing >= 0 else { throw Self.fileError("Verify existing copy") }
+            defer { close(existing) }
+            try Self.verifyAndCopy(existing, length: length, digest: digest, output: nil)
+        }
+        guard fsync(folder) == 0 else { throw Self.fileError("Sync copied content directory") }
+    }
+
+    private static func verifyAndCopy(_ input: Int32, length: Int64, digest: String, output: Int32?) throws {
+        var info = stat()
+        guard fstat(input, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_size == length else {
+            throw PersistenceError.corrupt("Copied object has the wrong type or byte length")
+        }
+        var count: Int64 = 0
+        var buffer = Data(count: 1_048_576)
+        var hash = SHA256()
+        while true {
+            let received = buffer.withUnsafeMutableBytes { Darwin.read(input, $0.baseAddress, $0.count) }
+            if received < 0, errno == EINTR { continue }
+            guard received >= 0 else { throw fileError("Read copied object") }
+            if received == 0 { break }
+            guard Int64(received) <= length - count else {
+                throw PersistenceError.corrupt("Object length changed during copy")
+            }
+            hash.update(data: buffer.prefix(received))
+            if let output {
+                try buffer.withUnsafeBytes { bytes in
+                    var offset = 0
+                    while offset < received {
+                        let sent = Darwin.write(output, bytes.baseAddress?.advanced(by: offset), received - offset)
+                        if sent < 0, errno == EINTR { continue }
+                        guard sent > 0 else { throw fileError("Write copied object") }
+                        offset += sent
+                    }
+                }
+            }
+            count += Int64(received)
+        }
+        let actual = hash.finalize().map { String(format: "%02x", $0) }.joined()
+        guard count == length, actual == digest else { throw PersistenceError.corrupt("Copied artifact SHA-256 mismatch") }
     }
 
     static func readAuthorizedJobFile(root: URL, relativePath: String, limit: Int64) throws -> Data {

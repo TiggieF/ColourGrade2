@@ -281,6 +281,75 @@ final class CoordinatorTests: XCTestCase {
         }
     }
 
+    func testLinkedProjectBundleReopensGradeAfterExactRelink() throws {
+        try withTemporaryLibrary { root in
+            let state = try ProjectCoordinator(root: root.appending(path: "Library"))
+            let fixture = try importFixture(state, root: root)
+            var adapted = fixture.recipe
+            adapted.globalOps.exposureEV = -1
+            let saved = try state.commitManualGrade(projectID: fixture.project.id, expectedRevision: 2, clipID: fixture.clip.id,
+                                                    baseGradeID: fixture.clip.workingGradeID, recipe: adapted)
+            let gradeID = try XCTUnwrap(saved.gradeID)
+            let bundle = root.appending(path: "Grade.themegrade")
+            let exported = try state.exportProjectBundle(projectID: fixture.project.id, to: bundle, mediaPolicy: .linked)
+            XCTAssertEqual(exported.linkedAssetIDs, [fixture.clip.sourceAssetID])
+            XCTAssertFalse(FileManager.default.fileExists(atPath: bundle.appending(path: "themegrade.sqlite3").path))
+            let imported = try ProjectCoordinator(root: root.appending(path: "Imported"))
+            let received = try imported.importBundle(from: bundle)
+            XCTAssertEqual(received, exported)
+            XCTAssertEqual(try imported.recipe(gradeID: gradeID), adapted)
+            XCTAssertThrowsError(try imported.sourceURL(assetID: fixture.clip.sourceAssetID))
+            let wrong = root.appending(path: "different.png")
+            try Data(repeating: 3, count: fixture.png.count).write(to: wrong)
+            XCTAssertThrowsError(try imported.relinkAsset(projectID: fixture.project.id, expectedRevision: 3,
+                                                          assetID: fixture.clip.sourceAssetID, url: wrong))
+            _ = try imported.relinkAsset(projectID: fixture.project.id, expectedRevision: 3,
+                                         assetID: fixture.clip.sourceAssetID, url: fixture.sourceURL)
+            XCTAssertEqual(try imported.sourceData(assetID: fixture.clip.sourceAssetID), fixture.png)
+            try imported.verifyIntegrity()
+        }
+    }
+
+    func testBundleIncludesThemeEvidenceAndManagedOriginalClosure() throws {
+        try withTemporaryLibrary { root in
+            let state = try ProjectCoordinator(root: root.appending(path: "Library"))
+            let fixture = try importFixture(state, root: root)
+            let changed = try state.rememberGrade(projectID: fixture.project.id, expectedRevision: 2, clipID: fixture.clip.id,
+                                                  gradeID: fixture.clip.workingGradeID, sourcePreview: fixture.png,
+                                                  resultPreview: fixture.png, descriptor: Data("{}".utf8))
+            XCTAssertEqual(changed.state, .succeeded)
+            let project = try state.createProject(name: "Pinned evidence", themeID: fixture.project.themeID)
+            let bundle = root.appending(path: "Pair.themegrade")
+            _ = try state.exportProjectBundle(projectID: project.id, to: bundle, mediaPolicy: .includeSources)
+            let imported = try ProjectCoordinator(root: root.appending(path: "Imported"))
+            let bundleResult = try imported.importBundle(from: bundle)
+            XCTAssertTrue(bundleResult.linkedAssetIDs.isEmpty)
+            XCTAssertEqual(try imported.projects().map(\.id), [project.id])
+            let example = try XCTUnwrap(imported.approvedExamples(projectID: project.id).first)
+            XCTAssertEqual(example.gradeID, fixture.clip.workingGradeID)
+            XCTAssertEqual(try imported.recipe(gradeID: example.gradeID), fixture.recipe)
+            XCTAssertEqual(try imported.sourceData(assetID: example.sourceAssetID), fixture.png)
+            XCTAssertEqual(try imported.importBundle(from: bundle), bundleResult)
+            try imported.verifyIntegrity()
+        }
+    }
+
+    func testBundleRejectsTamperedObjectBeforeProjectPublication() throws {
+        try withTemporaryLibrary { root in
+            let state = try ProjectCoordinator(root: root.appending(path: "Library"))
+            let fixture = try importFixture(state, root: root)
+            let bundle = root.appending(path: "Broken.themegrade")
+            _ = try state.exportProjectBundle(projectID: fixture.project.id, to: bundle)
+            let probe = try state.asset(id: fixture.clip.sourceAssetID).probeDigest
+            let object = bundle.appending(path: "objects/sha256/\(probe.prefix(2))/\(probe.dropFirst(2).prefix(2))/\(probe)")
+            let length = try Data(contentsOf: object).count
+            try Data(repeating: 0, count: length).write(to: object)
+            let imported = try ProjectCoordinator(root: root.appending(path: "Imported"))
+            XCTAssertThrowsError(try imported.importBundle(from: bundle))
+            XCTAssertTrue(try imported.projects().isEmpty)
+        }
+    }
+
     func testArtifactAuthorizationRejectsTraversalSymlinkAndDigestMismatch() throws {
         try withTemporaryLibrary { root in
             let state = try ProjectCoordinator(root: root.appending(path: "library"))

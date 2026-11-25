@@ -1,0 +1,376 @@
+import Darwin
+import Foundation
+import ThemeGradeContracts
+
+public enum BundleMediaPolicy: String, Sendable, CaseIterable {
+    case linked
+    case includeSources = "include_sources"
+}
+
+public struct PortableBundleResult: Equatable, Sendable {
+    public let projectID: UUID?
+    public let themeID: UUID
+    public let themeVersionID: UUID
+    public let linkedAssetIDs: [UUID]
+}
+
+private struct PortableOriginal: Equatable {
+    let id: UUID
+    let digest: String
+    let length: Int64
+    let displayName: String
+
+    var fields: WireValue {
+        .object(["asset_id": .uuid(id), "sha256": .string(digest),
+                 "byte_length": .string(String(length)), "display_name": .string(displayName)])
+    }
+
+    init(asset: AssetRecord) {
+        id = asset.id
+        digest = asset.sha256
+        length = asset.byteLength
+        displayName = asset.name
+    }
+
+    init(wire: WireValue) throws {
+        guard let object = wire.objectValue,
+              Set(object.keys) == ["asset_id", "sha256", "byte_length", "display_name"],
+              let id = object["asset_id"]?.uuidValue, UUIDv7.isValid(id),
+              let hash = object["sha256"]?.stringValue, ContentDigest.isValid(hash),
+              let countText = object["byte_length"]?.stringValue,
+              let length = Int64(countText), length >= 0, String(length) == countText,
+              let name = object["display_name"]?.stringValue, !name.isEmpty,
+              !name.contains("/"), !name.contains("\u{0}"), name != ".", name != ".." else {
+            throw PersistenceError.invalid("Invalid original-media entry in portable bundle")
+        }
+        self.id = id
+        self.digest = hash
+        self.length = length
+        self.displayName = name
+    }
+}
+
+extension ProjectCoordinator {
+    public func exportProjectBundle(projectID: UUID, to destination: URL,
+                                    mediaPolicy: BundleMediaPolicy = .linked) throws -> PortableBundleResult {
+        try locked {
+            let project = try self.project(id: projectID)
+            return try exportBundle(projectID: projectID, themeID: project.themeID, versionID: project.themeVersionID,
+                                    destination: destination, mediaPolicy: mediaPolicy)
+        }
+    }
+
+    public func exportThemeBundle(themeID: UUID, versionID: UUID, to destination: URL,
+                                  mediaPolicy: BundleMediaPolicy = .linked) throws -> PortableBundleResult {
+        try locked {
+            _ = try requireThemeVersion(versionID, themeID: themeID)
+            return try exportBundle(projectID: nil, themeID: themeID, versionID: versionID,
+                                    destination: destination, mediaPolicy: mediaPolicy)
+        }
+    }
+
+    private func exportBundle(projectID: UUID?, themeID: UUID, versionID: UUID, destination: URL,
+                              mediaPolicy: BundleMediaPolicy) throws -> PortableBundleResult {
+        guard destination.isFileURL, destination.pathExtension.lowercased() == "themegrade",
+              !FileManager.default.fileExists(atPath: destination.path) else {
+            throw PersistenceError.invalid("Choose an unused local .themegrade destination")
+        }
+        // All selections and pointers are frozen in one read transaction. Large objects are immutable.
+        try db.script("BEGIN")
+        let snapshot: BundleRows
+        let originals: [PortableOriginal]
+        do {
+            var rows = try BundleRows(db: db, mediaPolicy: mediaPolicy, projectID: projectID)
+            if let projectID {
+                try rows.start(table: "projects", sql: "SELECT * FROM projects WHERE id=? AND deleted_at IS NULL",
+                               values: [.uuid(projectID)])
+            }
+            try rows.start(table: "theme_versions", sql: "SELECT * FROM theme_versions WHERE id=? AND theme_id=?",
+                           values: [.uuid(versionID), .uuid(themeID)])
+            try rows.complete()
+            snapshot = rows
+            originals = try rows.rows("source_assets").map { item in
+                guard let id = item["id"]?.uuidValue else { throw PersistenceError.corrupt("Invalid source row identity") }
+                return try PortableOriginal(asset: asset(id: id))
+            }.sorted { $0.id.uuidString < $1.id.uuidString }
+            try db.script("COMMIT")
+        } catch {
+            try? db.script("ROLLBACK")
+            throw error
+        }
+        let staging = destination.deletingLastPathComponent().appending(path: ".bundle-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: staging) }
+        let packageStore = try ContentStore(root: staging)
+        var objectDigests = Set<String>()
+        for row in snapshot.rows("blob_records") {
+            guard let digest = row["sha256"]?.stringValue, let bytes = row["byte_length"]?.stringValue,
+                  let length = Int64(bytes), length >= 0 else {
+                throw PersistenceError.corrupt("Missing length or digest for included artifact")
+            }
+            try store.copyObject(digest, length: length, to: packageStore)
+            objectDigests.insert(digest)
+        }
+        if mediaPolicy == .includeSources {
+            for original in originals where !objectDigests.contains(original.digest) {
+                let url = try sourceURL(assetID: original.id)
+                try packageStore.copyExternalFile(url, digest: original.digest, length: original.length)
+                objectDigests.insert(original.digest)
+            }
+        }
+        let manifest: [String: WireValue] = [
+            "schema_version": "1.0.0", "bundle_id": .uuid(Self.newID()), "created_at": .string(Self.timestamp()),
+            "kind": projectID == nil ? "theme" : "project", "project_id": .uuid(projectID),
+            "theme_id": .uuid(themeID), "theme_version_id": .uuid(versionID), "media_policy": .string(mediaPolicy.rawValue),
+            "selected_clip_ids": .array(snapshot.rows("clip_instances").compactMap { row in
+                row["project_id"]?.uuidValue == projectID && projectID != nil ? row["id"]?.stringValue : nil
+            }.sorted().map(WireValue.string)),
+            "required_engine_versions": .array(["tg-color-1"]),
+            "object_digests": .array(objectDigests.sorted().map(WireValue.string)),
+            "originals": .array(originals.map(\.fields))
+        ]
+        let entities: [String: WireValue] = ["schema_version": "1.0.0", "tables": .object(snapshot.wireTables())]
+        let manifestBytes = try CanonicalJSON.encode(manifest)
+        let entityBytes = try CanonicalJSON.encode(entities)
+        guard manifestBytes.count <= 16 * 1024 * 1024, entityBytes.count <= 64 * 1024 * 1024 else {
+            throw PersistenceError.invalid("Portable manifest or entities exceed the supported bound")
+        }
+        var checksums: [String: WireValue] = ["manifest.json": .string(ContentDigest.sha256(manifestBytes)),
+                                              "entities.json": .string(ContentDigest.sha256(entityBytes))]
+        for digest in objectDigests {
+            checksums[Self.objectPath(digest)] = .string(digest)
+        }
+        try manifestBytes.write(to: staging.appending(path: "manifest.json"), options: .atomic)
+        try entityBytes.write(to: staging.appending(path: "entities.json"), options: .atomic)
+        try CanonicalJSON.encode(["schema_version": "1.0.0", "files": .object(checksums)] as [String: WireValue])
+            .write(to: staging.appending(path: "checksums.json"), options: .atomic)
+        try FileManager.default.moveItem(at: staging, to: destination)
+        return PortableBundleResult(projectID: projectID, themeID: themeID, themeVersionID: versionID,
+                                    linkedAssetIDs: mediaPolicy == .linked ? originals.map(\.id) : [])
+    }
+
+    private static func objectPath(_ digest: String) -> String {
+        "objects/sha256/\(digest.prefix(2))/\(digest.dropFirst(2).prefix(2))/\(digest)"
+    }
+
+    public func importBundle(from source: URL,
+                             maxBytes: Int64 = 50 * 1024 * 1024 * 1024) throws -> PortableBundleResult {
+        try locked {
+            guard source.isFileURL, source.pathExtension.lowercased() == "themegrade", maxBytes > 0 else {
+                throw PersistenceError.invalid("Select a portable .themegrade directory bundle")
+            }
+            let selected = source.standardizedFileURL
+            let scoped = selected.startAccessingSecurityScopedResource()
+            defer { if scoped { selected.stopAccessingSecurityScopedResource() } }
+            let rootFacts = try selected.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard rootFacts.isDirectory == true, rootFacts.isSymbolicLink != true else {
+                throw PersistenceError.invalid("Only a verified .themegrade directory bundle is supported")
+            }
+            // macOS may return paths below /private/var for a /var input.
+            let resolved = selected.resolvingSymlinksInPath()
+            func read(_ path: String, limit: Int64) throws -> Data {
+                try ContentStore.readAuthorizedJobFile(root: resolved, relativePath: path, limit: min(maxBytes, limit))
+            }
+            func object(_ bytes: Data) throws -> [String: WireValue] {
+                let canonical = try CanonicalJSON.canonicalize(bytes)
+                guard canonical == bytes,
+                      let dict = try JSONDecoder().decode(WireValue.self, from: canonical).objectValue,
+                      dict["schema_version"]?.stringValue == "1.0.0" else {
+                    throw PersistenceError.invalid("Malformed, noncanonical or unsupported bundle JSON")
+                }
+                return dict
+            }
+            let sumData = try read("checksums.json", limit: 32 * 1024 * 1024)
+            let manifestData = try read("manifest.json", limit: 16 * 1024 * 1024)
+            let entityData = try read("entities.json", limit: 64 * 1024 * 1024)
+            let checksum = try object(sumData)
+            guard Set(checksum.keys) == ["schema_version", "files"],
+                  let checks = checksum["files"]?.objectValue,
+                  checks["manifest.json"]?.stringValue == ContentDigest.sha256(manifestData),
+                  checks["entities.json"]?.stringValue == ContentDigest.sha256(entityData) else {
+                throw PersistenceError.corrupt("Bundle manifest or entity checksum mismatch")
+            }
+            let manifest = try object(manifestData)
+            let keys: Set<String> = ["schema_version", "bundle_id", "created_at", "kind", "project_id", "theme_id",
+                                     "theme_version_id", "media_policy", "selected_clip_ids", "required_engine_versions",
+                                     "object_digests", "originals"]
+            let projectID = manifest["project_id"]?.uuidValue
+            guard Set(manifest.keys) == keys, let bundleID = manifest["bundle_id"]?.uuidValue, UUIDv7.isValid(bundleID),
+                  let themeID = manifest["theme_id"]?.uuidValue, UUIDv7.isValid(themeID),
+                  let versionID = manifest["theme_version_id"]?.uuidValue, UUIDv7.isValid(versionID),
+                  let policyRaw = manifest["media_policy"]?.stringValue,
+                  let policy = BundleMediaPolicy(rawValue: policyRaw),
+                  let kind = manifest["kind"]?.stringValue,
+                  (kind == "project" && projectID.map(UUIDv7.isValid) == true || kind == "theme" && projectID == nil),
+                  manifest["required_engine_versions"]?.arrayValue?.compactMap(\.stringValue) == ["tg-color-1"],
+                  let samples = manifest["originals"]?.arrayValue,
+                  let objectValues = manifest["object_digests"]?.arrayValue else {
+                throw PersistenceError.invalid("Bundle manifest fields, engine support or identity are invalid")
+            }
+            let digests = objectValues.compactMap(\.stringValue)
+            guard digests.count == objectValues.count, digests == Array(Set(digests)).sorted(),
+                  digests.allSatisfy(ContentDigest.isValid) else {
+                throw PersistenceError.invalid("Bundle object list is not a sorted list of unique digests")
+            }
+            let originals = try samples.map(PortableOriginal.init(wire:))
+            guard Set(originals.map(\.id)).count == originals.count else {
+                throw PersistenceError.invalid("Duplicate original source IDs")
+            }
+            let objectPaths = Set(digests.map(Self.objectPath))
+            guard Set(checks.keys) == objectPaths.union(["manifest.json", "entities.json"]),
+                  digests.allSatisfy({ checks[Self.objectPath($0)]?.stringValue == $0 }) else {
+                throw PersistenceError.invalid("Bundle checksum catalogue is inconsistent")
+            }
+            let fileSizes = try bundleFiles(resolved, expectedFiles: objectPaths.union(["manifest.json", "entities.json", "checksums.json"]),
+                                            maxBytes: maxBytes)
+            let entities = try object(entityData)
+            guard Set(entities.keys) == ["schema_version", "tables"], let rawTables = entities["tables"]?.objectValue,
+                  Set(rawTables.keys).isSubset(of: BundleRows.tables) else {
+                throw PersistenceError.invalid("Unexpected portable entity types")
+            }
+            let importer = try BundleRows(db: db, mediaPolicy: policy, projectID: projectID)
+            var records: [String: [[String: WireValue]]] = [:]
+            var count = 0
+            for (table, value) in rawTables {
+                guard let rows = value.arrayValue else { throw PersistenceError.invalid("Invalid portable table rows") }
+                count += rows.count
+                guard count <= 250_000 else { throw PersistenceError.invalid("Bundle exceeds the portable row limit") }
+                let schema = try importer.schema(for: table)
+                records[table] = try rows.map { value in
+                    guard let row = value.objectValue else { throw PersistenceError.invalid("Invalid portable entity") }
+                    _ = try importer.bind(row, schema: schema)
+                    return row
+                }
+            }
+            try validateBundleClosure(records, originals: originals, projectID: projectID, themeID: themeID,
+                                      versionID: versionID, manifest: manifest)
+            var expectedObjects: [String: Int64] = [:]
+            for item in records["blob_records", default: []] {
+                guard let digest = item["sha256"]?.stringValue, ContentDigest.isValid(digest),
+                      let length = item["byte_length"]?.stringValue.flatMap(Int64.init), length >= 0,
+                      expectedObjects.updateValue(length, forKey: digest) == nil else {
+                    throw PersistenceError.invalid("Invalid or duplicate blob record in bundle")
+                }
+            }
+            if policy == .includeSources {
+                for original in originals {
+                    if let existing = expectedObjects[original.digest], existing != original.length {
+                        throw PersistenceError.invalid("Included media length differs from the blob record")
+                    }
+                    expectedObjects[original.digest] = original.length
+                }
+            }
+            guard Set(expectedObjects.keys) == Set(digests),
+                  expectedObjects.allSatisfy({ fileSizes[Self.objectPath($0.key)] == $0.value }) else {
+                throw PersistenceError.corrupt("Bundle object count or byte length differs from its entity closure")
+            }
+            let incoming = try ContentStore(root: resolved)
+            for (digest, length) in expectedObjects {
+                try incoming.copyObject(digest, length: length, to: store)
+            }
+            try db.transaction {
+                try db.script("PRAGMA defer_foreign_keys=ON")
+                for table in records.keys.sorted() {
+                    for row in records[table, default: []] { try importer.insert(row, into: table) }
+                }
+                if policy == .includeSources {
+                    for item in originals {
+                        let now = Self.timestamp()
+                        try db.execute("""
+                            INSERT OR IGNORE INTO blob_records(sha256,byte_length,media_type,role,created_at)
+                            VALUES(?,?,'application/octet-stream','source',?)
+                            """, [.text(item.digest), .int(item.length), .text(now)])
+                        if try db.query("SELECT id FROM source_locations WHERE source_asset_id=? AND locator_kind='managed'",
+                                        [.uuid(item.id)]).isEmpty {
+                            try insertLocator(assetID: item.id, digest: item.digest, bookmark: nil, at: now)
+                        }
+                    }
+                }
+                for grade in records["grade_versions", default: []] {
+                    guard let id = grade["id"]?.uuidValue else { throw PersistenceError.invalid("Invalid grade UUID") }
+                    _ = try recipe(gradeID: id)
+                }
+                try db.verify()
+            }
+            return PortableBundleResult(projectID: projectID, themeID: themeID, themeVersionID: versionID,
+                                        linkedAssetIDs: policy == .linked ? originals.map(\.id) : [])
+        }
+    }
+
+    private func bundleFiles(_ source: URL, expectedFiles: Set<String>, maxBytes: Int64) throws -> [String: Int64] {
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
+        guard let entries = FileManager.default.enumerator(at: source, includingPropertiesForKeys: Array(keys)) else {
+            throw PersistenceError.invalid("Cannot enumerate bundle entries")
+        }
+        var directories = Set<String>()
+        for path in expectedFiles {
+            let components = path.split(separator: "/")
+            for count in 1..<components.count {
+                directories.insert(components.prefix(count).joined(separator: "/"))
+            }
+        }
+        // An empty project/theme can have no blobs other than its version. Allow the canonical empty object directory.
+        directories.formUnion(["objects", "objects/sha256"])
+        guard let sourcePath = realpath(source.path, nil) else { throw PersistenceError.invalid("Cannot resolve bundle directory") }
+        defer { free(sourcePath) }
+        let prefix = String(cString: sourcePath) + "/"
+        var bytes: [String: Int64] = [:]
+        var total: Int64 = 0
+        for case let entry as URL in entries {
+            let facts = try entry.resourceValues(forKeys: keys)
+            guard facts.isSymbolicLink != true, let entryPath = realpath(entry.path, nil) else {
+                throw PersistenceError.invalid("Unexpected symbolic link or inaccessible bundle entry")
+            }
+            defer { free(entryPath) }
+            let normalized = String(cString: entryPath)
+            guard normalized.hasPrefix(prefix) else { throw PersistenceError.invalid("Bundle entry escapes the selected directory") }
+            let relative = String(normalized.dropFirst(prefix.count))
+            if facts.isDirectory == true {
+                guard directories.contains(relative) else { throw PersistenceError.invalid("Unexpected bundle directory") }
+                continue
+            }
+            guard facts.isRegularFile == true, expectedFiles.contains(relative), let size = facts.fileSize, size >= 0,
+                  bytes.updateValue(Int64(size), forKey: relative) == nil, Int64(size) <= maxBytes - total else {
+                throw PersistenceError.invalid("Unexpected file, duplicate path or exceeded bundle size")
+            }
+            total += Int64(size)
+        }
+        guard Set(bytes.keys) == expectedFiles else { throw PersistenceError.missing("Required bundle file") }
+        return bytes
+    }
+
+    private func validateBundleClosure(_ tables: [String: [[String: WireValue]]], originals: [PortableOriginal],
+                                       projectID: UUID?, themeID: UUID, versionID: UUID,
+                                       manifest: [String: WireValue]) throws {
+        guard tables["themes", default: []].contains(where: { $0["id"]?.uuidValue == themeID }),
+              tables["theme_versions", default: []].contains(where: {
+                  $0["id"]?.uuidValue == versionID && $0["theme_id"]?.uuidValue == themeID
+              }) else {
+            throw PersistenceError.invalid("Bundle is missing its pinned theme version")
+        }
+        if let projectID {
+            guard tables["projects", default: []].contains(where: {
+                $0["id"]?.uuidValue == projectID && $0["theme_id"]?.uuidValue == themeID &&
+                    $0["theme_version_id"]?.uuidValue == versionID && $0["deleted_at"]?.stringValue == nil
+            }) else {
+                throw PersistenceError.invalid("Bundle is missing its selected project or theme pin")
+            }
+        }
+        let primaryClips = tables["clip_instances", default: []].compactMap { row in
+            row["project_id"]?.uuidValue == projectID && projectID != nil ? row["id"]?.stringValue : nil
+        }.sorted()
+        guard manifest["selected_clip_ids"]?.arrayValue?.compactMap(\.stringValue) == primaryClips,
+              originals.count == tables["source_assets", default: []].count else {
+            throw PersistenceError.invalid("Bundle clip or original list does not match its entity closure")
+        }
+        let originalByID = Dictionary(uniqueKeysWithValues: originals.map { ($0.id, $0) })
+        for row in tables["source_assets", default: []] {
+            guard let id = row["id"]?.uuidValue, let original = originalByID[id],
+                  row["source_sha256"]?.stringValue == original.digest,
+                  row["byte_length"]?.stringValue == String(original.length) else {
+                throw PersistenceError.invalid("Original-media manifest disagrees with asset identity")
+            }
+        }
+    }
+}
