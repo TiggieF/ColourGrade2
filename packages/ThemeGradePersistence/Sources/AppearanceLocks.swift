@@ -19,11 +19,15 @@ public enum AppearanceLockError: LocalizedError, Equatable, Sendable {
             "E_RESOURCE_LIMIT: " + reason
         case let .protectedLock(id):
             "E_LOCK_CONFLICT: Use Unlock Appearance to remove lock \(id.uuidString.lowercased())."
-        case let .overlap(first, _, second, _):
-            "E_LOCK_CONFLICT: Appearance locks \(first.uuidString.lowercased()) and \(second.uuidString.lowercased()) overlap."
-        case let .localChange(layer, lock, _):
-            "E_LOCK_CONFLICT: Local layer \(layer.uuidString.lowercased()) overlaps appearance lock \(lock.uuidString.lowercased()). Edit the area outside the lock or unlock it."
+        case let .overlap(first, firstRange, second, secondRange):
+            "E_LOCK_CONFLICT: Appearance locks \(first.uuidString.lowercased()) \(Self.describe(firstRange)) and \(second.uuidString.lowercased()) \(Self.describe(secondRange)) overlap."
+        case let .localChange(layer, lock, sourceRange):
+            "E_LOCK_CONFLICT: Local layer \(layer.uuidString.lowercased()) overlaps appearance lock \(lock.uuidString.lowercased()) \(Self.describe(sourceRange)). Edit the area outside the lock or unlock it."
         }
+    }
+
+    private static func describe(_ range: RationalRange) -> String {
+        "[\(range.start.ticks)/\(range.start.timescale), \(range.end.ticks)/\(range.end.timescale))"
     }
 }
 

@@ -50,7 +50,14 @@ extension ProjectCoordinator {
         }
         var roots = Set(dependencies)
         roots.insert(imported.originalXMLSHA256)
-        for binding in plan.bindings { roots.insert(binding.recipeSHA256) }
+        for binding in plan.bindings {
+            roots.insert(binding.recipeSHA256)
+            let grade = try readRecipe(digest: binding.recipeSHA256)
+            if !grade.appearanceLocks.isEmpty {
+                let plan = try freezeLocalGrade(gradeID: binding.gradeID, sourceRange: binding.handles.exportRange)
+                roots.formUnion(plan.dependencyDigests)
+            }
+        }
         let frozen = FrozenFCPXMLReturn(originalXMLSHA256: imported.originalXMLSHA256,
             schemaSHA256: imported.validatedDTDSHA256, exportVersion: plan.exportVersion,
             bindings: plan.bindings, dependencyDigests: roots.sorted())

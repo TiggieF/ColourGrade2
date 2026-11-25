@@ -333,6 +333,19 @@ extension ProjectCoordinator {
             throw MaskBundleError.sourceMismatch
         }
         guard bundle.reviewState != .rejected else { throw MaskBundleError.reviewRequired }
+        let edges = try db.query("""
+            SELECT role, child_sha256 FROM blob_edges WHERE parent_sha256=? AND role IN ('mask_coverage','mask_confidence')
+            """, [.text(digest)])
+        var coverage = Set<String>()
+        var confidence = Set<String>()
+        for edge in edges {
+            let child = try edge.text("child_sha256")
+            if try edge.text("role") == "mask_coverage" { coverage.insert(child) }
+            else { confidence.insert(child) }
+        }
+        guard bundle.samples.allSatisfy({ coverage.contains($0.maskBlobSHA256) && confidence.contains($0.confidenceBlobSHA256) }) else {
+            throw PersistenceError.corrupt("The mask revision is missing a coverage or confidence dependency")
+        }
         return (row, bundle)
     }
 
@@ -426,16 +439,19 @@ extension ProjectCoordinator {
     private func verifyLockOverlap(_ locks: [(AppearanceLockV1, GradeMaskBinding)], source: IndexedMaskSource,
                                    asset: AssetRecord) throws {
         var tested = Set<MaskPlanePair>()
-        for (firstIndex, first) in locks.enumerated() {
-            for second in locks.dropFirst(firstIndex + 1) {
+        let ordered = locks.sorted { left, right in
+            if left.0.id != right.0.id { return left.0.id.uuidString < right.0.id.uuidString }
+            return left.1.frames.lowerBound < right.1.frames.lowerBound
+        }
+        for (firstIndex, first) in ordered.enumerated() {
+            for second in ordered.dropFirst(firstIndex + 1) {
                 guard first.0.baselineRecipeDigest != second.0.baselineRecipeDigest,
                       let frames = frameIntersection(first.1.frames, second.1.frames) else { continue }
                 for index in frames {
                     let frame = source.frame(index)
                     if try masksOverlap(first.1, second.1, at: frame, asset: asset, tested: &tested) {
-                        let ordered = [first.0, second.0].sorted { $0.id.uuidString < $1.id.uuidString }
-                        throw AppearanceLockError.overlap(first: ordered[0].id, firstRange: ordered[0].sourceRange,
-                                                          second: ordered[1].id, secondRange: ordered[1].sourceRange)
+                        throw AppearanceLockError.overlap(first: first.0.id, firstRange: first.0.sourceRange,
+                                                          second: second.0.id, secondRange: second.0.sourceRange)
                     }
                 }
             }
