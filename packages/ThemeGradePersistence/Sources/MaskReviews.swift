@@ -131,6 +131,14 @@ extension ProjectCoordinator {
         let frames = try exactMaskFrames(approved.range, scope: scope, asset: asset)
         let reconstructed = try prior.bundle.approving(frames, revisionID: approved.bundle.revisionID, reviewEventID: eventID)
         guard reconstructed == approved.bundle else { throw MaskBundleError.invalidReview }
+        if prior.bundle.creationMethod == .manual, let anchor = frames.first {
+            let binding = prior.bundle.binding
+            let frame = ManualMaskFrame(clipID: scope.clipID, mappingID: scope.mappingID, sourceAssetID: asset.id,
+                sourceMediaDigest: binding.sourceMediaDigest, frameIndexDigest: binding.frameIndexDigest,
+                orientation: asset.orientation, orientedWidth: asset.width, orientedHeight: asset.height,
+                sampleIndex: anchor.sampleIndex, pts: anchor.pts)
+            try validateManualMaskReview(prior.row, frame: frame, range: approved.range, bundle: prior.bundle)
+        }
         if let requestedRange, requestedRange != approved.range {
             guard frames.contains(where: { $0.pts == requestedRange.start }), requestedRange.end == approved.range.end
                 || frames.contains(where: { $0.pts == requestedRange.end }) else { throw MaskBundleError.invalidReview }
