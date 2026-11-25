@@ -77,10 +77,8 @@ extension ProjectCoordinator {
         for id in requested { try Self.validateID(id) }
         let order = requested.sorted { $0.uuidString < $1.uuidString }
         return try mutation(commandID: commandID, type: "UnlockAppearance", projectID: projectID,
-                            expectedRevision: expectedRevision, payload: [
-                                "clip_instance_id": .uuid(clipID), "base_grade_version_id": .uuid(baseGradeID),
-                                "lock_ids": .array(order.map { .uuid($0) })
-                            ]) { project, now in
+                            expectedRevision: expectedRevision, payload: unlockPayload(clipID: clipID,
+                                baseGradeID: baseGradeID, orderedIDs: order)) { project, now in
             guard let project else { throw PersistenceError.missing("Project") }
             let clip = try requireClip(clipID, projectID: projectID, baseGradeID: baseGradeID)
             var recipe = try recipe(gradeID: baseGradeID)
@@ -95,6 +93,47 @@ extension ProjectCoordinator {
             try setWorking(next, clip: clip)
             return Mutation(bindings: ["clip": clipID, "grade": next, "previous_grade": baseGradeID], semantic: true)
         }
+    }
+
+    private func unlockPayload(clipID: UUID, baseGradeID: UUID, orderedIDs: [UUID]) -> [String: WireValue] {
+        ["clip_instance_id": .uuid(clipID), "base_grade_version_id": .uuid(baseGradeID),
+         "lock_ids": .array(orderedIDs.map { .uuid($0) })]
+    }
+
+    func savedUnlockEvent(_ record: GradeRecord, recipe: RecipeV1, previous: RecipeV1) throws -> UUID {
+        let existing = Set(recipe.appearanceLocks.map(\.id))
+        let removed = Set(previous.appearanceLocks.map(\.id)).subtracting(existing)
+        try validateLockTransition(recipe, previous: previous, unlocking: removed)
+        var expected = previous
+        expected.appearanceLocks.removeAll { removed.contains($0.id) }
+        guard let parentID = record.parentID, !removed.isEmpty, expected == recipe else {
+            throw PersistenceError.corrupt("Unlock Appearance must only remove selected locks from its parent grade")
+        }
+        let asset = try asset(id: record.sourceAssetID)
+        let projectID = try gradeOccurrenceProject(clipID: record.clipID, asset: asset)
+        let rows = try db.query("""
+            SELECT id,project_revision,payload_sha256 FROM project_events
+            WHERE project_id=? AND event_type='UnlockAppearance' AND created_at=? AND semantic_change=1
+            """, [.uuid(projectID), .text(record.createdAt)])
+        let ordered = removed.sorted { $0.uuidString < $1.uuidString }
+        let payload = unlockPayload(clipID: record.clipID, baseGradeID: parentID, orderedIDs: ordered)
+        for row in rows {
+            let receipt = try CanonicalJSON.decode(CommandReceipt.self, from: artifact(digest: row.text("payload_sha256")))
+            let revision = try row.int("project_revision")
+            guard revision > 0, receipt.projectID == projectID, receipt.clipID == record.clipID,
+                  receipt.gradeID == record.id, receipt.bindings["previous_grade"] == parentID,
+                  receipt.beforeRevision == revision - 1, receipt.afterRevision == revision,
+                  receipt.committedAt == record.createdAt else { continue }
+            let request: [String: WireValue] = [
+                "schema_version": "1.0.0", "command_id": .uuid(receipt.commandID), "command_type": "UnlockAppearance",
+                "project_id": .uuid(projectID), "expected_project_revision": .string(String(revision - 1)),
+                "payload": .object(payload)
+            ]
+            if try ContentDigest.sha256(CanonicalJSON.encode(request)) == receipt.commandDigest {
+                return try row.id("id")
+            }
+        }
+        throw PersistenceError.corrupt("Saved appearance unlock is missing its exact native command event")
     }
 
     func validateLockTransition(_ recipe: RecipeV1, previous: RecipeV1, unlocking: Set<UUID>) throws {

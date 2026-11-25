@@ -308,10 +308,11 @@ public enum VideoMedia {
         return try VideoFrameSource(asset: asset, track: track, source: source, startingAt: time, endingAt: end)
     }
 
-    public static func preview(_ rgba: [Float], source: VideoSource, maxEdge: Int = 1280) -> StillImage {
+    public static func preview(_ rgba: [Float], source: VideoSource, maxEdge: Int = 1280,
+                               profile: ColorProfile = .rec709) -> StillImage {
         StillImage(width: source.orientedWidth, height: source.orientedHeight, orientation: source.orientation,
                    sourceDigest: source.sha256, profileWasDeclared: false, rgba: rgba)
-            .preview(maxEdge: maxEdge, profile: .rec709)
+            .preview(maxEdge: maxEdge, profile: profile)
     }
 
     public static func trackingPreview(_ rgba: [Float], source: VideoSource, width: Int, height: Int) throws -> StillImage {

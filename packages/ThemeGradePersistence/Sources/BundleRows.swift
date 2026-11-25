@@ -106,7 +106,7 @@ struct BundleRows {
         try start(table: table, sql: "SELECT * FROM \(table) WHERE \(field)=?", values: [value])
     }
 
-    mutating func complete(gradeMaskDigests: (String) throws -> [String],
+    mutating func complete(gradeDependencies: (UUID) throws -> (maskDigests: Set<String>, unlockEvent: UUID?),
                            maskReviewEvent: (SQLRow) throws -> UUID?) throws {
         var cursor = 0
         while cursor < pending.count {
@@ -136,7 +136,9 @@ struct BundleRows {
                 try select("grade_versions", by: "clip_instance_id", row["id"])
                 try select("regions", by: "clip_instance_id", row["id"])
             case "grade_versions":
-                for digest in try gradeMaskDigests(row.text("recipe_sha256")) {
+                let dependencies = try gradeDependencies(row.id("id"))
+                if let id = dependencies.unlockEvent { try select("project_events", by: "id", .uuid(id)) }
+                for digest in dependencies.maskDigests {
                     try start(table: "regions", sql: """
                         SELECT g.* FROM regions g JOIN mask_revisions r ON g.mask_track_id=r.mask_track_id
                         WHERE g.clip_instance_id=? AND r.manifest_sha256=?

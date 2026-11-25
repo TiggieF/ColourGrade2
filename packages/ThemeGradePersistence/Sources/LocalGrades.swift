@@ -210,7 +210,6 @@ extension ProjectCoordinator {
                   recipe.inputProfileID == asset.profile else { throw MaskBundleError.sourceMismatch }
             let closure = try verifiedGradeClosure(grade, recipe: recipe, asset: asset)
             if let sourceRange { _ = try source.exactIndices(sourceRange) }
-            if !recipe.appearanceLocks.isEmpty { try verifyGradeArtifactBudget(closure) }
 
             // A baseline needs a frame only when some active path reaches it. Keep disjoint intervals disjoint.
             let demand = try frameDemand(closure, source: source, sourceRange: sourceRange)
@@ -389,7 +388,6 @@ extension ProjectCoordinator {
 extension ProjectCoordinator {
     func validateAppearanceAdmission(_ closure: GradeRecipeClosure, previous: RecipeV1?, clipID: UUID,
                                      mappingID: UUID, asset: AssetRecord) throws {
-        try verifyGradeArtifactBudget(closure)
         let source = try indexedMaskSource(asset)
         let projectID = try gradeOccurrenceProject(clipID: clipID, asset: asset)
         for (digest, node) in closure.nodes.sorted(by: { $0.key < $1.key }) {
@@ -408,21 +406,29 @@ extension ProjectCoordinator {
         }
     }
 
-    func verifyStoredAppearanceGrade(_ gradeID: UUID) throws {
+    @discardableResult
+    func verifyStoredAppearanceGrade(_ gradeID: UUID) throws -> (recipe: RecipeV1, unlockEvent: UUID?) {
         let record = try grade(id: gradeID)
         let recipe = try self.recipe(gradeID: gradeID)
         let previous = try record.parentID.map { try readRecipe(digest: grade(id: $0).recipeDigest) }
-        if let previous, record.provenance != "appearance_unlock" {
-            try validateLockTransition(recipe, previous: previous, unlocking: [])
+        var unlockEvent: UUID?
+        if let previous {
+            if !previous.appearanceLocks.isEmpty && record.provenance == "appearance_unlock" {
+                unlockEvent = try savedUnlockEvent(record, recipe: recipe, previous: previous)
+            } else {
+                try validateLockTransition(recipe, previous: previous, unlocking: [])
+            }
         }
-        guard !recipe.appearanceLocks.isEmpty else { return }
-        let asset = try asset(id: record.sourceAssetID)
-        let closure = try verifiedGradeClosure(record, recipe: recipe, asset: asset)
-        try validateAppearanceAdmission(closure, previous: previous, clipID: record.clipID,
-                                        mappingID: record.mappingID, asset: asset)
+        if !recipe.appearanceLocks.isEmpty {
+            let asset = try asset(id: record.sourceAssetID)
+            let closure = try verifiedGradeClosure(record, recipe: recipe, asset: asset)
+            try validateAppearanceAdmission(closure, previous: previous, clipID: record.clipID,
+                                            mappingID: record.mappingID, asset: asset)
+        }
+        return (recipe, unlockEvent)
     }
 
-    private func verifyGradeArtifactBudget(_ closure: GradeRecipeClosure) throws {
+    func verifyGradeArtifactBudget(_ closure: GradeRecipeClosure) throws {
         var roots = Set<String>()
         for node in closure.nodes.values {
             roots.formUnion(node.recipe.localLayers.map(\.maskRevisionDigest))
