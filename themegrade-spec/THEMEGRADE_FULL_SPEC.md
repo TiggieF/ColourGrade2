@@ -474,6 +474,8 @@ Rename and Archive use the theme's metadata-revision guard, separate from its ac
 
 At a reference window size of 1440 × 900 points, use a 56-point top toolbar, approximately 240-point left browser, flexible central viewer, approximately 340-point right panel and resizable bottom timeline. These are layout targets, not fixed dimensions. At narrower sizes the browser and right panel collapse into drawers; the viewer remains usable. Minimum supported window size is 1024 × 700 points, with scrollable inspectors.
 
+The macOS app uses one workspace window. Selecting a still or video switches the viewer and controls beside the same project browser. Settings open in the workspace and return to the selected clip. File prompts and focused dialogs attach to the workspace as sheets.
+
 | Area | Components and behaviour |
 |---|---|
 | Toolbar | Project title; theme selector with version; undo/redo; Compare; Export; local job indicator. Theme changes are explicit operations, not transient dropdown hover effects. |
@@ -5710,7 +5712,7 @@ The table below fingerprints the 28 current design documents. This report and th
 | 00_START_HERE.md | `c7aa5c482ce34cf80062d9824c91d78eb1b56ad0e142c80df9187a86fd8e2052` |
 | 01_PRD.md | `fbe716bc19ce7c8a4cd4361628524198271142c6b2844072b812e45cac7fb026` |
 | 02_SCOPE_AND_DECISIONS.md | `4b4652afca39e7ebbbf34c2c78aa4f6dc0dfaa9faab9ec5dedc3eddd95dc24cb` |
-| 03_UX_AND_WORKFLOWS.md | `d9bb610251bc3b3374e4c03be1d32f2222ad510dee679e8a21fdbb55f1fb127f` |
+| 03_UX_AND_WORKFLOWS.md | `963e225ba3cc23c0e494d56a0e31a8cbf88a478fd5377dd680595b30aeb5d857` |
 | 04_SYSTEM_ARCHITECTURE.md | `619d9bde2ae9fc4c90f590160111b1e470492aff2e811fb414da7f5b0d8333dc` |
 | 05_COLOR_ENGINE.md | `de2155155d0856e99c3ac5eaa2ddaaa9b4c5dc2a40f6f4ba7c5b42ae5badd56e` |
 | 06_VIDEO_AND_MASKS.md | `f13edfcc97b574916dcb296e046692b45c8eb0875772c6559cb90af8e319f224` |
