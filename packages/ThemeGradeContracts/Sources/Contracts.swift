@@ -271,7 +271,7 @@ public struct RecipeV1: Codable, Equatable, Sendable {
     public var globalOps: OpsV1
     public var globalLUT: LUTReference?
     public var globalKeyframes: [GradeKeyframe] = []
-    public var localLayers: [JSONValue] = []
+    public var localLayers: [LocalLayerV1] = []
     public var appearanceLocks: [JSONValue] = []
 
     public static let schemaVersion = "1.0.0"
@@ -294,14 +294,14 @@ public struct RecipeV1: Codable, Equatable, Sendable {
         guard UUIDv7.isValid(sourceAssetID), UUIDv7.isValid(clipInstanceID) else {
             throw ContractError.invalid("Invalid recipe source or clip identity.")
         }
-        guard localLayers.isEmpty, appearanceLocks.isEmpty else {
-            throw ContractError.unsupported("This build cannot replay local recipes.")
+        guard appearanceLocks.isEmpty else {
+            throw ContractError.unsupported("This build cannot replay appearance locks.")
         }
-        guard globalKeyframes.count <= 10_000,
-              zip(globalKeyframes, globalKeyframes.dropFirst()).allSatisfy({ $0.sourceTime < $1.sourceTime }) else {
-            throw ContractError.invalid("Keyframes must be unique, ordered and within the recipe limit.")
+        guard localLayers.count <= 8, Set(localLayers.map(\.id)).count == localLayers.count else {
+            throw ContractError.invalid("Local layers must have unique identities and fit the recipe limit.")
         }
-        for anchor in globalKeyframes { try anchor.ops.validated() }
+        for layer in localLayers { try layer.validated() }
+        try GradeKeyframe.validate(globalKeyframes)
         try globalOps.validated()
         try globalLUT?.validated()
     }
@@ -325,7 +325,7 @@ public struct RecipeV1: Codable, Equatable, Sendable {
             globalLUT: fields.decodeIfPresent(LUTReference.self, forKey: Field(CodingKeys.lut.rawValue))
         )
         globalKeyframes = try decode([GradeKeyframe].self, .keyframes)
-        localLayers = try decode([JSONValue].self, .layers)
+        localLayers = try decode([LocalLayerV1].self, .layers)
         appearanceLocks = try decode([JSONValue].self, .locks)
         try validated()
     }

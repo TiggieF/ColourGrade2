@@ -67,11 +67,15 @@ definitions["Ops"] = {
     ]
 }
 definitions["GradeAnchor"] = obj(source_time=ref("Time"), ops=ref("Ops"), interpolation={"enum": ["hold", "linear"]})
+definitions["LocalLayer"] = obj(
+    layer_id=entity_id, mask_track_id=entity_id, mask_revision_digest=digest, source_range=ref("TimeRange"),
+    opacity=num(0, 1), ops=ref("Ops"), keyframes=seq(ref("GradeAnchor"), 10000),
+)
 definitions["Recipe"] = obj(
     schema_version=version, engine_version={"const": "tg-color-1"}, source_asset_id=entity_id, clip_instance_id=entity_id,
     input_profile_id=profile, output_profile_id=profile, working_space_id={"const": "linear_rec709_d65"},
     global_ops=ref("Ops"), global_keyframes=seq(ref("GradeAnchor"), 10000), global_lut=nullable(ref("LutRef")),
-    local_layers={"type": "array", "maxItems": 0}, appearance_locks={"type": "array", "maxItems": 0},
+    local_layers=seq(ref("LocalLayer"), 8), appearance_locks={"type": "array", "maxItems": 0},
 )
 definitions["Artifact"] = obj(
     sha256=digest, relative_path=text(4096), byte_length=revision, media_type=text(128),

@@ -2,6 +2,38 @@ import XCTest
 @testable import ThemeGradeContracts
 
 final class VideoGradeTests: XCTestCase {
+    func testTypedLocalLayersRoundTripWithOrderedExactRangeAndKeyframes() throws {
+        var recipe = RecipeV1(sourceAssetID: UUIDv7.make(), clipInstanceID: UUIDv7.make(), inputProfileID: .rec709)
+        let times = try (0...5).map { try RationalTime(ticks: Int64($0), timescale: 24) }
+        let active = try RationalRange(start: times[1], end: times[5])
+        let track = UUIDv7.make()
+        let digest = String(repeating: "a", count: 64)
+        var first = OpsV1.identity
+        first.exposureEV = 1
+        var last = OpsV1.identity
+        last.exposureEV = 3
+        let animated = LocalLayerV1(id: UUIDv7.make(), maskTrackID: track, maskRevisionDigest: digest,
+            sourceRange: active, opacity: 0.25, ops: .identity, keyframes: [
+                .init(sourceTime: times[2], ops: first, interpolation: .linear),
+                .init(sourceTime: times[4], ops: last, interpolation: .hold)
+            ])
+        let staticLayer = LocalLayerV1(id: UUIDv7.make(), maskTrackID: track, maskRevisionDigest: digest,
+            sourceRange: active, opacity: 1, ops: last)
+        recipe.localLayers = [animated, staticLayer]
+        let bytes = try CanonicalJSON.encode(recipe)
+        let restored = try CanonicalJSON.decode(RecipeV1.self, from: bytes)
+        XCTAssertEqual(restored, recipe)
+        XCTAssertEqual(restored.activeLocalLayers(at: times[3]).map(\.id), [animated.id, staticLayer.id])
+        XCTAssertEqual(restored.activeLocalLayers(at: times[3]).map { $0.operations(at: times[3])?.exposureEV }, [2, 3])
+        XCTAssertEqual(animated.operations(at: times[1]), .identity)
+        XCTAssertEqual(animated.operations(at: times[2]), first)
+        XCTAssertEqual(animated.operations(at: times[4]), last)
+        XCTAssertTrue(restored.activeLocalLayers(at: times[5]).isEmpty)
+        XCTAssertTrue(restored.activeLocalLayers(at: times[0]).isEmpty)
+        recipe.localLayers.append(animated)
+        XCTAssertThrowsError(try CanonicalJSON.encode(recipe))
+    }
+
     func testFirstShotEditHoldsUntilTheNextShotAndRestoresItsBaseline() throws {
         let times = try (0..<20).map { try RationalTime(ticks: Int64($0), timescale: 1) }
         let baseline = RecipeV1(sourceAssetID: UUIDv7.make(), clipInstanceID: UUIDv7.make(), inputProfileID: .rec709)

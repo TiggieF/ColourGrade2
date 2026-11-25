@@ -3,7 +3,7 @@ import Darwin
 import Foundation
 import ThemeGradeContracts
 
-struct ContentStore {
+struct ContentStore: Sendable {
     let root: URL
 
     init(root: URL) throws {

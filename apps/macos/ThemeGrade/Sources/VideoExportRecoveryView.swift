@@ -33,6 +33,8 @@ struct FrozenVideoRetry {
     let gradeID: UUID
     let recipeDigest: String
     private let frameIndexDigest: String
+    private let mappingID: UUID?
+    private let dependencies: Set<String>
     private let mappingRange: RationalRange
     private let settings: JSONValue
     private let mode: JSONValue
@@ -78,9 +80,19 @@ struct FrozenVideoRetry {
         self.gradeID = gradeID
         self.recipeDigest = recipeDigest
         self.frameIndexDigest = frameIndexDigest
+        mappingID = mapping["clip_mapping_version_id"]?.stringValue.flatMap(UUID.init(uuidString:))
+        dependencies = Set(snapshot["dependency_digests"]?.arrayValue?.compactMap(\.stringValue) ?? [])
         mappingRange = try CanonicalJSON.decode(RationalRange.self, from: CanonicalJSON.encode(range))
         self.settings = settings
         self.mode = mode
+    }
+
+    func localPlan(state: ProjectCoordinator, recipe: RecipeV1) throws -> FrozenLocalGrade? {
+        guard !recipe.localLayers.isEmpty else { return nil }
+        guard try state.grade(id: gradeID).mappingID == mappingID else { throw Self.bad }
+        let plan = try state.freezeLocalGrade(gradeID: gradeID, sourceRange: mappingRange)
+        guard Set(plan.dependencyDigests).isSubset(of: dependencies) else { throw Self.bad }
+        return plan
     }
 
     func rebuild(_ source: VideoSource) throws -> (options: VideoEncodeOptions, geometry: VideoOutputGeometry) {

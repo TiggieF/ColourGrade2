@@ -11,27 +11,45 @@ final class FCPXMLProjectImportTests: XCTestCase {
         let dtdPath = try XCTUnwrap(environment["THEMEGRADE_TEST_FCPXML_DTD"], skipping: "Reviewed Apple schema required.")
         let ffmpeg = try XCTUnwrap([environment["THEMEGRADE_FFMPEG"], "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"]
             .compactMap { $0 }.first(where: FileManager.default.isExecutableFile(atPath:)), skipping: "FFmpeg fixture generator required.")
-        let dtd = try FCPXMLDTD(bytes: Data(contentsOf: URL(fileURLWithPath: dtdPath)))
+        let dtd = try FCPXMLDTD(contentsOf: URL(fileURLWithPath: dtdPath))
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let movie = folder.appendingPathComponent("Source.mov")
+        let editorBundle = folder.appendingPathComponent("Cuts.fcpxmld", isDirectory: true)
+        try FileManager.default.createDirectory(at: editorBundle, withIntermediateDirectories: true)
+        let movie = editorBundle.appendingPathComponent("Source.mov")
         try makeMovie(ffmpeg: ffmpeg, at: movie)
         let originalMovie = try Data(contentsOf: movie)
+        let audio = editorBundle.appendingPathComponent("Score.wav")
+        let soundtrack = Process()
+        soundtrack.executableURL = URL(fileURLWithPath: ffmpeg)
+        soundtrack.arguments = ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+                                "-t", "1", "-c:a", "pcm_s16le", audio.path]
+        try soundtrack.run()
+        soundtrack.waitUntilExit()
+        XCTAssertEqual(soundtrack.terminationStatus, 0)
+        let originalAudio = try Data(contentsOf: audio)
         let xml = Data("""
         <!DOCTYPE fcpxml>
         <fcpxml version="1.10"><resources>
           <format id="r1" frameDuration="1/24s" width="32" height="32" colorSpace="1-1-1"/>
           <asset id="r2" start="3600s" duration="1/4s" hasVideo="1" format="r1">
-            <media-rep kind="original-media" src="\(movie.absoluteString)"/>
+            <media-rep kind="original-media" src="Source.mov"/>
+          </asset>
+          <asset id="r3" duration="1s" hasAudio="1" audioChannels="1" audioRate="48000">
+            <media-rep kind="original-media" src="Score.wav"/>
           </asset>
         </resources><project name="Two independent cuts"><sequence format="r1" duration="5/24s"><spine>
-          <asset-clip ref="r2" start="86401/24s" duration="1/12s" name="First"/>
+          <asset-clip ref="r2" start="86401/24s" duration="1/12s" name="First">
+            <asset-clip ref="r3" lane="-1" offset="86401/24s" start="0s" duration="1/24s" audioRole="music"/>
+          </asset-clip>
           <gap offset="1/12s" duration="1/24s"/>
           <asset-clip ref="r2" offset="1/8s" start="21601/6s" duration="1/12s" name="Second"/>
         </spine></sequence></project></fcpxml>
         """.utf8)
-        let document = try FCPXMLPreflight.read(xml, authorizedMediaRoots: [folder], validatingWith: dtd)
+        let editorXML = editorBundle.appendingPathComponent("Info.fcpxml")
+        try xml.write(to: editorXML)
+        let document = try FCPXMLPreflight.read(contentsOf: editorBundle, validatingWith: dtd)
         let timeline = try await FCPXMLTimelineMapper.map(document)
         enum Fault: Error { case beforeCommit }
         var failCommit = false
@@ -85,6 +103,36 @@ final class FCPXMLProjectImportTests: XCTestCase {
         XCTAssertEqual(try state.clipSourceRange(clipID: last.id), timeline.spine[2].picture?.sourceRange)
         XCTAssertEqual(try Data(contentsOf: movie), originalMovie)
 
+        let linked = try ProjectCoordinator(root: folder.appendingPathComponent("Library"))
+        let restored = try await linked.rehydrateFCPXMLTimeline(projectID: project.id, validatingWith: dtd)
+        XCTAssertEqual(restored.spine.map { $0.picture?.clipInstanceID }, [firstID, nil, lastID])
+        XCTAssertEqual(restored.spine.compactMap { $0.picture?.sourceFrames }, [1..<3, 4..<6])
+        XCTAssertEqual(restored.spine.map(\.timelineRange), saved.items.map(\.timelineRange))
+        XCTAssertEqual(restored.spine[0].connectedAudio.first?.asset.originalMedia, .requiresRelink(original: "Score.wav"))
+        let authorized = try await linked.rehydrateFCPXMLTimeline(projectID: project.id, validatingWith: dtd,
+                                                                  authorizingOriginalBundle: editorBundle)
+        let originalAudioURL = audio.resolvingSymlinksInPath().standardizedFileURL
+        XCTAssertEqual(authorized.spine[0].connectedAudio.first?.asset.originalMedia,
+                       .authorizedLocal(original: "Score.wav", url: originalAudioURL))
+        try (originalAudio + Data([0])).write(to: audio)
+        do {
+            _ = try await linked.rehydrateFCPXMLTimeline(projectID: project.id, validatingWith: dtd,
+                                                        authorizingOriginalBundle: editorBundle)
+            XCTFail("Changed connected-audio bytes must invalidate the selected original.")
+        } catch let error as PersistenceError {
+            guard case .conflict = error else { throw error }
+        }
+        try originalAudio.write(to: audio)
+        try (xml + Data("\n".utf8)).write(to: editorXML)
+        do {
+            _ = try await linked.rehydrateFCPXMLTimeline(projectID: project.id, validatingWith: dtd,
+                                                        authorizingOriginalBundle: editorBundle)
+            XCTFail("The authorized bundle must contain the exact original XML.")
+        } catch let error as PersistenceError {
+            guard case .conflict = error else { throw error }
+        }
+        try xml.write(to: editorXML)
+
         let bundle = folder.appendingPathComponent("Cuts.themegrade")
         _ = try state.exportProjectBundle(projectID: project.id, to: bundle)
         let reopened = try ProjectCoordinator(root: folder.appendingPathComponent("Portable"))
@@ -93,6 +141,43 @@ final class FCPXMLProjectImportTests: XCTestCase {
         XCTAssertEqual(try reopened.artifact(digest: saved.originalXMLSHA256), xml)
         XCTAssertEqual(try reopened.clipSourceRange(clipID: last.id), timeline.spine[2].picture?.sourceRange)
         try reopened.verifyIntegrity()
+        do {
+            _ = try await reopened.rehydrateFCPXMLTimeline(projectID: project.id, validatingWith: dtd)
+            XCTFail("A portable project with linked originals must wait for an explicit relink.")
+        } catch let error as PersistenceError {
+            guard case .missing = error else { throw error }
+        }
+
+        let relocated = folder.appendingPathComponent("Verified relink.mov")
+        try originalMovie.write(to: relocated)
+        _ = try reopened.relinkAsset(projectID: project.id, expectedRevision: reopened.project(id: project.id).revision,
+                                     assetID: first.sourceAssetID, url: relocated)
+        let portable = try await reopened.rehydrateFCPXMLTimeline(projectID: project.id, validatingWith: dtd)
+        XCTAssertEqual(portable.spine.map { $0.picture?.clipInstanceID }, [firstID, nil, lastID])
+        XCTAssertEqual(portable.spine.compactMap { $0.picture?.sourceFrames }, [1..<3, 4..<6])
+        XCTAssertEqual(portable.document.originalXML, xml)
+        guard case let .authorizedLocal(original, resolved) = portable.document.assets["r2"]?.originalMedia else {
+            return XCTFail("The approved local file should replace the unresolved relative reference.")
+        }
+        XCTAssertEqual(original, "Source.mov")
+        XCTAssertEqual(resolved.path, relocated.resolvingSymlinksInPath().path)
+        try changedMovie.write(to: relocated)
+        do {
+            _ = try await reopened.rehydrateFCPXMLTimeline(projectID: project.id, validatingWith: dtd)
+            XCTFail("Changed source bytes must invalidate the saved timeline.")
+        } catch let error as PersistenceError {
+            guard case .missing = error else { throw error }
+        }
+
+        let includedBundle = folder.appendingPathComponent("Cuts with originals.themegrade")
+        _ = try state.exportProjectBundle(projectID: project.id, to: includedBundle, mediaPolicy: .includeSources)
+        let included = try ProjectCoordinator(root: folder.appendingPathComponent("Portable with originals"))
+        _ = try included.importBundle(from: includedBundle)
+        try FileManager.default.removeItem(at: movie)
+        let managed = try await included.rehydrateFCPXMLTimeline(projectID: project.id, validatingWith: dtd)
+        XCTAssertEqual(managed.spine.map { $0.picture?.clipInstanceID }, [firstID, nil, lastID])
+        XCTAssertEqual(managed.spine.compactMap { $0.picture?.sourceFrames }, [1..<3, 4..<6])
+        XCTAssertEqual(managed.pictureSources["r2"]?.nativeSource?.url.lastPathComponent, ContentDigest.sha256(originalMovie))
     }
 
     private func makeMovie(ffmpeg executable: String, at path: URL) throws {

@@ -41,6 +41,9 @@ struct ThemeGradeApp: App {
         if ProcessInfo.processInfo.arguments.contains("--verify-video-tracking") {
             VideoTrackingVerification.run()
         }
+        if ProcessInfo.processInfo.arguments.contains("--verify-final-cut-return") {
+            FCPEditorExportVerification.run()
+        }
         if ProcessInfo.processInfo.arguments.contains("--verify-reopen") {
             StillWorkflowVerification.reopen()
         }
@@ -67,6 +70,8 @@ struct ThemeGradeApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("Import Still…") { showingSettings = false; studio.pickStill() }.keyboardShortcut("o")
                 Button("Import Video…") { showingSettings = false; video.pick() }
+                    .disabled(video.operation != nil)
+                Button("Import Final Cut Timeline…") { showingSettings = false; video.pickFinalCutTimeline() }
                     .disabled(video.operation != nil)
                 Button("Open Sample") { showingSettings = false; studio.openSample() }
                 Button("Open ThemeGrade Bundle…") { showingSettings = false; studio.importProjectBundle() }
@@ -156,7 +161,16 @@ struct Workspace: View {
             }
             if !showsVideo {
                 Divider()
-                statusBar
+                if video.operation != nil {
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text(video.status)
+                        Spacer()
+                        Button("Cancel") { video.cancel() }
+                    }.padding(.horizontal, 16).padding(.vertical, 9)
+                } else {
+                    statusBar
+                }
             }
         }
         .onChange(of: studio.clip?.id, initial: true) { video.synchronizeSelection() }
@@ -243,6 +257,8 @@ struct Workspace: View {
                         LabeledContent("Validated codecs", value: capabilities.enabledCodecs.joined(separator: ", "))
                         LabeledContent("Export presets", value: capabilities.supportedExportPresets.joined(separator: ", "))
                     }
+                    LabeledContent("FCPXML 1.10 schema",
+                                   value: (try? FCPWorkspace.reviewedDTD()) == nil ? "Reviewed local schema required" : "Reviewed local schema verified")
                     LabeledContent("Projects", value: studio.root.path).textSelection(.enabled)
                     #if THEMEGRADE_PROVIDER_UI
                     CloudSettings(model: cloud)
@@ -284,6 +300,8 @@ struct Workspace: View {
             Menu {
                 Button("Import Still…") { showingSettings = false; studio.pickStill() }
                 Button("Import Video…") { showingSettings = false; video.pick() }
+                    .disabled(video.operation != nil)
+                Button("Import Final Cut Timeline…") { showingSettings = false; video.pickFinalCutTimeline() }
                     .disabled(video.operation != nil)
             } label: { Label("Import", systemImage: "plus") }
             Button { studio.history(redo: false) } label: { Image(systemName: "arrow.uturn.backward") }
@@ -330,9 +348,24 @@ struct Workspace: View {
                             }.buttonStyle(.plain)
                         }
                     }
-                    if !studio.clips.isEmpty {
+                    if let timeline = studio.finalCutTimeline {
+                        Section("Final Cut Timeline") {
+                            ForEach(timeline.items, id: \.elementPath) { item in
+                                finalCutTimelineRow(item)
+                            }
+                            if timeline.hasConnectedAudio {
+                                Text("Preview plays the picture clip’s linked audio. Connected audio stays in the Final Cut timeline.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                Button("Locate Original Final Cut Bundle…") { video.chooseFinalCutAudioBundle() }
+                                    .disabled(video.operation != nil)
+                            }
+                        }
+                    }
+                    let timelineClipIDs = Set(studio.finalCutTimeline?.items.compactMap(\.clipInstanceID) ?? [])
+                    let otherClips = studio.clips.filter { !timelineClipIDs.contains($0.id) }
+                    if !otherClips.isEmpty {
                         Section("Clips") {
-                            ForEach(studio.clips, id: \.id) { item in
+                            ForEach(otherClips, id: \.id) { item in
                                 Button {
                                     showingSettings = false
                                     studio.selectClip(item.id)
@@ -374,6 +407,38 @@ struct Workspace: View {
                     .buttonStyle(.plain).padding(12)
             }
         }
+    }
+
+    @ViewBuilder
+    private func finalCutTimelineRow(_ item: ImportedFCPXMLTimeline.Item) -> some View {
+        if let clipID = item.clipInstanceID, let clip = studio.clips.first(where: { $0.id == clipID }) {
+            Button {
+                showingSettings = false
+                studio.selectClip(clipID)
+            } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    Label(item.name.map { String($0.prefix(160)) } ?? studio.clipName(clip),
+                          systemImage: studio.clip?.id == clipID ? "film.fill" : "film")
+                        .lineLimit(1)
+                    Text("Timeline \(finalCutRange(item.timelineRange))")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if let source = item.nativeSourceRange, let asset = item.xmlAssetID {
+                        Text("\(asset) · Source \(finalCutRange(source))")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.buttonStyle(.plain)
+        } else {
+            Label("Gap · \(finalCutRange(item.timelineRange))", systemImage: "rectangle.dashed")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func finalCutRange(_ range: RationalRange) -> String {
+        func coordinate(_ time: RationalTime) -> String {
+            time.timescale == 1 ? "\(time.ticks)" : "\(time.ticks)/\(time.timescale)"
+        }
+        return "\(coordinate(range.start))–\(coordinate(range.end)) s"
     }
 
     private var viewerControls: some View {

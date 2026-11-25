@@ -3,6 +3,7 @@ import AVFoundation
 import Foundation
 import ThemeGradeContracts
 import ThemeGradeCore
+import ThemeGradeMasks
 import ThemeGradeMedia
 import ThemeGradePersistence
 import ThemeGradePlanning
@@ -38,7 +39,7 @@ enum VideoWorkflowVerification {
         let source = try await VideoMedia.inspect(url)
         let indexTime = readStart.duration(to: .now)
         let app = Studio(root: output)
-        guard let state = app.coordinator, let renderer = app.renderer, let worker = app.worker else {
+        guard let state = app.coordinator, let renderer = app.renderer else {
             throw ContractError.invalid("Packaged video workflow dependencies are unavailable.")
         }
         app.createProject(url.lastPathComponent)
@@ -63,6 +64,11 @@ enum VideoWorkflowVerification {
               record.mediaKind == .video, let digest = record.frameIndexDigest, let time = record.sourceRange else {
             throw ContractError.invalid("Persisted video source metadata are incomplete.")
         }
+        if ProcessInfo.processInfo.environment["THEMEGRADE_VERIFY_LOCAL_GRADES"] == "1" {
+            try await verifyLocalGrade(app: app, state: state, source: source, record: record, clip: clip, output: output)
+            return
+        }
+        guard let worker = app.worker else { throw ContractError.invalid("The shot-analysis worker is unavailable.") }
         let scope = WorkerScope(projectID: project.id, revision: current.revision, sourceAssetID: record.id,
             sourceDigest: record.sha256, clipInstanceID: clip.id, mappingID: clip.mappingID,
             gradeID: clip.workingGradeID, themeID: project.themeID, themeVersionID: project.themeVersionID,
@@ -154,6 +160,149 @@ enum VideoWorkflowVerification {
         print("PCM \(rendered.audio?.samplesAppended ?? 0) samples at \(rendered.audio?.sampleRate ?? 0) Hz; source \(source.sha256); master \(rendered.outputSHA256)")
         print("Index \(indexTime), analysis \(analysisTime), seek+preview \(seekTime), master \(exportTime); evidence \(output.path)")
     }
+    /// Intended for a neutral grey SDR fixture of at least three presentation samples.
+    private static func verifyLocalGrade(
+        app: Studio, state: ProjectCoordinator, source: VideoSource, record: AssetRecord, clip: ClipRecord, output: URL
+    ) async throws {
+        let samples = source.frameIndex.samples
+        guard samples.count >= 3, let indexDigest = record.frameIndexDigest else {
+            throw ContractError.invalid("Local grade verification needs three indexed source frames.")
+        }
+        let video = VideoStudio(studio: app)
+        defer { video.close() }
+        video.reopenSelected()
+        try await waitForPreview(video)
+        video.seek(1)
+        try await waitForPreview(video)
+        let originalPreview = try previewDigest(video.image)
+        guard let frame = video.manualMaskFrame else { throw ContractError.invalid("The indexed mask frame is unavailable.") }
+        let rectangle = try ManualMaskEdit(operation: .add, shape: .box(
+            from: MaskPoint(x: 0.125, y: 0.125), to: MaskPoint(x: 0.5, y: 0.5)))
+        let viewport = MaskViewRect(x: 0, y: 0, width: 320, height: 240)
+        _ = try state.saveManualMask(projectID: clip.projectID, expectedRevision: state.project(id: clip.projectID).revision,
+            frame: frame, label: "Verification region", edits: [rectangle], viewport: viewport, previewSourceURL: source.url)
+        guard let proposed = try state.manualMasks(projectID: clip.projectID, frame: frame).first else {
+            throw ContractError.invalid("The saved local mask could not be loaded.")
+        }
+        _ = try state.reviewMaskRevision(projectID: clip.projectID, expectedRevision: state.project(id: clip.projectID).revision,
+            frame: frame, regionID: proposed.id, priorManifestDigest: proposed.manifestDigest,
+            sourceRange: proposed.sourceRange, previewSourceURL: source.url)
+        guard let approved = try state.manualMasks(projectID: clip.projectID, frame: frame).first,
+              approved.reviewState == .approved else {
+            throw ContractError.invalid("Local mask review was not recorded.")
+        }
+        try app.refreshProject(choose: clip.id)
+        let manifest = try MaskBundle.decode(state.artifact(digest: approved.manifestDigest))
+        var brighter = OpsV1.identity
+        brighter.exposureEV = 1
+        let layer = LocalLayerV1(id: UUIDv7.make(), maskTrackID: manifest.maskTrackID,
+            maskRevisionDigest: approved.manifestDigest, sourceRange: approved.sourceRange, opacity: 1, ops: .identity,
+            keyframes: [.init(sourceTime: frame.pts, ops: brighter, interpolation: .hold)])
+        try video.saveLocalGrade([layer], label: "Verify an exact local grade")
+        try await waitForPreview(video)
+        guard try previewDigest(video.image) != originalPreview else {
+            throw ContractError.invalid("The working local grade did not change the viewer.")
+        }
+
+        guard let savedClip = app.clip, let project = app.project else {
+            throw ContractError.invalid("The working local grade is unavailable.")
+        }
+        let reopened = try ProjectCoordinator(root: output)
+        let recipe = try reopened.recipe(gradeID: savedClip.workingGradeID)
+        let original = try reopened.recipe(gradeID: clip.workingGradeID)
+        let previewPlan = try reopened.previewLocalGrade(gradeID: savedClip.workingGradeID)
+        try previewPlan.validatePreview(recipe: recipe, sourceDigest: source.sha256, frameIndexDigest: indexDigest)
+        let cpu = try ColorRenderer()
+        let metal = try ColorRenderer(backend: .metal)
+        let width = source.orientedWidth
+        let height = source.orientedHeight
+        let inside = ((height * 5 / 16) * width + width * 5 / 16) * 4
+        let outside = ((height * 3 / 4) * width + width * 3 / 4) * 4
+        for offset in [2, 0, 1] {
+            let sample = samples[offset]
+            let reader = try await VideoMedia.openFrameSource(source, startingAt: sample.time)
+            guard let pixels = try reader.frame(), pixels.pts == sample.time else {
+                throw ContractError.invalid("Exact local verification frame was unavailable.")
+            }
+            let baseline = try cpu.render(pixels.rgba, width: width, height: height, recipe: original,
+                                          finalWorkingLinear: true).rgba
+            let localCPU = try VideoStudio.renderGradedVideoFrame(pixels.rgba, width: width, height: height,
+                recipe: recipe.resolved(at: sample.pts), renderer: cpu, lut: nil, frame: sample,
+                localGrade: previewPlan, finalWorkingLinear: true).rgba
+            let localMetal = try VideoStudio.renderGradedVideoFrame(pixels.rgba, width: width, height: height,
+                recipe: recipe.resolved(at: sample.pts), renderer: metal, lut: nil, frame: sample,
+                localGrade: previewPlan, finalWorkingLinear: true).rgba
+            guard zip(localCPU, localMetal).allSatisfy({ abs($0 - $1) < 0.0001 }) else {
+                throw ContractError.invalid("CPU and Metal local renders diverged.")
+            }
+            if offset == 1 {
+                guard baseline[inside] > 0.02, baseline[inside] < 0.45,
+                      abs(localCPU[inside] - baseline[inside] * 2) < 0.00001,
+                      localCPU[outside] == baseline[outside] else {
+                    throw ContractError.invalid("The local layer changed the wrong source pixels.")
+                }
+            } else if localCPU != baseline {
+                throw ContractError.invalid("The local keyframe affected a frame outside its range.")
+            }
+        }
+
+        let end = samples.count > 3 ? samples[3].time : source.frameIndex.coverage.end
+        let exportRange = try RationalRange(start: samples[0].pts, end: RationalTime(end))
+        let geometry = try VideoOutputGeometry(sourceWidth: width, sourceHeight: height, review: false)
+        let rate = VideoStudio.exactEncoderRate(source)
+        let options = VideoEncodeOptions(width: geometry.width, height: geometry.height,
+            range: CMTimeRange(start: samples[0].time, end: end), preset: .masterProRes422HQ, preserveAudio: false,
+            expectedFrameRateNumerator: rate.0, expectedFrameRateDenominator: rate.1, sourcePixelFormat: source.decoderPixelFormat)
+        let videoSettings = JSONValue.object([
+            "codec": .string("prores422hq"), "bit_depth": .number(10), "chroma_subsampling": .string("422"),
+            "average_bitrate_bps": .null, "gop_frames": .number(1),
+            "expected_frame_rate": .object(["numerator": .number(Double(rate.0)), "denominator": .number(Double(rate.1))])
+        ])
+        let binding = OutputBinding(preset: options.preset.rawValue, outputProfile: .rec709, mediaKind: "video",
+            container: "mov", contentWidth: geometry.contentWidth, contentHeight: geometry.contentHeight,
+            encodedWidth: geometry.width, encodedHeight: geometry.height, alphaPolicy: "opaque", background: nil,
+            imageQuality: nil, video: videoSettings, audio: .null, frameRate: .null,
+            platform: .object(["pixel_format": .number(Double(options.preset.outputPixelFormat)), "colour_tags": .string("BT.709")]),
+            sourceRange: exportRange)
+        _ = try await NativeCapabilities.current()
+        let token = UUIDv7.make()
+        let frozen = try NativeExportSnapshot.prepare(state: reopened, project: project, clip: savedClip, asset: record,
+            recipe: recipe, output: binding, destinationToken: token)
+        let master = output.appendingPathComponent("local-master.mov")
+        let job = try reopened.beginVideoExport(projectID: project.id, expectedRevision: project.revision,
+            snapshot: frozen.snapshot, destination: master, destinationToken: token)
+        try reopened.failVideoExport(job, reason: "Verification restarts the frozen attempt")
+        _ = try reopened.commitManualGrade(projectID: project.id, expectedRevision: project.revision, clipID: clip.id,
+            baseGradeID: savedClip.workingGradeID, recipe: original, label: "Change the working grade after export froze")
+        let retry = try FrozenVideoRetry(state: reopened, ticket: job)
+        let plan = try retry.localPlan(state: reopened, recipe: recipe)
+        guard let plan, plan.dependencyDigests == frozen.localGrade?.dependencyDigests,
+              plan.dependencyDigests.contains(approved.manifestDigest) else {
+            throw ContractError.invalid("Frozen export did not retain the local review dependencies.")
+        }
+        let rebuilt = try retry.rebuild(source)
+        let next = try reopened.retryVideoExport(job)
+        let stage = try reopened.reserveVideoStage(next)
+        let encoded = try VideoStudio.encodeVideo(source: source, recipe: recipe, renderer: metal, lut: nil,
+            destination: stage.output, options: rebuilt.options, geometry: rebuilt.geometry, localGrade: plan)
+        let receipt = try CanonicalJSON.encode(["output_sha256": encoded.outputSHA256])
+        try reopened.completeVideoExport(next, outputSHA256: encoded.outputSHA256, receipt: receipt)
+        try? reopened.discardVideoStage(next)
+
+        let exported = try await VideoMedia.inspect(master)
+        let reader = try await VideoMedia.openFrameSource(exported)
+        var decoded: [(inside: Float, outside: Float)] = []
+        while let sample = try reader.frame() { decoded.append((sample.rgba[inside], sample.rgba[outside])) }
+        guard decoded.count == 3, encoded.frameCount == 3,
+              decoded[1].inside - decoded[0].inside > 0.05,
+              abs(decoded[0].inside - decoded[2].inside) < 0.01,
+              abs(decoded[0].outside - decoded[1].outside) < 0.01 else {
+            throw ContractError.invalid("The reopened ProRes master did not retain the exact masked frame.")
+        }
+        print("Verified saved local grade in native viewer, shuffled CPU/Metal frames and three-frame ProRes export retry after a later edit.")
+        print("Frozen mask \(approved.manifestDigest); master \(encoded.outputSHA256); evidence \(output.path)")
+    }
+
     private static func verifyOccurrences(
         source: VideoSource, output: URL, state: ProjectCoordinator, projectID: UUID,
         initialClip: ClipRecord, initialGrade: UUID, master: VideoEncodingResult,
