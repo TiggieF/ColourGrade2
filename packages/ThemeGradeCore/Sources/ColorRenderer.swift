@@ -25,6 +25,7 @@ public struct RenderError: LocalizedError, Sendable {
     public let code: UInt32
     public let detail: String
     public var errorDescription: String? { detail }
+    public var isAppearanceLockConflict: Bool { code == TG_E_LOCK_CONFLICT }
 
     init(code: UInt32, detail: String) {
         self.code = code
@@ -82,18 +83,52 @@ public struct ResolvedLocalColorLayer: Sendable {
         guard opacity.isFinite, (0...1).contains(opacity), maskWidth > 0, maskHeight > 0 else {
             throw RenderError(code: UInt32(TG_E_SCHEMA), detail: "Invalid local layer opacity or mask dimensions.")
         }
-        let maximumDimension = Int(TG_MAX_MASK_DIMENSION_V1)
-        guard maskWidth <= maximumDimension, maskHeight <= maximumDimension else {
-            throw RenderError(code: UInt32(TG_E_RESOURCE_LIMIT), detail: "Mask dimensions exceed the baseline profile.")
-        }
-        guard maskUInt16LE.count == maskWidth * maskHeight * 2 else {
-            throw RenderError(code: UInt32(TG_E_SCHEMA), detail: "Mask byte length does not match its dimensions.")
-        }
+        try validateResolvedMask(width: maskWidth, height: maskHeight, bytes: maskUInt16LE)
         self.operations = operations
         self.opacity = opacity
         self.maskWidth = maskWidth
         self.maskHeight = maskHeight
         self.maskUInt16LE = maskUInt16LE
+    }
+}
+
+/// One active lock at the selected source time, with a verified mask plane and
+/// its full oriented, straight-alpha, pre-clamp working-linear baseline.
+public struct ResolvedAppearanceLock: Sendable {
+    public let lockID: UUID
+    public let baselineRecipeDigest: String
+    public let sourceRange: RationalRange
+    public let maskWidth: Int
+    public let maskHeight: Int
+    public let maskUInt16LE: Data
+    public let baselineRGBA: [Float]
+
+    public init(lockID: UUID, baselineRecipeDigest: String, sourceRange: RationalRange,
+                maskWidth: Int, maskHeight: Int, maskUInt16LE: Data, baselineRGBA: [Float]) throws {
+        guard UUIDv7.isValid(lockID), ContentDigest.isValid(baselineRecipeDigest) else {
+            throw RenderError(code: UInt32(TG_E_SCHEMA), detail: "Invalid appearance lock ID or baseline digest.")
+        }
+        try validateResolvedMask(width: maskWidth, height: maskHeight, bytes: maskUInt16LE)
+        self.lockID = lockID
+        self.baselineRecipeDigest = baselineRecipeDigest
+        self.sourceRange = sourceRange
+        self.maskWidth = maskWidth
+        self.maskHeight = maskHeight
+        self.maskUInt16LE = maskUInt16LE
+        self.baselineRGBA = baselineRGBA
+    }
+}
+
+private func validateResolvedMask(width: Int, height: Int, bytes: Data) throws {
+    guard width > 0, height > 0 else {
+        throw RenderError(code: UInt32(TG_E_SCHEMA), detail: "Invalid mask dimensions.")
+    }
+    let maximumDimension = Int(TG_MAX_MASK_DIMENSION_V1)
+    guard width <= maximumDimension, height <= maximumDimension else {
+        throw RenderError(code: UInt32(TG_E_RESOURCE_LIMIT), detail: "Mask dimensions exceed the baseline profile.")
+    }
+    guard bytes.count == width * height * 2 else {
+        throw RenderError(code: UInt32(TG_E_SCHEMA), detail: "Mask byte length does not match its dimensions.")
     }
 }
 
@@ -133,6 +168,55 @@ public final class ColorRenderer: @unchecked Sendable {
         sourceTime: RationalTime, localLayers: [ResolvedLocalColorLayer], lut: CubeLUT? = nil,
         viewProfile: ColorProfile? = nil, finalWorkingLinear: Bool = false, purpose: RenderPurpose? = nil
     ) throws -> RenderedFrame {
+        let nativeRecipe = try Self.recipeResolvingLocalLayers(recipe, at: sourceTime, as: localLayers)
+        return try renderFrame(pixels, width: width, height: height, recipe: nativeRecipe, lut: lut,
+                               viewProfile: viewProfile, finalWorkingLinear: finalWorkingLinear, purpose: purpose,
+                               local: (sourceTime, localLayers))
+    }
+
+    /// Renders active local layers followed by the selected appearance-lock masks.
+    /// The caller validates the dependency DAG and pins the baseline to this
+    /// source sample and orientation. Pre-clamp output is for baseline analysis.
+    public func render(
+        _ pixels: [Float], width: Int, height: Int, recipe: RecipeV1,
+        sourceTime: RationalTime, localLayers: [ResolvedLocalColorLayer],
+        appearanceLocks: [ResolvedAppearanceLock], lut: CubeLUT? = nil,
+        viewProfile: ColorProfile? = nil, finalWorkingLinear: Bool = false,
+        preClampWorkingLinear: Bool = false, purpose: RenderPurpose? = nil
+    ) throws -> RenderedFrame {
+        guard appearanceLocks.count <= Int(TG_MAX_APPEARANCE_LOCKS_V1) else {
+            throw RenderError(code: UInt32(TG_E_RESOURCE_LIMIT), detail: "At most four appearance locks are supported.")
+        }
+        if preClampWorkingLinear && (finalWorkingLinear || viewProfile != nil) {
+            throw RenderError(code: UInt32(TG_E_SCHEMA), detail: "Baseline analysis requires its own working-linear output stage.")
+        }
+        var staticRecipe = recipe
+        if !recipe.appearanceLocks.isEmpty {
+            try recipe.validated()
+            let active = recipe.appearanceLocks.filter {
+                $0.sourceRange.start <= sourceTime && sourceTime < $0.sourceRange.end
+            }
+            guard active.count == appearanceLocks.count,
+                  active.allSatisfy({ saved in
+                      appearanceLocks.contains {
+                          $0.lockID == saved.id && $0.baselineRecipeDigest == saved.baselineRecipeDigest &&
+                          $0.sourceRange == saved.sourceRange
+                      }
+                  }) else {
+                throw RenderError(code: UInt32(TG_E_SCHEMA), detail: "Resolved appearance locks differ from the saved recipe.")
+            }
+            staticRecipe.appearanceLocks = []
+        }
+        let nativeRecipe = try Self.recipeResolvingLocalLayers(staticRecipe, at: sourceTime, as: localLayers)
+        return try renderFrame(pixels, width: width, height: height, recipe: nativeRecipe, lut: lut,
+                               viewProfile: viewProfile, finalWorkingLinear: finalWorkingLinear, purpose: purpose,
+                               local: (sourceTime, localLayers), appearanceLocks: appearanceLocks,
+                               preClampWorkingLinear: preClampWorkingLinear)
+    }
+
+    private static func recipeResolvingLocalLayers(
+        _ recipe: RecipeV1, at sourceTime: RationalTime, as localLayers: [ResolvedLocalColorLayer]
+    ) throws -> RecipeV1 {
         guard localLayers.count <= Int(TG_MAX_LOCAL_LAYERS_V1) else {
             throw RenderError(code: UInt32(TG_E_RESOURCE_LIMIT), detail: "At most eight local layers are supported.")
         }
@@ -148,15 +232,14 @@ public final class ColorRenderer: @unchecked Sendable {
             }
             nativeRecipe.localLayers = []
         }
-        return try renderFrame(pixels, width: width, height: height, recipe: nativeRecipe, lut: lut,
-                               viewProfile: viewProfile, finalWorkingLinear: finalWorkingLinear, purpose: purpose,
-                               local: (sourceTime, localLayers))
+        return nativeRecipe
     }
 
     private func renderFrame(
         _ pixels: [Float], width: Int, height: Int, recipe: RecipeV1, lut: CubeLUT?,
         viewProfile: ColorProfile?, finalWorkingLinear: Bool, purpose: RenderPurpose?,
-        local: (time: RationalTime, layers: [ResolvedLocalColorLayer])?
+        local: (time: RationalTime, layers: [ResolvedLocalColorLayer])?,
+        appearanceLocks: [ResolvedAppearanceLock]? = nil, preClampWorkingLinear: Bool = false
     ) throws -> RenderedFrame {
         guard (1...32_768).contains(width), (1...32_768).contains(height),
               width <= 100_000_000 / height,
@@ -167,13 +250,18 @@ public final class ColorRenderer: @unchecked Sendable {
         let compiled = try compile(recipe, lut: lut)
         defer { tg_recipe_destroy(compiled) }
 
-        let outputProfile = finalWorkingLinear ? TGProfile(TG_PROFILE_LINEAR) :
+        let outputProfile = finalWorkingLinear || preClampWorkingLinear ? TGProfile(TG_PROFILE_LINEAR) :
             (viewProfile ?? recipe.outputProfileID).native
         var request = TGRenderRequest()
         request.struct_size = UInt32(MemoryLayout<TGRenderRequest>.size)
-        request.purpose = (purpose ?? (viewProfile == nil ? .export : .preview)).native
+        let displayPurpose: RenderPurpose = viewProfile == nil ? .export : .preview
+        request.purpose = (purpose ?? (preClampWorkingLinear ? .analysis : displayPurpose)).native
         request.input_stage = TGStage(TG_PROFILE_ENCODED)
-        request.output_stage = TGStage(finalWorkingLinear ? TG_WORKING_LINEAR : TG_PROFILE_ENCODED)
+        if preClampWorkingLinear {
+            request.output_stage = TGStage(TG_PRE_CLAMP_WORKING_LINEAR)
+        } else {
+            request.output_stage = TGStage(finalWorkingLinear ? TG_WORKING_LINEAR : TG_PROFILE_ENCODED)
+        }
         request.source_ticks = local?.time.ticks ?? 0
         request.source_timescale = local?.time.timescale ?? 1
         request.view_profile = viewProfile?.native ?? TGProfile(TG_PROFILE_DEFAULT)
@@ -203,6 +291,16 @@ public final class ColorRenderer: @unchecked Sendable {
                                 source_ticks: local.time.ticks, source_timescale: local.time.timescale,
                                 layer_count: layers.count, layers: layers.baseAddress
                             )
+                            if let appearanceLocks {
+                                return try Self.withNativeAppearanceLocks(
+                                    appearanceLocks, sourceTime: local.time, width: width, height: height
+                                ) { appearance in
+                                    tg_render_with_appearance_locks_v1(
+                                        engine, compiled, &sourceView, &destinationView,
+                                        &request, &binding, &appearance, &error
+                                    )
+                                }
+                            }
                             return tg_render_with_local_layers_v1(engine, compiled, &sourceView, &destinationView,
                                                                   &request, &binding, &error)
                         }
@@ -217,18 +315,18 @@ public final class ColorRenderer: @unchecked Sendable {
     }
 
     private static func withNativeLocalLayers<Result>(
-        _ layers: [ResolvedLocalColorLayer], render: (UnsafeBufferPointer<TGResolvedLocalLayerV1>) -> Result
+        _ layers: [ResolvedLocalColorLayer], render: (UnsafeBufferPointer<TGResolvedLocalLayerV1>) throws -> Result
     ) throws -> Result {
         let encoded = try layers.map { try CanonicalJSON.encode($0.operations) }
         var nativeLayers: [TGResolvedLocalLayerV1] = []
         nativeLayers.reserveCapacity(layers.count)
 
         // Keep the OpsV1 and matte bytes of every layer borrowed until the synchronous render returns.
-        func borrow(_ index: Int) -> Result {
-            guard index < layers.count else { return nativeLayers.withUnsafeBufferPointer(render) }
+        func borrow(_ index: Int) throws -> Result {
+            guard index < layers.count else { return try nativeLayers.withUnsafeBufferPointer(render) }
             let layer = layers[index]
-            return encoded[index].withUnsafeBytes { ops in
-                layer.maskUInt16LE.withUnsafeBytes { mask in
+            return try encoded[index].withUnsafeBytes { ops in
+                try layer.maskUInt16LE.withUnsafeBytes { mask in
                     nativeLayers.append(TGResolvedLocalLayerV1(
                         struct_size: UInt32(MemoryLayout<TGResolvedLocalLayerV1>.size),
                         ops_json: ops.bindMemory(to: UInt8.self).baseAddress, ops_json_length: ops.count,
@@ -237,11 +335,87 @@ public final class ColorRenderer: @unchecked Sendable {
                         mask_width: UInt32(layer.maskWidth), mask_height: UInt32(layer.maskHeight)
                     ))
                     defer { nativeLayers.removeLast() }
-                    return borrow(index + 1)
+                    return try borrow(index + 1)
                 }
             }
         }
-        return borrow(0)
+        return try borrow(0)
+    }
+
+    private static func withNativeAppearanceLocks<Result>(
+        _ locks: [ResolvedAppearanceLock], sourceTime: RationalTime, width: Int, height: Int,
+        render: (inout TGResolvedAppearanceLocksV1) -> Result
+    ) throws -> Result {
+        var baselines: [(digest: String, rgba: [Float])] = []
+        for lock in locks {
+            guard lock.baselineRGBA.count == width * height * 4 else {
+                throw RenderError(code: UInt32(TG_E_SCHEMA), detail: "Appearance baseline RGBA dimensions differ from the source.")
+            }
+            if let baseline = baselines.first(where: { $0.digest == lock.baselineRecipeDigest }) {
+                guard baseline.rgba == lock.baselineRGBA else {
+                    throw RenderError(code: UInt32(TG_E_SCHEMA), detail: "One appearance baseline digest has different pixel buffers.")
+                }
+            } else {
+                baselines.append((lock.baselineRecipeDigest, lock.baselineRGBA))
+            }
+        }
+        var nativeBaselines: [TGResolvedAppearanceBaselineV1] = []
+        var nativeLocks: [TGResolvedAppearanceLockV1] = []
+        nativeBaselines.reserveCapacity(baselines.count)
+        nativeLocks.reserveCapacity(locks.count)
+
+        // Borrow the Swift buffers and C strings for the synchronous native call.
+        func borrowLocks(_ index: Int) -> Result {
+            guard index < locks.count else {
+                return nativeBaselines.withUnsafeBufferPointer { baselineBuffer in
+                    nativeLocks.withUnsafeBufferPointer { lockBuffer in
+                        var appearance = TGResolvedAppearanceLocksV1(
+                            struct_size: UInt32(MemoryLayout<TGResolvedAppearanceLocksV1>.size),
+                            source_ticks: sourceTime.ticks, source_timescale: sourceTime.timescale,
+                            lock_count: lockBuffer.count, locks: lockBuffer.baseAddress,
+                            baseline_count: baselineBuffer.count, baselines: baselineBuffer.baseAddress
+                        )
+                        return render(&appearance)
+                    }
+                }
+            }
+            let lock = locks[index]
+            return lock.lockID.uuidString.lowercased().withCString { id in
+                lock.baselineRecipeDigest.withCString { digest in
+                    lock.maskUInt16LE.withUnsafeBytes { mask in
+                        nativeLocks.append(TGResolvedAppearanceLockV1(
+                            struct_size: UInt32(MemoryLayout<TGResolvedAppearanceLockV1>.size),
+                            lock_id: id, baseline_recipe_sha256: digest,
+                            start_ticks: lock.sourceRange.start.ticks, start_timescale: lock.sourceRange.start.timescale,
+                            end_ticks: lock.sourceRange.end.ticks, end_timescale: lock.sourceRange.end.timescale,
+                            mask_uint16le: mask.bindMemory(to: UInt8.self).baseAddress, mask_byte_length: mask.count,
+                            mask_width: UInt32(lock.maskWidth), mask_height: UInt32(lock.maskHeight)
+                        ))
+                        defer { nativeLocks.removeLast() }
+                        return borrowLocks(index + 1)
+                    }
+                }
+            }
+        }
+
+        func borrowBaselines(_ index: Int) -> Result {
+            guard index < baselines.count else { return borrowLocks(0) }
+            let baseline = baselines[index]
+            return baseline.digest.withCString { digest in
+                baseline.rgba.withUnsafeBufferPointer { pixels in
+                    nativeBaselines.append(TGResolvedAppearanceBaselineV1(
+                        struct_size: UInt32(MemoryLayout<TGResolvedAppearanceBaselineV1>.size),
+                        recipe_sha256: digest, working_linear: frame(
+                            UnsafeMutablePointer(mutating: pixels.baseAddress!), width: width,
+                            height: height, profile: TGProfile(TG_PROFILE_LINEAR)
+                        )
+                    ))
+                    defer { nativeBaselines.removeLast() }
+                    return borrowBaselines(index + 1)
+                }
+            }
+        }
+        return borrowBaselines(0)
     }
 
     private func compile(_ recipe: RecipeV1, lut: CubeLUT?) throws -> OpaquePointer {

@@ -1,6 +1,7 @@
 #include "themegrade_core.h"
 
 #include <array>
+#include <bit>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -118,6 +119,180 @@ void signedLocalFixtures(TGEngine *engine) {
     for (size_t c = 0; c < 3; ++c) close(result[c], 0.11765);
     expect(diagnostics.negative_channels == 0 && diagnostics.pixels_clipped == 0 && result[3] == source[3],
            "second layer needs all three signed channels, including negative blue");
+    tg_recipe_destroy(compiled);
+}
+
+void appearanceLockFixtures(TGEngine *engine) {
+    constexpr char otherDigest[] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    constexpr char firstID[] = "019bb0b5-0000-7000-8000-000000000005";
+    constexpr char secondID[] = "019bb0b5-0000-7000-8000-000000000006";
+    auto *compiled = compile(engine, recipe());
+    const auto expose = opsFromRecipe(recipe("1"));
+    const std::array<uint8_t, 2> fullMask{255, 255};
+    const std::array<uint8_t, 2> halfMask{0, 128};
+    const std::array<uint8_t, 4> rightMask{0, 0, 255, 255};
+    std::array<float, 4 * 4 * 2> source{}, baseline{}, otherBaseline{}, result{};
+    for (size_t i = 0; i < source.size(); i += 4) {
+        source[i] = 0.2f;
+        source[i + 1] = 0.3f;
+        source[i + 2] = 0.4f;
+        source[i + 3] = i == 28 ? -0.0f : 0.375f;
+        baseline[i] = -0.2f + 0.01f * (i / 4);
+        baseline[i + 1] = 0.2f;
+        baseline[i + 2] = 1.4f;
+        otherBaseline[i] = 0.125f;
+        otherBaseline[i + 1] = 0.25f;
+        otherBaseline[i + 2] = 0.5f;
+    }
+    auto input = frame(source.data(), 4, 2, TG_PROFILE_LINEAR);
+    auto output = frame(result.data(), 4, 2, TG_PROFILE_LINEAR);
+    TGRenderDiagnostics diagnostics{};
+    diagnostics.struct_size = sizeof(diagnostics);
+    auto renderRequest = request(&diagnostics);
+    TGDecodeProvenance provenance{sizeof(TGDecodeProvenance), TG_PROFILE_SRGB, digest, "tg-color-1", 0, 1};
+    renderRequest.source_sha256 = digest;
+    renderRequest.decode_provenance = &provenance;
+    renderRequest.input_stage = TG_WORKING_LINEAR;
+    renderRequest.output_stage = TG_PRE_CLAMP_WORKING_LINEAR;
+    renderRequest.purpose = TG_ANALYSIS;
+    TGError error{};
+    error.struct_size = sizeof(error);
+
+    auto layer = localLayer(expose, 1, fullMask.data(), fullMask.size(), 1, 1);
+    TGResolvedLocalLayersV1 local{sizeof(local), 0, 1, 1, &layer};
+    std::array<TGResolvedAppearanceBaselineV1, 2> baselines{{
+        {sizeof(TGResolvedAppearanceBaselineV1), digest, frame(baseline.data(), 4, 2, TG_PROFILE_LINEAR)},
+        {sizeof(TGResolvedAppearanceBaselineV1), otherDigest, frame(otherBaseline.data(), 4, 2, TG_PROFILE_LINEAR)}
+    }};
+    std::array<TGResolvedAppearanceLockV1, 2> locks{{
+        {sizeof(TGResolvedAppearanceLockV1), firstID, digest, -5, 3, 6, 5, rightMask.data(), rightMask.size(), 2, 1},
+        {sizeof(TGResolvedAppearanceLockV1), secondID, digest, -2, 3, 4, 5, halfMask.data(), halfMask.size(), 1, 1}
+    }};
+    TGResolvedAppearanceLocksV1 binding{sizeof(binding), 0, 4, 1, locks.data(), 1, baselines.data()};
+    auto render = [&](TGFrameView &destination) {
+        return tg_render_with_appearance_locks_v1(
+            engine, compiled, &input, &destination, &renderRequest, &local, &binding, &error);
+    };
+
+    expect(render(output) == TG_OK, error.detail);
+    close(result[0], 0.4);
+    close(result[1], 0.6);
+    close(result[2], 0.8);
+    close(result[4], 0.2525);
+    close(result[5], 0.5);
+    close(result[6], 0.95);
+    close(result[10], 1.25);
+    expect(result[12] == baseline[12] && result[13] == baseline[13] && result[14] == baseline[14],
+           "C10 full lock should restore all signed working RGB channels exactly");
+    expect(diagnostics.negative_channels == 3 && diagnostics.above_one_channels == 3 &&
+           diagnostics.pixels_clipped == 3, "Final diagnostics must use the restored signed RGB");
+    for (size_t i = 3; i < source.size(); i += 4) {
+        expect(std::bit_cast<uint32_t>(result[i]) == std::bit_cast<uint32_t>(source[i]), "Lock changed source alpha");
+    }
+    expect(result[28] == 0 && result[29] == 0 && result[30] == 0, "Transparent RGB must stay zero");
+
+    std::array<float, 4 * 2> tile{};
+    auto tileOutput = frame(tile.data(), 2, 1, TG_PROFILE_LINEAR);
+    renderRequest.region_x = 1;
+    renderRequest.region_y = 1;
+    renderRequest.region_width = 2;
+    renderRequest.region_height = 1;
+    expect(render(tileOutput) == TG_OK, error.detail);
+    expect(std::equal(tile.begin(), tile.end(), result.begin() + 20), "Lock tile must use full-source coordinates");
+    renderRequest.region_x = renderRequest.region_y = renderRequest.region_width = renderRequest.region_height = 0;
+
+    renderRequest.output_stage = TG_WORKING_LINEAR;
+    expect(render(output) == TG_OK, error.detail);
+    expect(result[12] == 0 && result[13] == baseline[13] && result[14] == 1, "Clamp only after applying locks");
+    binding.lock_count = 2;
+    expect(render(output) == TG_OK, error.detail);
+    constexpr double halfCoverage = 32768.0 / 65535.0;
+    close(result[0], 0.4 * (1 - halfCoverage) - 0.2 * halfCoverage);
+    close(result[5], 0.6 * (1 - halfCoverage) + 0.2 * halfCoverage);
+    close(result[9], 0.3);
+    auto unionResult = result;
+    std::swap(locks[0], locks[1]);
+    expect(render(output) == TG_OK && result == unionResult, "Same-baseline mask union must be a commutative maximum");
+
+    binding.baseline_count = 2;
+    locks[0].baseline_recipe_sha256 = otherDigest;
+    result.fill(-123.0f);
+    expect(render(output) == TG_E_LOCK_CONFLICT, "Distinct baselines must conflict at overlapping pixels");
+    const std::string conflict = error.detail;
+    expect(conflict.find(firstID) != std::string::npos && conflict.find(secondID) != std::string::npos &&
+           conflict.find("[-5/3,6/5)") != std::string::npos && conflict.find("[-2/3,4/5)") != std::string::npos,
+           "Conflict should identify both lock IDs and exact source ranges");
+    expect(std::all_of(result.begin(), result.end(), [](float sample) { return sample == -123.0f; }),
+           "Conflict should be rejected before writing output");
+    std::swap(locks[0], locks[1]);
+    expect(render(output) == TG_E_LOCK_CONFLICT && error.detail == conflict, "Conflict must not depend on lock order");
+    // A tile of just the unprotected left column cannot hide a conflict elsewhere on the source sample.
+    renderRequest.region_width = 1;
+    renderRequest.region_height = 1;
+    auto firstColumn = frame(tile.data(), 1, 1, TG_PROFILE_LINEAR);
+    expect(render(firstColumn) == TG_E_LOCK_CONFLICT && error.detail == conflict, "Tile missed source-frame conflict");
+    renderRequest.region_width = renderRequest.region_height = 0;
+
+    const std::array<uint8_t, 8> firstColumnMask{255, 255, 0, 0, 0, 0, 0, 0};
+    const std::array<uint8_t, 8> lastColumnMask{0, 0, 0, 0, 0, 0, 255, 255};
+    locks[0].mask_uint16le = lastColumnMask.data();
+    locks[0].mask_byte_length = lastColumnMask.size();
+    locks[0].mask_width = 4;
+    locks[1].mask_uint16le = firstColumnMask.data();
+    locks[1].mask_byte_length = firstColumnMask.size();
+    locks[1].mask_width = 4;
+    expect(render(output) == TG_OK, error.detail);
+    expect(std::equal(result.begin(), result.begin() + 3, otherBaseline.begin()), "Disjoint left lock failed");
+    close(result[4], 0.4);
+    expect(result[12] == 0 && result[13] == baseline[13] && result[14] == 1, "Disjoint right lock failed");
+
+    // A single UNORM16 count fades to zero at x=0.75. The other mask starts at x=0.7421875.
+    // At source column 95 the first coverage is 0.0078125 / 65535, below the conflict threshold.
+    const std::array<uint8_t, 4> tinyMask{1, 0, 0, 0};
+    std::array<uint8_t, 128> narrowMask{};
+    narrowMask[96] = narrowMask[97] = 255;
+    std::array<float, 128 * 4> wideSource{}, wideBaseline{}, wideOther{};
+    for (size_t i = 0; i < wideSource.size(); i += 4) {
+        wideSource[i] = wideSource[i + 1] = wideSource[i + 2] = 0.25f;
+        wideSource[i + 3] = 0.5f;
+        wideOther[i] = wideOther[i + 1] = wideOther[i + 2] = 0.25f;
+    }
+    input = frame(wideSource.data(), 128, 1, TG_PROFILE_LINEAR);
+    baselines[0].working_linear = frame(wideBaseline.data(), 128, 1, TG_PROFILE_LINEAR);
+    baselines[1].working_linear = frame(wideOther.data(), 128, 1, TG_PROFILE_LINEAR);
+    locks[0].mask_uint16le = tinyMask.data();
+    locks[0].mask_byte_length = tinyMask.size();
+    locks[0].mask_width = 2;
+    locks[1].mask_uint16le = narrowMask.data();
+    locks[1].mask_byte_length = narrowMask.size();
+    locks[1].mask_width = 64;
+    renderRequest.region_x = 95;
+    renderRequest.region_width = renderRequest.region_height = 1;
+    expect(render(firstColumn) == TG_OK, error.detail);
+    close(tile[0], 0.4375);
+    expect(tile[3] == 0.5f, "Tolerated overlap changed source alpha");
+
+    const std::array<uint8_t, 2> lowWeight{32, 0};
+    std::array<float, 4> extremeSource{1e6f, 1e6f, -1e6f, 1};
+    std::array<float, 4> extremeBaseline{1e6f, 999999.9375f, -1e6f, 1};
+    input = frame(extremeSource.data(), 1, 1, TG_PROFILE_LINEAR);
+    baselines[0].working_linear = frame(extremeBaseline.data(), 1, 1, TG_PROFILE_LINEAR);
+    binding.lock_count = binding.baseline_count = 1;
+    local.layer_count = 0;
+    locks[0].mask_uint16le = lowWeight.data();
+    locks[0].mask_byte_length = lowWeight.size();
+    locks[0].mask_width = 1;
+    renderRequest.region_x = renderRequest.region_width = renderRequest.region_height = 0;
+    renderRequest.output_stage = TG_PRE_CLAMP_WORKING_LINEAR;
+    expect(render(firstColumn) == TG_OK, error.detail);
+    expect(tile[0] == 1e6f && tile[1] <= 1e6f && tile[2] == -1e6f, "Lock blend exceeded the working domain");
+
+    renderRequest.output_stage = TG_PRE_CLAMP_WORKING_LINEAR;
+    renderRequest.purpose = TG_EXPORT;
+    expect(render(firstColumn) == TG_E_SCHEMA, "Pre-clamp working output must remain an analysis stage");
+    renderRequest.purpose = TG_ANALYSIS;
+    expect(tg_render(engine, compiled, &input, &firstColumn, &renderRequest, &error) == TG_E_SCHEMA,
+           "Legacy render path must retain its output-stage contract");
     tg_recipe_destroy(compiled);
 }
 
@@ -375,6 +550,7 @@ void metalParity(TGEngine *cpu) {
     auto *metal = tg_engine_create("metal", &error);
     expect(metal, error.detail);
     signedLocalFixtures(metal);
+    appearanceLockFixtures(metal);
     localMaskFixtures(metal);
     auto wire = recipe("0.4", "rec709_bt1886_zero_black_v1", "[0.01,0.2,0.53,0.79,0.99]",
                        cubeReference(), "1.25", "1.12", "0.42", "-0.32", "[0.04,0,-0.03]", "[0.02,0.01,0]");
@@ -459,6 +635,7 @@ int main() {
     exposureFixture(engine);
     numericFixtures(engine);
     signedLocalFixtures(engine);
+    appearanceLockFixtures(engine);
     localMaskFixtures(engine);
     frameValidation(engine);
     lutFixtures(engine);

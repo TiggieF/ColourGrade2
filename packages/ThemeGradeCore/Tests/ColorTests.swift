@@ -60,6 +60,78 @@ final class ColorTests: XCTestCase {
         XCTAssertEqual(graded.rgba[7], source[7])
     }
 
+    func testHardAppearanceLockRestoresAllLinearChannelsAfterLocalGrade() throws {
+        let renderer = try ColorRenderer()
+        let recipe = newStill()
+        let time = try RationalTime(ticks: 0, timescale: 1)
+        let range = try RationalRange(start: time, end: RationalTime(ticks: 1, timescale: 1))
+        let mask = Data([255, 255])
+        let layer = try ResolvedLocalColorLayer(
+            operations: OpsV1(exposureEV: 2), opacity: 1,
+            maskWidth: 1, maskHeight: 1, maskUInt16LE: mask
+        )
+        let lock = try ResolvedAppearanceLock(
+            lockID: UUID(uuidString: "019bb0b5-0000-7000-8000-000000000005")!,
+            baselineRecipeDigest: String(repeating: "a", count: 64), sourceRange: range,
+            maskWidth: 1, maskHeight: 1, maskUInt16LE: mask,
+            baselineRGBA: [-0.1, 0.25, 1.125, 0.75]
+        )
+        let source: [Float] = [0.4, 0.5, 0.6, 0.375]
+        let baseline = try renderer.render(
+            source, width: 1, height: 1, recipe: recipe, sourceTime: time,
+            localLayers: [layer], appearanceLocks: [lock], preClampWorkingLinear: true, purpose: .analysis
+        )
+        XCTAssertEqual(baseline.rgba, [-0.1, 0.25, 1.125, 0.375])
+        XCTAssertEqual(baseline.diagnostics.negativeChannels, 1)
+        XCTAssertEqual(baseline.diagnostics.aboveOneChannels, 1)
+        let final = try renderer.render(
+            source, width: 1, height: 1, recipe: recipe, sourceTime: time,
+            localLayers: [layer], appearanceLocks: [lock], finalWorkingLinear: true
+        )
+        XCTAssertEqual(final.rgba, [0, 0.25, 1, 0.375])
+    }
+
+    func testSavedAppearanceLockRequiresItsExactActiveBinding() throws {
+        let renderer = try ColorRenderer()
+        var recipe = newStill()
+        let start = try RationalTime(ticks: 0, timescale: 1)
+        let end = try RationalTime(ticks: 1, timescale: 1)
+        let range = try RationalRange(start: start, end: end)
+        let mask = Data([255, 255])
+        let lock = AppearanceLockV1(
+            id: UUIDv7.make(), maskTrackID: UUIDv7.make(), maskRevisionDigest: ContentDigest.sha256(mask),
+            sourceRange: range, baselineGradeVersionID: UUIDv7.make(),
+            baselineRecipeDigest: String(repeating: "a", count: 64)
+        )
+        recipe.appearanceLocks = [lock]
+        let source: [Float] = [0.2, 0.3, 0.4, 0.55]
+        XCTAssertThrowsError(try renderer.render(
+            source, width: 1, height: 1, recipe: recipe, sourceTime: start, localLayers: [], appearanceLocks: []
+        ))
+        let falseBinding = try ResolvedAppearanceLock(
+            lockID: lock.id, baselineRecipeDigest: String(repeating: "f", count: 64), sourceRange: range,
+            maskWidth: 1, maskHeight: 1, maskUInt16LE: mask, baselineRGBA: [0.7, 0.6, 0.5, 0.4]
+        )
+        XCTAssertThrowsError(try renderer.render(
+            source, width: 1, height: 1, recipe: recipe, sourceTime: start,
+            localLayers: [], appearanceLocks: [falseBinding]
+        ))
+        let exactBinding = try ResolvedAppearanceLock(
+            lockID: lock.id, baselineRecipeDigest: lock.baselineRecipeDigest, sourceRange: range,
+            maskWidth: 1, maskHeight: 1, maskUInt16LE: mask, baselineRGBA: [0.7, 0.6, 0.5, 0.4]
+        )
+        let active = try renderer.render(
+            source, width: 1, height: 1, recipe: recipe, sourceTime: start,
+            localLayers: [], appearanceLocks: [exactBinding], finalWorkingLinear: true
+        )
+        XCTAssertEqual(active.rgba, [0.7, 0.6, 0.5, 0.55])
+        let inactive = try renderer.render(
+            source, width: 1, height: 1, recipe: recipe, sourceTime: end, localLayers: [], appearanceLocks: []
+        )
+        recipe.appearanceLocks = []
+        XCTAssertEqual(inactive, try renderer.render(source, width: 1, height: 1, recipe: recipe))
+    }
+
     func testCubeDomainAndContentAddressedReplay() throws {
         let cube = identityCube()
         let lut = try CubeLUT.parse(cube, inputProfile: .sRGB, outputProfile: .sRGB)
