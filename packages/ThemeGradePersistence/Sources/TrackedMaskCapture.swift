@@ -8,15 +8,17 @@ public struct MaskTrackingExpectation: Sendable {
     public let trackID: UUID
     public let revisionID: UUID
     public let size: MaskRasterSize
+    public let inputProfile: ColorProfile
     public let featherRadiusPx: Double
     public let frames: [MaskFrameIdentity]
 
     public init(binding: MaskSourceBinding, trackID: UUID, revisionID: UUID, size: MaskRasterSize,
-                featherRadiusPx: Double, frames: [MaskFrameIdentity]) {
+                featherRadiusPx: Double, frames: [MaskFrameIdentity], inputProfile: ColorProfile = .rec709) {
         self.binding = binding
         self.trackID = trackID
         self.revisionID = revisionID
         self.size = size
+        self.inputProfile = inputProfile
         self.featherRadiusPx = featherRadiusPx
         self.frames = frames
     }
@@ -36,12 +38,14 @@ extension ProjectCoordinator {
                                         receivePlane: (String, Data) throws -> Void) throws -> CapturedTrackedMask {
         let frames = expectation.frames
         guard let range = scope.sourceRange, let first = frames.first, let last = frames.last,
+              let proxyFrames = payload["frames"]?.arrayValue, proxyFrames.count == frames.count,
+              proxyFrames.allSatisfy({ $0["image"]?["profile_id"] == .string(expectation.inputProfile.rawValue) }),
               frames.count <= 7_200, first.pts == range.start, last.pts < range.end,
               frames.allSatisfy({ (0..<108_000).contains($0.sampleIndex) }),
               zip(frames, frames.dropFirst()).allSatisfy({ $0.sampleIndex + 1 == $1.sampleIndex && $0.pts < $1.pts }),
               scope.sourceAssetID == expectation.binding.sourceAssetID,
               scope.sourceDigest == expectation.binding.sourceMediaDigest else {
-            throw PersistenceError.invalid("Tracking must use the frozen contiguous source range.")
+            throw PersistenceError.invalid("Tracking must use the frozen input profile and contiguous source range.")
         }
         return try worker.runMaskTracking(scope: scope, payload: payload, inputs: inputs) { response, attempt in
             try verifyTrackedMaskResult(response, at: attempt, expectation: expectation, range: range,

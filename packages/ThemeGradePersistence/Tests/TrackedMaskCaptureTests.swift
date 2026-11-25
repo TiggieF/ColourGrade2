@@ -90,6 +90,12 @@ final class TrackedMaskCaptureTests: XCTestCase {
             inputs: inputs, expectation: differentRevision) { _, _ in
                 XCTFail("A mismatched revision reached the native plane consumer.")
             })
+        let differentProfile = MaskTrackingExpectation(binding: binding, trackID: trackID, revisionID: revisionID,
+            size: size, featherRadiusPx: 0, frames: frames, inputProfile: .sRGB)
+        XCTAssertThrowsError(try coordinator.captureTrackedMaskChunk(worker: worker, scope: scope, payload: payload,
+            inputs: inputs, expectation: differentProfile) { _, _ in
+                XCTFail("A mismatched native input profile reached the plane consumer.")
+            })
         XCTAssertFalse(FileManager.default.fileExists(atPath: attempt.path))
     }
 }
