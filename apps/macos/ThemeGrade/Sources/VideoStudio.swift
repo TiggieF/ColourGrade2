@@ -539,6 +539,11 @@ final class VideoStudio {
         guard let frame, let localGrade else {
             throw VideoMediaError.read("The local grade's mask bindings are unavailable.")
         }
+        if !recipe.appearanceLocks.isEmpty {
+            return try AppearanceLockFrameRenderer.render(pixels, width: width, height: height, recipe: recipe,
+                renderer: renderer, lut: lut, time: frame.pts, sampleIndex: frame.sampleIndex, plan: localGrade,
+                viewProfile: viewProfile, finalWorkingLinear: finalWorkingLinear)
+        }
         let layers = try localGrade.samples(at: frame.pts, sampleIndex: frame.sampleIndex).map {
             try ResolvedLocalColorLayer(operations: $0.operations, opacity: $0.opacity,
                 maskWidth: $0.width, maskHeight: $0.height, maskUInt16LE: $0.coverage)
@@ -555,13 +560,15 @@ final class VideoStudio {
         let proxy = VideoMedia.preview(rgba, source: source)
         return try renderPreview(proxy: proxy, recipe: recipe, renderer: renderer, lut: lut,
             inspection: sourcePixels ? (rgba, source.orientedWidth, source.orientedHeight) : nil,
-            frame: frame, localGrade: localGrade)
+            frame: frame, localGrade: localGrade,
+            lockedSource: recipe.appearanceLocks.isEmpty || sourcePixels ? nil : (rgba, source))
     }
 
     nonisolated static func renderPreview(
         proxy: StillImage, recipe: RecipeV1, renderer: ColorRenderer, lut: CubeLUT?,
         inspection: (pixels: [Float], width: Int, height: Int)? = nil,
-        frame: VideoFrameSample? = nil, localGrade: FrozenLocalGrade? = nil
+        frame: VideoFrameSample? = nil, localGrade: FrozenLocalGrade? = nil,
+        lockedSource: (pixels: [Float], source: VideoSource)? = nil
     ) throws -> RenderedPreview {
         var ungraded = recipe
         ungraded.globalOps = .identity
@@ -577,10 +584,20 @@ final class VideoStudio {
             original = try StillMedia.displayImage(old.rgba, width: width, height: height)
         }
         try Task.checkCancellation()
-        let new = try renderGradedVideoFrame(pixels, width: width, height: height, recipe: recipe,
-            renderer: renderer, lut: lut, frame: frame, localGrade: localGrade, viewProfile: .sRGB)
+        let new: RenderedFrame
+        let displayPixels: [Float]
+        if let lockedSource {
+            let source = lockedSource.source
+            new = try renderGradedVideoFrame(lockedSource.pixels, width: source.orientedWidth, height: source.orientedHeight,
+                recipe: recipe, renderer: renderer, lut: lut, frame: frame, localGrade: localGrade, viewProfile: .sRGB)
+            displayPixels = VideoMedia.preview(new.rgba, source: source, profile: .sRGB).rgba
+        } else {
+            new = try renderGradedVideoFrame(pixels, width: width, height: height, recipe: recipe,
+                renderer: renderer, lut: lut, frame: frame, localGrade: localGrade, viewProfile: .sRGB)
+            displayPixels = new.rgba
+        }
         return try RenderedPreview(proxy: proxy, original: original,
-                                   graded: StillMedia.displayImage(new.rgba, width: width, height: height),
+                                   graded: StillMedia.displayImage(displayPixels, width: width, height: height),
                                    diagnostics: new.diagnostics, sourcePixels: inspection != nil)
     }
 
@@ -644,7 +661,8 @@ private actor VideoViewportDecoder {
 
     func preview(_ request: PreviewRequest) async throws -> VideoStudio.RenderedPreview {
         try Task.checkCancellation()
-        if !request.sourcePixels, let recentProxy, recentProxy.sourceDigest == request.source.sha256,
+        if !request.sourcePixels, request.recipe.appearanceLocks.isEmpty,
+           let recentProxy, recentProxy.sourceDigest == request.source.sha256,
            recentProxy.pts == request.frame.pts {
             return try VideoStudio.renderPreview(proxy: recentProxy.image, recipe: request.recipe,
                                                  renderer: request.renderer, lut: request.lut,

@@ -139,6 +139,9 @@ struct VideoWorkspace: View {
                         if maskMode || video.recipe?.localLayers.isEmpty == false {
                             VideoLocalGradeControls(video: video, mask: localGradeMask)
                         }
+                        if maskMode || video.recipe?.appearanceLocks.isEmpty == false {
+                            VideoAppearanceLockControls(video: video, mask: localGradeMask)
+                        }
                         Picker("Adjustment scope", selection: $video.scope) {
                             ForEach(VideoStudio.VideoEditScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }
