@@ -140,8 +140,13 @@ public struct AnthropicPlanner: Sendable {
         context["instruction_text"] = .string(snapshot.instruction)
         context["requested_scope"] = .string(snapshot.requestedScope.rawValue)
         context["source_range"] = try snapshot.sourceRange.map { try CanonicalJSON.value($0) } ?? .null
+        context["source_sha256"] = snapshot.sourceSHA256.map(JSONValue.string) ?? .null
+        context["user_feedback_id"] = snapshot.userFeedbackID?.wire ?? .null
+        context["reference_selection_version_id"] = snapshot.referenceSelectionVersionID?.wire ?? .null
         context["current_recipe"] = try CanonicalJSON.value(snapshot.recipe)
-        context["source_frame_ids"] = .array(snapshot.representativeFrames.map(\.id.wire))
+        context["representative_frames"] = .array(snapshot.representativeFrames.map {
+            CloudDisclosure.Image($0, category: "source_frame").digestData
+        })
         context["selected_references"] = .array(snapshot.selectedReferences.map { reference in
             .object(["reference_id": reference.image.id.wire, "origin": .string("manual_reference"),
                      "allowed_facets": .array(reference.facets.map(JSONValue.string)), "strength": .number(reference.strength)])

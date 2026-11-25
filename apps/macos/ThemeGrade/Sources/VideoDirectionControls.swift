@@ -15,11 +15,12 @@ struct VideoDirectionControls: View {
     @State private var requestID: UUID?
     @State private var task: Task<Void, Never>?
     @State private var job: JobTicket?
-    @State private var draft: ApprovedDirection?
+    @State private var draft: MaterializedDirection?
     @State private var displayedGrade: UUID?
     @State private var previewTask: Task<Void, Never>?
     @State private var disclosure: CloudDisclosure?
     @State private var note = ""
+    @State private var liveRequest = false
 
     var body: some View {
         GroupBox("Direction") {
@@ -65,6 +66,9 @@ struct VideoDirectionControls: View {
                     .font(.caption)
                 }
                 if let draft {
+                    Text("Proposal interval: frames \(draft.seed.first + 1)–\(draft.seed.end)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     ForEach(draft.candidates) { candidate in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(candidate.label).font(.subheadline.weight(.medium))
@@ -91,6 +95,9 @@ struct VideoDirectionControls: View {
         .onChange(of: video.sample) { _, _ in
             previewTask?.cancel()
             displayedGrade = nil
+        }
+        .onChange(of: video.project.map { cloud.canPropose(project: $0.id) } ?? false) { _, ready in
+            if !ready && liveRequest { cancel(label: "Cloud planning is offline. The working grade is unchanged.") }
         }
         .onDisappear {
             cancel(label: "")
@@ -125,7 +132,7 @@ struct VideoDirectionControls: View {
         let summary: String
     }
 
-    private struct ApprovedDirection {
+    private struct MaterializedDirection {
         let seed: DirectionSeed
         let candidates: [Choice]
     }
@@ -169,6 +176,7 @@ struct VideoDirectionControls: View {
                                      scope: isShot ? .shot : .project, instructionID: instructionID)
             let id = UUIDv7.make()
             requestID = id
+            liveRequest = live
             note = live ? "Preparing bounded preview frames…" : "Recorded demo — no AI inference."
             task = Task {
                 await request(seed, state: state, live: live, id: id)
@@ -183,6 +191,7 @@ struct VideoDirectionControls: View {
                 requestID = nil
                 task = nil
                 job = nil
+                liveRequest = false
             }
         }
         do {
@@ -256,7 +265,7 @@ struct VideoDirectionControls: View {
                 guard let gradeID = receipt.candidateGrades[item.id] else { throw CloudPlannerError.invalidProposal }
                 return Choice(id: item.id, gradeID: gradeID, label: item.label, summary: summaries[item.id] ?? "")
             }
-            draft = ApprovedDirection(seed: seed, candidates: choices)
+            draft = MaterializedDirection(seed: seed, candidates: choices)
             note = live ? "Review proposed changes before applying." : "Recorded demo — no AI inference."
         } catch is CancellationError {
             if let ticket { _ = try? state.cancelJob(ticket) }
@@ -347,6 +356,16 @@ struct VideoDirectionControls: View {
                 && (rule.input.luminance == nil || rule.input.luminance == selection.1)
                 && rule.input.tags.isEmpty
         }
+        let rulesText = rules.map { rule -> String in
+            let facts = rule.input
+            if let path = facts.parameterPath, let comparison = facts.constraintOperator, let value = facts.constraintValue {
+                return "\(rule.id.uuidString.lowercased()): \(facts.preference) [\(path) \(comparison) \(value)]"
+            }
+            return "\(rule.id.uuidString.lowercased()): \(facts.preference)"
+        }
+        guard rulesText.count <= 64, rulesText.allSatisfy({ $0.utf8.count <= 2000 }) else {
+            throw CloudPlannerError.requestTooLarge
+        }
         let scope = try CloudProposalScope(
             contextID: contextID, projectID: seed.project.id, projectRevision: seed.project.revision,
             sourceAssetID: seed.clip.sourceAssetID, clipInstanceID: seed.clip.id, clipMappingVersionID: seed.clip.mappingID,
@@ -364,7 +383,8 @@ struct VideoDirectionControls: View {
         return try CloudPlanningSnapshot(
             scope: scope, instruction: seed.instruction, requestedScope: seed.scope, recipe: frozen, sourceRange: seed.range,
             representativeFrames: frames.previews, selectedReferences: references, rankedExamples: pairs,
-            confirmedRules: rules.prefix(64).map { String($0.input.preference.prefix(500)) }, recentClipTurns: history
+            confirmedRules: rulesText, recentClipTurns: history, sourceSHA256: seed.video.sha256,
+            referenceSelectionVersionID: seed.project.activeReferenceSelectionID, userFeedbackID: seed.instructionID
         )
     }
 
@@ -388,7 +408,8 @@ struct VideoDirectionControls: View {
             let neutral = RecipeV1(sourceAssetID: seed.clip.sourceAssetID, clipInstanceID: seed.clip.id, inputProfileID: .rec709)
             let output = try renderer.render(proxy.rgba, width: proxy.width, height: proxy.height, recipe: neutral, viewProfile: .sRGB)
             let display = try StillMedia.displayImage(output.rgba, width: proxy.width, height: proxy.height)
-            frames.append(try CloudProxyImage(id: UUIDv7.make(), pixels: display, maximumLongEdge: configuration.maximumImageLongEdge))
+            frames.append(try CloudProxyImage(id: UUIDv7.make(), pixels: display, maximumLongEdge: configuration.maximumImageLongEdge,
+                                              sourceTime: expected.pts))
             let input = WorkerInput(filename: "frame-\(index).rgba", bytes: proxy.floatData,
                                     mediaType: "application/x-themegrade-rgbaf32le", role: "source")
             inputs.append(input)
@@ -479,7 +500,9 @@ struct VideoDirectionControls: View {
             "text_categories": .array(disclosure.textCategories.map(JSONValue.string)),
             "images": .array(disclosure.images.map {
                 .object(["id": .uuid($0.id), "sha256": .string($0.sha256), "width": .number(Double($0.width)),
-                         "height": .number(Double($0.height)), "category": .string($0.category)])
+                         "height": .number(Double($0.height)), "category": .string($0.category),
+                         "source_time": $0.sourceTime.map { .object(["ticks": .string(String($0.ticks)),
+                                                                    "timescale": .number(Double($0.timescale))]) } ?? .null])
             }),
             "included_example_ids": .array(disclosure.includedExampleIDs.map(JSONValue.uuid)),
             "omitted_example_ids": .array(disclosure.omittedExampleIDs.map(JSONValue.uuid))
@@ -497,7 +520,7 @@ struct VideoDirectionControls: View {
         }
     }
 
-    private func preview(_ grade: UUID, in draft: ApprovedDirection) {
+    private func preview(_ grade: UUID, in draft: MaterializedDirection) {
         guard let state = video.studio.coordinator, let renderer = video.studio.renderer,
               let source = video.source else { return }
         video.stop()
@@ -540,7 +563,7 @@ struct VideoDirectionControls: View {
         } catch { note = error.localizedDescription }
     }
 
-    private func apply(_ grade: UUID, from draft: ApprovedDirection) {
+    private func apply(_ grade: UUID, from draft: MaterializedDirection) {
         guard let state = video.studio.coordinator else { return }
         previewTask?.cancel()
         do {
@@ -564,6 +587,7 @@ struct VideoDirectionControls: View {
         requestID = nil
         task = nil
         job = nil
+        liveRequest = false
         note = label
     }
 }

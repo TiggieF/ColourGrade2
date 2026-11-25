@@ -102,11 +102,12 @@ public struct CloudProxyImage: Sendable {
     public let width: Int
     public let height: Int
     public let sha256: String
+    public let sourceTime: RationalTime?
     let data: Data
 
     /// Inputs are orientation-normalized pixels from a local, explicitly selected derivative.
     /// The gateway's encoder receives pixels only and does not forward file metadata.
-    public init(id: UUID, pixels: CGImage, maximumLongEdge: Int = 1024) throws {
+    public init(id: UUID, pixels: CGImage, maximumLongEdge: Int = 1024, sourceTime: RationalTime? = nil) throws {
         guard UUIDv7.isValid(id), pixels.width > 0, pixels.height > 0,
               (1...1024).contains(maximumLongEdge), let srgb = CGColorSpace(name: CGColorSpace.sRGB) else {
             throw CloudPlannerError.invalidProxy
@@ -130,11 +131,12 @@ public struct CloudProxyImage: Sendable {
             throw CloudPlannerError.invalidProxy
         }
         self.id = id
+        self.sourceTime = sourceTime
         data = png as Data
         sha256 = ContentDigest.sha256(data)
     }
 
-    static func syntheticProbe(maximumLongEdge: Int = 1024) throws -> Self {
+    static func syntheticProbe(maximumLongEdge: Int = 1024, sourceTime: RationalTime? = nil) throws -> Self {
         guard let srgb = CGColorSpace(name: CGColorSpace.sRGB),
               let canvas = CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 0,
                                      space: srgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
@@ -143,7 +145,7 @@ public struct CloudProxyImage: Sendable {
         canvas.setFillColor(red: 0.4, green: 0.4, blue: 0.4, alpha: 1)
         canvas.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
         guard let pixels = canvas.makeImage() else { throw CloudPlannerError.invalidProxy }
-        return try Self(id: UUIDv7.make(), pixels: pixels, maximumLongEdge: maximumLongEdge)
+        return try Self(id: UUIDv7.make(), pixels: pixels, maximumLongEdge: maximumLongEdge, sourceTime: sourceTime)
     }
 }
 
@@ -192,6 +194,9 @@ public struct CloudPlanningSnapshot: Sendable {
     public let requestedScope: Scope
     public let recipe: RecipeV1
     public let sourceRange: RationalRange?
+    public let sourceSHA256: String?
+    public let referenceSelectionVersionID: UUID?
+    public let userFeedbackID: UUID?
     public let representativeFrames: [CloudProxyImage]
     public let selectedReferences: [CloudReferenceFrame]
     public let rankedExamples: [CloudExamplePair]
@@ -203,7 +208,8 @@ public struct CloudPlanningSnapshot: Sendable {
         scope: CloudProposalScope, instruction: String, requestedScope: Scope, recipe: RecipeV1,
         sourceRange: RationalRange? = nil, representativeFrames: [CloudProxyImage],
         selectedReferences: [CloudReferenceFrame] = [], rankedExamples: [CloudExamplePair] = [],
-        confirmedRules: [String] = [], recentClipTurns: [String] = [], unresolvedAmbiguities: [String] = []
+        confirmedRules: [String] = [], recentClipTurns: [String] = [], unresolvedAmbiguities: [String] = [],
+        sourceSHA256: String? = nil, referenceSelectionVersionID: UUID? = nil, userFeedbackID: UUID? = nil
     ) throws {
         try recipe.validated()
         guard recipe.sourceAssetID == scope.sourceAssetID, recipe.clipInstanceID == scope.clipInstanceID,
@@ -213,6 +219,9 @@ public struct CloudPlanningSnapshot: Sendable {
               confirmedRules.count <= 64, confirmedRules.allSatisfy({ $0.utf8.count <= 2000 }),
               recentClipTurns.count <= 6, recentClipTurns.reduce(0, { $0 + $1.count }) <= 12_000,
               unresolvedAmbiguities.count <= 8, unresolvedAmbiguities.allSatisfy({ $0.utf8.count <= 1000 }),
+              referenceSelectionVersionID.map(UUIDv7.isValid) ?? true,
+              userFeedbackID.map(UUIDv7.isValid) ?? true,
+              sourceSHA256.map(ContentDigest.isValid) ?? true,
               Set(rankedExamples.map(\.exampleID)).count == rankedExamples.count,
               rankedExamples.allSatisfy({
                 $0.themeID == scope.themeID && $0.themeVersionID == scope.themeVersionID
@@ -223,11 +232,22 @@ public struct CloudPlanningSnapshot: Sendable {
         let imageIDs = representativeFrames.map(\.id) + selectedReferences.map(\.image.id)
             + rankedExamples.flatMap { [$0.source.id, $0.result.id] }
         guard Set(imageIDs).count == imageIDs.count else { throw CloudPlannerError.invalidScope }
+        if let sourceRange {
+            let times = representativeFrames.compactMap(\.sourceTime)
+            guard sourceSHA256 != nil, userFeedbackID != nil, times.count == representativeFrames.count,
+                  times.allSatisfy({ sourceRange.start <= $0 && $0 < sourceRange.end }),
+                  zip(times, times.dropFirst()).allSatisfy({ $0.0 < $0.1 }) else {
+                throw CloudPlannerError.invalidScope
+            }
+        }
         self.scope = scope
         self.instruction = instruction.precomposedStringWithCanonicalMapping
         self.requestedScope = requestedScope
         self.recipe = recipe
         self.sourceRange = sourceRange
+        self.sourceSHA256 = sourceSHA256
+        self.referenceSelectionVersionID = referenceSelectionVersionID
+        self.userFeedbackID = userFeedbackID
         self.representativeFrames = representativeFrames
         self.selectedReferences = selectedReferences
         self.rankedExamples = rankedExamples
@@ -244,6 +264,7 @@ public struct CloudDisclosure: Sendable, Equatable {
         public let width: Int
         public let height: Int
         public let category: String
+        public let sourceTime: RationalTime?
 
         init(_ image: CloudProxyImage, category: String) {
             id = image.id
@@ -251,11 +272,14 @@ public struct CloudDisclosure: Sendable, Equatable {
             width = image.width
             height = image.height
             self.category = category
+            sourceTime = image.sourceTime
         }
 
         var digestData: JSONValue {
             .object(["id": id.wire, "sha256": .string(sha256), "width": .number(Double(width)),
-                     "height": .number(Double(height)), "category": .string(category)])
+                     "height": .number(Double(height)), "category": .string(category),
+                     "source_time": sourceTime.map { .object(["ticks": .string(String($0.ticks)),
+                                                               "timescale": .number(Double($0.timescale))]) } ?? .null])
         }
     }
 

@@ -64,6 +64,27 @@ final class CloudPlannerTests: XCTestCase {
         XCTAssertTrue(ContentDigest.isValid(disclosure.contextDigest))
     }
 
+    func testVideoDisclosureBindsExactlyTheAuthorizedFrameTimes() throws {
+        let base = try snapshot()
+        let start = try RationalTime(ticks: 43, timescale: 24)
+        let middle = try RationalTime(ticks: 45, timescale: 24)
+        let end = try RationalTime(ticks: 46, timescale: 24)
+        let range = try RationalRange(start: start, end: end)
+        let digest = ContentDigest.sha256(Data("synthetic video fixture".utf8))
+        let frames = try [start, middle].map { try CloudProxyImage.syntheticProbe(sourceTime: $0) }
+        let scoped = try CloudPlanningSnapshot(scope: base.scope, instruction: base.instruction, requestedScope: .shot,
+                                               recipe: base.recipe, sourceRange: range, representativeFrames: frames,
+                                               sourceSHA256: digest, userFeedbackID: UUIDv7.make())
+        let planner = AnthropicPlanner(credentials: FixtureCredentials(), transport: HTTPFixture([]))
+        let disclosure = try planner.disclosure(snapshot: scoped, configuration: configuration())
+        XCTAssertEqual(disclosure.images.compactMap(\.sourceTime), [start, middle])
+        XCTAssertThrowsError(try CloudPlanningSnapshot(
+            scope: base.scope, instruction: base.instruction, requestedScope: .shot, recipe: base.recipe,
+            sourceRange: range, representativeFrames: [CloudProxyImage.syntheticProbe(sourceTime: end)],
+            sourceSHA256: digest, userFeedbackID: UUIDv7.make()
+        ))
+    }
+
     func testDisabledAndUnauthorizedProposalsDoNotBecomeApplicableEdits() async throws {
         let mock = HTTPFixture([.valid, .unapprovedEdit, .invalidPrivacyClaim])
         let planner = AnthropicPlanner(credentials: FixtureCredentials(), transport: mock)
