@@ -2,6 +2,7 @@ import CoreMedia
 import CoreVideo
 import CryptoKit
 import Foundation
+import ThemeGradeContracts
 import XCTest
 @testable import ThemeGradeMedia
 
@@ -131,6 +132,40 @@ final class VideoEncoderTests: XCTestCase {
         }
     }
 
+    func testNativeOccurrenceHandlePlanReportsBoundsAndWriterUsesExactFrameRange() async throws {
+        let (folder, ffmpeg) = try fixtureDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("source.mov")
+        _ = try ffmpegRun(ffmpeg, [
+            "-f", "lavfi", "-i", "testsrc2=size=64x64:rate=24:duration=1",
+            "-vf", "setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709",
+            "-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le", "-movflags", "+write_colr",
+        ] + colorTags + [source.path])
+        let index = try await VideoMedia.inspect(source).frameIndex
+        let original = try digest(source)
+        let cut = try RationalRange(start: RationalTime(time(2, 24)), end: RationalTime(time(6, 24)))
+        let handles = try VideoHandlePlan(index: index, editedRange: cut, requested: RationalTime(time(5, 24)))
+        XCTAssertEqual(handles.suppliedBefore, try RationalTime(time(2, 24)))
+        XCTAssertEqual(handles.suppliedAfter, try RationalTime(time(5, 24)))
+        XCTAssertTrue(handles.beforeSourceLimited)
+        XCTAssertFalse(handles.afterSourceLimited)
+        XCTAssertEqual(try CanonicalJSON.decode(VideoHandlePlan.self, from: CanonicalJSON.encode(handles)), handles)
+
+        let halfway = try VideoHandlePlan(index: index, editedRange: cut, requested: RationalTime(time(3, 48)))
+        XCTAssertTrue(halfway.beforeFrameAligned)
+        XCTAssertTrue(halfway.afterFrameAligned)
+        XCTAssertEqual(halfway.suppliedBefore, try RationalTime(time(1, 24)))
+        XCTAssertEqual(halfway.suppliedAfter, try RationalTime(time(1, 24)))
+
+        let output = folder.appendingPathComponent("occurrence.mov")
+        let options = VideoEncodeOptions(width: 64, height: 64, range: handles.timeRange, preset: .masterProRes422HQ,
+                                         preserveAudio: false, expectedFrameRateNumerator: 24)
+        let result = try VideoEncoder.encode(source: source, destination: output, options: options, transform: image)
+        XCTAssertEqual(result.samples.map(\.pts), (0..<11).map { time(Int64($0), 24) })
+        XCTAssertEqual(result.duration, time(11, 24))
+        XCTAssertEqual(try digest(source), original)
+    }
+
     private let colorTags = ["-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv"]
 
     private func time(_ value: Int64, _ scale: Int32) -> CMTime {
@@ -142,6 +177,12 @@ final class VideoEncoderTests: XCTestCase {
     }
 
     private func withFixtureDirectory(_ body: (URL, URL) throws -> Void) throws {
+        let (directory, executable) = try fixtureDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try body(directory, executable)
+    }
+
+    private func fixtureDirectory() throws -> (URL, URL) {
         let fm = FileManager.default
         let candidates = [
             ProcessInfo.processInfo.environment["THEMEGRADE_FFMPEG"],
@@ -153,8 +194,7 @@ final class VideoEncoderTests: XCTestCase {
         }
         let directory = fm.temporaryDirectory.appendingPathComponent("themegrade-video-test-\(UUID())", isDirectory: true)
         try fm.createDirectory(at: directory, withIntermediateDirectories: false)
-        defer { try? fm.removeItem(at: directory) }
-        try body(directory, URL(fileURLWithPath: executable))
+        return (directory, URL(fileURLWithPath: executable))
     }
 
     private func makeSource(

@@ -30,6 +30,10 @@ final class VideoExportRecoveryTests: XCTestCase {
             XCTAssertEqual(try reopened.jobState(started.ticket), .interrupted)
 
             let restart = try reopened.reserveVideoStage(next)
+            let laterTheme = try reopened.createTheme(name: "After enqueue")
+            _ = try reopened.pinTheme(projectID: started.project.id, expectedRevision: started.project.revision,
+                themeID: laterTheme.id, themeVersionID: laterTheme.currentVersionID)
+            XCTAssertEqual(try reopened.jobInput(next), started.snapshot)
             let data = Data("completed output".utf8)
             try data.write(to: restart.output)
             try reopened.completeVideoExport(next, outputSHA256: ContentDigest.sha256(data), receipt: Data("receipt".utf8))

@@ -21,7 +21,7 @@ struct OutputBinding {
     let frameRate: JSONValue
     let platform: JSONValue
     var sourceRange: RationalRange? = nil
-    var handles: RationalTime? = nil
+    var handlePlan: VideoHandlePlan? = nil
 }
 
 enum NativeExportSnapshot {
@@ -50,10 +50,17 @@ enum NativeExportSnapshot {
         }
         var mappingDigest = mapping
         if let sourceRange = output.sourceRange {
-            mappingDigest = try store(state, .object([
+            var exportMapping: [String: JSONValue] = [
                 "schema_version": .string("1.0.0"), "source_range": try CanonicalJSON.value(sourceRange),
                 "clip_mapping_digest": .string(mapping), "rate_numerator": .number(1), "rate_denominator": .number(1)
-            ]), role: "export_mapping", dependencies: [mapping])
+            ]
+            if let handles = output.handlePlan {
+                guard handles.exportRange == sourceRange else {
+                    throw ContractError.invalid("Export handle plan and frozen source range disagree.")
+                }
+                exportMapping["handles"] = try CanonicalJSON.value(handles)
+            }
+            mappingDigest = try store(state, .object(exportMapping), role: "export_mapping", dependencies: [mapping])
             dependencies.append(mappingDigest)
         }
 
@@ -107,7 +114,7 @@ enum NativeExportSnapshot {
             "encoding_settings_digest": .string(settings), "timing_mode": .string(output.frameRate == .null
                 ? "preserve_source_timing" : "cfr_sample_hold"),
             "frame_rate": output.frameRate, "audio_policy": .string(output.audio == .null ? "omit" : "preserve_programme"),
-            "handle_duration": try CanonicalJSON.value(output.handles ?? RationalTime(ticks: 0, timescale: 1)),
+            "handle_duration": try CanonicalJSON.value(output.handlePlan?.requested ?? RationalTime(ticks: 0, timescale: 1)),
             "encoder_capability_id": .uuid(capabilityID), "destination_token": .uuid(destinationToken)
         ])
         let result = try CanonicalJSON.encode(snapshot)
