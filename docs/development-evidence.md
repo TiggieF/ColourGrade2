@@ -78,6 +78,10 @@ The `tools/themegrade benchmark-video SOURCE` command runs three fresh app proce
 - The native worker connection has bounded writes and reads, one active worker slot, version and handler negotiation, and input staging limits. Native tests passed write timeout, cancellation during a blocked write, closed pipes and malformed JSON. The packaged worker still completed both still smokes and all six video fixture smokes. The latest native suite ran 46 tests, and the worker suite ran 13 tests.
 - The paused video workspace posts a coalesced assistive-technology announcement for the loaded clip, source time, saved grade and scope. Its Swift build passed. The speech and Reduce Motion checks require an unlocked desktop session.
 
+### Single-window workspace
+
+The packaged `0fd90b3` app uses one native workspace scene. On the Mac desktop I closed the two earlier test copies and launched one updated copy. Command–Comma opened Settings inline. Selecting the UHD clip and importing the portrait VFR fixture both used the same main window. Video import appeared as an attached Open sheet. Returning from Settings kept the portrait clip at frame 1 of 16. The still and video packaged smokes passed on the updated bundle.
+
 ### Acceptance limits
 
 - The native keyboard/AX work demonstrated import, named controls, exposure save, reopen, playback and scoped video edits. The full VoiceOver and Reduce Motion walkthrough required for G-P1 remains open.
@@ -86,3 +90,11 @@ The `tools/themegrade benchmark-video SOURCE` command runs three fresh app proce
 - Tracked masks, appearance locks, preference ranker activation, editor round trips and production distribution remain open. The `p0-p4` integration branch includes FCPXML 1.10 preflight and exact native cut mapping, offline preference training and portable manual mask geometry. The FCP tests use synthetic 24 fps decoded media with and without embedded QuickTime timecode. The mask tests cover source coordinates, ordered corrections, little-endian raster bytes, feathering and alpha preservation. Native mask editing and review, host round trips and bundled Apple DTD validation remain open.
 
 Raw exact outputs and test counts are in `.build/evidence/smoke-p0-p2-{generated,real,video}.log`, `.build/evidence/final-native-tests.log`, `.build/evidence/final-worker-tests.log`, `.build/evidence/final-core-tests.log` and `.build/evidence/native-capabilities.json`.
+
+## P3 integration evidence
+
+The `p0-p4` branch contains the inline manual mask editor and an immutable MaskBundle contract. Headless tests verify exact VFR sample binding, rotated portrait coordinates, stale-project and source rejection, independent occurrences, and a portable round trip. The desktop gesture and assistive-technology checks remain open.
+
+The OpenCV development profile used CPython 3.11.18, NumPy 1.26.4, and headless OpenCV 4.10.0.84 on Apple Silicon. The worker verified an injected exact flow and a real OpenCV synthetic translation. Its fixtures cover confidence and review spans, VFR source time, explicit invisibility, and authorized staged outputs. The native Swift test exercised a real local worker, verified each staged plane and rejected a mismatched revision before any plane reached the consumer. It confirmed cleanup after success and failure. Native durable publication of tracked revisions and real-footage review remain open.
+
+The fixture ranker suite validates tie-weighted log loss, decisive accuracy and calibration on a source-grouped split. The coordinator stores inactive evaluation records and rejects stale or activation-claiming results. The production registry remains inactive pending real comparison features, protected-fixture evidence, and held-out B3/B4 results. The integrated worker suite passed 39 tests.
