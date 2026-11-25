@@ -320,6 +320,7 @@ public final class ProjectCoordinator {
             }
             try verifyAcceptedGrades()
             try verifyExampleEvidence()
+            try verifyManualMasks()
         }
     }
 

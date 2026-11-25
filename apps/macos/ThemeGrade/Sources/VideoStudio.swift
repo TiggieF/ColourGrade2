@@ -13,6 +13,7 @@ import ThemeGradePlanning
 final class VideoStudio {
     let studio: Studio
     var source: VideoSource?
+    private(set) var sourceFrameIndexDigest: String?
     var clip: ClipRecord?
     var recipe: RecipeV1?
     var sample = 0
@@ -95,14 +96,15 @@ final class VideoStudio {
             guard let coordinator = scoped.studio.coordinator,
                   let project = selectedProject ?? scoped.studio.project else { return }
             let range = imported.frameIndex.coverage
+            let index = try CanonicalJSON.encode(imported.frameIndex)
             let input = try VideoAssetInput(url: url, width: imported.orientedWidth, height: imported.orientedHeight,
                 sourceStart: RationalTime(range.start), sourceEnd: RationalTime(range.end),
-                frameIndex: CanonicalJSON.encode(imported.frameIndex), codec: imported.codec, bitDepth: imported.bitDepth,
+                frameIndex: index, codec: imported.codec, bitDepth: imported.bitDepth,
                 orientation: imported.orientation, expectedSourceDigest: imported.sha256, expectedByteLength: imported.byteLength)
             let identity = RecipeV1(sourceAssetID: input.id, clipInstanceID: input.clipID, inputProfileID: .rec709)
             _ = try coordinator.importVideo(projectID: project.id, expectedRevision: project.revision, asset: input, recipe: identity)
             try scoped.studio.refreshProject(choose: input.clipID)
-            try scoped.activate(imported)
+            try scoped.activate(imported, frameIndexDigest: ContentDigest.sha256(index))
         }
     }
 
@@ -137,6 +139,7 @@ final class VideoStudio {
               let coordinator = studio.coordinator else {
             cancel()
             source = nil
+            sourceFrameIndexDigest = nil
             clip = nil
             recipe = nil
             image = nil
@@ -158,15 +161,16 @@ final class VideoStudio {
             let work = Task.detached { try await VideoMedia.inspect(url) }
             let inspected = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
             try scoped.checkOperation(id)
+            let indexDigest = ContentDigest.sha256(try CanonicalJSON.encode(inspected.frameIndex))
             guard inspected.sha256 == asset.sha256, scoped.studio.clip?.id == item.id,
-                  ContentDigest.sha256(try CanonicalJSON.encode(inspected.frameIndex)) == asset.frameIndexDigest else {
+                  indexDigest == asset.frameIndexDigest else {
                 throw VideoMediaError.read("The saved source or exact frame index cannot be verified.")
             }
-            try scoped.activate(inspected)
+            try scoped.activate(inspected, frameIndexDigest: indexDigest)
         }
     }
 
-    private func activate(_ inspected: VideoSource) throws {
+    private func activate(_ inspected: VideoSource, frameIndexDigest: String) throws {
         if clip?.id != studio.clip?.id { displayedSample = nil }
         if inspected.sha256 != source?.sha256 {
             image = nil
@@ -176,6 +180,7 @@ final class VideoStudio {
             displayedSourcePixels = false
             diagnostics = ""
         }
+        sourceFrameIndexDigest = frameIndexDigest
         source = inspected
         clip = studio.clip
         recipe = studio.recipe

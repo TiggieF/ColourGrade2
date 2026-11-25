@@ -6,6 +6,8 @@ struct VideoWorkspace: View {
     @Environment(\.displayScale) private var displayScale
     @State private var model: VideoStudio
     @State private var sceneMatch: SceneMatchSelection?
+    @State private var maskMode = false
+    @State private var maskEditor = VideoMaskEditor()
 
     private struct SpokenContext: Equatable {
         let clipID: UUID
@@ -59,7 +61,14 @@ struct VideoWorkspace: View {
                     ZStack {
                         Color.black
                         if let image = video.previewing {
-                            previewImage(image)
+                            if maskMode, let frame = video.manualMaskFrame,
+                               !video.preparingPreview, !video.showingPreviousPreview, !video.playing,
+                               !video.displayedSourcePixels {
+                                VideoMaskPreview(image: image, frame: frame, editor: maskEditor,
+                                                 acceptsDrawing: video.readyForMaskDrawing && maskEditor.frame == frame)
+                            } else {
+                                previewImage(image)
+                            }
                         } else if !video.preparingPreview && video.operation == nil {
                             Button("Import a Rec.709 Clip…") { video.pick() }
                                 .buttonStyle(.borderedProminent)
@@ -88,6 +97,11 @@ struct VideoWorkspace: View {
                                 "Frame \(video.sample + 1) of \(video.frameCount), \(video.currentTimeLabel)")
                         Text(video.currentTimeLabel).monospacedDigit()
                         Toggle("Original", isOn: $video.showOriginal).toggleStyle(.button)
+                        Toggle("Masks", isOn: Binding(get: { maskMode }, set: { enabled in
+                            maskMode = enabled
+                            if enabled { video.setSourceInspection(false) }
+                        })).toggleStyle(.button)
+                            .disabled(video.playing || video.operation != nil)
                     }.padding(12).disabled(video.source == nil || !video.selectionMatches)
                     if let source = video.source, video.selectionMatches {
                         HStack {
@@ -99,7 +113,7 @@ struct VideoWorkspace: View {
                             }
                             .pickerStyle(.segmented)
                             .fixedSize()
-                            .disabled(video.playing)
+                            .disabled(video.playing || maskMode)
                             if let image = video.previewing {
                                 let scaled = image.width != source.orientedWidth || image.height != source.orientedHeight
                                 Text("\(scaled ? "Proxy" : "Source") · \(image.width) × \(image.height)")
@@ -112,6 +126,10 @@ struct VideoWorkspace: View {
                 }.frame(minWidth: 560)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
+                        if maskMode {
+                            VideoMaskControls(editor: maskEditor, video: video)
+                            Divider()
+                        }
                         Picker("Adjustment scope", selection: $video.scope) {
                             ForEach(VideoStudio.VideoEditScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }
@@ -179,6 +197,9 @@ struct VideoWorkspace: View {
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
             AccessibilityNotification.Announcement(announcement.message).post()
+        }
+        .task(id: maskMode && !video.playing ? video.manualMaskFrame : nil) {
+            maskEditor.load(maskMode && !video.playing ? video.manualMaskFrame : nil, from: video)
         }
         .sheet(item: $sceneMatch) { selection in
             SceneMatchSheet(selection: selection, confirm: video.matchSceneExposure)

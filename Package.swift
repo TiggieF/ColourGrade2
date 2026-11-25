@@ -50,16 +50,16 @@ if hasSources("packages/ThemeGradePersistence/Sources") {
                 cSettings: [.define("SQLITE_THREADSAFE", to: "1"), .define("SQLITE_OMIT_LOAD_EXTENSION"),
                             .unsafeFlags(["-Wno-ambiguous-macro"]),
                             .unsafeFlags(["-O1"], .when(configuration: .release))]),
-        .target(name: "ThemeGradePersistence", dependencies: ["CSQLite", "ThemeGradeContracts"],
+        .target(name: "ThemeGradePersistence", dependencies: ["CSQLite", "ThemeGradeContracts", "ThemeGradeMasks"],
                 path: "packages/ThemeGradePersistence/Sources"),
-        .testTarget(name: "ThemeGradePersistenceTests", dependencies: ["ThemeGradePersistence", "ThemeGradeContracts"],
+        .testTarget(name: "ThemeGradePersistenceTests", dependencies: ["ThemeGradePersistence", "ThemeGradeContracts", "ThemeGradeMasks"],
                     path: "packages/ThemeGradePersistence/Tests")
     ]
 }
 if hasSources("apps/macos/ThemeGrade/Sources/ThemeGradeApp.swift")
     && hasSources("native/core/src") && hasSources("packages/ThemeGradePersistence/Sources") {
     targets.append(.executableTarget(name: "ThemeGrade",
-        dependencies: ["ThemeGradeContracts", "ThemeGradeCore", "ThemeGradeMedia", "ThemeGradePlanning", "ThemeGradePersistence", "ThemeGradeCloud"],
+        dependencies: ["ThemeGradeContracts", "ThemeGradeCore", "ThemeGradeMedia", "ThemeGradeMasks", "ThemeGradePlanning", "ThemeGradePersistence", "ThemeGradeCloud"],
         path: "apps/macos/ThemeGrade/Sources",
         swiftSettings: hasSources("apps/macos/ThemeGrade/Sources/VideoDirectionControls.swift")
             ? [.define("THEMEGRADE_PROVIDER_UI")] : []))

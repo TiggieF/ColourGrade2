@@ -295,6 +295,7 @@ extension ProjectCoordinator {
                 try db.verify()
                 try verifyAcceptedGrades()
                 try verifyExampleEvidence()
+                try verifyManualMasks()
             }
             return PortableBundleResult(projectID: projectID, themeID: themeID, themeVersionID: versionID,
                                         linkedAssetIDs: policy == .linked ? originals.map(\.id) : [])
