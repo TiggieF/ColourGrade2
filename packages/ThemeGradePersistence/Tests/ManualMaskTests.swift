@@ -5,6 +5,75 @@ import ThemeGradePersistence
 import XCTest
 
 final class ManualMaskTests: XCTestCase {
+    func testSavedLocalGradeFreezesOnlyReviewedOccurrenceCoverage() throws {
+        try withVideo { root, state, project, frame, _ in
+            _ = try state.saveManualMask(projectID: project.id, expectedRevision: 2, frame: frame,
+                label: "Local grade mask", edits: [topLeftBox],
+                viewport: MaskViewRect(x: 0, y: 0, width: 100, height: 100))
+            let proposed = try XCTUnwrap(state.manualMasks(projectID: project.id, frame: frame).only)
+            let mask = try MaskBundle.decode(state.artifact(digest: proposed.manifestDigest))
+            let clip = try state.clip(id: frame.clipID)
+            var recipe = try state.recipe(gradeID: clip.workingGradeID)
+            var brighter = OpsV1.identity
+            brighter.exposureEV = 1
+            let id = ProjectCoordinator.newID()
+            recipe.localLayers = [
+                LocalLayerV1(id: id, maskTrackID: mask.maskTrackID, maskRevisionDigest: proposed.manifestDigest,
+                    sourceRange: proposed.sourceRange, opacity: 0.75, ops: brighter)
+            ]
+            let first = try state.commitManualGrade(projectID: project.id, expectedRevision: 3, clipID: clip.id,
+                baseGradeID: clip.workingGradeID, recipe: recipe)
+            let proposedGradeID = try XCTUnwrap(first.gradeID)
+            XCTAssertThrowsError(try state.freezeLocalGrade(gradeID: proposedGradeID, sourceRange: proposed.sourceRange)) {
+                XCTAssertEqual($0 as? MaskBundleError, .reviewRequired)
+            }
+            let proposedInput = try state.previewLocalGrade(gradeID: proposedGradeID)
+            XCTAssertEqual(try proposedInput.samples(at: frame.pts, sampleIndex: frame.sampleIndex).count, 1)
+
+            _ = try state.reviewMaskRevision(projectID: project.id, expectedRevision: 4, frame: frame,
+                regionID: proposed.id, priorManifestDigest: proposed.manifestDigest, sourceRange: proposed.sourceRange)
+            let approved = try XCTUnwrap(state.manualMasks(projectID: project.id, frame: frame).only)
+            recipe.localLayers[0].maskRevisionDigest = approved.manifestDigest
+            let result = try state.commitManualGrade(projectID: project.id, expectedRevision: 4, clipID: clip.id,
+                baseGradeID: proposedGradeID, recipe: recipe)
+            let saved = try XCTUnwrap(result.gradeID)
+            let reopened = try ProjectCoordinator(root: root)
+            XCTAssertEqual(try reopened.recipe(gradeID: saved), recipe)
+            let frozen = try reopened.freezeLocalGrade(gradeID: saved, sourceRange: approved.sourceRange)
+            XCTAssertTrue(frozen.dependencyDigests.contains(approved.manifestDigest))
+            XCTAssertFalse(frozen.dependencyDigests.contains(proposed.manifestDigest))
+            let inputs = try frozen.samples(at: frame.pts, sampleIndex: frame.sampleIndex)
+            XCTAssertEqual(inputs.first?.operations.exposureEV, 1)
+            XCTAssertEqual(inputs.first?.opacity, 0.75)
+            XCTAssertEqual(inputs.first?.coverage, approved.plane.littleEndianBytes)
+            XCTAssertThrowsError(try frozen.samples(at: frame.pts, sampleIndex: frame.sampleIndex + 1))
+            XCTAssertThrowsError(try reopened.freezeLocalGrade(gradeID: proposedGradeID, sourceRange: proposed.sourceRange))
+
+            let fullRange = try XCTUnwrap(reopened.asset(id: frame.sourceAssetID).sourceRange)
+            let full = try reopened.freezeLocalGrade(gradeID: saved, sourceRange: fullRange)
+            XCTAssertTrue(try full.samples(at: fullRange.start, sampleIndex: 0).isEmpty)
+            var uncovered = recipe
+            uncovered.localLayers[0].sourceRange = fullRange
+            let change = try reopened.commitManualGrade(projectID: project.id, expectedRevision: 5, clipID: clip.id,
+                baseGradeID: saved, recipe: uncovered)
+            XCTAssertThrowsError(try reopened.freezeLocalGrade(gradeID: XCTUnwrap(change.gradeID), sourceRange: fullRange)) {
+                XCTAssertEqual($0 as? MaskBundleError, .invalidReview)
+            }
+            XCTAssertEqual(try frozen.samples(at: frame.pts, sampleIndex: frame.sampleIndex).first?.coverage,
+                           approved.plane.littleEndianBytes)
+
+            let second = try reopened.addVideoOccurrence(projectID: project.id, expectedRevision: 6, from: clip.id)
+            let secondClip = try XCTUnwrap(second.clipID)
+            let secondGrade = try XCTUnwrap(second.gradeID)
+            var wrongOccurrence = try reopened.recipe(gradeID: secondGrade)
+            wrongOccurrence.localLayers = recipe.localLayers
+            XCTAssertThrowsError(try reopened.commitManualGrade(projectID: project.id, expectedRevision: 7,
+                clipID: secondClip, baseGradeID: secondGrade, recipe: wrongOccurrence)) {
+                XCTAssertEqual($0 as? MaskBundleError, .sourceMismatch)
+            }
+        }
+    }
+
     func testApprovalCreatesANonsemanticRevisionForTheExactSavedAnchor() throws {
         try withVideo { root, state, project, frame, _ in
             _ = try state.saveManualMask(projectID: project.id, expectedRevision: 2, frame: frame,

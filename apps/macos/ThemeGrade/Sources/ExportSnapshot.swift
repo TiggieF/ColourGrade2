@@ -29,6 +29,14 @@ enum NativeExportSnapshot {
         state: ProjectCoordinator, project: ProjectRecord, clip: ClipRecord, asset: AssetRecord, recipe: RecipeV1,
         output: OutputBinding, destinationToken: UUID = UUIDv7.make()
     ) throws -> Data {
+        try prepare(state: state, project: project, clip: clip, asset: asset, recipe: recipe, output: output,
+                    destinationToken: destinationToken).snapshot
+    }
+
+    static func prepare(
+        state: ProjectCoordinator, project: ProjectRecord, clip: ClipRecord, asset: AssetRecord, recipe: RecipeV1,
+        output: OutputBinding, destinationToken: UUID
+    ) throws -> (snapshot: Data, localGrade: FrozenLocalGrade?) {
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "developer"
         guard let manifest = NativeCapabilities.localRecord(), manifest.supports(preset: output.preset) else {
             throw ContractError.unsupported("This export preset needs a successful local media self-test.")
@@ -42,10 +50,22 @@ enum NativeExportSnapshot {
         ]), role: "encoder_capability")
         let grade = try state.grade(id: clip.workingGradeID)
         let digest = ContentDigest.sha256(try CanonicalJSON.encode(recipe))
-        guard grade.recipeDigest == digest, recipe.clipInstanceID == clip.id,
-              recipe.sourceAssetID == asset.id else { throw ContractError.invalid("Export grade and source bindings disagree.") }
+        guard grade.recipeDigest == digest, recipe.clipInstanceID == clip.id, grade.mappingID == clip.mappingID,
+              recipe.sourceAssetID == asset.id, clip.projectID == project.id else {
+            throw ContractError.invalid("Export grade and source bindings disagree.")
+        }
+        let localGrade: FrozenLocalGrade?
+        if recipe.localLayers.isEmpty {
+            localGrade = nil
+        } else {
+            guard output.mediaKind == "video", let sourceRange = output.sourceRange else {
+                throw ContractError.unsupported("Local colour layers need an exact indexed video export range.")
+            }
+            localGrade = try state.freezeLocalGrade(gradeID: grade.id, sourceRange: sourceRange)
+        }
         let mapping = try state.clipMappingDigest(clipID: clip.id, mappingID: clip.mappingID)
         var dependencies = [capability, digest, mapping, asset.probeDigest]
+        dependencies.append(contentsOf: localGrade?.dependencyDigests ?? [])
         if let index = asset.frameIndexDigest { dependencies.append(index) }
         if let lut = recipe.globalLUT {
             dependencies.append(lut.sha256)
@@ -124,7 +144,7 @@ enum NativeExportSnapshot {
         let result = try CanonicalJSON.encode(snapshot)
         _ = try state.putArtifact(result, mediaType: "application/json", role: "export_snapshot",
                                   dependencies: Set(dependencies).sorted())
-        return result
+        return (result, localGrade)
     }
 
     private static func store(_ state: ProjectCoordinator, _ object: JSONValue, role: String,

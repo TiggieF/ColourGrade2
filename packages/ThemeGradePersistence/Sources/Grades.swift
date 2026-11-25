@@ -55,11 +55,13 @@ extension ProjectCoordinator {
             let grade = try grade(id: gradeID)
             let recipe = try CanonicalJSON.decode(RecipeV1.self, from: artifact(digest: grade.recipeDigest))
             try recipe.validated()
+            let asset = try asset(id: grade.sourceAssetID)
             guard recipe.sourceAssetID == grade.sourceAssetID, recipe.clipInstanceID == grade.clipID,
-                  recipe.inputProfileID == (try asset(id: grade.sourceAssetID).profile) else {
+                  recipe.inputProfileID == asset.profile else {
                 throw PersistenceError.corrupt("Saved recipe no longer matches its bound source/profile")
             }
             try verifyLUT(recipe)
+            try validateLocalMaskBindings(recipe, asset: asset)
             return recipe
         }
     }
@@ -89,7 +91,9 @@ extension ProjectCoordinator {
         guard source.profile == recipe.inputProfileID else {
             throw PersistenceError.invalid("Recipe input profile differs from the source interpretation")
         }
+        try validateLocalMaskBindings(recipe, asset: source)
         let recipeDigest = try registerJSON(recipe, role: "recipe", at: now)
+        for layer in recipe.localLayers { try edge(recipeDigest, layer.maskRevisionDigest, role: "local_mask_revision") }
         if let lut = recipe.globalLUT { try edge(recipeDigest, lut.sha256, role: "global_lut") }
         try edge(recipeDigest, source.probeDigest, role: "source_interpretation")
         let technical: WireValue = .object([

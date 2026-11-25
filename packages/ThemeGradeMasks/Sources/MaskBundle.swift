@@ -320,7 +320,7 @@ public struct MaskBundle: Codable, Equatable, Sendable {
         return (coverage, confidence)
     }
 
-    private func sample(for frame: MaskFrameIdentity, forFinalExport: Bool) throws -> MaskBundleSample {
+    public func sample(for frame: MaskFrameIdentity, forFinalExport: Bool) throws -> MaskBundleSample {
         if forFinalExport && reviewState != .approved { throw MaskBundleError.reviewRequired }
         var lower = 0
         var upper = samples.count

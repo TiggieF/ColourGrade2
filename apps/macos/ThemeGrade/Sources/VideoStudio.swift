@@ -16,6 +16,8 @@ final class VideoStudio {
     private(set) var sourceFrameIndexDigest: String?
     var clip: ClipRecord?
     var recipe: RecipeV1?
+    @ObservationIgnored private var localPreview: (gradeID: UUID, plan: FrozenLocalGrade)?
+
     var sample = 0
     var image: CGImage?
     var sourcePreview: StillImage?
@@ -218,7 +220,7 @@ final class VideoStudio {
         do {
             pendingPreview = try PreviewRequest(generation: generation, source: source, frame: frame,
                 recipe: draft, renderer: renderer, lut: studio.lut(for: recipe),
-                sourcePixels: inspectSourcePixels)
+                localGrade: previewLocalGrade(for: recipe), sourcePixels: inspectSourcePixels)
             preparingPreview = true
             drainPreviews(after: previousPlayback)
         } catch {
@@ -284,8 +286,11 @@ final class VideoStudio {
         invalidatePreview()
         let from = source.frameIndex.samples[sample]
         let lut: CubeLUT?
-        do { lut = try studio.lut(for: recipe) }
-        catch { issue = error.localizedDescription; return }
+        let localGrade: FrozenLocalGrade?
+        do {
+            lut = try studio.lut(for: recipe)
+            localGrade = try previewLocalGrade(for: recipe)
+        } catch { issue = error.localizedDescription; return }
         inspectSourcePixels = false
         let generation = UUID()
         playGeneration = generation
@@ -299,7 +304,8 @@ final class VideoStudio {
                 try await self.viewportDecoder.startPlayback(generation, source: source, at: from.time)
                 let start = ContinuousClock.now
                 while let frame = try await self.viewportDecoder.nextPlayback(generation, source: source,
-                                                                              recipe: recipe, renderer: renderer, lut: lut) {
+                                                                              recipe: recipe, renderer: renderer,
+                                                                              lut: lut, localGrade: localGrade) {
                     try Task.checkCancellation()
                     let position = CMTimeGetSeconds(CMTimeSubtract(frame.sample.time, from.time))
                     try await ContinuousClock().sleep(until: start + .milliseconds(Int(position * 1000)))
@@ -497,22 +503,66 @@ final class VideoStudio {
         let sourcePixels: Bool
     }
 
+    private func previewLocalGrade(for recipe: RecipeV1) throws -> FrozenLocalGrade? {
+        guard !recipe.localLayers.isEmpty else {
+            localPreview = nil
+            return nil
+        }
+        guard let gradeID = clip?.workingGradeID, let state = studio.coordinator,
+              let source, let sourceFrameIndexDigest else {
+            throw VideoMediaError.read("The local grade's saved source is unavailable.")
+        }
+        let plan: FrozenLocalGrade
+        if let localPreview, localPreview.gradeID == gradeID {
+            plan = localPreview.plan
+        } else {
+            plan = try state.previewLocalGrade(gradeID: gradeID)
+        }
+        try plan.validatePreview(recipe: recipe, sourceDigest: source.sha256, frameIndexDigest: sourceFrameIndexDigest)
+        localPreview = (gradeID, plan)
+        return plan
+    }
+
+    nonisolated static func renderGradedVideoFrame(
+        _ pixels: [Float], width: Int, height: Int, recipe: RecipeV1, renderer: ColorRenderer,
+        lut: CubeLUT?, frame: VideoFrameSample?, localGrade: FrozenLocalGrade?,
+        viewProfile: ColorProfile? = nil, finalWorkingLinear: Bool = false
+    ) throws -> RenderedFrame {
+        guard !recipe.localLayers.isEmpty else {
+            return try renderer.render(pixels, width: width, height: height, recipe: recipe, lut: lut,
+                                       viewProfile: viewProfile, finalWorkingLinear: finalWorkingLinear)
+        }
+        guard let frame, let localGrade else {
+            throw VideoMediaError.read("The local grade's mask bindings are unavailable.")
+        }
+        let layers = try localGrade.samples(at: frame.pts, sampleIndex: frame.sampleIndex).map {
+            try ResolvedLocalColorLayer(operations: $0.operations, opacity: $0.opacity,
+                maskWidth: $0.width, maskHeight: $0.height, maskUInt16LE: $0.coverage)
+        }
+        return try renderer.render(pixels, width: width, height: height, recipe: recipe,
+            sourceTime: frame.pts, localLayers: layers, lut: lut, viewProfile: viewProfile,
+            finalWorkingLinear: finalWorkingLinear)
+    }
+
     nonisolated static func renderPreview(
         _ rgba: [Float], source: VideoSource, recipe: RecipeV1, renderer: ColorRenderer, lut: CubeLUT?,
-        sourcePixels: Bool = false
+        sourcePixels: Bool = false, frame: VideoFrameSample? = nil, localGrade: FrozenLocalGrade? = nil
     ) throws -> RenderedPreview {
         let proxy = VideoMedia.preview(rgba, source: source)
         return try renderPreview(proxy: proxy, recipe: recipe, renderer: renderer, lut: lut,
-            inspection: sourcePixels ? (rgba, source.orientedWidth, source.orientedHeight) : nil)
+            inspection: sourcePixels ? (rgba, source.orientedWidth, source.orientedHeight) : nil,
+            frame: frame, localGrade: localGrade)
     }
 
     nonisolated static func renderPreview(
         proxy: StillImage, recipe: RecipeV1, renderer: ColorRenderer, lut: CubeLUT?,
-        inspection: (pixels: [Float], width: Int, height: Int)? = nil
+        inspection: (pixels: [Float], width: Int, height: Int)? = nil,
+        frame: VideoFrameSample? = nil, localGrade: FrozenLocalGrade? = nil
     ) throws -> RenderedPreview {
         var ungraded = recipe
         ungraded.globalOps = .identity
         ungraded.globalLUT = nil
+        ungraded.localLayers = []
         let pixels = inspection?.pixels ?? proxy.rgba
         let width = inspection?.width ?? proxy.width
         let height = inspection?.height ?? proxy.height
@@ -522,8 +572,8 @@ final class VideoStudio {
             original = try StillMedia.displayImage(old.rgba, width: width, height: height)
         }
         try Task.checkCancellation()
-        let new = try renderer.render(pixels, width: width, height: height, recipe: recipe,
-                                      lut: lut, viewProfile: .sRGB)
+        let new = try renderGradedVideoFrame(pixels, width: width, height: height, recipe: recipe,
+            renderer: renderer, lut: lut, frame: frame, localGrade: localGrade, viewProfile: .sRGB)
         return try RenderedPreview(proxy: proxy, original: original,
                                    graded: StillMedia.displayImage(new.rgba, width: width, height: height),
                                    diagnostics: new.diagnostics, sourcePixels: inspection != nil)
@@ -579,6 +629,7 @@ private struct PreviewRequest: Sendable {
     let recipe: RecipeV1
     let renderer: ColorRenderer
     let lut: CubeLUT?
+    let localGrade: FrozenLocalGrade?
     let sourcePixels: Bool
 }
 
@@ -591,7 +642,8 @@ private actor VideoViewportDecoder {
         if !request.sourcePixels, let recentProxy, recentProxy.sourceDigest == request.source.sha256,
            recentProxy.pts == request.frame.pts {
             return try VideoStudio.renderPreview(proxy: recentProxy.image, recipe: request.recipe,
-                                                 renderer: request.renderer, lut: request.lut)
+                                                 renderer: request.renderer, lut: request.lut,
+                                                 frame: request.frame, localGrade: request.localGrade)
         }
         let reader = try await VideoMedia.openFrameSource(request.source, startingAt: request.frame.time)
         while let frame = try reader.frame() {
@@ -602,7 +654,8 @@ private actor VideoViewportDecoder {
             }
             let result = try VideoStudio.renderPreview(frame.rgba, source: request.source, recipe: request.recipe,
                                                         renderer: request.renderer, lut: request.lut,
-                                                        sourcePixels: request.sourcePixels)
+                                                        sourcePixels: request.sourcePixels,
+                                                        frame: request.frame, localGrade: request.localGrade)
             recentProxy = (request.source.sha256, request.frame.pts, result.proxy)
             return result
         }
@@ -615,7 +668,8 @@ private actor VideoViewportDecoder {
         playback = (generation, reader)
     }
 
-    func nextPlayback(_ generation: UUID, source: VideoSource, recipe: RecipeV1, renderer: ColorRenderer, lut: CubeLUT?)
+    func nextPlayback(_ generation: UUID, source: VideoSource, recipe: RecipeV1, renderer: ColorRenderer,
+                      lut: CubeLUT?, localGrade: FrozenLocalGrade?)
         throws -> (sample: VideoFrameSample, preview: VideoStudio.RenderedPreview)? {
         try Task.checkCancellation()
         guard playback?.generation == generation, let frame = try playback?.reader.frame() else { return nil }
@@ -623,7 +677,7 @@ private actor VideoViewportDecoder {
             throw VideoMediaError.read("Playback decode differs from the presentation index.")
         }
         let result = try VideoStudio.renderPreview(frame.rgba, source: source, recipe: recipe.resolved(at: entry.pts),
-                                                   renderer: renderer, lut: lut)
+                                                   renderer: renderer, lut: lut, frame: entry, localGrade: localGrade)
         return (entry, result)
     }
 
