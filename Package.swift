@@ -13,7 +13,9 @@ var targets: [Target] = [
     .testTarget(name: "ThemeGradeContractsTests", dependencies: ["ThemeGradeContracts"],
                 path: "packages/ThemeGradeContracts/Tests"),
     .target(name: "ThemeGradeMedia", dependencies: ["ThemeGradeContracts"], path: "packages/ThemeGradeMedia/Sources"),
-    .target(name: "ThemeGradePlanning", dependencies: ["ThemeGradeContracts"], path: "packages/ThemeGradePlanning/Sources")
+    .target(name: "ThemeGradePlanning", dependencies: ["ThemeGradeContracts"], path: "packages/ThemeGradePlanning/Sources"),
+    .testTarget(name: "ThemeGradePlanningTests", dependencies: ["ThemeGradePlanning", "ThemeGradeContracts"],
+                path: "packages/ThemeGradePlanning/Tests")
 ]
 if hasSources("native/core/src") {
     targets += [

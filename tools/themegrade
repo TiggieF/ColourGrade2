@@ -9,6 +9,7 @@ python="$root/.build/venv/bin/python"
 runtime="$root/.build/python/cpython-3.11.18-macos-aarch64-none"
 cmake="$root/.build/venv/bin/cmake"
 configuration="${THEMEGRADE_BUILD_CONFIGURATION:-release}"
+bundle="${THEMEGRADE_APP_BUNDLE:-$root/dist/ThemeGrade.app}"
 
 fixtures() {
   "$python" fixtures/generate_fixture_inputs.py --out .build/fixtures
@@ -39,7 +40,7 @@ case "${1:-}" in
     fixtures
     xcrun swift build -c "$configuration" --jobs 2 --product ThemeGrade
     binary="$(xcrun swift build -c "$configuration" --show-bin-path)/ThemeGrade"
-    app="$root/dist/ThemeGrade.app"
+    app="$bundle"
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/Fixtures" \
       "$app/Contents/Resources/Analysis" "$app/Contents/Resources/AnalysisDependencies" 
     install -m 755 "$binary" "$app/Contents/MacOS/ThemeGrade"
@@ -74,25 +75,25 @@ PY
     printf '%s\n' "$app"
     ;;
   smoke)
-    app="$root/dist/ThemeGrade.app/Contents/MacOS/ThemeGrade"
+    app="$bundle/Contents/MacOS/ThemeGrade"
     trial="$(mktemp -d "$root/.build/workflow.XXXXXX")"
     "$app" --verify-still-workflow "$trial" ${2:+"$2"} ${3:+"$3"}
     "$app" --verify-reopen "$trial"
     ;;
   smoke-video)
-    app="$root/dist/ThemeGrade.app/Contents/MacOS/ThemeGrade"
+    app="$bundle/Contents/MacOS/ThemeGrade"
     trial="$(mktemp -d "$root/.build/video-workflow.XXXXXX")"
     shift
     "$app" --verify-video-workflow "$trial" "$@"
     ;;
   benchmark)
-    app="$root/dist/ThemeGrade.app/Contents/MacOS/ThemeGrade"
+    app="$bundle/Contents/MacOS/ThemeGrade"
     trial="$(mktemp -d "$root/.build/benchmark.XXXXXX")"
     "$app" --verify-still-workflow "$trial" ${2:+"$2"} ${3:+"$3"}
     ;;
   benchmark-video)
     [[ "$#" == 2 && -f "$2" ]] || { printf '%s\n' 'Usage: tools/themegrade benchmark-video SOURCE' >&2; exit 64; }
-    app="$root/dist/ThemeGrade.app"
+    app="$bundle"
     trial="$(mktemp -d "$root/.build/benchmark-video.XXXXXX")"
     printf 'Video performance evidence in %s\n' "$trial"
     cp "$app/Contents/Resources/BuildInfo.json" "$trial/build.json"
@@ -102,7 +103,7 @@ PY
     done
     ;;
   probe-capabilities)
-    "$root/dist/ThemeGrade.app/Contents/MacOS/ThemeGrade" --probe-capabilities \
+    "$bundle/Contents/MacOS/ThemeGrade" --probe-capabilities \
       "$root/.build/evidence/native-capabilities.json"
     ;;
   check-spec-links) "$python" tools/check-spec.py ;;

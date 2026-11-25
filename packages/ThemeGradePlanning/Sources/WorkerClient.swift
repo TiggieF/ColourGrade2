@@ -1,17 +1,24 @@
 import Darwin
+import Dispatch
 import Foundation
 import ThemeGradeContracts
 
 public enum WorkerError: Error, LocalizedError {
     case unavailable
+    case busy
+    case incompatibleVersion
     case protocolFailure
+    case resourceLimit
     case timeout
     case rejection(String)
 
     public var errorDescription: String? {
         switch self {
         case .unavailable: "The bundled analysis worker is unavailable. Manual grading is ready."
+        case .busy: "Another analysis request is running. Retry when it finishes."
+        case .incompatibleVersion: "The analysis worker version is incompatible. Manual grading is ready."
         case .protocolFailure: "The analysis worker returned an invalid response."
+        case .resourceLimit: "The analysis inputs exceed the job staging budget."
         case .timeout: "The analysis worker did not finish before its deadline."
         case let .rejection(message): message
         }
@@ -101,6 +108,7 @@ public struct WorkerInput: Sendable {
 }
 
 public struct WorkerClient: Sendable {
+    private static let workerSlot = DispatchSemaphore(value: 1)
     public let root: URL
     public let python: URL
     public let moduleDirectory: URL
@@ -118,6 +126,15 @@ public struct WorkerClient: Sendable {
     ) throws -> JSONValue {
         guard FileManager.default.isExecutableFile(atPath: python.path) else { throw WorkerError.unavailable }
         try Task.checkCancellation()
+        guard Self.workerSlot.wait(timeout: .now()) == .success else { throw WorkerError.busy }
+        defer { Self.workerSlot.signal() }
+        var remainingBytes = 4 * 1024 * 1024 * 1024
+        for item in inputs {
+            guard item.bytes.count <= 512 * 1024 * 1024, item.bytes.count <= remainingBytes else {
+                throw WorkerError.resourceLimit
+            }
+            remainingBytes -= item.bytes.count
+        }
         let attempt = root.appendingPathComponent(scope.jobID.uuidString.lowercased())
             .appendingPathComponent(scope.attemptID.uuidString.lowercased())
         let inputPath = attempt.appendingPathComponent("inputs")
@@ -129,8 +146,10 @@ public struct WorkerClient: Sendable {
         for item in inputs {
             guard !item.filename.isEmpty, ![".", ".."].contains(item.filename),
                   item.filename.utf8.allSatisfy({ (45...46).contains($0) || (48...57).contains($0)
-                      || (65...90).contains($0) || $0 == 95 || (97...122).contains($0) }),
-                  item.bytes.count <= 512 * 1024 * 1024 else { throw WorkerError.protocolFailure }
+                      || (65...90).contains($0) || $0 == 95 || (97...122).contains($0) }) else {
+                throw WorkerError.protocolFailure
+            }
+            try Task.checkCancellation()
             try item.bytes.write(to: inputPath.appendingPathComponent(item.filename), options: .withoutOverwriting)
         }
         let capabilities: JSONValue = .object([
@@ -162,48 +181,77 @@ public struct WorkerClient: Sendable {
             if worker.isRunning { worker.terminate() }
             try? reader.close()
         }
-        var transport = RPCTransport(writer: writer, reader: reader)
-        _ = try transport.call("worker.hello", params: .object([
+        var transport = try RPCTransport(writer: writer, reader: reader)
+        let hello = try transport.call("worker.hello", params: .object([
             "protocol_version": .string("1.0.0"), "app_build": .string("0.1.0-dev"),
             "supported_schema_versions": .array([.string("1.0.0")]),
             "operation_version": .string("tg-color-1"), "capability_limit": .number(8_388_608)
         ]), timeout: 5)
+        guard hello["protocol_version"] == .string("1.0.0"),
+              hello["schema_version"] == .string("1.0.0"),
+              hello["supported_schema_versions"]?.arrayValue?.contains(.string("1.0.0")) == true,
+              hello["operation_version"] == .string("tg-color-1") else { throw WorkerError.incompatibleVersion }
+        guard hello["adapter_capabilities"]?["methods"]?.arrayValue?.contains(.string(method)) == true else {
+            throw WorkerError.rejection("The analysis worker does not support this request.")
+        }
+        let timeout: TimeInterval
+        switch method {
+        case "analysis.shots", "analysis.shot_histograms": timeout = 600
+        case "analysis.describe", "analysis.retrieve": timeout = 120
+        default: timeout = 60
+        }
         do {
             return try transport.call(method, params: .object([
                 "schema_version": .string("1.0.0"), "scope": scope.json, "payload": payload
-            ]), timeout: 60)
+            ]), timeout: timeout)
         } catch is CancellationError {
             try? transport.send("worker.cancel", id: UUIDv7.make(), params: .object([
                 "job_id": .uuid(scope.jobID), "attempt_id": .uuid(scope.attemptID),
                 "reason": .string("user_cancelled"), "schema_version": .string("1.0.0")
-            ]))
+            ]), before: ProcessInfo.processInfo.systemUptime + 0.025, checkTask: false)
             throw CancellationError()
         }
     }
 }
 
-private struct RPCTransport {
+struct RPCTransport {
     let writer: FileHandle
     let reader: FileHandle
     private var pending = Data()
 
-    init(writer: FileHandle, reader: FileHandle) {
+    init(writer: FileHandle, reader: FileHandle) throws {
+        let fd = writer.fileDescriptor
+        let flags = fcntl(fd, F_GETFL)
+        guard flags != -1, fcntl(fd, F_SETFL, flags | O_NONBLOCK) != -1,
+              fcntl(fd, F_SETNOSIGPIPE, 1) != -1 else { throw WorkerError.protocolFailure }
         self.writer = writer
         self.reader = reader
     }
 
-    func send(_ method: String, id: UUID, params: JSONValue) throws {
+    func send(_ method: String, id: UUID, params: JSONValue, before deadline: TimeInterval,
+              checkTask: Bool = true) throws {
         let data = try CanonicalJSON.encode(JSONValue.object([
             "jsonrpc": .string("2.0"), "id": .uuid(id), "method": .string(method), "params": params
         ]))
         guard data.count <= 8_388_608 else { throw WorkerError.protocolFailure }
-        try writer.write(contentsOf: Data("Content-Length: \(data.count)\r\n\r\n".utf8) + data)
+        let frame = Data("Content-Length: \(data.count)\r\n\r\n".utf8) + data
+        let fd = writer.fileDescriptor
+        try frame.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+            var sent = 0
+            while sent < raw.count {
+                try wait(fd: fd, events: Int16(POLLOUT), before: deadline, checkTask: checkTask)
+                let written = Darwin.write(fd, raw.baseAddress!.advanced(by: sent), raw.count - sent)
+                if written == -1, errno == EAGAIN || errno == EINTR { continue }
+                guard written > 0 else { throw WorkerError.protocolFailure }
+                sent += written
+            }
+        }
     }
 
     mutating func call(_ method: String, params: JSONValue, timeout: TimeInterval) throws -> JSONValue {
         let id = UUIDv7.make()
-        try send(method, id: id, params: params)
         let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        try send(method, id: id, params: params, before: deadline)
         while true {
             let response = try readFrame(before: deadline)
             guard response["jsonrpc"] == .string("2.0") else { throw WorkerError.protocolFailure }
@@ -247,17 +295,23 @@ private struct RPCTransport {
 
     private mutating func fill(before deadline: TimeInterval) throws {
         let fd = reader.fileDescriptor
-        var event = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        try wait(fd: fd, events: Int16(POLLIN), before: deadline)
+        var bytes = [UInt8](repeating: 0, count: 16_384)
+        let count = bytes.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+        guard count > 0 else { throw WorkerError.protocolFailure }
+        pending.append(contentsOf: bytes.prefix(count))
+    }
+
+    private func wait(fd: Int32, events: Int16, before deadline: TimeInterval, checkTask: Bool = true) throws {
+        var event = pollfd(fd: fd, events: events, revents: 0)
         while true {
-            try Task.checkCancellation()
-            guard ProcessInfo.processInfo.systemUptime < deadline else { throw WorkerError.timeout }
-            let ready = Darwin.poll(&event, 1, 100)
+            if checkTask { try Task.checkCancellation() }
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            guard remaining > 0 else { throw WorkerError.timeout }
+            let milliseconds = Int32(ceil(min(remaining, 0.1) * 1_000))
+            let ready = Darwin.poll(&event, 1, milliseconds)
             if ready == 0 || (ready == -1 && errno == EINTR) { continue }
-            guard ready > 0 else { throw WorkerError.protocolFailure }
-            var bytes = [UInt8](repeating: 0, count: 16_384)
-            let count = bytes.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
-            guard count > 0 else { throw WorkerError.protocolFailure }
-            pending.append(contentsOf: bytes.prefix(count))
+            guard ready > 0, event.revents & events != 0 else { throw WorkerError.protocolFailure }
             return
         }
     }
