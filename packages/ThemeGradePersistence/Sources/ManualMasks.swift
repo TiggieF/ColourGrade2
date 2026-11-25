@@ -40,6 +40,22 @@ public struct SavedManualMask: Identifiable, Sendable {
     public let sourceRange: RationalRange
     public let previewMapping: MaskPreviewMapping
     public let plane: MaskPlane
+    public let correction: ManualMaskCorrection?
+}
+
+public struct ManualMaskCorrection: Sendable, Equatable {
+    public let regionID: UUID
+    public let priorManifestDigest: String
+
+    public init(regionID: UUID, priorManifestDigest: String) {
+        self.regionID = regionID
+        self.priorManifestDigest = priorManifestDigest
+    }
+}
+
+public struct MaskRetrackPlan: Sendable {
+    public let sourceRange: RationalRange
+    public let additionalAnchorManifestDigests: [String]
 }
 
 private struct ManualMaskCapture: Codable {
@@ -87,7 +103,8 @@ extension ProjectCoordinator {
     /// Stores one native user-drawn region as a proposed, immutable source sample.
     public func saveManualMask(projectID: UUID, expectedRevision: Int64, frame: ManualMaskFrame, label: String,
                                edits: [ManualMaskEdit], viewport: MaskViewRect, featherRadius: Double = 0,
-                               previewSourceURL: URL? = nil, commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
+                               correction: ManualMaskCorrection? = nil, previewSourceURL: URL? = nil,
+                               commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
         let label = try Self.validatedName(label, max: 120)
         let size = try maskSize(frame)
         let mapping = try MaskPreviewMapping(aspectFitIn: viewport, orientedSourceWidth: frame.orientedWidth,
@@ -103,13 +120,17 @@ extension ProjectCoordinator {
         }
         let coverageDigest = ContentDigest.sha256(coverage)
         let orientationDigest = ContentDigest.sha256(orientationBytes)
-        let payload: [String: WireValue] = [
+        var payload: [String: WireValue] = [
             "capture_sha256": .string(ContentDigest.sha256(captureBytes)), "source_asset_id": .uuid(frame.sourceAssetID),
             "source_media_digest": .string(frame.sourceMediaDigest), "orientation_transform_digest": .string(orientationDigest),
             "frame_index_digest": .string(frame.frameIndexDigest), "sample_index": .int(Int64(frame.sampleIndex)),
             "pts": try WireValue.encode(frame.pts), "label": .string(label), "mask_blob_sha256": .string(coverageDigest),
             "feather_radius_px": .number(featherRadius)
         ]
+        if let correction {
+            payload["corrected_region_id"] = .uuid(correction.regionID)
+            payload["corrected_manifest_sha256"] = .string(correction.priorManifestDigest)
+        }
         return try mutation(commandID: commandID, type: "SaveManualMask", projectID: projectID,
                             expectedRevision: expectedRevision, payload: payload) { _, now in
             let range = try validatedMaskSample(projectID: projectID, frame: frame)
@@ -122,9 +143,24 @@ extension ProjectCoordinator {
                 _ = try sourceURL(assetID: frame.sourceAssetID)
             }
             let shot = try manualMaskShot(projectID: projectID, frame: frame, range: range)
-            let trackID = Self.newID()
             let revisionID = Self.newID()
-            let regionID = Self.newID()
+            let trackID: UUID
+            let regionID: UUID
+            if let correction {
+                guard featherRadius == 0,
+                      let original = try trackedMasks(projectID: projectID, frame: frame).first(where: {
+                          $0.regionID == correction.regionID && $0.manifestDigest == correction.priorManifestDigest
+                      }), original.sample(at: frame) != nil, original.bundle.size == size, original.label == label,
+                      try required("SELECT shot_id FROM mask_tracks WHERE id=?", [.uuid(original.bundle.maskTrackID)],
+                                   label: "Tracking correction shot").id("shot_id") == shot.id else {
+                    throw PersistenceError.conflict("The correction must use the same tracked region, source interval and shot.")
+                }
+                trackID = original.bundle.maskTrackID
+                regionID = original.regionID
+            } else {
+                trackID = Self.newID()
+                regionID = Self.newID()
+            }
             let confidence = Data(repeating: 255, count: coverage.count)
             let confidenceDigest = try register(confidence, mediaType: "application/octet-stream", role: "mask_confidence", at: now)
             _ = try register(coverage, mediaType: "application/octet-stream", role: "mask_coverage", at: now)
@@ -133,11 +169,12 @@ extension ProjectCoordinator {
             let version = "native_manual_mask_v1"
             let implementation = try registerJSON(["implementation": version, "execution": "native_in_process"],
                                                   role: "mask_implementation", at: now)
-            let config: [String: WireValue] = [
+            var config: [String: WireValue] = [
                 "schema_version": "1.0.0", "maximum_dimension": .int(Int64(MaskRasterSize.maximumDimension)),
                 "coverage": "u16le_top_left", "sampling": "texel_centers", "feather": "gaussian_zero_exterior_v1",
                 "capture_sha256": .string(captureDigest)
             ]
+            if let correction { config["corrected_manifest_sha256"] = .string(correction.priorManifestDigest) }
             let configDigest = try registerJSON(config, role: "mask_adapter_config", at: now)
             let binding = MaskSourceBinding(sourceAssetID: frame.sourceAssetID, sourceMediaDigest: frame.sourceMediaDigest,
                                             frameIndexDigest: frame.frameIndexDigest, orientationTransformDigest: orientationDigest)
@@ -160,15 +197,21 @@ extension ProjectCoordinator {
             try edge(configDigest, captureDigest, role: "manual_mask_capture")
 
             let span = try Self.indexedRange(range)
-            try db.execute("INSERT INTO mask_tracks(id,source_asset_id,shot_id,created_at) VALUES(?,?,?,?)",
-                           [.uuid(trackID), .uuid(frame.sourceAssetID), .uuid(shot.id), .text(now)])
+            if let correction {
+                try edge(manifest, correction.priorManifestDigest, role: "corrected_mask_bundle")
+            } else {
+                try db.execute("INSERT INTO mask_tracks(id,source_asset_id,shot_id,created_at) VALUES(?,?,?,?)",
+                               [.uuid(trackID), .uuid(frame.sourceAssetID), .uuid(shot.id), .text(now)])
+            }
             try db.execute("""
                 INSERT INTO mask_revisions(id,mask_track_id,manifest_sha256,start_ticks,end_ticks,timescale,created_at)
                 VALUES(?,?,?,?,?,?,?)
                 """, [.uuid(revisionID), .uuid(trackID), .text(manifest), .int(span.start), .int(span.end),
                       .int(span.scale), .text(now)])
-            try db.execute("INSERT INTO regions(id,clip_instance_id,mask_track_id,label) VALUES(?,?,?,?)",
-                           [.uuid(regionID), .uuid(frame.clipID), .uuid(trackID), .text(label)])
+            if correction == nil {
+                try db.execute("INSERT INTO regions(id,clip_instance_id,mask_track_id,label) VALUES(?,?,?,?)",
+                               [.uuid(regionID), .uuid(frame.clipID), .uuid(trackID), .text(label)])
+            }
             return Mutation(bindings: ["clip": frame.clipID, "region": regionID, "mask_revision": revisionID], semantic: true)
         }
     }
@@ -177,13 +220,14 @@ extension ProjectCoordinator {
         try locked {
             let asset = try validatedMaskOccurrence(projectID: projectID, frame: frame)
             let rows = try db.query(Self.maskRevisionRows + """
-                WHERE g.clip_instance_id=? ORDER BY r.created_at DESC,r.id DESC
+                WHERE g.clip_instance_id=? ORDER BY r.created_at DESC,r.rowid DESC
                 """, [.uuid(frame.clipID)])
             let candidates = try rows.filter { try maskRange($0).start == frame.pts }
             guard !candidates.isEmpty else { return [] }
             let range = try validatedMaskSample(frame: frame, asset: asset)
             var masks: [SavedManualMask] = []
             var positionByRegion: [UUID: Int] = [:]
+            var anchorByRegion: [UUID: [String]] = [:]
             for row in candidates {
                 let bundle = try maskBundle(row)
                 guard bundle.creationMethod == .manual else { continue }
@@ -191,14 +235,60 @@ extension ProjectCoordinator {
                 // Drawing context is immutable even if this occurrence is remapped later.
                 guard capture.mappingVersionID == frame.mappingID.uuidString.lowercased() else { continue }
                 let mask = try readManualMask(row, frame: frame, range: range, capture: capture, bundle: bundle)
+                let anchor = [bundle.adapterConfigDigest, mask.plane.sha256]
                 if let position = positionByRegion[mask.id] {
-                    if mask.reviewState == .approved && masks[position].reviewState != .approved { masks[position] = mask }
+                    if mask.reviewState == .approved, masks[position].reviewState != .approved,
+                       anchorByRegion[mask.id] == anchor { masks[position] = mask }
                 } else {
                     positionByRegion[mask.id] = masks.count
+                    anchorByRegion[mask.id] = anchor
                     masks.append(mask)
                 }
             }
             return masks
+        }
+    }
+
+    /// Restricts a correction to the prior tracked range and includes its nearest approved anchors.
+    public func planMaskRetrack(projectID: UUID, frame: ManualMaskFrame, regionID: UUID,
+                                approvedAnchorDigest: String) throws -> MaskRetrackPlan {
+        try locked {
+            guard let anchor = try manualMasks(projectID: projectID, frame: frame).first(where: { $0.id == regionID }),
+                  anchor.reviewState == .approved, anchor.manifestDigest == approvedAnchorDigest,
+                  let correction = anchor.correction,
+                  let original = try trackedMasks(projectID: projectID, frame: frame).first(where: {
+                      $0.regionID == regionID && $0.manifestDigest == correction.priorManifestDigest
+                  }), original.sample(at: frame) != nil else { throw MaskBundleError.reviewRequired }
+            let rows = try db.query(Self.maskRevisionRows + "WHERE g.id=? AND g.clip_instance_id=?",
+                                    [.uuid(regionID), .uuid(frame.clipID)])
+            var approvedIndices = Set<Int>()
+            for row in rows {
+                let bundle = try maskBundle(row)
+                guard bundle.creationMethod == .manual, bundle.reviewState == .approved, bundle.featherRadiusPx == 0,
+                      let sample = bundle.samples.first, original.frameRange.contains(sample.sampleIndex) else { continue }
+                approvedIndices.insert(sample.sampleIndex)
+            }
+            let earlier = approvedIndices.filter { $0 < frame.sampleIndex }.sorted(by: >)
+            let later = approvedIndices.filter { frame.sampleIndex < $0 }.sorted()
+            func nearest(_ candidates: [Int]) throws -> (Int, String)? {
+                for index in candidates {
+                    let sample = original.bundle.samples[index - original.frameRange.lowerBound]
+                    let candidate = ManualMaskFrame(clipID: frame.clipID, mappingID: frame.mappingID,
+                        sourceAssetID: frame.sourceAssetID, sourceMediaDigest: frame.sourceMediaDigest,
+                        frameIndexDigest: frame.frameIndexDigest, orientation: frame.orientation,
+                        orientedWidth: frame.orientedWidth, orientedHeight: frame.orientedHeight, sampleIndex: index, pts: sample.pts)
+                    if let mask = try manualMasks(projectID: projectID, frame: candidate).first(where: { $0.id == regionID }),
+                       mask.reviewState == .approved, mask.featherRadius == 0 { return (index, mask.manifestDigest) }
+                }
+                return nil
+            }
+            let first = try nearest(earlier)
+            let last = try nearest(later)
+            let start = first?.0 ?? original.frameRange.lowerBound
+            let end = last.map { $0.0 + 1 } ?? original.frameRange.upperBound
+            guard end - start >= 2 else { throw MaskBundleError.invalidReview }
+            return try MaskRetrackPlan(sourceRange: original.sourceRange(for: start..<end),
+                                       additionalAnchorManifestDigests: [first?.1, last?.1].compactMap { $0 })
         }
     }
 
@@ -281,30 +371,48 @@ extension ProjectCoordinator {
         }
         let mapping = try capture.validatedMapping(frame: frame)
         let captureDigest = ContentDigest.sha256(try CanonicalJSON.encode(capture))
-        guard try jsonArtifact(bundle.adapterConfigDigest).objectValue?["capture_sha256"]?.stringValue == captureDigest else {
+        let config = try jsonArtifact(bundle.adapterConfigDigest).objectValue
+        guard config?["capture_sha256"]?.stringValue == captureDigest else {
             throw PersistenceError.corrupt("Manual mask manifest does not bind its authoring context")
         }
         let exact = MaskFrameIdentity(sampleIndex: frame.sampleIndex, pts: frame.pts)
         try bundle.validateCoverage([exact], boundTo: binding, forFinalExport: false)
         let dependencies = try db.query("SELECT role,child_sha256 FROM blob_edges WHERE parent_sha256=?", [.text(digest)])
-        let required: [String: String] = [
+        let requiredDependencies: [String: String] = [
             "mask_coverage": entry.maskBlobSHA256, "mask_confidence": entry.confidenceBlobSHA256,
             "frame_index": frame.frameIndexDigest, "orientation_transform": orientationDigest,
             "mask_implementation": bundle.workerBuildDigest, "mask_adapter_config": bundle.adapterConfigDigest
         ]
-        for (role, child) in required {
+        for (role, child) in requiredDependencies {
             guard try dependencies.contains(where: { try $0.text("role") == role && $0.text("child_sha256") == child }) else {
                 throw PersistenceError.corrupt("Missing manual mask artifact dependency")
             }
+        }
+        let correction: ManualMaskCorrection?
+        let regionID = try row.id("region_id")
+        if let value = config?["corrected_manifest_sha256"] {
+            guard let correctedDigest = value.stringValue, bundle.featherRadiusPx == 0,
+                  try dependencies.contains(where: { try $0.text("role") == "corrected_mask_bundle"
+                          && $0.text("child_sha256") == correctedDigest }) else { throw MaskBundleError.sourceMismatch }
+            let previous = try required(Self.maskRevisionRows + "WHERE g.id=? AND g.clip_instance_id=? AND r.manifest_sha256=?",
+                [.uuid(regionID), .uuid(frame.clipID), .text(correctedDigest)], label: "Tracked correction source")
+            let original = try maskBundle(previous)
+            guard original.creationMethod == .farnebackV1, original.maskTrackID == bundle.maskTrackID,
+                  original.binding == binding, original.samples.contains(where: { $0.frame == exact }) else {
+                throw MaskBundleError.sourceMismatch
+            }
+            correction = ManualMaskCorrection(regionID: regionID, priorManifestDigest: correctedDigest)
+        } else {
+            correction = nil
         }
         let planes = try bundle.loadPlanes(for: exact, forFinalExport: false, read: artifact)
         guard planes.confidence.littleEndianBytes.allSatisfy({ $0 == 255 }),
               planes.coverage.littleEndianBytes.contains(where: { $0 != 0 }) else {
             throw PersistenceError.corrupt("Manual anchor coverage or confidence plane is invalid")
         }
-        return try SavedManualMask(id: row.id("region_id"), label: row.text("label"), manifestDigest: digest,
+        return try SavedManualMask(id: regionID, label: row.text("label"), manifestDigest: digest,
                                    reviewState: bundle.reviewState, featherRadius: bundle.featherRadiusPx, sourceRange: range,
-                                   previewMapping: mapping, plane: planes.coverage)
+                                   previewMapping: mapping, plane: planes.coverage, correction: correction)
     }
 
     func validateManualMaskReview(_ row: SQLRow, frame: ManualMaskFrame, range: RationalRange, bundle: MaskBundle) throws {

@@ -8,6 +8,7 @@ struct VideoWorkspace: View {
     @State private var sceneMatch: SceneMatchSelection?
     @State private var maskMode = false
     @State private var maskEditor = VideoMaskEditor()
+    @State private var trackedEditor = VideoTrackedMaskEditor()
 
     private struct SpokenContext: Equatable {
         let clipID: UUID
@@ -52,7 +53,10 @@ struct VideoWorkspace: View {
                                !video.preparingPreview, !video.showingPreviousPreview, !video.playing,
                                !video.displayedSourcePixels {
                                 VideoMaskPreview(image: image, frame: frame, editor: maskEditor,
-                                                 acceptsDrawing: video.readyForMaskDrawing && maskEditor.frame == frame)
+                                                 overlay: maskEditor.hasDrawing || trackedEditor.selectedID == nil
+                                                    ? maskEditor.overlay : trackedEditor.overlay(at: frame),
+                                                 acceptsDrawing: video.readyForMaskDrawing && maskEditor.frame == frame
+                                                    && (trackedEditor.selected == nil || maskEditor.correction != nil))
                             } else {
                                 previewImage(image)
                             }
@@ -116,7 +120,10 @@ struct VideoWorkspace: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         if maskMode {
-                            VideoMaskControls(editor: maskEditor, video: video)
+                            VideoTrackedMaskControls(editor: trackedEditor, drawing: maskEditor, video: video)
+                            if trackedEditor.selected == nil || maskEditor.correction != nil {
+                                VideoMaskControls(editor: maskEditor, tracked: trackedEditor, video: video)
+                            }
                             Divider()
                         }
                         Picker("Adjustment scope", selection: $video.scope) {
@@ -183,7 +190,9 @@ struct VideoWorkspace: View {
         }
         .task(id: maskMode && !video.playing ? video.manualMaskFrame : nil) {
             maskEditor.load(maskMode && !video.playing ? video.manualMaskFrame : nil, from: video)
+            if maskMode && !video.playing { trackedEditor.load(in: video) }
         }
+        .onChange(of: maskMode) { if maskMode { trackedEditor.load(in: video, force: true) } }
         .sheet(item: $sceneMatch) { selection in
             SceneMatchSheet(selection: selection, confirm: video.matchSceneExposure)
         }
@@ -204,6 +213,17 @@ struct VideoWorkspace: View {
         GeometryReader { layout in
             ZStack(alignment: .leading) {
                 RoundedRectangle(cornerRadius: 4).fill(.quaternary)
+                if maskMode, let revision = trackedEditor.selected {
+                    let scale = layout.size.width / CGFloat(model.frameCount)
+                    Rectangle().fill(Color.accentColor.opacity(0.24))
+                        .frame(width: scale * CGFloat(revision.frameRange.count))
+                        .offset(x: scale * CGFloat(revision.frameRange.lowerBound))
+                    ForEach(revision.reviewSpans) { span in
+                        Rectangle().fill(.orange.opacity(0.8))
+                            .frame(width: max(2, scale * CGFloat(span.frames.count)))
+                            .offset(x: scale * CGFloat(span.frames.lowerBound))
+                    }
+                }
                 ForEach(model.cuts.sorted(), id: \.self) { cut in
                     Rectangle().fill(.secondary).frame(width: 2)
                         .offset(x: layout.size.width * CGFloat(cut) / CGFloat(model.frameCount))
@@ -212,6 +232,6 @@ struct VideoWorkspace: View {
                     .offset(x: layout.size.width * CGFloat(model.sample) / CGFloat(model.frameCount))
             }
         }.frame(height: 18).padding(.horizontal, 12).padding(.bottom, 10)
-            .accessibilityLabel("Shot map, \(model.cuts.count) boundaries")
+            .accessibilityLabel("Shot map, \(model.cuts.count) boundaries, \(maskMode ? trackedEditor.selected?.reviewSpans.count ?? 0 : 0) mask review markers")
     }
 }

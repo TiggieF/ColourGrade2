@@ -112,9 +112,59 @@ enum VideoTrackingVerification {
             _ = try bundle.loadPlanes(for: sample.frame, forFinalExport: false, read: reopened.artifact)
         }
         try reopened.verifyIntegrity()
+        let correctionFrame = ManualMaskFrame(clipID: clip.id, mappingID: clip.mappingID, sourceAssetID: asset.id,
+            sourceMediaDigest: source.sha256, frameIndexDigest: frameIndexDigest, orientation: source.orientation,
+            orientedWidth: source.orientedWidth, orientedHeight: source.orientedHeight,
+            sampleIndex: frames[3].sampleIndex, pts: frames[3].pts)
+        try await verifyReviewAndCorrection(projectID: project.id, clip: clip, anchor: anchor, measuredFrame: correctionFrame,
+                                            published: published, state: reopened, worker: worker)
         print("native tracking passed: 3 exact VFR samples, \(bundle.size.width)×\(bundle.size.height), orientation \(source.orientation), \(published.reviewState.rawValue), \(published.reviewSpans.count) review spans")
         print("native tracking rejected an off-index range, stale project revision, unavailable worker and changed source")
         print("cancellation after worker capture left no published revision")
+    }
+
+    private static func verifyReviewAndCorrection(projectID: UUID, clip: ClipRecord, anchor: ManualMaskFrame,
+                                                  measuredFrame: ManualMaskFrame, published: SavedTrackedMask,
+                                                  state: ProjectCoordinator, worker: WorkerClient) async throws {
+        guard let revision = try state.trackedMasks(projectID: projectID, frame: anchor).first(where: { $0.id == published.revisionID }),
+              let originalPlane = try revision.coverage(at: measuredFrame, read: state.artifact),
+              revision.frameRange == 1..<4, revision.sample(at: anchor)?.visibility == .visible else {
+            throw MaskBundleError.sourceMismatch
+        }
+        let approvedFrame = try revision.sourceRange(for: 2..<3)
+        let reviewed = try state.reviewMaskRevision(projectID: projectID, expectedRevision: 3, frame: anchor,
+            regionID: revision.regionID, priorManifestDigest: revision.manifestDigest, sourceRange: approvedFrame)
+        guard let approved = try state.trackedMasks(projectID: projectID, frame: anchor).first(where: { $0.id == reviewed.maskRevisionID }),
+              approved.frameRange == 2..<3, approved.bundle.reviewState == .approved else {
+            throw MaskBundleError.reviewRequired
+        }
+        _ = try state.saveManualMask(projectID: projectID, expectedRevision: 3, frame: measuredFrame, label: revision.label,
+            edits: [ManualMaskEdit(operation: .add, shape: .box(from: MaskPoint(x: 0.2, y: 0.25), to: MaskPoint(x: 0.45, y: 0.55)))],
+            viewport: MaskViewRect(x: 0, y: 0, width: 288, height: 512),
+            correction: ManualMaskCorrection(regionID: revision.regionID, priorManifestDigest: revision.manifestDigest))
+        guard let pending = try state.manualMasks(projectID: projectID, frame: measuredFrame).first,
+              pending.id == revision.regionID, pending.reviewState == .proposed else { throw MaskBundleError.invalidReview }
+        _ = try state.reviewMaskRevision(projectID: projectID, expectedRevision: 4, frame: measuredFrame,
+            regionID: pending.id, priorManifestDigest: pending.manifestDigest, sourceRange: pending.sourceRange)
+        guard let newAnchor = try state.manualMasks(projectID: projectID, frame: measuredFrame).first else {
+            throw MaskBundleError.reviewRequired
+        }
+        let plan = try state.planMaskRetrack(projectID: projectID, frame: measuredFrame, regionID: newAnchor.id,
+                                             approvedAnchorDigest: newAnchor.manifestDigest)
+        let request = VideoMaskTracking.Request(projectID: projectID, expectedRevision: 4, clip: clip,
+            anchor: measuredFrame, regionID: newAnchor.id, priorManifestDigest: newAnchor.manifestDigest,
+            sourceRange: plan.sourceRange, revisionID: UUIDv7.make(),
+            additionalAnchorManifestDigests: plan.additionalAnchorManifestDigests)
+        let retracked = try await VideoMaskTracking.run(request, state: state, worker: worker)
+        guard let updated = try state.trackedMasks(projectID: projectID, frame: measuredFrame).first(where: { $0.id == retracked.revisionID }),
+              updated.bundle.maskTrackID == revision.bundle.maskTrackID, updated.frameRange == 2..<4,
+              updated.bundle.samples.map(\.provenance.kind) == [.manualAnchor, .manualAnchor],
+              try updated.coverage(at: measuredFrame, read: state.artifact)?.sha256 == newAnchor.plane.sha256,
+              originalPlane.sha256 != newAnchor.plane.sha256, try state.clip(id: clip.id) == clip else {
+            throw ContractError.invalid("Correction did not create a new same-track proposal with exact approved anchors.")
+        }
+        try state.verifyIntegrity()
+        print("tracked review passed: exact partial approval and same-track two-anchor correction on the rotated VFR source")
     }
 
     private nonisolated static func cancelCurrentTracking(_ checkpoint: PersistenceCheckpoint) {

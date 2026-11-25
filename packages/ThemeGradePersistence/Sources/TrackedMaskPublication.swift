@@ -17,7 +17,8 @@ private struct TrackedMaskPlan {
     let clip: ClipRecord
     let project: ProjectRecord
     let expectation: MaskTrackingExpectation
-    let anchor: MaskBundleSample
+    let anchors: [MaskBundleSample]
+    let additionalAnchorDigests: [String]
     let trackRevisions: [String]
     let sourceRange: RationalRange
     let payload: JSONValue
@@ -29,10 +30,14 @@ extension ProjectCoordinator {
     /// Proxy bytes are ordered, oriented working-linear RGBA32LE at the anchor's raster size.
     public func trackMaskChunk(worker: WorkerClient, projectID: UUID, expectedRevision: Int64, clipID: UUID,
                                regionID: UUID, priorManifestDigest: String, revisionID: UUID,
-                               sourceRange: RationalRange, workingLinearProxies: [Data]) throws -> SavedTrackedMask {
+                               sourceRange: RationalRange, workingLinearProxies: [Data],
+                               additionalAnchorManifestDigests: [String] = []) throws -> SavedTrackedMask {
         try Task.checkCancellation()
         try Self.validateID(revisionID)
+        let additionalAnchors = additionalAnchorManifestDigests.sorted()
         guard ContentStore.isDigest(priorManifestDigest), (1...7_200).contains(workingLinearProxies.count),
+              additionalAnchors.count <= 2, Set(additionalAnchors).count == additionalAnchors.count,
+              !additionalAnchors.contains(priorManifestDigest), additionalAnchors.allSatisfy(ContentStore.isDigest),
               workingLinearProxies.allSatisfy({ (16...512 * 512 * 16).contains($0.count) }),
               workingLinearProxies.reduce(Int64(0), { $0 + Int64($1.count) }) <= 4 * 1024 * 1024 * 1024 else {
             throw PersistenceError.invalid("Tracking input exceeds the single-chunk budget.")
@@ -45,12 +50,16 @@ extension ProjectCoordinator {
             try Task.checkCancellation()
             return proxy.reference
         }
-        let request: JSONValue = .object([
+        var requestFields: [String: JSONValue] = [
             "project_id": .uuid(projectID), "project_revision": .string(String(expectedRevision)),
             "clip_instance_id": .uuid(clipID), "region_id": .uuid(regionID),
             "prior_manifest_sha256": .string(priorManifestDigest), "revision_id": .uuid(revisionID),
             "source_range": try CanonicalJSON.value(sourceRange), "proxies": .array(references)
-        ])
+        ]
+        if !additionalAnchors.isEmpty {
+            requestFields["additional_anchor_manifest_sha256s"] = .array(additionalAnchors.map(JSONValue.string))
+        }
+        let request = JSONValue.object(requestFields)
         let requestDigest = ContentDigest.sha256(try CanonicalJSON.encode(request))
         if let saved = try locked({
             try trackedMaskReplay(projectID: projectID, clipID: clipID, regionID: regionID,
@@ -61,7 +70,7 @@ extension ProjectCoordinator {
             try makeTrackedMaskPlan(projectID: projectID, expectedRevision: expectedRevision, clipID: clipID,
                                     regionID: regionID, priorDigest: priorManifestDigest, revisionID: revisionID,
                                     range: sourceRange, proxies: proxies, references: references,
-                                    byteLengths: workingLinearProxies.map(\.count))
+                                    byteLengths: workingLinearProxies.map(\.count), additionalAnchorDigests: additionalAnchors)
         }
         _ = try sourceURL(assetID: plan.clip.sourceAssetID)
         let snapshot = try CanonicalJSON.encode(JSONValue.object([
@@ -89,7 +98,7 @@ extension ProjectCoordinator {
                 // The native verifier supplies each plane. Install the bytes without publishing SQLite references.
                 guard try store.put(bytes) == digest else { throw MaskBundleError.planeDigestMismatch }
             }
-            try checkTrackedAnchor(output.bundle, against: plan.anchor)
+            try checkTrackedAnchors(output.bundle, against: plan.anchors)
             try faultInjector?(.afterTrackingCapture)
             try Task.checkCancellation()
             let sourceIsCurrent = (try? sourceURL(assetID: plan.clip.sourceAssetID)) != nil
@@ -124,44 +133,47 @@ extension ProjectCoordinator {
 
     private func makeTrackedMaskPlan(projectID: UUID, expectedRevision: Int64, clipID: UUID, regionID: UUID,
                                      priorDigest: String, revisionID: UUID, range: RationalRange, proxies: [WorkerInput],
-                                     references: [JSONValue], byteLengths: [Int]) throws -> TrackedMaskPlan {
+                                     references: [JSONValue], byteLengths: [Int],
+                                     additionalAnchorDigests: [String]) throws -> TrackedMaskPlan {
         let project = try self.project(id: projectID)
         guard project.revision == expectedRevision else {
             throw PersistenceError.stale(expected: expectedRevision, actual: project.revision)
         }
         let clip = try requireClip(clipID, projectID: projectID)
         let asset = try self.asset(id: clip.sourceAssetID)
-        let row = try required(Self.maskRevisionRows + "WHERE g.id=? AND g.clip_instance_id=? AND r.manifest_sha256=?",
-                               [.uuid(regionID), .uuid(clipID), .text(priorDigest)], label: "Tracking anchor")
-        let prior = try maskBundle(row)
-        let shot = try maskRange(row, prefix: "shot_")
+        let (prior, primaryAnchor, priorShot) = try trackingAnchor(clip: clip, asset: asset, regionID: regionID,
+                                                                  digest: priorDigest, range: range)
+        let anchors = try ([primaryAnchor] + additionalAnchorDigests.map { digest in
+            let (bundle, anchor, shot) = try trackingAnchor(clip: clip, asset: asset, regionID: regionID,
+                                                           digest: digest, range: range)
+            guard bundle.maskTrackID == prior.maskTrackID, bundle.binding == prior.binding,
+                  bundle.size == prior.size, shot == priorShot else { throw MaskBundleError.sourceMismatch }
+            return anchor
+        }).sorted { $0.sampleIndex < $1.sampleIndex }
+        guard Set(anchors.map(\.sampleIndex)).count == anchors.count, let source = asset.sourceRange,
+              let index = asset.frameIndexDigest else { throw MaskBundleError.sourceMismatch }
         let occurrence = try clipSourceRange(clipID: clipID)
-        guard let anchor = prior.samples.first, let source = asset.sourceRange, let index = asset.frameIndexDigest,
-              prior.creationMethod == .manual, prior.featherRadiusPx == 0,
-              prior.reviewState == .approved,
-              range.start <= anchor.pts, anchor.pts < range.end,
-              occurrence.start <= range.start, range.end <= occurrence.end,
-              shot.start <= range.start, range.end <= shot.end else {
-            throw PersistenceError.invalid("Tracking needs one approved, unfeathered manual anchor in the same occurrence and shot.")
+        guard occurrence.start <= range.start, range.end <= occurrence.end,
+              priorShot.start <= range.start, range.end <= priorShot.end else {
+            throw PersistenceError.invalid("Select frames within the approved tracking shot and occurrence.")
+        }
+        if let liveShotMap = try currentShotMap(projectID: projectID, clipID: clipID) {
+            guard liveShotMap.shots.contains(where: { $0.range.start <= range.start && range.end <= $0.range.end }) else {
+                throw PersistenceError.invalid("Select frames within one current shot.")
+            }
         }
         let span = try Self.indexedRange(range)
         let duration = span.end.subtractingReportingOverflow(span.start)
         guard !duration.overflow, duration.partialValue <= 120 * span.scale else {
             throw PersistenceError.invalid("Tracking covers at most 120 source seconds per chunk.")
         }
-        let anchorFrame = ManualMaskFrame(clipID: clipID, mappingID: clip.mappingID, sourceAssetID: asset.id,
-            sourceMediaDigest: asset.sha256, frameIndexDigest: index, orientation: asset.orientation,
-            orientedWidth: asset.width, orientedHeight: asset.height, sampleIndex: anchor.sampleIndex, pts: anchor.pts)
-        _ = try validatedMaskOccurrence(projectID: projectID, frame: anchorFrame)
-        let anchorRange = try maskRange(row)
-        try validateManualMaskReview(row, frame: anchorFrame, range: anchorRange, bundle: prior)
-        _ = try authenticateMaskForFinalExport(projectID: projectID, clipID: clipID, mappingID: clip.mappingID,
-            regionID: regionID, manifestDigest: priorDigest, sourceBinding: prior.binding, sourceRange: anchorRange)
         let indexBytes = try artifact(digest: index)
         let times = try Self.verifyFrameIndex(indexBytes, sourceRange: source)
         let after = range.end == source.end ? times.count : times.firstIndex(of: range.end)
         guard let first = times.firstIndex(of: range.start), let after, first < after, after - first == proxies.count,
-              byteLengths.allSatisfy({ $0 == prior.size.width * prior.size.height * 16 }) else {
+              byteLengths.allSatisfy({ $0 == prior.size.width * prior.size.height * 16 }),
+              Int64(byteLengths.count * prior.size.width * prior.size.height * 16)
+                + Int64(anchors.count * prior.size.width * prior.size.height * 2) <= 4 * 1024 * 1024 * 1024 else {
             throw PersistenceError.invalid("Tracking proxies must cover exactly the indexed source interval at mask resolution.")
         }
         guard try db.query("SELECT id FROM mask_revisions WHERE id=?", [.uuid(revisionID)]).isEmpty else {
@@ -189,22 +201,27 @@ extension ProjectCoordinator {
             return .object(["sample_index": .number(Double(frame.sampleIndex)), "pts": pts, "image": image,
                             "duration": try CanonicalJSON.value(indexed.samples[frame.sampleIndex].duration)])
         }
-        let seed = WorkerInput(filename: "anchor.u16le", bytes: try artifact(digest: anchor.maskBlobSHA256),
-                               mediaType: "application/x-themegrade-mask-u16le", role: "mask")
+        let seeds = try anchors.map { anchor in
+            WorkerInput(filename: "anchor-\(anchor.sampleIndex).u16le", bytes: try artifact(digest: anchor.maskBlobSHA256),
+                        mediaType: "application/x-themegrade-mask-u16le", role: "mask")
+        }
+        let anchorReferences: [JSONValue] = zip(anchors, seeds).map { anchor, seed in
+            .object(["sample_index": .number(Double(anchor.sampleIndex)), "mask": seed.reference,
+                     "review_event_id": anchor.provenance.reviewEventID.map(JSONValue.uuid) ?? .null])
+        }
         let payload: JSONValue = .object([
             "frame_index_digest": .string(index), "orientation_transform_digest": .string(prior.binding.orientationTransformDigest),
             "mask_track_id": .uuid(prior.maskTrackID), "revision_id": .uuid(revisionID),
             "source_width": .number(Double(asset.width)), "source_height": .number(Double(asset.height)),
             "width": .number(Double(prior.size.width)), "height": .number(Double(prior.size.height)),
             "feather_radius_px": .number(0), "tracker": .object(["adapter_id": .string("farneback_v1")]),
-            "frames": .array(rows), "anchors": .array([.object(["sample_index": .number(Double(anchor.sampleIndex)),
-                "mask": seed.reference, "review_event_id": anchor.provenance.reviewEventID.map(JSONValue.uuid) ?? .null])]),
+            "frames": .array(rows), "anchors": .array(anchorReferences),
             "invisible_spans": .array([])
         ])
         return TrackedMaskPlan(clip: clip, project: project, expectation: MaskTrackingExpectation(binding: prior.binding,
             trackID: prior.maskTrackID, revisionID: revisionID, size: prior.size, featherRadiusPx: 0,
-            frames: frames, inputProfile: asset.profile), anchor: anchor, trackRevisions: revisions, sourceRange: range,
-            payload: payload, inputs: proxies + [seed])
+            frames: frames, inputProfile: asset.profile), anchors: anchors, additionalAnchorDigests: additionalAnchorDigests,
+            trackRevisions: revisions, sourceRange: range, payload: payload, inputs: proxies + seeds)
     }
 
     private func trackingRevisionDigests(_ trackID: UUID) throws -> [String] {
@@ -217,19 +234,42 @@ extension ProjectCoordinator {
             && trackingRevisionDigests(plan.expectation.trackID) == plan.trackRevisions
     }
 
-    private func checkTrackedAnchor(_ bundle: MaskBundle, against anchor: MaskBundleSample) throws {
+    private func trackingAnchor(clip: ClipRecord, asset: AssetRecord, regionID: UUID, digest: String,
+                                range: RationalRange) throws -> (MaskBundle, MaskBundleSample, RationalRange) {
+        let row = try required(Self.maskRevisionRows + "WHERE g.id=? AND g.clip_instance_id=? AND r.manifest_sha256=?",
+            [.uuid(regionID), .uuid(clip.id), .text(digest)], label: "Tracking anchor")
+        let bundle = try maskBundle(row)
+        guard bundle.creationMethod == .manual, bundle.featherRadiusPx == 0, bundle.reviewState == .approved,
+              let anchor = bundle.samples.first, range.start <= anchor.pts, anchor.pts < range.end else {
+            throw PersistenceError.invalid("Tracking needs an approved, unfeathered manual anchor in the same occurrence and shot.")
+        }
+        _ = try authenticateMaskForFinalExport(projectID: clip.projectID, clipID: clip.id, mappingID: clip.mappingID,
+            regionID: regionID, manifestDigest: digest, sourceBinding: bundle.binding, sourceRange: maskRange(row))
+        guard bundle.binding.sourceAssetID == asset.id else { throw MaskBundleError.sourceMismatch }
+        return (bundle, anchor, try maskRange(row, prefix: "shot_"))
+    }
+
+    private func checkTrackedAnchors(_ bundle: MaskBundle, against anchors: [MaskBundleSample]) throws {
+        var right = 0
         for sample in bundle.samples {
-            if sample.frame == anchor.frame {
-                guard sample == anchor else { throw PersistenceError.corrupt("Tracking changed the reviewed anchor.") }
-            } else {
-                let direction: MaskAnchorProvenance.Direction = sample.pts < anchor.pts ? .backward : .forward
-                guard sample.provenance.kind == .propagated, sample.provenance.direction == direction,
-                      sample.provenance.anchorSampleIndices == [anchor.sampleIndex],
-                      sample.provenance.reviewEventID == nil, sample.visibility != .invisible else {
-                    throw PersistenceError.corrupt("Tracked frame does not use the frozen review anchor.")
-                }
+            if right < anchors.count, sample.frame == anchors[right].frame {
+                guard sample == anchors[right] else { throw PersistenceError.corrupt("Tracking changed a reviewed anchor.") }
+                right += 1
+                continue
+            }
+            let provenance = sample.provenance
+            let anchor: MaskBundleSample?
+            switch provenance.direction {
+            case .forward: anchor = right > 0 ? anchors[right - 1] : nil
+            case .backward: anchor = right < anchors.count ? anchors[right] : nil
+            case .none: anchor = nil
+            }
+            guard let anchor, provenance.kind == .propagated, provenance.anchorSampleIndices == [anchor.sampleIndex],
+                  provenance.reviewEventID == nil, sample.visibility != .invisible else {
+                throw PersistenceError.corrupt("Tracked frame does not use its frozen review anchor.")
             }
         }
+        guard right == anchors.count else { throw PersistenceError.corrupt("Tracking omitted a reviewed anchor.") }
     }
 
     private func publishTrackedMask(_ output: CapturedTrackedMask, ticket: JobTicket, plan: TrackedMaskPlan,
@@ -279,6 +319,9 @@ extension ProjectCoordinator {
                 try edge(manifest, bundle.binding.frameIndexDigest, role: "frame_index")
                 try edge(manifest, bundle.binding.orientationTransformDigest, role: "orientation_transform")
                 try edge(manifest, priorDigest, role: "tracking_prior_revision")
+                for digest in plan.additionalAnchorDigests {
+                    try edge(manifest, digest, role: "tracking_additional_anchor")
+                }
                 try edge(manifest, provenance, role: "tracked_mask_publication")
                 try edge(provenance, ContentDigest.sha256(snapshot), role: "tracking_job_snapshot")
                 let span = try Self.indexedRange(plan.sourceRange)
@@ -318,17 +361,21 @@ extension ProjectCoordinator {
     }
 
     func verifyStoredTrackedMask(_ row: SQLRow, bundle: MaskBundle) throws {
-        let saved = try readTrackedMask(row, bundle: bundle).record
+        let stored = try readTrackedMask(row, bundle: bundle)
+        let saved = stored.record
         let byteLength = bundle.size.width * bundle.size.height * 2
         for digest in bundle.dependencyDigests {
             guard try artifact(digest: digest).count == byteLength else { throw MaskBundleError.planeDigestMismatch }
         }
-        let prior = try MaskBundle.decode(artifact(digest: saved.priorManifestDigest))
-        guard prior.binding == bundle.binding, prior.maskTrackID == bundle.maskTrackID,
-              prior.creationMethod == .manual, prior.reviewState == .approved, let anchor = prior.samples.first else {
-            throw MaskBundleError.sourceMismatch
-        }
-        try checkTrackedAnchor(bundle, against: anchor)
+        let anchors = try ([saved.priorManifestDigest] + stored.additionalAnchorDigests).map { digest in
+            let prior = try MaskBundle.decode(artifact(digest: digest))
+            guard prior.binding == bundle.binding, prior.maskTrackID == bundle.maskTrackID,
+                  prior.creationMethod == .manual, prior.reviewState == .approved, let anchor = prior.samples.first else {
+                throw MaskBundleError.sourceMismatch
+            }
+            return anchor
+        }.sorted { $0.sampleIndex < $1.sampleIndex }
+        try checkTrackedAnchors(bundle, against: anchors)
     }
 
     private func trackedDependency(_ parent: String, role: String) throws -> String {
@@ -340,7 +387,8 @@ extension ProjectCoordinator {
         return try row.text("child_sha256")
     }
 
-    private func readTrackedMask(_ row: SQLRow, bundle: MaskBundle) throws -> (record: SavedTrackedMask, request: String) {
+    func readTrackedMask(_ row: SQLRow, bundle: MaskBundle) throws
+        -> (record: SavedTrackedMask, request: String, mappingID: UUID, additionalAnchorDigests: [String]) {
         let manifest = try row.text("manifest_sha256")
         let provenance = try trackedDependency(manifest, role: "tracked_mask_publication")
         let snapshotDigest = try trackedDependency(provenance, role: "tracking_job_snapshot")
@@ -367,7 +415,8 @@ extension ProjectCoordinator {
               bundle.reviewState == (spans.isEmpty ? .proposed : .needsReview) else {
             throw PersistenceError.corrupt("Tracked mask publication does not match its stored revision.")
         }
-        _ = try clipMappingDigest(clipID: clip.id, mappingID: UUIDv7.parse(mapping))
+        let mappingID = try UUIDv7.parse(mapping)
+        _ = try clipMappingDigest(clipID: clip.id, mappingID: mappingID)
         let snapshotBytes = try artifact(digest: snapshotDigest)
         let snapshot = try CanonicalJSON.decode(JSONValue.self, from: snapshotBytes)
         guard let request = snapshot["request"], let payload = snapshot["payload"],
@@ -383,6 +432,13 @@ extension ProjectCoordinator {
               payload["mask_track_id"] == .uuid(bundle.maskTrackID), payload["revision_id"] == .uuid(revisionID) else {
             throw PersistenceError.corrupt("Tracked mask does not match its frozen job snapshot.")
         }
+        let additional = try db.query("""
+            SELECT child_sha256 FROM blob_edges WHERE parent_sha256=? AND role='tracking_additional_anchor' ORDER BY child_sha256
+            """, [.text(manifest)]).map { try $0.text("child_sha256") }
+        let expectedAdditional: JSONValue? = additional.isEmpty ? nil : .array(additional.map(JSONValue.string))
+        guard request["additional_anchor_manifest_sha256s"] == expectedAdditional else {
+            throw PersistenceError.corrupt("Tracked mask does not match its additional review anchors.")
+        }
         let ticket = try JobTicket(jobID: UUIDv7.parse(job), attemptID: UUIDv7.parse(attempt),
                                    projectID: clip.projectID, projectRevision: revision, method: "mask.track")
         // Portable project bundles preserve the immutable snapshot and omit runtime job rows.
@@ -393,7 +449,7 @@ extension ProjectCoordinator {
             }
         }
         return (SavedTrackedMask(revisionID: bundle.revisionID, priorManifestDigest: prior, manifestDigest: manifest,
-            sourceRange: range, reviewState: bundle.reviewState, reviewSpans: spans, job: ticket), requestDigest)
+            sourceRange: range, reviewState: bundle.reviewState, reviewSpans: spans, job: ticket), requestDigest, mappingID, additional)
     }
 }
 

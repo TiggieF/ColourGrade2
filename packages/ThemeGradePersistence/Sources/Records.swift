@@ -174,6 +174,7 @@ public struct CommandReceipt: Codable, Equatable, Sendable {
     public var sourceAssetID: UUID? { bindings["source_asset"] }
     public var clipID: UUID? { bindings["clip"] }
     public var gradeID: UUID? { bindings["grade"] }
+    public var maskRevisionID: UUID? { bindings["mask_revision"] }
     public var feedbackID: UUID? { bindings["feedback"] }
     public var themeID: UUID? { bindings["theme"] }
     public var themeVersionID: UUID? { bindings["theme_version"] }
