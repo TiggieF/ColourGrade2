@@ -272,7 +272,7 @@ extension ProjectCoordinator {
             guard let project else { throw PersistenceError.missing("Project") }
             let clip = try requireClip(clipID, projectID: projectID, baseGradeID: baseGradeID)
             let context = try required("""
-                SELECT p.* FROM proposal_candidates c JOIN grade_proposals g ON g.id=c.proposal_id
+                SELECT p.*,c.candidate_id FROM proposal_candidates c JOIN grade_proposals g ON g.id=c.proposal_id
                 JOIN planner_contexts p ON p.id=g.context_id WHERE c.grade_version_id=? AND p.project_id=?
                 """, [.uuid(gradeID), .uuid(projectID)], label: "Materialized candidate")
             guard try context.int("project_revision") == project.revision,
@@ -281,7 +281,12 @@ extension ProjectCoordinator {
                 throw PersistenceError.conflict("E_STALE_CONTEXT")
             }
             try setWorking(gradeID, clip: clip)
-            return Mutation(bindings: ["clip": clipID, "grade": gradeID, "previous_grade": baseGradeID], semantic: true)
+            let payload: [String: WireValue] = ["schema_version": "1.0.0", "kind": "candidate_selected",
+                "candidate_id": .uuid(try context.id("candidate_id")), "grade_version_id": .uuid(gradeID), "reason_text": .null]
+            let feedback = try insertFeedback(kind: "candidate_selected", scope: .shot, project: project,
+                                              clipID: clipID, gradeID: gradeID, payload: payload, now: Self.timestamp())
+            return Mutation(bindings: ["clip": clipID, "grade": gradeID, "previous_grade": baseGradeID, "feedback": feedback],
+                            semantic: true)
         }
     }
 

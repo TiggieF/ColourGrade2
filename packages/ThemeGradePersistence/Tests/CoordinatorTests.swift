@@ -295,7 +295,17 @@ final class CoordinatorTests: XCTestCase {
             let reopened = try ProjectCoordinator(root: root)
             XCTAssertEqual(try reopened.jobState(restarting), .interrupted)
             XCTAssertEqual(try reopened.finishJob(restarting, output: Data("late".utf8)), .interrupted)
+            let retry = try reopened.retryJob(restarting)
+            XCTAssertEqual(retry.jobID, restarting.jobID)
+            XCTAssertNotEqual(retry.attemptID, restarting.attemptID)
+            XCTAssertEqual(try reopened.jobInput(retry), Data("{}".utf8))
+            XCTAssertEqual(try reopened.finishJob(retry, output: Data("fresh".utf8)), .succeeded)
+            XCTAssertEqual(try reopened.jobState(restarting), .interrupted)
             XCTAssertEqual(try reopened.project(id: fixture.project.id).revision, 2)
+            let queued = try reopened.enqueueJob(projectID: fixture.project.id, expectedRevision: 2, method: "planner.propose", input: Data("{}".utf8))
+            XCTAssertEqual(try reopened.jobState(queued), .queued)
+            XCTAssertEqual(try reopened.cancelJob(queued), .cancelled)
+            XCTAssertEqual(try reopened.startJob(queued), .cancelled)
         }
     }
 

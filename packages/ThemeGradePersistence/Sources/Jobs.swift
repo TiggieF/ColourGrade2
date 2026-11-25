@@ -8,6 +8,14 @@ extension ProjectCoordinator {
     ]
 
     public func beginJob(projectID: UUID?, expectedRevision: Int64?, method: String, input: Data) throws -> JobTicket {
+        try createJob(projectID: projectID, expectedRevision: expectedRevision, method: method, input: input, start: true)
+    }
+
+    public func enqueueJob(projectID: UUID?, expectedRevision: Int64?, method: String, input: Data) throws -> JobTicket {
+        try createJob(projectID: projectID, expectedRevision: expectedRevision, method: method, input: input, start: false)
+    }
+
+    private func createJob(projectID: UUID?, expectedRevision: Int64?, method: String, input: Data, start: Bool) throws -> JobTicket {
         guard Self.jobMethods.contains(method), input.count <= 8 * 1024 * 1024 else {
             throw PersistenceError.invalid("Unsupported job method or oversized job input")
         }
@@ -15,11 +23,7 @@ extension ProjectCoordinator {
             try db.transaction {
                 let now = Self.timestamp()
                 try validateJobRevision(projectID: projectID, revision: expectedRevision)
-                let running = try required("""
-                    SELECT COUNT(*) AS active FROM jobs WHERE state IN ('queued','running','cancel_requested')
-                        AND method \(method == "export" ? "=" : "<>") 'export'
-                    """, label: "Running jobs").int("active")
-                guard running == 0 else { throw PersistenceError.conflict("A job with this execution profile is already active") }
+                try requireJobLane(method: method)
                 let id = Self.newID()
                 let attempt = Self.newID()
                 let payload = try register(input, mediaType: "application/octet-stream", role: "job_payload", at: now)
@@ -29,17 +33,89 @@ extension ProjectCoordinator {
                     "payload_sha256": .string(payload)
                 ] as [String: WireValue], role: "job_input", at: now)
                 try edge(manifest, payload, role: "job_payload")
+                let state: JobState = start ? .running : .queued
                 try db.execute("""
                     INSERT INTO jobs(id,project_id,method,state,latest_attempt_id,input_sha256,created_at,updated_at)
-                    VALUES(?,?,?,'running',?,?,?,?)
-                    """, [.uuid(id), .uuid(projectID), .text(method), .uuid(attempt), .text(manifest), .text(now), .text(now)])
-                try db.execute("""
-                    INSERT INTO job_attempts(id,job_id,attempt_number,state,started_at) VALUES(?,?,1,'running',?)
-                    """, [.uuid(attempt), .uuid(id), .text(now)])
-                try appendJobEvent(jobID: id, event: "queued", state: .queued, now: now)
-                try appendJobEvent(jobID: id, event: "running", state: .running, now: now)
+                    VALUES(?,?,?,?,?,?,?,?)
+                    """, [.uuid(id), .uuid(projectID), .text(method), .text(state.rawValue), .uuid(attempt),
+                          .text(manifest), .text(now), .text(now)])
+                try insertAttempt(attempt, jobID: id, number: 1, start: start, at: now)
                 return JobTicket(jobID: id, attemptID: attempt, projectID: projectID, projectRevision: expectedRevision, method: method)
             }
+        }
+    }
+
+    private func requireJobLane(method: String) throws {
+        let comparator = method == "export" ? "=" : "<>"
+        let running = try required("""
+            SELECT COUNT(*) AS active FROM jobs WHERE state IN ('queued','running','cancel_requested') AND method \(comparator) 'export'
+            """, label: "Active jobs").int("active")
+        guard running == 0 else { throw PersistenceError.conflict("A job with this execution profile is already active") }
+    }
+
+    private func insertAttempt(_ id: UUID, jobID: UUID, number: Int64, start: Bool, at time: String) throws {
+        let state: JobState = start ? .running : .queued
+        try db.execute("""
+            INSERT INTO job_attempts(id,job_id,attempt_number,state,started_at) VALUES(?,?,?,?,?)
+            """, [.uuid(id), .uuid(jobID), .int(number), .text(state.rawValue), start ? .text(time) : .null])
+        try appendJobEvent(jobID: jobID, event: "queued", state: .queued, now: time)
+        if start { try appendJobEvent(jobID: jobID, event: "running", state: .running, now: time) }
+    }
+
+    public func startJob(_ ticket: JobTicket) throws -> JobState {
+        try locked {
+            try db.transaction {
+                let live = try jobState(ticket)
+                if live != .queued { return live }
+                let now = Self.timestamp()
+                if ticket.method != "export", let projectID = ticket.projectID,
+                   try project(id: projectID).revision != ticket.projectRevision {
+                    try updateJob(jobID: ticket.jobID, attemptID: ticket.attemptID, state: .cancelled, now: now)
+                    return .cancelled
+                }
+                try db.execute("UPDATE job_attempts SET started_at=? WHERE id=? AND job_id=?",
+                               [.text(now), .uuid(ticket.attemptID), .uuid(ticket.jobID)])
+                try updateJob(jobID: ticket.jobID, attemptID: ticket.attemptID, state: .running, now: now)
+                return .running
+            }
+        }
+    }
+
+    public func retryJob(_ ticket: JobTicket) throws -> JobTicket {
+        try locked {
+            try db.transaction {
+                let row = try job(ticket)
+                let previous = try jobState(ticket)
+                guard row["latest_attempt_id"].id == ticket.attemptID,
+                      previous.terminal, previous != .succeeded else {
+                    throw PersistenceError.conflict("Only the latest unsuccessful terminal attempt can be retried")
+                }
+                if ticket.method != "export" {
+                    try validateJobRevision(projectID: ticket.projectID, revision: ticket.projectRevision)
+                }
+                try requireJobLane(method: ticket.method)
+                let number = try row.int("attempt_number").addingReportingOverflow(1)
+                guard !number.overflow else { throw PersistenceError.invalid("Job attempt exceeds Int64") }
+                let now = Self.timestamp()
+                let attempt = Self.newID()
+                try insertAttempt(attempt, jobID: ticket.jobID, number: number.partialValue, start: true, at: now)
+                try db.execute("""
+                    UPDATE jobs SET state='running',latest_attempt_id=?,output_sha256=NULL,cancel_requested=0,updated_at=?
+                    WHERE id=? AND latest_attempt_id=?
+                    """, [.uuid(attempt), .text(now), .uuid(ticket.jobID), .uuid(ticket.attemptID)])
+                return JobTicket(jobID: ticket.jobID, attemptID: attempt, projectID: ticket.projectID,
+                                 projectRevision: ticket.projectRevision, method: ticket.method)
+            }
+        }
+    }
+
+    public func jobInput(_ ticket: JobTicket) throws -> Data {
+        try locked {
+            let row = try job(ticket)
+            guard let digest = try jsonArtifact(row.text("input_sha256")).objectValue?["payload_sha256"]?.stringValue else {
+                throw PersistenceError.corrupt("Job snapshot payload is missing")
+            }
+            return try artifact(digest: digest)
         }
     }
 
@@ -54,8 +130,10 @@ extension ProjectCoordinator {
     }
 
     private func job(_ ticket: JobTicket) throws -> SQLRow {
-        let row = try required("SELECT * FROM jobs WHERE id=? AND latest_attempt_id=?", [.uuid(ticket.jobID), .uuid(ticket.attemptID)],
-                               label: "Current job attempt")
+        let row = try required("""
+            SELECT j.*,a.state AS attempt_state,a.attempt_number FROM jobs j JOIN job_attempts a ON a.job_id=j.id
+            WHERE j.id=? AND a.id=?
+            """, [.uuid(ticket.jobID), .uuid(ticket.attemptID)], label: "Job attempt")
         let context = try jsonArtifact(row.text("input_sha256")).objectValue
         guard row["project_id"].id == ticket.projectID, row["method"].string == ticket.method,
               context?["project_revision"]?.stringValue == ticket.projectRevision.map(String.init) else {
@@ -66,7 +144,7 @@ extension ProjectCoordinator {
 
     public func jobState(_ ticket: JobTicket) throws -> JobState {
         try locked {
-            guard let state = try JobState(rawValue: job(ticket).text("state")) else {
+            guard let state = try JobState(rawValue: job(ticket).text("attempt_state")) else {
                 throw PersistenceError.corrupt("Unknown job state")
             }
             return state

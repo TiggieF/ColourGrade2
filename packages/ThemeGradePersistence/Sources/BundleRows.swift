@@ -35,13 +35,16 @@ struct BundleRows {
     let schemas: [String: Schema]
     let mediaPolicy: BundleMediaPolicy
     let projectID: UUID?
+    let supportingTheme: (id: UUID, version: UUID)?
     private(set) var data: [String: [String: [String: WireValue]]] = [:]
     private var pending: [(String, SQLRow)] = []
 
-    init(db: SQLiteConnection, mediaPolicy: BundleMediaPolicy, projectID: UUID?) throws {
+    init(db: SQLiteConnection, mediaPolicy: BundleMediaPolicy, projectID: UUID?,
+         supportingTheme: (id: UUID, version: UUID)? = nil) throws {
         self.db = db
         self.mediaPolicy = mediaPolicy
         self.projectID = projectID
+        self.supportingTheme = supportingTheme
         schemas = try Dictionary(uniqueKeysWithValues: Self.tables.map { table in
             let columns = try db.query("PRAGMA table_info(\(table))").map {
                 try Column(name: $0.text("name"), kind: $0.text("type"), primaryOrder: $0.int("pk"))
@@ -77,6 +80,11 @@ struct BundleRows {
             var columns = row.columns
             columns["deleted_at"] = row["created_at"]
             columns["active_reference_selection_version_id"] = .null
+            if let supportingTheme {
+                columns["name"] = .text("Supporting theme evidence")
+                columns["theme_id"] = .uuid(supportingTheme.id)
+                columns["theme_version_id"] = .uuid(supportingTheme.version)
+            }
             portable = SQLRow(columns: columns)
         }
         if table == "clip_instances", portable["project_id"].id != projectID {
@@ -199,6 +207,10 @@ struct BundleRows {
         let predicates = schema.primaryKey.map { "\($0.name)=?" }.joined(separator: " AND ")
         let identity = schema.primaryKey.map { values[$0.name] ?? .null }
         if let existing = try db.query("SELECT * FROM \(table) WHERE \(predicates)", identity).first {
+            if table == "blob_records", existing["byte_length"].integer == values["byte_length"]?.integer {
+                // A verified digest may already be used locally under a different role.
+                return
+            }
             guard try CanonicalJSON.encode(Self.encode(existing, schema: schema)) == CanonicalJSON.encode(row) else {
                 throw PersistenceError.conflict("BUNDLE_ID_COLLISION in \(table)")
             }

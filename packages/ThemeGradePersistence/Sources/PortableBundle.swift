@@ -80,7 +80,8 @@ extension ProjectCoordinator {
         let snapshot: BundleRows
         let originals: [PortableOriginal]
         do {
-            var rows = try BundleRows(db: db, mediaPolicy: mediaPolicy, projectID: projectID)
+            var rows = try BundleRows(db: db, mediaPolicy: mediaPolicy, projectID: projectID,
+                                     supportingTheme: (themeID, versionID))
             if let projectID {
                 try rows.start(table: "projects", sql: "SELECT * FROM projects WHERE id=? AND deleted_at IS NULL",
                                values: [.uuid(projectID)])
@@ -292,6 +293,7 @@ extension ProjectCoordinator {
                     _ = try recipe(gradeID: id)
                 }
                 try db.verify()
+                try verifyExampleEvidence()
             }
             return PortableBundleResult(projectID: projectID, themeID: themeID, themeVersionID: versionID,
                                         linkedAssetIDs: policy == .linked ? originals.map(\.id) : [])
@@ -355,6 +357,11 @@ extension ProjectCoordinator {
                     $0["theme_version_id"]?.uuidValue == versionID && $0["deleted_at"]?.stringValue == nil
             }) else {
                 throw PersistenceError.invalid("Bundle is missing its selected project or theme pin")
+            }
+        }
+        for row in tables["projects", default: []] where row["id"]?.uuidValue != projectID {
+            guard row["deleted_at"]?.stringValue != nil, row["active_reference_selection_version_id"]?.uuidValue == nil else {
+                throw PersistenceError.invalid("Unexpected second editable project in bundle")
             }
         }
         let primaryClips = tables["clip_instances", default: []].compactMap { row in

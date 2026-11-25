@@ -310,8 +310,8 @@ public final class ProjectCoordinator {
     public func verifyIntegrity() throws {
         try locked {
             try db.verify()
-            for row in try db.query("SELECT sha256 FROM blob_records ORDER BY sha256") {
-                _ = try artifact(digest: row.text("sha256"))
+            for row in try db.query("SELECT sha256,byte_length FROM blob_records ORDER BY sha256") {
+                try store.verifyObject(row.text("sha256"), length: row.int("byte_length"))
             }
             for row in try db.query("SELECT id FROM grade_versions") {
                 _ = try recipe(gradeID: row.id("id"))
@@ -323,7 +323,21 @@ public final class ProjectCoordinator {
                     f.clip_instance_id<>c.id OR f.grade_version_id<>c.accepted_grade_version_id)
                 """)
             guard invalidApprovals.isEmpty else { throw PersistenceError.corrupt("Invalid accepted grade evidence") }
+            try verifyExampleEvidence()
         }
+    }
+
+    func verifyExampleEvidence() throws {
+        let invalidExamples = try db.query("""
+            SELECT e.id FROM approved_examples e
+            JOIN feedback_events f ON f.id=e.approval_event_id
+            JOIN grade_versions g ON g.id=e.grade_version_id
+            WHERE f.kind<>'grade_approved' OR f.scope<>'theme' OR f.actor<>'user' OR f.explicit<>1
+               OR f.grade_version_id IS NULL OR f.grade_version_id<>g.id
+               OR f.clip_instance_id IS NULL OR f.clip_instance_id<>g.clip_instance_id
+               OR f.theme_id<>e.theme_id OR g.theme_id<>e.theme_id OR g.source_asset_id<>e.source_asset_id
+            """)
+        guard invalidExamples.isEmpty else { throw PersistenceError.corrupt("Unsigned or cross-theme example evidence") }
     }
 
     public func makeBackup(to destination: URL) throws {
@@ -341,10 +355,7 @@ public final class ProjectCoordinator {
             let destinationStore = try ContentStore(root: staging)
             for row in try snapshot.query("SELECT sha256,byte_length FROM blob_records ORDER BY sha256") {
                 let digest = try row.text("sha256")
-                let bytes = try store.get(digest, maxBytes: row.int("byte_length"))
-                guard try destinationStore.put(bytes) == digest else {
-                    throw PersistenceError.corrupt("Backup artifact hash mismatch")
-                }
+                try store.copyObject(digest, length: row.int("byte_length"), to: destinationStore)
             }
             try FileManager.default.moveItem(at: staging, to: destination)
         }

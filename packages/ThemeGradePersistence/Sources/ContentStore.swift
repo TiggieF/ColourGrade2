@@ -141,6 +141,19 @@ struct ContentStore {
         try destination.putDescriptor(fd, digest: digest, length: length)
     }
 
+    func verifyObject(_ digest: String, length: Int64) throws {
+        _ = try objectURL(digest)
+        let folder = try openBucket(digest, create: false)
+        defer { close(folder) }
+        let fd = openat(folder, digest, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else {
+            if errno == ENOENT { throw PersistenceError.missing("Artifact \(digest)") }
+            throw Self.fileError("Open content object")
+        }
+        defer { close(fd) }
+        try Self.verifyAndCopy(fd, length: length, digest: digest, output: nil)
+    }
+
     func copyExternalFile(_ url: URL, digest: String, length: Int64) throws {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
