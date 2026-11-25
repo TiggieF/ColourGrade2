@@ -89,6 +89,7 @@ extension ProjectCoordinator {
             ?? parent.bookmarkData(options: .minimalBookmark)
         return try createJob(projectID: projectID, expectedRevision: expectedRevision, method: "export",
                              input: snapshot, start: true) { ticket in
+            try self.verifyAppearanceExportSnapshot(wire, projectID: projectID, snapshotDigest: ContentDigest.sha256(snapshot))
             try self.db.execute("""
                 INSERT INTO native_export_reservations(destination_token,job_id,bookmark,filename,parent_device,parent_inode)
                 VALUES(?,?,?,?,?,?)

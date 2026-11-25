@@ -51,6 +51,15 @@ final class ManualMaskTests: XCTestCase {
             XCTAssertEqual(try state.recipe(gradeID: editedID), recipe)
             XCTAssertEqual(try state.grade(id: baseline.id), baseline)
 
+            let nested = try state.pinAppearance(projectID: project.id, expectedRevision: 6, clipID: frame.clipID,
+                baseGradeID: XCTUnwrap(unlocked.gradeID), maskTrackID: proposedBundle.maskTrackID,
+                maskRevisionDigest: approved.manifestDigest, sourceRange: approved.sourceRange, baselineGradeVersionID: editedID)
+            let nestedID = try XCTUnwrap(nested.gradeID)
+            let pinnedGrade = try state.grade(id: editedID)
+            let plan = try state.freezeLocalGrade(gradeID: nestedID, sourceRange: approved.sourceRange)
+            XCTAssertTrue(plan.dependencyDigests.contains(pinnedGrade.recipeDigest))
+            XCTAssertEqual(try plan.frame(at: frame.pts, sampleIndex: frame.sampleIndex).nodes.count, 3)
+
             let bundleURL = root.appending(path: "Locked.themegrade")
             _ = try state.exportProjectBundle(projectID: project.id, to: bundleURL, mediaPolicy: .linked)
             let imported = try ProjectCoordinator(root: root.appending(path: "Imported"))
@@ -59,7 +68,73 @@ final class ManualMaskTests: XCTestCase {
             let replayInputs = try replay.frame(at: frame.pts, sampleIndex: frame.sampleIndex)
             XCTAssertEqual(replayInputs.nodes[replayInputs.rootRecipeDigest]?.appearanceLocks.only?.lock.id, lockID)
             XCTAssertEqual(replayInputs.nodes[baseline.recipeDigest]?.recipe.globalOps.exposureEV, 0)
+            let nestedReplay = try imported.freezeLocalGrade(gradeID: nestedID, sourceRange: approved.sourceRange)
+            let nestedInputs = try nestedReplay.frame(at: frame.pts, sampleIndex: frame.sampleIndex)
+            XCTAssertEqual(nestedInputs.nodes.count, 3)
+            XCTAssertEqual(nestedInputs.nodes[pinnedGrade.recipeDigest]?.appearanceLocks.only?.lock.id, lockID)
             try imported.verifyIntegrity()
+        }
+    }
+
+    func testAppearanceLocksRejectDifferentBaselineOverlapAndLocalProposals() throws {
+        try withVideo { _, state, project, frame, _ in
+            let initial = try state.clip(id: frame.clipID)
+            let masks = try (0..<2).map { offset -> (String, MaskBundle, RationalRange) in
+                let name = "Jacket \(offset)"
+                _ = try state.saveManualMask(projectID: project.id, expectedRevision: Int64(2 + offset), frame: frame,
+                    label: name, edits: [topLeftBox], viewport: MaskViewRect(x: 0, y: 0, width: 100, height: 100))
+                let proposed = try XCTUnwrap(state.manualMasks(projectID: project.id, frame: frame).first { $0.label == name })
+                _ = try state.reviewMaskRevision(projectID: project.id, expectedRevision: Int64(3 + offset), frame: frame,
+                    regionID: proposed.id, priorManifestDigest: proposed.manifestDigest, sourceRange: proposed.sourceRange)
+                let reviewed = try XCTUnwrap(state.manualMasks(projectID: project.id, frame: frame).first { $0.label == name })
+                return (reviewed.manifestDigest, try MaskBundle.decode(state.artifact(digest: reviewed.manifestDigest)), reviewed.sourceRange)
+            }
+            let first = try state.pinAppearance(projectID: project.id, expectedRevision: 4, clipID: frame.clipID,
+                baseGradeID: initial.workingGradeID, maskTrackID: masks[0].1.maskTrackID,
+                maskRevisionDigest: masks[0].0, sourceRange: masks[0].2)
+            let pinned = try XCTUnwrap(first.gradeID)
+            let firstLock = try XCTUnwrap(first.appearanceLockID)
+            XCTAssertThrowsError(try state.pinAppearance(projectID: project.id, expectedRevision: 5, clipID: frame.clipID,
+                baseGradeID: pinned, maskTrackID: masks[1].1.maskTrackID,
+                maskRevisionDigest: masks[1].0, sourceRange: masks[1].2)) { error in
+                guard case let .overlap(a, aRange, b, bRange) = error as? AppearanceLockError else {
+                    return XCTFail("Expected a specific overlap conflict, received \(error)")
+                }
+                XCTAssertTrue([a, b].contains(firstLock))
+                XCTAssertEqual(aRange, masks[0].2)
+                XCTAssertEqual(bRange, masks[1].2)
+            }
+            let second = try state.pinAppearance(projectID: project.id, expectedRevision: 5, clipID: frame.clipID,
+                baseGradeID: pinned, maskTrackID: masks[1].1.maskTrackID,
+                maskRevisionDigest: masks[1].0, sourceRange: masks[1].2, baselineGradeVersionID: initial.workingGradeID)
+            let doubleLock = try XCTUnwrap(second.gradeID)
+            let frozen = try state.freezeLocalGrade(gradeID: doubleLock, sourceRange: masks[1].2)
+            let input = try frozen.frame(at: frame.pts, sampleIndex: frame.sampleIndex)
+            XCTAssertEqual(input.nodes.count, 2)
+            XCTAssertEqual(input.nodes[input.rootRecipeDigest]?.appearanceLocks.count, 2)
+            var candidate = try state.recipe(gradeID: doubleLock)
+            var operations = OpsV1.identity
+            operations.exposureEV = 0.25
+            let layer = LocalLayerV1(id: ProjectCoordinator.newID(), maskTrackID: masks[0].1.maskTrackID,
+                maskRevisionDigest: masks[0].0, sourceRange: masks[0].2, opacity: 1, ops: operations)
+            candidate.localLayers = [layer]
+            XCTAssertThrowsError(try state.materializeCandidates(projectID: project.id, expectedRevision: 6, clipID: frame.clipID,
+                baseGradeID: doubleLock, candidates: [.init(id: ProjectCoordinator.newID(), recipe: candidate, label: "Brighten jacket")])) { error in
+                guard case let .localChange(id, _, _) = error as? AppearanceLockError else {
+                    return XCTFail("Expected a local edit conflict, received \(error)")
+                }
+                XCTAssertEqual(id, layer.id)
+            }
+            XCTAssertEqual(try state.project(id: project.id).revision, 6)
+            XCTAssertNil(try state.clip(id: frame.clipID).acceptedGradeID)
+            XCTAssertEqual(try state.clip(id: frame.clipID).workingGradeID, doubleLock)
+
+            _ = try state.undoGrade(projectID: project.id, expectedRevision: 6, clipID: frame.clipID)
+            XCTAssertThrowsError(try state.pinAppearance(projectID: project.id, expectedRevision: 7, clipID: frame.clipID,
+                baseGradeID: pinned, maskTrackID: masks[1].1.maskTrackID,
+                maskRevisionDigest: masks[1].0, sourceRange: masks[1].2, baselineGradeVersionID: doubleLock)) {
+                XCTAssertEqual($0 as? AppearanceLockError, .invalidBaseline)
+            }
         }
     }
 
