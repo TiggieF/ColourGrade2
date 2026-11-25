@@ -416,6 +416,37 @@ final class CoordinatorTests: XCTestCase {
         }
     }
 
+    func testBundleRejectsAnOversizedObjectCatalogueBeforePublication() throws {
+        try withTemporaryLibrary { root in
+            let state = try ProjectCoordinator(root: root.appending(path: "Library"))
+            let fixture = try importFixture(state, root: root)
+            let bundle = root.appending(path: "Large.themegrade")
+            _ = try state.exportProjectBundle(projectID: fixture.project.id, to: bundle)
+            let manifestURL = bundle.appending(path: "manifest.json")
+            let checksumsURL = bundle.appending(path: "checksums.json")
+            let decoder = JSONDecoder()
+            var manifest = try decoder.decode([String: JSONValue].self, from: Data(contentsOf: manifestURL))
+            let prefix = String(repeating: "0", count: 58)
+            manifest["object_digests"] = .array((0...100_000).map { .string(prefix + String(format: "%06x", $0)) })
+            let bytes = try CanonicalJSON.encode(manifest)
+            try bytes.write(to: manifestURL)
+            var sums = try decoder.decode([String: JSONValue].self, from: Data(contentsOf: checksumsURL))
+            guard case var .object(files)? = sums["files"] else {
+                XCTFail("The exported checksum catalogue is missing its file entries")
+                return
+            }
+            files["manifest.json"] = .string(ContentDigest.sha256(bytes))
+            sums["files"] = .object(files)
+            try CanonicalJSON.encode(sums).write(to: checksumsURL)
+
+            let imported = try ProjectCoordinator(root: root.appending(path: "Imported"))
+            XCTAssertThrowsError(try imported.importBundle(from: bundle)) { error in
+                XCTAssertTrue(error.localizedDescription.contains("100,000 objects"), error.localizedDescription)
+            }
+            XCTAssertTrue(try imported.projects().isEmpty)
+        }
+    }
+
     func testOnlineBackupReopensPinnedRecipeAndItsArtifacts() throws {
         try withTemporaryLibrary { root in
             let state = try ProjectCoordinator(root: root.appending(path: "Library"))
