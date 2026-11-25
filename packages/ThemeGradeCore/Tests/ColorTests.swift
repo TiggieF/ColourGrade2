@@ -36,6 +36,30 @@ final class ColorTests: XCTestCase {
         XCTAssertEqual(encoded.diagnostics.clippedFraction, 0)
     }
 
+    func testResolvedLocalLayersRenderThroughSwiftWithExactMaskPixels() throws {
+        let renderer = try ColorRenderer()
+        let recipe = newStill()
+        let time = try RationalTime(ticks: -17, timescale: 24)
+        let source: [Float] = [0.38857286, 0.38857286, 0.38857286, 0.25,
+                               0.38857286, 0.38857286, 0.38857286, 0.75]
+        let layer = try ResolvedLocalColorLayer(
+            operations: OpsV1(exposureEV: 1), opacity: 1,
+            maskWidth: 2, maskHeight: 1, maskUInt16LE: Data([0, 0, 255, 255])
+        )
+        let identity = try ResolvedLocalColorLayer(
+            operations: .identity, opacity: 0.5,
+            maskWidth: 1, maskHeight: 1, maskUInt16LE: Data([0, 128])
+        )
+        let ungraded = try renderer.render(source, width: 2, height: 1, recipe: recipe, finalWorkingLinear: true)
+        let graded = try renderer.render(source, width: 2, height: 1, recipe: recipe,
+                                         sourceTime: time, localLayers: [identity, layer], finalWorkingLinear: true)
+        XCTAssertEqual(Array(graded.rgba.prefix(4)), Array(ungraded.rgba.prefix(4)))
+        for channel in graded.rgba[4..<7] {
+            XCTAssertEqual(channel, 0.25, accuracy: 0.000002)
+        }
+        XCTAssertEqual(graded.rgba[7], source[7])
+    }
+
     func testCubeDomainAndContentAddressedReplay() throws {
         let cube = identityCube()
         let lut = try CubeLUT.parse(cube, inputProfile: .sRGB, outputProfile: .sRGB)

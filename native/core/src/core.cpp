@@ -171,12 +171,58 @@ void applyLUT(const TGCompiledRecipe &recipe, RGB &rgb, TGRenderDiagnostics &dia
     checkWorking(rgb);
 }
 
+struct PreparedLocalLayer {
+    const TGResolvedLocalLayer &layer;
+    PreparedOps operations;
+
+    double texel(size_t x, size_t y) const {
+        size_t offset = 2 * (y * layer.width + x);
+        return layer.mask[offset] | (uint16_t(layer.mask[offset + 1]) << 8);
+    }
+
+    void apply(RGB &rgb, double x, double y) const {
+        if (layer.opacity == 0) return;
+        double u = x * layer.width - 0.5;
+        double v = y * layer.height - 0.5;
+        int left = static_cast<int>(std::floor(u));
+        int top = static_cast<int>(std::floor(v));
+        double tx = u - left;
+        double ty = v - top;
+        int rightEdge = static_cast<int>(layer.width) - 1;
+        int bottomEdge = static_cast<int>(layer.height) - 1;
+        size_t x0 = std::clamp(left, 0, rightEdge);
+        size_t x1 = std::clamp(left + 1, 0, rightEdge);
+        size_t y0 = std::clamp(top, 0, bottomEdge);
+        size_t y1 = std::clamp(top + 1, 0, bottomEdge);
+        double upper = std::lerp(texel(x0, y0), texel(x1, y0), tx);
+        double lower = std::lerp(texel(x0, y1), texel(x1, y1), tx);
+        double coverage = std::clamp(std::lerp(upper, lower, ty) / 65535, 0.0, 1.0);
+        double weight = coverage * layer.opacity;
+        if (weight == 0) return;
+
+        RGB target = rgb;
+        operations.run(target);
+        if (weight == 1) {
+            rgb = target;
+        } else if (target != rgb) {
+            for (size_t c = 0; c < rgb.size(); ++c) {
+                rgb[c] = (1 - weight) * rgb[c] + weight * target[c];
+            }
+            checkWorking(rgb);
+        }
+    }
+};
+
 class CPUBackend final : public TGBackend {
 public:
     void render(const TGCompiledRecipe &recipe, const TGFrameView &input,
                 TGFrameView &output, const TGRenderRequest &request,
-                const TGPreparedFrame &frame, TGRenderDiagnostics &diagnostics) override {
+                const TGPreparedFrame &frame, std::span<const TGResolvedLocalLayer> layers,
+                TGRenderDiagnostics &diagnostics) override {
         const PreparedOps operations(recipe.ops);
+        std::vector<PreparedLocalLayer> preparedLayers;
+        preparedLayers.reserve(layers.size());
+        for (const auto &layer : layers) preparedLayers.push_back({layer, PreparedOps(layer.ops)});
         for (size_t y = 0; y < frame.height; ++y) {
             tg_check_cancelled(request);
             const auto *source = input.rgba + (y + frame.sourceY) * (input.stride_bytes / sizeof(float)) +
@@ -205,6 +251,11 @@ public:
                 checkWorking(rgb);
                 operations.run(rgb);
                 applyLUT(recipe, rgb, diagnostics);
+                if (!preparedLayers.empty()) {
+                    double sourceX = (static_cast<double>(frame.sourceX + x) + 0.5) / input.width;
+                    double sourceY = (static_cast<double>(frame.sourceY + y) + 0.5) / input.height;
+                    for (const auto &layer : preparedLayers) layer.apply(rgb, sourceX, sourceY);
+                }
                 bool pixelClipped = false;
                 for (size_t c = 0; c < rgb.size(); ++c) {
                     diagnostics.negative_channels += rgb[c] < 0;
@@ -296,6 +347,71 @@ TGPreparedFrame prepareFrame(const TGCompiledRecipe &recipe, const TGFrameView &
     require(output.profile == encodedOutput, TG_E_COLOR_PROFILE_UNKNOWN, "Output profile mismatch");
     return {width, height, request.region_x, request.region_y, inputProfile(recipe, input, request), encodedOutput};
 }
+
+bool matchesSourceTime(const TGResolvedLocalLayersV1 &local, const TGRenderRequest &request) {
+    int64_t lhsScale = local.source_timescale;
+    int64_t rhsScale = request.source_timescale;
+    // Products of remainders fit int64 even when cross-multiplying the ticks would overflow.
+    return lhsScale > 0 &&
+        local.source_ticks / lhsScale == request.source_ticks / rhsScale &&
+        (local.source_ticks % lhsScale) * rhsScale == (request.source_ticks % rhsScale) * lhsScale;
+}
+
+std::vector<TGResolvedLocalLayer> prepareLocalLayers(const TGResolvedLocalLayersV1 *local,
+                                                      const TGRenderRequest &request,
+                                                      const TGFrameView &output) {
+    if (!local) return {};
+    require(local->struct_size >= sizeof(TGResolvedLocalLayersV1) && matchesSourceTime(*local, request),
+            TG_E_SCHEMA, "Local layers are not bound to the requested source time");
+    require(local->layer_count <= TG_MAX_LOCAL_LAYERS_V1, TG_E_RESOURCE_LIMIT,
+            "At most eight local layers are supported");
+    require(local->layer_count == 0 || local->layers, TG_E_SCHEMA, "Missing local layer descriptors");
+    uintptr_t outputAddress = reinterpret_cast<uintptr_t>(output.rgba);
+    size_t outputExtent = checkedExtent(output);
+
+    std::vector<TGResolvedLocalLayer> prepared;
+    prepared.reserve(local->layer_count);
+    for (size_t i = 0; i < local->layer_count; ++i) {
+        const auto &layer = local->layers[i];
+        require(layer.struct_size == sizeof(TGResolvedLocalLayerV1) && layer.ops_json &&
+                std::isfinite(layer.opacity) && layer.opacity >= 0 && layer.opacity <= 1,
+                TG_E_SCHEMA, "Invalid local layer descriptor");
+        require(layer.mask_width > 0 && layer.mask_height > 0, TG_E_SCHEMA, "Invalid mask dimensions");
+        require(layer.mask_width <= TG_MAX_MASK_DIMENSION_V1 && layer.mask_height <= TG_MAX_MASK_DIMENSION_V1,
+                TG_E_RESOURCE_LIMIT, "Mask dimensions exceed the baseline profile");
+        size_t expectedBytes = size_t{2} * layer.mask_width * layer.mask_height;
+        uintptr_t maskAddress = reinterpret_cast<uintptr_t>(layer.mask_uint16le);
+        require(layer.mask_uint16le && layer.mask_byte_length == expectedBytes &&
+                expectedBytes <= std::numeric_limits<uintptr_t>::max() - maskAddress,
+                TG_E_SCHEMA, "Mask byte length does not match its dimensions");
+        require(maskAddress + expectedBytes <= outputAddress || outputAddress + outputExtent <= maskAddress,
+                TG_E_SCHEMA, "Mask and output buffers must not alias");
+        prepared.push_back({tg_parse_operations(layer.ops_json, layer.ops_json_length), layer.opacity,
+                            {layer.mask_uint16le, expectedBytes}, layer.mask_width, layer.mask_height});
+    }
+    return prepared;
+}
+
+void renderFrame(TGEngine *engine, const TGCompiledRecipe *recipe, const TGFrameView *input,
+                 TGFrameView *output, const TGRenderRequest *request, const TGResolvedLocalLayersV1 *local) {
+    require(engine && recipe && input && output && request, TG_E_SCHEMA, "Missing render argument");
+    TGPreparedFrame frame = prepareFrame(*recipe, *input, *output, *request);
+    auto layers = prepareLocalLayers(local, *request, *output);
+    require(recipe->lutSize == 0 || !recipe->lut.empty(), TG_E_ARTIFACT_MISSING,
+            "Pinned LUT artifact is unavailable");
+    size_t diagnosticBytes = request->diagnostics ? request->diagnostics->struct_size : 0;
+    require(!request->diagnostics || diagnosticBytes >= offsetof(TGRenderDiagnostics, gpu_elapsed_nanoseconds),
+            TG_E_SCHEMA, "Invalid diagnostics storage");
+    TGRenderDiagnostics diagnostics{};
+    diagnostics.struct_size = sizeof(diagnostics);
+    diagnostics.pixel_count = frame.width * frame.height;
+    engine->backend->render(*recipe, *input, *output, *request, frame, layers, diagnostics);
+    if (request->diagnostics) {
+        diagnosticBytes = std::min(diagnosticBytes, sizeof(TGRenderDiagnostics));
+        diagnostics.struct_size = static_cast<uint32_t>(diagnosticBytes);
+        std::memcpy(request->diagnostics, &diagnostics, diagnosticBytes);
+    }
+}
 }
 
 #ifndef __APPLE__
@@ -355,22 +471,17 @@ extern "C" int tg_render(TGEngine *engine, const TGCompiledRecipe *recipe,
                          const TGFrameView *input, TGFrameView *output,
                          const TGRenderRequest *request, TGError *error) {
     return checkABI(error, [&] {
-        require(engine && recipe && input && output && request, TG_E_SCHEMA, "Missing render argument");
-        TGPreparedFrame frame = prepareFrame(*recipe, *input, *output, *request);
-        require(recipe->lutSize == 0 || !recipe->lut.empty(), TG_E_ARTIFACT_MISSING,
-                "Pinned LUT artifact is unavailable");
-        size_t diagnosticBytes = request->diagnostics ? request->diagnostics->struct_size : 0;
-        require(!request->diagnostics || diagnosticBytes >= offsetof(TGRenderDiagnostics, gpu_elapsed_nanoseconds),
-                TG_E_SCHEMA, "Invalid diagnostics storage");
-        TGRenderDiagnostics diagnostics{};
-        diagnostics.struct_size = sizeof(diagnostics);
-        diagnostics.pixel_count = frame.width * frame.height;
-        engine->backend->render(*recipe, *input, *output, *request, frame, diagnostics);
-        if (request->diagnostics) {
-            diagnosticBytes = std::min(diagnosticBytes, sizeof(TGRenderDiagnostics));
-            diagnostics.struct_size = static_cast<uint32_t>(diagnosticBytes);
-            std::memcpy(request->diagnostics, &diagnostics, diagnosticBytes);
-        }
+        renderFrame(engine, recipe, input, output, request, nullptr);
+    });
+}
+
+extern "C" int tg_render_with_local_layers_v1(TGEngine *engine, const TGCompiledRecipe *recipe,
+                                             const TGFrameView *input, TGFrameView *output,
+                                             const TGRenderRequest *request,
+                                             const TGResolvedLocalLayersV1 *local_layers, TGError *error) {
+    return checkABI(error, [&] {
+        require(local_layers, TG_E_SCHEMA, "Missing resolved local layers");
+        renderFrame(engine, recipe, input, output, request, local_layers);
     });
 }
 

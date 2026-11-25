@@ -4,6 +4,7 @@
 
 #include <array>
 #include <memory>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -46,16 +47,26 @@ struct TGPreparedFrame {
     TGProfile outputProfile;
 };
 
+struct TGResolvedLocalLayer {
+    TGOps ops;
+    double opacity;
+    std::span<const uint8_t> mask;
+    uint32_t width;
+    uint32_t height;
+};
+
 class TGBackend {
 public:
     virtual ~TGBackend() = default;
     virtual void render(const TGCompiledRecipe &recipe, const TGFrameView &input,
                         TGFrameView &output, const TGRenderRequest &request,
-                        const TGPreparedFrame &frame, TGRenderDiagnostics &diagnostics) = 0;
+                        const TGPreparedFrame &frame, std::span<const TGResolvedLocalLayer> layers,
+                        TGRenderDiagnostics &diagnostics) = 0;
 };
 
 std::unique_ptr<TGBackend> tg_create_metal_backend();
 TGCompiledRecipe tg_parse_recipe(std::string_view json);
+TGOps tg_parse_operations(const uint8_t *json, size_t length);
 bool tg_valid_sha256(std::string_view digest);
 bool tg_parse_file_profile(std::string_view value, TGProfile &profile);
 
