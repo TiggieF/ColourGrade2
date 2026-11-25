@@ -80,6 +80,20 @@ class ReferenceTests(unittest.TestCase):
 
 
 class RetrievalTests(unittest.TestCase):
+    def test_video_descriptor_aggregates_pinned_samples_by_coordinate_median(self):
+        scope = suite_scope() | {"source_range": {"start": {"ticks": "0", "timescale": 24},
+                                                  "end": {"ticks": "3", "timescale": 24}}}
+        access = InMemoryDerivatives()
+        frames = [access.image("source", (value,) * 3) | {"source_time": {"ticks": str(index), "timescale": 24}}
+                  for index, value in enumerate((0.1, 0.388572859, 0.9))]
+        descriptor = describe({"images": frames}, scope, access, no_cancel)["descriptor"]
+        self.assertAlmostEqual(descriptor["mean_y"], 0.125, places=6)
+        self.assertEqual(descriptor["representative_sample_times"], [frame["source_time"] for frame in frames])
+        self.assertEqual(descriptor["luminance_histogram"], [0] * 16)
+        self.assertEqual(descriptor["hue_histogram"], [0] * 12)
+        self.assertEqual(retrieve({"query_descriptor": descriptor, "examples": [], "selected_example_id": None},
+                                  scope, access, no_cancel)["examples"], [])
+
     def test_neutral_descriptor_and_exact_theme_lexical_tiebreak(self):
         scope = suite_scope()
         access = InMemoryDerivatives()

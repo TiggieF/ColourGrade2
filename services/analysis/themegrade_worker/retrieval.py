@@ -5,7 +5,7 @@ import math
 
 import numpy as np
 
-from .contracts import SCHEMA, digest, fields, number, profile, rational_time, require, uid
+from .contracts import SCHEMA, canonical_digest, digest, fields, number, profile, rational_time, require, uid
 from .images import area_resample, luminance, read_image, srgb_encode
 
 EXTRACTOR = "tg-source-descriptor-1"
@@ -39,9 +39,11 @@ def _hue_histogram(encoded, high, chroma):
     return histogram / total if total else histogram
 
 
-def describe(payload, scope, access, check_cancel):
-    fields(payload, {"image"})
-    image = payload["image"]
+def _luminance_class(mean_y):
+    return "dark" if mean_y < 0.1 else "bright" if mean_y > 0.55 else "mid"
+
+
+def _describe_single(image, scope, access, check_cancel):
     pixels, clipped_fraction = read_image(image, access, {"source", "preview"})
     if image["sample_encoding"] == "working_linear":
         require(image["linear_provenance"]["source_sha256"] == scope["source_sha256"],
@@ -72,11 +74,56 @@ def describe(payload, scope, access, check_cancel):
         "mean_saturation": float(saturation.mean()),
         "hue_histogram": _hue_histogram(encoded, high, chroma).tolist(),
         "clipped_fraction": clipped_fraction,
-        "source_mean_luminance_class": "dark" if mean_y < 0.1 else "bright" if mean_y > 0.55 else "mid",
+        "source_mean_luminance_class": _luminance_class(mean_y),
     }
     for quantile, name in ((0.05, "p05_y"), (0.5, "median_y"), (0.95, "p95_y")):
         descriptor[name] = float(ordered[max(0, math.ceil(quantile * y_count) - 1)])
     check_cancel()
+    return descriptor
+
+
+def describe(payload, scope, access, check_cancel):
+    fields(payload, set(), {"image", "images"})
+    require(("image" in payload) != ("images" in payload),
+            "Provide a still descriptor input or ordered timed representative samples.")
+    if "image" in payload:
+        descriptor = _describe_single(payload["image"], scope, access, check_cancel)
+        return {"schema_version": SCHEMA, "descriptor": descriptor}
+
+    images = payload["images"]
+    require(type(images) is list and 1 <= len(images) <= 96,
+            "Provide 1–96 representative video samples per descriptor.", "E_RESOURCE_LIMIT")
+    interval = scope["source_range"]
+    require(type(interval) is dict, "A timed descriptor requires a frozen source range.")
+    start, end = rational_time(interval["start"]), rational_time(interval["end"])
+    earlier = None
+    profiles = set()
+    descriptors = []
+    for image in images:
+        require(type(image) is dict, "Image descriptor must be a JSON object.")
+        pts = rational_time(image.get("source_time"))
+        require((earlier is None or earlier < pts) and start <= pts < end,
+                "Representative samples must be strictly ordered and inside the source range.", "E_OUT_OF_SCOPE")
+        profiles.add(profile(image.get("profile_id")))
+        require(len(profiles) == 1, "All descriptor frames must share the source interpretation.", "E_OUT_OF_SCOPE")
+        descriptors.append(_describe_single(image, scope, access, check_cancel))
+        earlier = pts
+
+    descriptor = descriptors[0].copy()
+    descriptor["representative_sample_times"] = [image["source_time"] for image in images]
+    descriptor["proxy_sha256"] = canonical_digest([item["proxy_sha256"] for item in descriptors])
+    for key in LUMA_SCALARS + OTHER_SCALARS:
+        descriptor[key] = float(np.median([item[key] for item in descriptors]))
+    descriptor["encoded_channel_means"] = np.median(
+        [item["encoded_channel_means"] for item in descriptors], axis=0
+    ).tolist()
+    for key in ("luminance_histogram", "hue_histogram"):
+        histogram = np.median([item[key] for item in descriptors], axis=0)
+        total = histogram.sum()
+        if total:
+            histogram /= total
+        descriptor[key] = histogram.tolist()
+    descriptor["source_mean_luminance_class"] = _luminance_class(descriptor["mean_y"])
     return {"schema_version": SCHEMA, "descriptor": descriptor}
 
 
@@ -99,7 +146,7 @@ def _descriptor(value):
         rational_time(time)
     for name in LUMA_SCALARS + OTHER_SCALARS:
         number(value[name], 0, 1)
-    _hist(value["luminance_histogram"], 16, optional_zero=False)
+    _hist(value["luminance_histogram"], 16, optional_zero=len(times) > 1)
     _hist(value["hue_histogram"], 12, optional_zero=True)
     channels = value["encoded_channel_means"]
     require(type(channels) is list and len(channels) == 3, "Descriptor encoded means are invalid.")
