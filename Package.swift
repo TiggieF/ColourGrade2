@@ -50,7 +50,7 @@ if hasSources("packages/ThemeGradePersistence/Sources") {
                 cSettings: [.define("SQLITE_THREADSAFE", to: "1"), .define("SQLITE_OMIT_LOAD_EXTENSION"),
                             .unsafeFlags(["-Wno-ambiguous-macro"]),
                             .unsafeFlags(["-O1"], .when(configuration: .release))]),
-        .target(name: "ThemeGradePersistence", dependencies: ["CSQLite", "ThemeGradeContracts"],
+        .target(name: "ThemeGradePersistence", dependencies: ["CSQLite", "ThemeGradeContracts", "ThemeGradePlanning"],
                 path: "packages/ThemeGradePersistence/Sources"),
         .testTarget(name: "ThemeGradePersistenceTests", dependencies: ["ThemeGradePersistence", "ThemeGradeContracts"],
                     path: "packages/ThemeGradePersistence/Tests")

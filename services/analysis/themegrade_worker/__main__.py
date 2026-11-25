@@ -15,6 +15,7 @@ from .contracts import (
     ENGINE, SCHEMA, WorkerError, fields, integer, require, scope, text, uid, version,
 )
 from .planner import ADAPTER_ID, LABEL, propose
+from .preference_job import train_preference
 from .protocol import FrameDecoder, FramingError, JSONError, MAX_BODY, pack
 from .reference import fit
 from .retrieval import describe, retrieve
@@ -28,6 +29,7 @@ HANDLERS = {
     "analysis.shots": (analyze_shots, 600),
     "reference.fit": (fit, 60),
     "planner.propose": (propose, 60),
+    "preference.train": (train_preference, 120),
 }
 QUEUE_LIMIT = 8
 RECENT_LIMIT = 4096

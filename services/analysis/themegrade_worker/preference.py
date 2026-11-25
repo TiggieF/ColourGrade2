@@ -9,7 +9,7 @@ import platform
 
 import numpy as np
 
-from .contracts import SRGB, digest, number, profile, require, uid
+from .contracts import SRGB, WorkerError, digest, number, profile, require, uid
 from .images import luminance, srgb_encode
 
 ALGORITHM = "tg-pref-logistic-1"
@@ -179,6 +179,7 @@ class FrozenEvidence:
     rows: tuple[TrainingRow, ...]
     exclusions: tuple[Exclusion, ...]
     rejections: tuple[Rejection, ...]
+    provenance: str = "direct_feature_fixture"
 
 
 _TARGETS = {"left": (1.0, 1.0), "right": (0.0, 1.0), "tie": (0.5, 0.5)}
@@ -316,6 +317,7 @@ def freeze_evidence(
         tuple(sorted(rows, key=lambda row: row.feedback_id)),
         tuple(Exclusion(event_id, exclusions[event_id]) for event_id in sorted(exclusions)),
         tuple(rejections),
+        "explicit_feedback",
     )
 
 
@@ -371,7 +373,7 @@ def _freeze_split(theme_id, group_sources, declared):
     return expected
 
 
-def fit_preference(evidence: FrozenEvidence, *, split: SourceGroupSplit | None = None) -> TrainingFit:
+def fit_preference(evidence: FrozenEvidence, *, split: SourceGroupSplit | None = None, check_cancel=None) -> TrainingFit:
     """Fit the reference model using only the training partition of frozen evidence."""
     uid(evidence.theme_id)
     uid(evidence.theme_version_id)
@@ -414,7 +416,9 @@ def fit_preference(evidence: FrozenEvidence, *, split: SourceGroupSplit | None =
         reason = "INSUFFICIENT_EVIDENCE"
     else:
         try:
-            solver = _solve([(row.difference, row.target, row.weight) for row in training])
+            solver = _solve([(row.difference, row.target, row.weight) for row in training], check_cancel)
+        except WorkerError:
+            raise
         except (ArithmeticError, ValueError) as error:
             reason = str(error)
         if solver is not None and solver.converged:
@@ -466,7 +470,7 @@ def _cholesky_solve(hessian, rhs):
     return out
 
 
-def _solve(rows):
+def _solve(rows, check_cancel=None):
     total = math.fsum(weight for _, _, weight in rows)
     regularization = 0.01
 
@@ -480,6 +484,8 @@ def _solve(rows):
 
     weights = [0.0] * DIMENSION
     for iteration in range(101):
+        if check_cancel is not None:
+            check_cancel()
         probabilities = [_sigmoid(_dot(weights, difference)) for difference, _, _ in rows]
         gradient = [
             math.fsum(weight * (probability - target) * difference[j]
