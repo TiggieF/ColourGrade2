@@ -80,6 +80,28 @@ enum StillWorkflowVerification {
             guard try state.approvedExamples(projectID: foreign.id).isEmpty else {
                 throw ContractError.invalid("Theme evidence leaked into another theme.")
             }
+            let pinned = try state.project(id: project.id)
+            guard let example = try state.approvedExamples(projectID: project.id).first else {
+                throw ContractError.invalid("No eligible example was found after the theme update.")
+            }
+            let query = JSONValue.object([
+                "query_descriptor": descriptor, "selected_example_id": .null,
+                "examples": .array([.object(["approved_example_id": .uuid(example.id), "theme_id": .uuid(pinned.themeID),
+                    "theme_version_id": .uuid(pinned.themeVersionID), "explicit_theme_approval": .bool(true),
+                    "revoked": .bool(false), "available": .bool(true), "descriptor": descriptor])])
+            ])
+            let retrieval = try state.beginJob(projectID: pinned.id, expectedRevision: pinned.revision,
+                                               method: "analysis.retrieve", input: CanonicalJSON.encode(query))
+            let retrievalScope = WorkerScope(jobID: retrieval.jobID, attemptID: retrieval.attemptID,
+                projectID: pinned.id, revision: pinned.revision, sourceAssetID: scope.sourceAssetID,
+                sourceDigest: scope.sourceDigest, clipInstanceID: scope.clipInstanceID,
+                mappingID: scope.mappingID, gradeID: scope.gradeID, themeID: pinned.themeID, themeVersionID: pinned.themeVersionID)
+            let found = try worker.run(method: "analysis.retrieve", scope: retrievalScope, payload: query)
+            guard found["examples"]?.arrayValue?.first?["approved_example_id"] == .uuid(example.id),
+                  try state.finishJob(retrieval, output: CanonicalJSON.encode(found)) == .succeeded else {
+                throw ContractError.invalid("Same-theme retrieval did not return the approved example.")
+            }
+            print("Verified durable same-theme retrieval job")
             if real && arguments.count >= 5 {
                 let target = try StillMedia.open(URL(fileURLWithPath: arguments[4])).preview()
                 let reference = WorkerInput(filename: "reference.rgba", bytes: target.floatData,
