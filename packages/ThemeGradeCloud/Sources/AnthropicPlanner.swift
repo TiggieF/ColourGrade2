@@ -11,10 +11,12 @@ public struct CloudCapabilityRecord: Sendable {
     public let apiVersion: String
     public let validatedAt: Date
     public let modelIDIsImmutable: Bool
+    public let maximumImageLongEdge: Int
 
     fileprivate func matches(_ configuration: CloudPlannerConfiguration) -> Bool {
         configuration.configurationID == configurationID && configuration.modelID == configuredModelID
             && configuration.apiVersion == apiVersion && configuration.modelIDIsImmutable == modelIDIsImmutable
+            && configuration.maximumImageLongEdge <= maximumImageLongEdge
     }
 }
 
@@ -76,7 +78,7 @@ public struct AnthropicPlanner: Sendable {
         let snapshot = try CloudPlanningSnapshot(
             scope: scope, instruction: "Inspect this synthetic grey test patch. Return no_change.",
             requestedScope: .shot, recipe: RecipeV1(sourceAssetID: source, clipInstanceID: clip, inputProfileID: .sRGB),
-            representativeFrames: [CloudProxyImage.syntheticProbe()]
+            representativeFrames: [CloudProxyImage.syntheticProbe(maximumLongEdge: configuration.maximumImageLongEdge)]
         )
         let result = try await request(snapshot, configuration: configuration) { proposal in
             guard proposal["status"] == .string("no_change") else { throw CloudPlannerError.invalidProposal }
@@ -84,7 +86,8 @@ public struct AnthropicPlanner: Sendable {
         return CloudCapabilityRecord(
             configurationID: configuration.configurationID, configuredModelID: configuration.modelID,
             resolvedModelID: result.resolvedModelID, apiVersion: configuration.apiVersion, validatedAt: Date(),
-            modelIDIsImmutable: configuration.modelIDIsImmutable
+            modelIDIsImmutable: configuration.modelIDIsImmutable,
+            maximumImageLongEdge: configuration.maximumImageLongEdge
         )
     }
 
@@ -94,9 +97,8 @@ public struct AnthropicPlanner: Sendable {
     ) async throws -> CloudPlannerResult {
         try policy.validate()
         guard capability.matches(configuration) else { throw CloudPlannerError.capabilityUnverified }
-        let result = try await request(snapshot, configuration: configuration, validate: validate)
-        guard result.resolvedModelID == capability.resolvedModelID else { throw CloudPlannerError.capabilityUnverified }
-        return result
+        return try await request(snapshot, configuration: configuration, expectedModel: capability.resolvedModelID,
+                                 validate: validate)
     }
 
     private struct Prepared {
@@ -182,7 +184,13 @@ public struct AnthropicPlanner: Sendable {
 
         context.removeValue(forKey: "context_id")
         context.removeValue(forKey: "proposal_id")
-        context["authorized_tool"] = schema
+        context["allowed_parameter_paths"] = .array(scope.allowedParameters.map(\.rawValue).sorted().map(JSONValue.string))
+        context["allowed_luts"] = .array(try scope.allowedLUTs.map { try CanonicalJSON.value($0) })
+        context["may_clear_global_lut"] = .bool(scope.mayClearGlobalLUT)
+        context["allowed_ambiguity_options"] = .array(scope.ambiguityOptionIDs.map(\.uuidString).sorted().map(JSONValue.string))
+        context["maximum_candidates"] = .number(Double(scope.candidateIDs.count))
+        context["maximum_edits"] = .number(Double(scope.maximumEdits))
+        context["maximum_output_tokens"] = .number(Double(configuration.maximumOutputTokens))
         context["proxy_images"] = .array(disclosure.map(\.digestData))
         context["omitted_examples"] = .array(omitted.map(\.wire))
         let contextDigest = ContentDigest.sha256(try CanonicalJSON.encode(JSONValue.object(context)))
@@ -195,7 +203,7 @@ public struct AnthropicPlanner: Sendable {
     }
 
     private func request(
-        _ snapshot: CloudPlanningSnapshot, configuration: CloudPlannerConfiguration,
+        _ snapshot: CloudPlanningSnapshot, configuration: CloudPlannerConfiguration, expectedModel: String? = nil,
         validate: @Sendable (JSONValue) throws -> Void
     ) async throws -> CloudPlannerResult {
         let clock = ContinuousClock()
@@ -228,7 +236,12 @@ public struct AnthropicPlanner: Sendable {
                     }
                     let result = try parse(response, snapshot: snapshot, configuration: configuration,
                                            prepared: prepared, localRequestID: localRequestID)
+                    guard expectedModel == nil || expectedModel == result.resolvedModelID else {
+                        throw CloudPlannerError.capabilityUnverified
+                    }
                     try validate(result.proposal)
+                    try Task.checkCancellation()
+                    guard clock.now < deadline else { throw CloudPlannerError.deadlineExceeded }
                     return result
                 case 401, 403: throw CloudPlannerError.authentication
                 case 404: throw CloudPlannerError.modelUnavailable

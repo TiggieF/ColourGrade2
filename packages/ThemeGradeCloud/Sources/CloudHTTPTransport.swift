@@ -29,6 +29,7 @@ final class NativeCloudHTTPTransport: CloudHTTPTransport {
 
     func execute(_ request: URLRequest, bodyLimit: Int) async throws -> CloudHTTPResponse {
         let (bytes, response) = try await session.bytes(for: request)
+        defer { if Task.isCancelled { bytes.task.cancel() } }
         guard let http = response as? HTTPURLResponse,
               http.url == AnthropicPlanner.endpoint else {
             bytes.task.cancel()

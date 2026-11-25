@@ -134,7 +134,7 @@ public struct CloudProxyImage: Sendable {
         sha256 = ContentDigest.sha256(data)
     }
 
-    static func syntheticProbe() throws -> Self {
+    static func syntheticProbe(maximumLongEdge: Int = 1024) throws -> Self {
         guard let srgb = CGColorSpace(name: CGColorSpace.sRGB),
               let canvas = CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 0,
                                      space: srgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
@@ -143,7 +143,7 @@ public struct CloudProxyImage: Sendable {
         canvas.setFillColor(red: 0.4, green: 0.4, blue: 0.4, alpha: 1)
         canvas.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
         guard let pixels = canvas.makeImage() else { throw CloudPlannerError.invalidProxy }
-        return try Self(id: UUIDv7.make(), pixels: pixels)
+        return try Self(id: UUIDv7.make(), pixels: pixels, maximumLongEdge: maximumLongEdge)
     }
 }
 
@@ -207,7 +207,6 @@ public struct CloudPlanningSnapshot: Sendable {
     ) throws {
         try recipe.validated()
         guard recipe.sourceAssetID == scope.sourceAssetID, recipe.clipInstanceID == scope.clipInstanceID,
-              requestedScope != .theme || !instruction.isEmpty,
               !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               (1...16_000).contains(instruction.utf8.count), (1...8).contains(representativeFrames.count),
               selectedReferences.count <= 3, rankedExamples.count <= 3,
