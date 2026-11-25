@@ -2,6 +2,8 @@ import Darwin
 import Foundation
 import ThemeGradeContracts
 
+private let portableObjectLimit = 100_000
+
 public enum BundleMediaPolicy: String, Sendable, CaseIterable {
     case linked
     case includeSources = "include_sources"
@@ -105,26 +107,30 @@ extension ProjectCoordinator {
             try? db.script("ROLLBACK")
             throw error
         }
+        let artifacts = try snapshot.rows("blob_records").map { row -> (digest: String, length: Int64) in
+            guard let digest = row["sha256"]?.stringValue, ContentDigest.isValid(digest),
+                  let bytes = row["byte_length"]?.stringValue, let length = Int64(bytes), length >= 0 else {
+                throw PersistenceError.corrupt("Missing length or digest for included artifact")
+            }
+            return (digest, length)
+        }
+        var objectDigests = Set(artifacts.map(\.digest))
+        var externalCopies: [PortableOriginal] = []
+        if mediaPolicy == .includeSources {
+            for original in originals {
+                if objectDigests.insert(original.digest).inserted { externalCopies.append(original) }
+            }
+        }
+        try Self.validateBundleObjectCount(objectDigests.count)
         let staging = destination.deletingLastPathComponent().appending(path: ".bundle-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: staging) }
         let packageStore = try ContentStore(root: staging)
-        var objectDigests = Set<String>()
-        for row in snapshot.rows("blob_records") {
-            guard let digest = row["sha256"]?.stringValue, let bytes = row["byte_length"]?.stringValue,
-                  let length = Int64(bytes), length >= 0 else {
-                throw PersistenceError.corrupt("Missing length or digest for included artifact")
-            }
-            try store.copyObject(digest, length: length, to: packageStore)
-            objectDigests.insert(digest)
-        }
-        if mediaPolicy == .includeSources {
-            for original in originals where !objectDigests.contains(original.digest) {
-                let url = try sourceURL(assetID: original.id)
-                try packageStore.copyExternalFile(url, digest: original.digest, length: original.length)
-                objectDigests.insert(original.digest)
-            }
+        for artifact in artifacts { try store.copyObject(artifact.digest, length: artifact.length, to: packageStore) }
+        for original in externalCopies {
+            let url = try sourceURL(assetID: original.id)
+            try packageStore.copyExternalFile(url, digest: original.digest, length: original.length)
         }
         let manifest: [String: WireValue] = [
             "schema_version": "1.0.0", "bundle_id": .uuid(Self.newID()), "created_at": .string(Self.timestamp()),
@@ -155,6 +161,12 @@ extension ProjectCoordinator {
         try FileManager.default.moveItem(at: staging, to: destination)
         return PortableBundleResult(projectID: projectID, themeID: themeID, themeVersionID: versionID,
                                     linkedAssetIDs: mediaPolicy == .linked ? originals.map(\.id) : [])
+    }
+
+    private static func validateBundleObjectCount(_ count: Int) throws {
+        guard count <= portableObjectLimit else {
+            throw PersistenceError.invalid("Portable bundles support up to 100,000 objects")
+        }
     }
 
     private static func objectPath(_ digest: String) -> String {
@@ -215,6 +227,7 @@ extension ProjectCoordinator {
                   let objectValues = manifest["object_digests"]?.arrayValue else {
                 throw PersistenceError.invalid("Bundle manifest fields, engine support or identity are invalid")
             }
+            try Self.validateBundleObjectCount(objectValues.count)
             let digests = objectValues.compactMap(\.stringValue)
             guard digests.count == objectValues.count, digests == Array(Set(digests)).sorted(),
                   digests.allSatisfy(ContentDigest.isValid) else {
