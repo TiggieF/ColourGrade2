@@ -114,6 +114,48 @@ import ThemeGradeFCPXML
         }
     }
 
+    @Test(.enabled(if: dtdPath != nil && ffmpeg != nil, "Requires the reviewed Apple DTD and FFmpeg fixture generator."))
+    func publishesRelocatableBundleWithoutReplacingAnExistingDestination() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let fixture = try await makeFixture(in: folder)
+        let destination = folder.appendingPathComponent("Graded & checked.fcpxmld", isDirectory: true)
+        let stage = try FCPXMLReturnBundleStage(destination: destination)
+        let staged = try [fixture.first, fixture.last].map { original in
+            let copy = stage.mediaDirectory.appendingPathComponent(original.mediaURL.lastPathComponent)
+            try FileManager.default.copyItem(at: original.mediaURL, to: copy)
+            return FCPXMLRenderedReplacement(binding: original.binding, mediaURL: copy,
+                mediaSHA256: original.mediaSHA256, presentationRange: original.presentationRange, audio: original.audio)
+        }
+        let result = try await stage.prepare(fixture.plan, replacements: staged, authorizedMediaRoots: [folder],
+                                             validatingWith: fixture.dtd)
+        #expect(!FileManager.default.fileExists(atPath: destination.path))
+
+        let marker = Data("Existing output".utf8)
+        try marker.write(to: destination, options: .withoutOverwriting)
+        #expect(throws: FCPXMLDiagnostic.self) { try result.publish() }
+        #expect(try Data(contentsOf: destination) == marker)
+        try FileManager.default.removeItem(at: destination)
+        try result.publish()
+        #expect(!FileManager.default.fileExists(atPath: stage.directory.path))
+        let published = try FCPXMLPreflight.read(contentsOf: destination, authorizedMediaRoots: [folder], validatingWith: fixture.dtd)
+        let mapped = try await FCPXMLTimelineMapper.map(published)
+        #expect(mapped.spine.map(\.timelineRange) == fixture.timeline.spine.map(\.timelineRange))
+        for picture in mapped.spine.compactMap(\.picture) {
+            let asset = try #require(published.assets[picture.assetID])
+            if case let .authorizedLocal(original, url) = asset.originalMedia {
+                #expect(original.hasPrefix("Media/"))
+                #expect(url.deletingLastPathComponent().path == result.destination.appendingPathComponent("Media").path)
+            } else {
+                Issue.record("A relocated replacement did not resolve inside the published bundle.")
+            }
+        }
+        let manifest = try Data(contentsOf: destination.appendingPathComponent("ThemeGrade-Manifest.json"))
+        #expect(manifest == result.manifest)
+        #expect(!String(decoding: manifest, as: UTF8.self).contains(stage.directory.lastPathComponent))
+    }
+
     private struct Fixture {
         let sourceXML: URL
         let dtd: FCPXMLDTD

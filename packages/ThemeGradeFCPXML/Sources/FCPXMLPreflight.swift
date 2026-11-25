@@ -20,7 +20,7 @@ public enum FCPXMLPreflight {
         return try read(data, local: FCPXMLLocalInput(authorizedRoots: authorizedMediaRoots, bundle: bundle), dtd: dtd)
     }
 
-    private static func read(_ xml: Data, local: FCPXMLLocalInput, dtd: FCPXMLDTD?) throws -> FCPXMLDocument {
+    static func read(_ xml: Data, local: FCPXMLLocalInput, dtd: FCPXMLDTD?) throws -> FCPXMLDocument {
         let (root, elementCount) = try BoundedXML.parse(xml)
         let applicableDTD = root.name == "fcpxml" && root.attributes["version"] == FCPXMLDTD.version ? dtd : nil
         try applicableDTD?.validateScreened(xml)

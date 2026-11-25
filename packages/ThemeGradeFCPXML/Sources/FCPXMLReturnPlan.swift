@@ -28,6 +28,8 @@ public struct FCPXMLReturnPlan: Sendable {
     public let exportVersion: Int
     public let bindings: [FCPXMLReplacementBinding]
 
+    public var originalXMLSHA256: String { timeline.originalXMLSHA256 }
+
     public init(timeline: FCPXMLTimeline, exportVersion: Int, grades: [UUID: FCPXMLReturnGrade]) throws {
         let pictures = timeline.spine.compactMap(\.picture)
         guard exportVersion > 0, !pictures.isEmpty,
