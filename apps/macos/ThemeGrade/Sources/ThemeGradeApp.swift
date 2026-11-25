@@ -31,7 +31,10 @@ struct ThemeGradeApp: App {
             VideoWorkflowVerification.run()
         }
         if ProcessInfo.processInfo.arguments.contains("--benchmark-video-preview") {
-            VideoWorkflowVerification.run(previewOnly: true)
+            VideoWorkflowVerification.run(mode: .preview)
+        }
+        if ProcessInfo.processInfo.arguments.contains("--verify-scene-matching") {
+            VideoWorkflowVerification.run(mode: .sceneMatching)
         }
         if ProcessInfo.processInfo.arguments.contains("--verify-reopen") {
             StillWorkflowVerification.reopen()

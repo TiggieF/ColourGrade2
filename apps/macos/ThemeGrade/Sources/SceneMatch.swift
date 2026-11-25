@@ -138,6 +138,7 @@ extension VideoStudio {
         for index in members {
             try Task.checkCancellation()
             guard match.shotRanges.indices.contains(index), match.representatives.indices.contains(index),
+                  match.shotRanges[index].lowerBound >= 0, match.shotRanges[index].upperBound <= samples.count,
                   match.shotRanges[index].contains(match.representatives[index]),
                   samples.indices.contains(match.representatives[index]) else {
                 throw ContractError.invalid("Choose a valid presentation sample within each selected shot.")
@@ -168,15 +169,21 @@ extension VideoStudio {
             let bounds = match.shotRanges[index]
             let raw = log2(max(reference.median, 0.0001) / max(measured.median, 0.0001))
             let delta = (min(0.75, max(-0.75, raw)) * 24).rounded(.toNearestOrAwayFromZero) / 24
-            var ops = recipe.resolved(at: samples[bounds.lowerBound].pts).globalOps
-            ops.exposureEV += delta
-            guard (-4...4).contains(ops.exposureEV) else {
-                throw ContractError.invalid("Exposure matching would push shot \(index + 1) outside the supported range.")
-            }
             let end = try bounds.upperBound == samples.count
                 ? RationalTime(source.frameIndex.coverage.end) : samples[bounds.upperBound].pts
             let range = try RationalRange(start: samples[bounds.lowerBound].pts, end: end)
-            output = try output.replacing(range, with: ops, sampleTimes: times)
+            if delta != 0 {
+                let baseline = recipe.resolved(at: samples[bounds.lowerBound].pts).globalOps
+                guard samples[bounds].allSatisfy({ recipe.resolved(at: $0.pts).globalOps == baseline }) else {
+                    throw ContractError.invalid("Shot \(index + 1) has animated adjustments. Deselect it or adjust its exposure manually.")
+                }
+                var ops = baseline
+                ops.exposureEV += delta
+                guard (-4...4).contains(ops.exposureEV) else {
+                    throw ContractError.invalid("Exposure matching would push shot \(index + 1) outside the supported range.")
+                }
+                output = try output.replacing(range, with: ops, sampleTimes: times)
+            }
             let representative = samples[match.representatives[index]]
             reports.append(.object([
                 "shot_index": .number(Double(index)), "sample_index": .number(Double(representative.sampleIndex)),

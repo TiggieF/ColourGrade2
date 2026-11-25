@@ -9,7 +9,9 @@ import ThemeGradePlanning
 
 @MainActor
 enum VideoWorkflowVerification {
-    static func run(previewOnly: Bool = false) -> Never {
+    enum Mode { case workflow, preview, sceneMatching }
+
+    static func run(mode: Mode = .workflow) -> Never {
         let arguments = ProcessInfo.processInfo.arguments
         Task {
             do {
@@ -19,7 +21,7 @@ enum VideoWorkflowVerification {
                 guard !fixtureURLs.isEmpty else { throw ContractError.invalid("Supply at least one video fixture.") }
                 for url in fixtureURLs {
                     try await exercise(url: url, output: root.appendingPathComponent(url.deletingPathExtension().lastPathComponent),
-                                       previewOnly: previewOnly)
+                                       mode: mode)
                 }
                 exit(EXIT_SUCCESS)
             } catch {
@@ -31,7 +33,7 @@ enum VideoWorkflowVerification {
         fatalError("Video verification run loop exited.")
     }
 
-    private static func exercise(url: URL, output: URL, previewOnly: Bool) async throws {
+    private static func exercise(url: URL, output: URL, mode: Mode) async throws {
         let readStart = ContinuousClock.now
         let source = try await VideoMedia.inspect(url)
         let indexTime = readStart.duration(to: .now)
@@ -49,8 +51,12 @@ enum VideoWorkflowVerification {
         let original = RecipeV1(sourceAssetID: inputs.id, clipInstanceID: inputs.clipID, inputProfileID: .rec709)
         _ = try state.importVideo(projectID: project.id, expectedRevision: project.revision, asset: inputs, recipe: original)
         try app.refreshProject(choose: inputs.clipID)
-        if previewOnly {
+        if mode == .preview {
             try await measureViewer(app, source: source)
+            return
+        }
+        if mode == .sceneMatching {
+            try await verifySceneMatching(source, recipe: original, project: project)
             return
         }
         guard let clip = app.clip, let record = app.asset, let current = app.project,
@@ -220,6 +226,39 @@ enum VideoWorkflowVerification {
         }
         printTiming("Uncached seek to viewer image", seekTimings)
         print("Source \(source.sha256), \(source.orientedWidth)×\(source.orientedHeight), \(video.frameCount) frames")
+    }
+
+    private static func verifySceneMatching(_ source: VideoSource, recipe: RecipeV1, project: ProjectRecord) async throws {
+        let times = source.frameIndex.samples.map(\.pts)
+        guard times.count == 18 else { throw ContractError.invalid("Use the 18-frame three-shot exposure fixture.") }
+        let selected = SceneMatchSelection(clipID: recipe.clipInstanceID, projectID: project.id, revision: project.revision,
+            shotRanges: [0..<6, 6..<12, 12..<18], representatives: [3, 9, 15], included: [0, 1], reference: 0)
+        var authored = recipe
+        var brighter = OpsV1.identity
+        brighter.exposureEV = 0.5
+        authored.globalKeyframes = [
+            .init(sourceTime: times[0], ops: .identity, interpolation: .linear),
+            .init(sourceTime: times[5], ops: brighter, interpolation: .hold),
+            .init(sourceTime: times[6], ops: .identity, interpolation: .hold),
+            .init(sourceTime: times[12], ops: brighter, interpolation: .hold),
+        ]
+
+        let result = try await VideoStudio.fitSceneExposure(source: source, recipe: authored, match: selected)
+        var adjusted = OpsV1.identity
+        adjusted.exposureEV = -0.75
+        for index in times.indices {
+            let expected = (6..<12).contains(index) ? adjusted : authored.resolved(at: times[index]).globalOps
+            guard result.recipe.resolved(at: times[index]).globalOps == expected else {
+                throw ContractError.invalid("Scene matching changed unexpected controls at frame \(index + 1).")
+            }
+        }
+
+        authored.globalKeyframes[2] = .init(sourceTime: times[6], ops: .identity, interpolation: .linear)
+        do {
+            _ = try await VideoStudio.fitSceneExposure(source: source, recipe: authored, match: selected)
+            throw ContractError.invalid("Scene matching accepted a member with animated adjustments.")
+        } catch ContractError.invalid(let message) where message.contains("has animated adjustments") {}
+        print("Verified scene match: selected flat shot adjusted −0.75 EV, reference animation and excluded shot preserved, animated target rejected.")
     }
 
     private static func waitForPreview(_ video: VideoStudio) async throws {
