@@ -15,7 +15,6 @@ struct PreparedVideoAsset {
     let frameIndexBytes: Data
     let frameIndexDigest: String
     let range: RationalRange
-    let interval: (start: Int64, end: Int64, scale: Int64)
     let manifest: [String: WireValue]
 }
 
@@ -49,14 +48,18 @@ extension ProjectCoordinator {
         }
     }
 
-    func insertInitialVideoShot(sourceID: UUID, prepared: PreparedVideoAsset, at now: String) throws {
-        let interval = prepared.interval
+    func insertInitialVideoShot(sourceID: UUID, prepared: PreparedVideoAsset,
+                                occurrenceRange: RationalRange? = nil, at now: String) throws {
+        let range = occurrenceRange ?? prepared.range
+        let interval = try Self.indexedRange(range)
         let indexDigest = prepared.frameIndexDigest
         let shotMap = try registerJSON(["schema_version": "1.0.0", "kind": "initial",
-                                       "source_range": try WireValue.encode(prepared.range),
+                                       "source_range": try WireValue.encode(range),
                                        "frame_index_digest": .string(indexDigest)] as [String: WireValue],
                                       role: "shot_segmentation", at: now)
         try edge(shotMap, indexDigest, role: "frame_index")
+        guard try db.query("SELECT 1 FROM shots WHERE source_asset_id=? AND segmentation_sha256=? LIMIT 1",
+                           [.uuid(sourceID), .text(shotMap)]).isEmpty else { return }
         try db.execute("INSERT INTO shots(id,source_asset_id,start_ticks,end_ticks,timescale,segmentation_sha256) VALUES(?,?,?,?,?,?)",
                        [.uuid(Self.newID()), .uuid(sourceID), .int(interval.start), .int(interval.end),
                         .int(interval.scale), .text(shotMap)])
@@ -134,8 +137,7 @@ extension ProjectCoordinator {
             "frame_index_sha256": .string(indexDigest), "source_range": try WireValue.encode(range)
         ]
         return PreparedVideoAsset(sourceDigest: checked.digest, sourceLength: checked.length, bookmark: bookmark,
-                                  frameIndexBytes: indexed, frameIndexDigest: indexDigest, range: range,
-                                  interval: interval, manifest: manifest)
+                                  frameIndexBytes: indexed, frameIndexDigest: indexDigest, range: range, manifest: manifest)
     }
 
     func registerVideoSource(_ id: UUID, prepared: PreparedVideoAsset, at time: String, reuse: Bool = false) throws {

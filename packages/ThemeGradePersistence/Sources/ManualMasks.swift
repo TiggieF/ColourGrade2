@@ -362,13 +362,23 @@ extension ProjectCoordinator {
         if let map = try currentShotMap(projectID: projectID, clipID: frame.clipID) {
             shots = map.shots
         } else {
-            let sourceRange = try clipSourceRange(clipID: frame.clipID)
-            let initial: [String: WireValue] = [
-                "schema_version": "1.0.0", "kind": "initial", "source_range": try WireValue.encode(sourceRange),
-                "frame_index_digest": .string(frame.frameIndexDigest)
-            ]
-            let digest = ContentDigest.sha256(try CanonicalJSON.encode(initial))
-            shots = try self.shots(assetID: frame.sourceAssetID).filter { $0.segmentationDigest == digest }
+            func initialDigest(_ range: RationalRange) throws -> String {
+                let initial: [String: WireValue] = [
+                    "schema_version": "1.0.0", "kind": "initial", "source_range": try WireValue.encode(range),
+                    "frame_index_digest": .string(frame.frameIndexDigest)
+                ]
+                return ContentDigest.sha256(try CanonicalJSON.encode(initial))
+            }
+            let available = try self.shots(assetID: frame.sourceAssetID)
+            let occurrence = try clipSourceRange(clipID: frame.clipID)
+            let exactDigest = try initialDigest(occurrence)
+            let exact = available.filter { $0.segmentationDigest == exactDigest }
+            if exact.isEmpty, let sourceRange = try asset(id: frame.sourceAssetID).sourceRange {
+                let legacyDigest = try initialDigest(sourceRange)
+                shots = available.filter { $0.segmentationDigest == legacyDigest }
+            } else {
+                shots = exact
+            }
         }
         guard let shot = shots.first(where: { $0.range.start <= range.start && range.end <= $0.range.end }) else {
             throw PersistenceError.conflict("The selected frame is outside the saved shot map.")

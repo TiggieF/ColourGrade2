@@ -14,6 +14,7 @@ struct FrozenEditorExport: Sendable {
         let lut: CubeLUT?
         let geometry: VideoOutputGeometry
         let options: VideoEncodeOptions
+        let localGrade: FrozenLocalGrade?
     }
 
     let plan: FCPXMLReturnPlan
@@ -65,8 +66,11 @@ struct FrozenEditorExport: Sendable {
                 expectedFrameRateNumerator: rate.0, expectedFrameRateDenominator: rate.1,
                 sourcePixelFormat: source.decoderPixelFormat, contentWidth: geometry.contentWidth,
                 contentHeight: geometry.contentHeight)
+            let local = try recipe.localLayers.isEmpty ? nil : state.freezeLocalGrade(gradeID: binding.gradeID,
+                sourceRange: binding.handles.exportRange)
+            if let local { dependencies.formUnion(local.dependencyDigests) }
             inputs.append(Occurrence(binding: binding, source: source, recipe: recipe, lut: try lutForRecipe(recipe),
-                                     geometry: geometry, options: options))
+                                     geometry: geometry, options: options, localGrade: local))
         }
         let roots = timeline.document.assets.values.compactMap { asset -> URL? in
             guard case let .authorizedLocal(_, url) = asset.originalMedia else { return nil }
@@ -95,7 +99,7 @@ struct FrozenEditorExport: Sendable {
             let name = "\(index + 1)-\(input.binding.clipInstanceID.uuidString.lowercased()).mov"
             let target = stage.mediaDirectory.appendingPathComponent(name)
             let output = try VideoStudio.encodeVideo(source: input.source, recipe: input.recipe, renderer: renderer, lut: input.lut,
-                destination: target, options: input.options, geometry: input.geometry)
+                destination: target, options: input.options, geometry: input.geometry, localGrade: input.localGrade)
             let audio = try output.audio.map { programme in
                 try FCPXMLReplacementAudio(sampleRate: Int(programme.sampleRate), channels: Int(programme.channels),
                     samples: programme.samplesAppended, startRoundingDisplacement: RationalTime(programme.startRoundingDisplacement),

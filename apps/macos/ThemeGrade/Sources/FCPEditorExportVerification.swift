@@ -2,6 +2,7 @@ import Foundation
 import ThemeGradeContracts
 import ThemeGradeCore
 import ThemeGradeFCPXML
+import ThemeGradeMasks
 import ThemeGradeMedia
 import ThemeGradePersistence
 
@@ -59,16 +60,23 @@ enum FCPEditorExportVerification {
         let theme = try state.createTheme(name: "Final Cut fixture")
         let project = try state.createProject(name: "Repeated cuts", themeID: theme.id)
         _ = try state.importFCPXMLTimeline(projectID: project.id, expectedRevision: project.revision, timeline: timeline)
-        for (picture, exposure) in zip(timeline.spine.compactMap(\.picture), [-1.0, 1.0]) {
+        let pictures = timeline.spine.compactMap(\.picture)
+        for (picture, exposure) in zip(pictures, [-1.0, 1.0]) {
             let clip = try state.clip(id: picture.clipInstanceID)
             var recipe = try state.recipe(gradeID: clip.workingGradeID)
             recipe.globalOps.exposureEV = exposure
             _ = try state.commitManualGrade(projectID: project.id, expectedRevision: state.project(id: project.id).revision,
                                             clipID: clip.id, baseGradeID: clip.workingGradeID, recipe: recipe)
         }
+        guard let first = pictures.first else { throw ContractError.invalid("The first cut is missing.") }
+        let approvedMask = try applyFixtureMask(in: state, clipID: first.clipInstanceID, source: source)
         let current = try state.project(id: project.id)
-        let frozen = try FrozenEditorExport(timeline: timeline, project: current, state: state,
+        let restored = try await state.rehydrateFCPXMLTimeline(projectID: project.id, validatingWith: dtd)
+        let frozen = try FrozenEditorExport(timeline: restored, project: current, state: state,
                                             requestedHandles: RationalTime(ticks: 1, timescale: 12)) { _ in nil }
+        guard frozen.dependencyDigests.contains(approvedMask) else {
+            throw ContractError.invalid("The Final Cut snapshot did not retain the approved local mask.")
+        }
         let target = folder.appendingPathComponent("Returned timeline.fcpxmld", isDirectory: true)
         let stage = try FCPXMLReturnBundleStage(destination: target)
         defer { try? stage.discard() }
@@ -104,10 +112,56 @@ enum FCPEditorExportVerification {
         guard bright > dark + 0.1 else {
             throw ContractError.invalid("Decoded replacement pixels do not reflect the separate exposure grades.")
         }
+        let firstMovie = target.appendingPathComponent(cuts[0].replacementMediaURL.relativePath)
+        let output = try await VideoMedia.inspect(firstMovie)
+        let reader = try await VideoMedia.openFrameSource(output, startingAt: output.frameIndex.samples[1].time)
+        guard let sample = try reader.frame(), sample.pts == output.frameIndex.samples[1].time else {
+            throw ContractError.invalid("The exact locally graded replacement frame could not be decoded.")
+        }
+        let inside = ((output.orientedHeight / 4) * output.orientedWidth + output.orientedWidth / 4) * 4
+        let outside = ((output.orientedHeight * 3 / 4) * output.orientedWidth + output.orientedWidth * 3 / 4) * 4
+        let insideMean = sample.rgba[inside..<(inside + 3)].reduce(0, +) / 3
+        let outsideMean = sample.rgba[outside..<(outside + 3)].reduce(0, +) / 3
+        guard insideMean > outsideMean + 0.08, abs(Double(outsideMean) - dark) < 0.02 else {
+            throw ContractError.invalid("The Final Cut replacement did not keep the exact local edit inside its approved mask.")
+        }
         print("Final Cut return passed: two independent ProRes cuts, six frames and 12,000 PCM samples each, exact cuts and clipped handles.")
         print("Decoded encoded-RGB means: dark \(dark), bright \(bright).")
+        print("Approved local frame: inside \(insideMean), outside \(outsideMean).")
         print("Recovered a published bundle after interruption between the directory rename and SQLite completion.")
         print(target.path)
+    }
+
+    private static func applyFixtureMask(in state: ProjectCoordinator, clipID: UUID, source: VideoSource) throws -> String {
+        let clip = try state.clip(id: clipID)
+        let asset = try state.asset(id: clip.sourceAssetID)
+        guard let index = asset.frameIndexDigest else { throw ContractError.invalid("The picture index is missing.") }
+        let sample = source.frameIndex.samples[1]
+        let frame = ManualMaskFrame(clipID: clip.id, mappingID: clip.mappingID, sourceAssetID: asset.id,
+            sourceMediaDigest: asset.sha256, frameIndexDigest: index, orientation: source.orientation,
+            orientedWidth: source.orientedWidth, orientedHeight: source.orientedHeight, sampleIndex: sample.sampleIndex, pts: sample.pts)
+        let rectangle = try ManualMaskEdit(operation: .add, shape: .box(
+            from: MaskPoint(x: 0.125, y: 0.125), to: MaskPoint(x: 0.5, y: 0.5)))
+        _ = try state.saveManualMask(projectID: clip.projectID, expectedRevision: state.project(id: clip.projectID).revision,
+            frame: frame, label: "Final Cut verification mask", edits: [rectangle],
+            viewport: MaskViewRect(x: 0, y: 0, width: 320, height: 240), previewSourceURL: source.url)
+        guard let proposed = try state.manualMasks(projectID: clip.projectID, frame: frame).first else {
+            throw ContractError.invalid("The local mask proposal was not saved.")
+        }
+        _ = try state.reviewMaskRevision(projectID: clip.projectID, expectedRevision: state.project(id: clip.projectID).revision,
+            frame: frame, regionID: proposed.id, priorManifestDigest: proposed.manifestDigest,
+            sourceRange: proposed.sourceRange, previewSourceURL: source.url)
+        guard let approved = try state.manualMasks(projectID: clip.projectID, frame: frame).first,
+              approved.reviewState == .approved else { throw ContractError.invalid("The local mask review was not saved.") }
+        let manifest = try MaskBundle.decode(state.artifact(digest: approved.manifestDigest))
+        var recipe = try state.recipe(gradeID: clip.workingGradeID)
+        var local = OpsV1.identity
+        local.exposureEV = 1
+        recipe.localLayers = [LocalLayerV1(id: UUIDv7.make(), maskTrackID: manifest.maskTrackID,
+            maskRevisionDigest: approved.manifestDigest, sourceRange: approved.sourceRange, opacity: 1, ops: local)]
+        _ = try state.commitManualGrade(projectID: clip.projectID, expectedRevision: state.project(id: clip.projectID).revision,
+            clipID: clip.id, baseGradeID: clip.workingGradeID, recipe: recipe, label: "Verify masked editor export")
+        return approved.manifestDigest
     }
 
     private static func firstFrameMean(_ url: URL) async throws -> Double {

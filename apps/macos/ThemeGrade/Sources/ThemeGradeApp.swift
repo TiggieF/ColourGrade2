@@ -73,6 +73,8 @@ struct ThemeGradeApp: App {
                     .disabled(video.operation != nil)
                 Button("Import Final Cut Timeline…") { showingSettings = false; video.pickFinalCutTimeline() }
                     .disabled(video.operation != nil)
+                Button("Return Graded Timeline to Final Cut…") { showingSettings = false; video.exportFinalCutTimeline() }
+                    .disabled(video.operation != nil || studio.finalCutTimeline == nil || video.hasDraftControls)
                 Button("Open Sample") { showingSettings = false; studio.openSample() }
                 Button("Open ThemeGrade Bundle…") { showingSettings = false; studio.importProjectBundle() }
                 Menu("Save Project Bundle") {
@@ -312,6 +314,10 @@ struct Workspace: View {
                 Menu {
                     Button("ProRes 422 HQ Master…") { video.exportVideo(.masterProRes422HQ) }
                     Button("H.264 Review Copy…") { video.exportVideo(.reviewH264) }
+                    if studio.finalCutTimeline != nil {
+                        Divider()
+                        Button("Return Graded Timeline to Final Cut…") { video.exportFinalCutTimeline() }
+                    }
                 } label: {
                     Label("Export", systemImage: "square.and.arrow.up")
                 }.disabled(video.source == nil || !video.selectionMatches || video.operation != nil || video.hasDraftControls)

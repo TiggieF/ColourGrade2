@@ -113,6 +113,7 @@ extension ProjectCoordinator {
                     let recipe = RecipeV1(sourceAssetID: sourceID, clipInstanceID: picture.clipInstanceID, inputProfileID: .rec709)
                     let saved = try insertVideoOccurrence(project: project, recipe: recipe, sourceRange: picture.sourceRange,
                                                           indexDigest: prepared.frameIndexDigest, at: now)
+                    try insertInitialVideoShot(sourceID: sourceID, prepared: prepared, occurrenceRange: picture.sourceRange, at: now)
                     mappingID = saved.mappingID
                     bindings["clip_\(position)"] = picture.clipInstanceID
                 }
