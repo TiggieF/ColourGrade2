@@ -4334,12 +4334,12 @@ Updated 25 November 2026. The native P2 build is maintained on `p0-p2` and runs 
 | Verified | Native app ran on the target Mac, graded a generated still and a real NASA still, then reproduced each in a separate process. Native H.264/ProRes/VFR workflows, repeated occurrences, audio sample sync, handle boundaries, source hash checks, disk-full failure and recovery were exercised. The video viewer displayed a 1280 × 720 proxy and a 3840 × 2160 source-pixel view. Keyboard grading and clean playback pause were verified. See `docs/development-evidence.md` and `.build/evidence/` for exact runs. |
 | Status of the gates | G-P0 offline replay was demonstrated. P1 and P2 development workflows passed the packaged smokes. Three UHD and three portrait 60-second masters each preserved all 1,440 frames and sample-accurate audio. The 10,000-frame sample and draft/seek benchmarks also completed. G-P1 still needs VoiceOver and Reduce Motion evidence. G-P2 still needs desktop presentation evidence. The UHD master missed its aspirational throughput target. |
 | Provider and release | Live provider capability is optional, disabled by default and unverified. This is an ad-hoc-signed development app. |
-| P3 and P4 integration | The single-window workspace includes manual mask drawing and exact-frame authoring on the integration branch. Headless tests cover reopen and portable replay, bounded OpenCV tracking and native streaming verification, and the inactive fixture-only ranker registry. FCPXML preflight and native clip timing are implemented. |
-| Next job | Bind verified tracking chunks to the native job result and durable mask revisions. Complete TG-049 review and its event authentication before wiring local layers and final export. The VoiceOver, Reduce Motion and actual display-presentation checks remain open. |
+| P3 and P4 integration | The single-window integration workspace includes manual mask drawing, exact-frame authoring and explicit review of a saved manual anchor. Headless tests cover native review-event authentication, reopen and portable replay, bounded OpenCV tracking and native streaming verification, and the inactive fixture-only ranker registry. FCPXML preflight and native clip timing are implemented. |
+| Next job | Bind verified tracking chunks to the native job result and durable mask revisions. Finish the TG-049 tracked-span review and correction workflow, then connect authenticated masks to local layers and final export. The VoiceOver, Reduce Motion and actual display-presentation checks remain open. |
 
 For replay and grading checks, inspect `apps/macos/ThemeGrade/Sources/StillWorkflowVerification.swift` and `VideoWorkflowVerification.swift`, then `tools/themegrade`. Read sections P1/P2 in 27 and G-P1/G-P2 in 23 for required evidence. For video export use `VideoExport.swift`, `ExportSnapshot.swift`, `packages/ThemeGradeMedia/Sources/VideoEncoder.swift` and `packages/ThemeGradePersistence/Sources/ExportRecovery.swift`. The repeated export logs are `.build/evidence/p2-60s-uhd.log` and `.build/evidence/p2-60s-portrait.log`.
 
-For the next P3 slice, start with 06 sections 4, 5, and 8, 09 mask storage, and tasks TG-048 through TG-050 in 16. Read `packages/ThemeGradeMasks/Sources/MaskBundle.swift`, `packages/ThemeGradePersistence/Sources/ManualMasks.swift` and `TrackedMaskCapture.swift`, then `services/analysis/themegrade_worker/mask_track.py`. Keep desktop checks in the existing main app window and use headless smokes for other builds.
+For the next P3 slice, start with 06 sections 4, 5, and 8, 09 mask storage, and tasks TG-048 through TG-050 in 16. Read `packages/ThemeGradeMasks/Sources/MaskBundle.swift`, `packages/ThemeGradePersistence/Sources/ManualMasks.swift`, `MaskReviews.swift` and `TrackedMaskCapture.swift`, then `services/analysis/themegrade_worker/mask_track.py`. Keep desktop checks in the existing main app window and use headless smokes for other builds.
 
 ### 1. What to give a coding agent
 
@@ -5729,7 +5729,7 @@ The table below fingerprints the 28 current design documents. This report and th
 | 14_QUALITY_AND_TEST_PLAN.md | `abbd8bd534922e47e69c81e3d6100febdcab68ca7332c3863aa1ea5e2da0bafc` |
 | 15_EVALUATION_AND_BENCHMARKS.md | `de7b2e73e3eac62c59147e02a966d00b42b353a4ba6282ce0de9686e321f051d` |
 | 16_IMPLEMENTATION_BACKLOG.md | `33acb4706699914f11c8b9abf08ddf861cbbc262e9cb16a22c39db9b916aac72` |
-| 17_CODEX_HANDOFF.md | `0fa9d3f15afaeac2f483afe74a7352bf107d6b25e11f85aa8c3e32d6eb874353` |
+| 17_CODEX_HANDOFF.md | `9b6fb35f7eb6398e17f548367a6694d161e6f6632842015feb5d3a151e851beb` |
 | 18_RISK_REGISTER.md | `467c7f06d38c6369fb3c26bd4e528ad127eb531bace7776ff94a089ef67af943` |
 | 19_REFERENCE_FIXTURES.md | `f30025ec37da21f3881e450d41710605cb521ff09ef601cb05558a7d40c072ce` |
 | 20_RESEARCH_AND_SOURCE_REGISTER.md | `068c7468d050bb742713cb4694edc97402cb914b16545de6c8682b9b346d6eb8` |
