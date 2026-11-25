@@ -18,11 +18,14 @@ from .planner import ADAPTER_ID, LABEL, propose
 from .protocol import FrameDecoder, FramingError, JSONError, MAX_BODY, pack
 from .reference import fit
 from .retrieval import describe, retrieve
+from .shots import analyze_shots, shot_histograms
 
 WORKER_BUILD = "tg-analysis-p0p1-1"
 HANDLERS = {
     "analysis.describe": (describe, 120),
     "analysis.retrieve": (retrieve, 120),
+    "analysis.shot_histograms": (shot_histograms, 600),
+    "analysis.shots": (analyze_shots, 600),
     "reference.fit": (fit, 60),
     "planner.propose": (propose, 60),
 }
