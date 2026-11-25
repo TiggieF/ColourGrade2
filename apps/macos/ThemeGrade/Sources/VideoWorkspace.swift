@@ -1,3 +1,4 @@
+import Accessibility
 import SwiftUI
 import ThemeGradePersistence
 
@@ -5,6 +6,21 @@ struct VideoWorkspace: View {
     @Environment(\.displayScale) private var displayScale
     @State private var model: VideoStudio
     @State private var sceneMatch: SceneMatchSelection?
+
+    private struct SpokenContext: Equatable {
+        let clipID: UUID
+        let gradeID: UUID
+        let message: String
+    }
+
+    private var spokenContext: SpokenContext? {
+        guard !model.playing, !model.hasDraftControls, !model.preparingPreview, !model.showingPreviousPreview,
+              model.selectionMatches, let source = model.source, let clip = model.clip else { return nil }
+        let savedGrade = model.studio.versions.first { $0.id == clip.workingGradeID }?.label ?? "Current grade"
+        let message = "\(source.url.lastPathComponent). Frame \(model.sample + 1) of \(model.frameCount). " +
+            "Source time \(model.currentTimeLabel). Saved grade \(savedGrade). Scope \(model.scope.rawValue)."
+        return SpokenContext(clipID: clip.id, gradeID: clip.workingGradeID, message: message)
+    }
     #if THEMEGRADE_PROVIDER_UI
     let cloud: CloudSettingsModel
 
@@ -20,6 +36,7 @@ struct VideoWorkspace: View {
 
     var body: some View {
         @Bindable var video = model
+        let announcement = spokenContext
         VStack(spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
@@ -67,7 +84,8 @@ struct VideoWorkspace: View {
                         Slider(value: Binding(get: { Double(video.sample) }, set: { video.seek(Int($0)) }),
                                in: 0...Double(max(1, video.frameCount - 1)), step: 1)
                             .accessibilityLabel("Presentation frame")
-                            .accessibilityValue("Frame \(video.sample + 1) of \(video.frameCount), \(video.currentTimeLabel)")
+                            .accessibilityValue(video.frameCount == 0 ? "No video loaded" :
+                                "Frame \(video.sample + 1) of \(video.frameCount), \(video.currentTimeLabel)")
                         Text(video.currentTimeLabel).monospacedDigit()
                         Toggle("Original", isOn: $video.showOriginal).toggleStyle(.button)
                     }.padding(12).disabled(video.source == nil || !video.selectionMatches)
@@ -119,7 +137,9 @@ struct VideoWorkspace: View {
                             Button("Set In") { video.setRangeStart() }
                             Button("Set Out") { video.setRangeEnd() }
                         }
-                        Text("Frames \(video.rangeStart + 1)–\(video.rangeEnd ?? video.frameCount)").font(.caption)
+                        if video.frameCount > 0 {
+                            Text("Frames \(video.rangeStart + 1)–\(video.rangeEnd ?? video.frameCount)").font(.caption)
+                        }
                         Divider()
                         Toggle("Preserve source audio", isOn: $video.preserveAudio)
                         Toggle("Review copy at 24 fps CFR", isOn: $video.reviewCFR)
@@ -154,6 +174,12 @@ struct VideoWorkspace: View {
         .onChange(of: video.studio.clip?.id) { video.synchronizeSelection() }
         .onChange(of: video.studio.clip?.workingGradeID) { video.synchronizeGrade() }
         .onChange(of: video.operation == nil) { video.resumeDeferredSelection() }
+        .task(id: announcement) {
+            guard let announcement else { return }
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            AccessibilityNotification.Announcement(announcement.message).post()
+        }
         .sheet(item: $sceneMatch) { selection in
             SceneMatchSheet(selection: selection, confirm: video.matchSceneExposure)
         }
