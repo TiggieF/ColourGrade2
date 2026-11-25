@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 import ThemeGradeContracts
 import ThemeGradeCore
@@ -209,6 +210,23 @@ extension Studio {
         }
     }
 
+    func dismissRemember() {
+        if let pendingRemember { dismissedRememberIDs.insert(pendingRemember.macroID) }
+        pendingRemember = nil
+    }
+
+    func resumeRemember() {
+        guard let pendingRemember, let project, let currentTheme else { return }
+        perform { state in
+            let resumed = try state.resumeRemember(macroID: pendingRemember.macroID,
+                expectedProjectRevision: project.revision, expectedThemeVersionID: currentTheme.currentVersionID)
+            try refreshProject()
+            refreshExamples()
+            status = resumed.state == .succeeded ? "Theme updated for future proposals."
+                : "The update is still pending review."
+        }
+    }
+
     func refreshExamples() {
         guard let project else { approvedExamples = []; return }
         perform { approvedExamples = try $0.approvedExamples(projectID: project.id) }
@@ -316,20 +334,16 @@ extension Studio {
             let frozen = try NativeExportSnapshot.freeze(state: state, project: project, clip: clip, asset: asset,
                                                           recipe: recipe, output: outputBinding)
             let job = try state.beginJob(projectID: scope.projectID, expectedRevision: scope.revision, method: "export", input: frozen)
-            do {
+            launchNativeStillExport(state: state, ticket: job, filename: target.lastPathComponent, target: target) { staged in
                 let output = try renderer.render(source.rgba, width: source.width, height: source.height,
                                                  recipe: recipe, lut: lookup, viewProfile: .sRGB)
+                try Task.checkCancellation()
                 let bytes = try StillMedia.encode(output.rgba, width: source.width, height: source.height,
                                                   preset: preset, background: background)
-                try StillMedia.publish(bytes, to: target)
-                let report = try CanonicalJSON.encode(JSONValue.object([
+                try StillMedia.publish(bytes, to: staged)
+                return try CanonicalJSON.encode(JSONValue.object([
                     "output_sha256": .string(ContentDigest.sha256(bytes)), "preset_id": .string(preset.rawValue)
                 ]))
-                _ = try state.finishJob(job, output: report)
-                status = "Exported \(target.lastPathComponent)"
-            } catch {
-                _ = try? state.finishJob(job, error: error.localizedDescription)
-                throw error
             }
         }
     }
@@ -349,14 +363,47 @@ extension Studio {
             let snapshot = try NativeExportSnapshot.freeze(state: state, project: project, clip: clip, asset: asset,
                                                            recipe: recipe, output: binding)
             let job = try state.beginJob(projectID: project.id, expectedRevision: project.revision, method: "export", input: snapshot)
+            let lookup = try lut(for: recipe)
+            launchNativeStillExport(state: state, ticket: job, filename: url.lastPathComponent, target: url) { staged in
+                let output = try renderer.exportCube(recipe: recipe, lut: lookup)
+                try Task.checkCancellation()
+                try StillMedia.publishBundle(["grade.cube": output.cube, "manifest.json": output.manifest], to: staged)
+                return output.manifest
+            }
+        }
+    }
+
+    private func launchNativeStillExport(
+        state: ProjectCoordinator, ticket: JobTicket, filename: String, target: URL,
+        prepare: @escaping @Sendable (URL) throws -> Data
+    ) {
+        cancelAnalysis()
+        let staged = target.deletingLastPathComponent().appendingPathComponent(".themegrade-" + ticket.jobID.uuidString.lowercased())
+        operationID = ticket.jobID
+        activeJob = ticket
+        status = "Exporting…"
+        let work = Task.detached(priority: .userInitiated) { try prepare(staged) }
+        currentOperation = Task { [weak self] in
+            defer {
+                try? FileManager.default.removeItem(at: staged)
+                if self?.operationID == ticket.jobID {
+                    self?.currentOperation = nil
+                    self?.operationID = nil
+                    self?.activeJob = nil
+                }
+            }
             do {
-                let output = try renderer.exportCube(recipe: recipe, lut: lut(for: recipe))
-                try StillMedia.publishBundle(["grade.cube": output.cube, "manifest.json": output.manifest], to: url)
-                _ = try state.finishJob(job, output: output.manifest)
-                status = "Exported a \(output.size)³ LUT and manifest"
+                let receipt = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+                try Task.checkCancellation()
+                guard try state.jobState(ticket) == .running else { throw CancellationError() }
+                guard Darwin.renamex_np(staged.path, target.path, UInt32(RENAME_EXCL)) == 0 else {
+                    throw StillMediaError.exportFailed("Choose an unused export filename.")
+                }
+                _ = try state.finishJob(ticket, output: receipt)
+                self?.status = "Exported " + filename
             } catch {
-                _ = try? state.finishJob(job, error: error.localizedDescription)
-                throw error
+                _ = try? state.finishJob(ticket, error: error.localizedDescription)
+                if !(error is CancellationError) { self?.error = error.localizedDescription }
             }
         }
     }
@@ -385,9 +432,18 @@ extension Studio {
                     let result = try await withTaskCancellationHandler {
                         try await background.value
                     } onCancel: { background.cancel() }
-                    guard let self, self.operationID == ticket.jobID, !Task.isCancelled else { return }
+                    guard let self, self.operationID == ticket.jobID, !Task.isCancelled else {
+                        _ = try? state.cancelJob(ticket)
+                        _ = try? state.finishJob(ticket)
+                        return
+                    }
                     try self.assertCurrent(frozen)
-                    _ = try state.finishJob(ticket, output: CanonicalJSON.encode(result))
+                    guard try state.finishJob(ticket, output: CanonicalJSON.encode(result)) == .succeeded else {
+                        self.currentOperation = nil
+                        self.operationID = nil
+                        self.activeJob = nil
+                        return
+                    }
                     self.currentOperation = nil
                     self.operationID = nil
                     self.activeJob = nil

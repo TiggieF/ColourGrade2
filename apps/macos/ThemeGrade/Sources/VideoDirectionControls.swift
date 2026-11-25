@@ -21,6 +21,8 @@ struct VideoDirectionControls: View {
     @State private var disclosure: CloudDisclosure?
     @State private var note = ""
     @State private var liveRequest = false
+    @State private var projectBatch: ProjectDirectionBatch?
+    @State private var retained: [RetainedProposal] = []
 
     var body: some View {
         GroupBox("Direction") {
@@ -65,6 +67,16 @@ struct VideoDirectionControls: View {
                     }
                     .font(.caption)
                 }
+                DisclosureGroup("Previous comparisons") {
+                    ForEach(retained) { proposal in
+                        if proposal.baseGradeID != video.clip?.workingGradeID {
+                            Text("Based on an earlier edit").font(.caption).foregroundStyle(.secondary)
+                        }
+                        ForEach(proposal.grades, id: \.id) { entry in
+                            Button(entry.label + " · View separately") { previewRetained(entry) }
+                        }
+                    }
+                }
                 if let draft {
                     Text("Proposal interval: frames \(draft.seed.first + 1)–\(draft.seed.end)")
                         .font(.caption)
@@ -85,12 +97,17 @@ struct VideoDirectionControls: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .sheet(item: $projectBatch) { batch in
+            ProjectBatchReview(video: video, request: batch)
+        }
+        .onAppear { refreshRetained() }
         .onChange(of: video.clip?.id) { _, _ in
             cancel(label: "")
             previewTask?.cancel()
             draft = nil
             disclosure = nil
             displayedGrade = nil
+            refreshRetained()
         }
         .onChange(of: video.sample) { _, _ in
             previewTask?.cancel()
@@ -266,9 +283,13 @@ struct VideoDirectionControls: View {
                 return Choice(id: item.id, gradeID: gradeID, label: item.label, summary: summaries[item.id] ?? "")
             }
             draft = MaterializedDirection(seed: seed, candidates: choices)
+            refreshRetained()
             note = live ? "Review proposed changes before applying." : "Recorded demo — no AI inference."
         } catch is CancellationError {
-            if let ticket { _ = try? state.cancelJob(ticket) }
+            if let ticket {
+                _ = try? state.cancelJob(ticket)
+                _ = try? state.finishJob(ticket)
+            }
             if requestID == id { note = "Request cancelled. The working grade is unchanged." }
         } catch {
             if let ticket { _ = try? state.finishJob(ticket, error: error.localizedDescription) }
@@ -568,6 +589,19 @@ struct VideoDirectionControls: View {
         previewTask?.cancel()
         do {
             try check(draft.seed, state: state)
+            if draft.seed.scope == .project {
+                let time = draft.seed.video.frameIndex.samples[draft.seed.selectedSample].pts
+                let before = draft.seed.recipe.resolved(at: time)
+                let after = try state.recipe(gradeID: grade).resolved(at: time)
+                guard before.globalLUT == after.globalLUT else {
+                    note = "Review LUT changes on the individual source clip."
+                    return
+                }
+                projectBatch = ProjectDirectionBatch(projectID: draft.seed.project.id,
+                    revision: draft.seed.project.revision, originatingClip: draft.seed.clip.id,
+                    originatingRange: draft.seed.range, before: before.globalOps, after: after.globalOps)
+                return
+            }
             _ = try state.applyCandidate(projectID: draft.seed.project.id, expectedRevision: draft.seed.project.revision,
                                          clipID: draft.seed.clip.id, baseGradeID: draft.seed.clip.workingGradeID, gradeID: grade)
             try video.studio.refreshProject(choose: draft.seed.clip.id)
@@ -577,6 +611,45 @@ struct VideoDirectionControls: View {
             self.draft = nil
             displayedGrade = nil
             note = "Applied to the selected interval. Theme evidence was not changed."
+        } catch { note = error.localizedDescription }
+    }
+
+    private func refreshRetained() {
+        guard let project = video.project, let clip = video.clip, let state = video.studio.coordinator else {
+            retained = []
+            return
+        }
+        do { retained = try state.proposals(projectID: project.id, clipID: clip.id) }
+        catch { note = error.localizedDescription }
+    }
+
+    private func previewRetained(_ grade: GradeRecord) {
+        guard let state = video.studio.coordinator, let source = video.source, let renderer = video.studio.renderer,
+              grade.clipID == video.clip?.id, grade.mappingID == video.clip?.mappingID,
+              source.frameIndex.samples.indices.contains(video.sample) else { return }
+        previewTask?.cancel()
+        video.stop()
+        video.frameTask?.cancel()
+        let index = video.sample
+        let sample = source.frameIndex.samples[index]
+        do {
+            let recipe = try state.recipe(gradeID: grade.id).resolved(at: sample.pts)
+            let lookup = try video.studio.lut(for: recipe)
+            let task = Task.detached(priority: .userInitiated) {
+                let pixels = try await Self.decodeFrame(source, at: sample.time)
+                return try VideoStudio.renderPreview(pixels, source: source, recipe: recipe, renderer: renderer, lut: lookup)
+            }
+            previewTask = Task {
+                do {
+                    let result = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+                    guard !Task.isCancelled, video.sample == index, video.clip?.id == grade.clipID else { return }
+                    video.image = result.graded
+                    video.sourceFrameImage = result.original
+                    displayedGrade = grade.id
+                    note = "Viewing an immutable historical comparison."
+                } catch is CancellationError {
+                } catch { note = error.localizedDescription }
+            }
         } catch { note = error.localizedDescription }
     }
 

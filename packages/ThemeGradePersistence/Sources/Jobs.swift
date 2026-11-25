@@ -3,7 +3,7 @@ import ThemeGradeContracts
 
 extension ProjectCoordinator {
     private static let jobMethods: Set<String> = [
-        "analysis.probe", "analysis.shots", "analysis.describe", "reference.fit", "planner.propose",
+        "analysis.probe", "analysis.shots", "analysis.describe", "analysis.retrieve", "analysis.shot_histograms", "reference.fit", "planner.propose",
         "mask.track", "preference.train", "preference.rank", "quality.evaluate", "export"
     ]
 

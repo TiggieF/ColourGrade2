@@ -125,8 +125,36 @@ enum VideoWorkflowVerification {
         guard try reopened.recipe(gradeID: grade) == recipe else {
             throw ContractError.invalid("Video replay changed the persisted grade.")
         }
+        if ProcessInfo.processInfo.environment["THEMEGRADE_VERIFY_OCCURRENCES"] == "1" {
+            try verifyOccurrences(source: source, output: output, state: state, projectID: project.id,
+                                  initialClip: clip, initialGrade: grade, master: rendered,
+                                  renderer: renderer, options: opts, geometry: geometry)
+        }
         print("Verified \(url.lastPathComponent) \(source.bitDepth)-bit, \(samples.count) source frames, \(shots.count) shots, \(reviewReport.frameCount) review CFR frames")
         print("PCM \(rendered.audio?.samplesAppended ?? 0) samples at \(rendered.audio?.sampleRate ?? 0) Hz; source \(source.sha256); master \(rendered.outputSHA256)")
         print("Index \(indexTime), analysis \(analysisTime), seek+preview \(seekTime), master \(exportTime); evidence \(output.path)")
     }
+    private static func verifyOccurrences(
+        source: VideoSource, output: URL, state: ProjectCoordinator, projectID: UUID,
+        initialClip: ClipRecord, initialGrade: UUID, master: VideoEncodingResult,
+        renderer: ColorRenderer, options: VideoEncodeOptions, geometry: VideoOutputGeometry
+    ) throws {
+        let project = try state.project(id: projectID)
+        let receipt = try state.addVideoOccurrence(projectID: projectID, expectedRevision: project.revision, from: initialClip.id)
+        guard let id = receipt.clipID, let gradeID = receipt.gradeID, gradeID != initialGrade,
+              let repeated = try state.clips(projectID: projectID).first(where: { $0.id == id }),
+              repeated.sourceAssetID == initialClip.sourceAssetID, repeated.mappingID != initialClip.mappingID else {
+            throw ContractError.invalid("Repeated source did not retain distinct occurrences and grades.")
+        }
+        let original = try state.recipe(gradeID: gradeID)
+        let name = "master-" + String(id.uuidString.suffix(8)) + ".mov"
+        let alternate = try VideoStudio.encodeVideo(source: source, recipe: original, renderer: renderer, lut: nil,
+                                                    destination: output.appendingPathComponent(name),
+                                                    options: options, geometry: geometry)
+        guard alternate.outputSHA256 != master.outputSHA256, alternate.frameCount == master.frameCount else {
+            throw ContractError.invalid("Repeated occurrence did not produce its own rendered media.")
+        }
+        print("Verified M12 same source \(repeated.sourceAssetID), independent clip IDs and render digests")
+    }
+
 }

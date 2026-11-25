@@ -114,7 +114,7 @@ extension ProjectCoordinator {
                   .text(technicalDigest), .text(now)])
     }
 
-    private func requireSourceBinding(_ recipe: RecipeV1, clip: ClipRecord) throws {
+    func requireSourceBinding(_ recipe: RecipeV1, clip: ClipRecord) throws {
         guard recipe.clipInstanceID == clip.id, recipe.sourceAssetID == clip.sourceAssetID else {
             throw PersistenceError.invalid("Recipe targets another source or occurrence")
         }

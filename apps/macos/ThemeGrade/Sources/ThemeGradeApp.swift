@@ -86,6 +86,7 @@ struct Workspace: View {
     @State private var inspectedTheme: ThemeRecord?
     @State private var nameAction: NameAction?
     @State private var confirmRemember = false
+    @State private var reviewRemember = false
     @State private var showSafeArea = false
 
     enum Library: String, CaseIterable { case projects = "Projects", themes = "Themes" }
@@ -96,6 +97,16 @@ struct Workspace: View {
         VStack(spacing: 0) {
             topBar
             Divider()
+            if let pending = studio.pendingRemember {
+                HStack {
+                    Text("Theme update pending · step \(pending.nextStep) · current project pin \(studio.project?.themeVersionID.uuidString.prefix(8) ?? "—")")
+                        .font(.caption)
+                    Spacer()
+                    Button("Review Update…") { reviewRemember = true }
+                    Button("Dismiss") { studio.dismissRemember() }
+                }.padding(.horizontal, 16).padding(.vertical, 9)
+                Divider()
+            }
             HSplitView {
                 sidebar.frame(minWidth: 190, idealWidth: 222, maxWidth: 290)
                 VStack(spacing: 0) {
@@ -136,6 +147,12 @@ struct Workspace: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Use this declaration only if you know the JPEG is encoded as sRGB.")
+        }
+        .confirmationDialog("Finish the theme update?", isPresented: $reviewRemember, titleVisibility: .visible) {
+            Button("Finish Update") { studio.resumeRemember() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Review the current theme pin and continue from the saved evidence. Existing grades keep their saved recipes.")
         }
         .confirmationDialog("Add to \(studio.currentTheme?.name ?? "theme")?", isPresented: $confirmRemember,
                             titleVisibility: .visible) {

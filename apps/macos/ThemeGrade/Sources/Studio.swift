@@ -28,6 +28,10 @@ final class Studio {
     var draft: RecipeV1?
     var photo: StillImage?
     var preview: StillImage?
+    private let previewRenderer = PreviewRenderer()
+    private var previewTask: Task<Void, Never>?
+    private var previewGeneration = UUID()
+    private let synchronousVerification: Bool
     var originalImage: CGImage?
     var resultImage: CGImage?
     var referenceImage: CGImage?
@@ -50,6 +54,8 @@ final class Studio {
     var candidateBaseID: UUID?
     var candidateRevision: Int64?
     var approvedExamples: [ApprovedExampleRecord] = []
+    var pendingRemember: RememberResult?
+    var dismissedRememberIDs = Set<UUID>()
     var activeJob: JobTicket?
     var activeCandidate: UUID?
     var compareReason = ""
@@ -71,6 +77,7 @@ final class Studio {
         let base = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("ThemeGrade", isDirectory: true)
         self.root = base
+        synchronousVerification = root != nil
         let nativeMetal = try? ColorRenderer(backend: .metal)
         renderer = nativeMetal ?? (try? ColorRenderer(backend: .cpu))
         renderBackend = nativeMetal == nil ? .cpu : .metal
@@ -106,6 +113,7 @@ final class Studio {
     func refreshProject(choose clipID: UUID? = nil) throws {
         guard let state = coordinator, let projectID = project?.id else { return }
         project = try state.project(id: projectID)
+        pendingRemember = try state.pendingRemember(projectID: projectID).first { !dismissedRememberIDs.contains($0.macroID) }
         clips = try state.clips(projectID: projectID)
         let selected = clipID ?? clip?.id
         if let selection = clips.first(where: { $0.id == selected }) ?? clips.first {
@@ -117,6 +125,8 @@ final class Studio {
     }
 
     func clearClip() {
+        previewTask?.cancel()
+        previewGeneration = UUID()
         clip = nil
         asset = nil
         recipe = nil
@@ -160,6 +170,8 @@ final class Studio {
         let record = try coordinator.asset(id: item.sourceAssetID)
         asset = record
         if record.mediaKind == .video {
+            previewTask?.cancel()
+            previewGeneration = UUID()
             photo = nil
             preview = nil
             resultImage = nil
@@ -398,13 +410,34 @@ final class Studio {
     func renderViewer(override: RecipeV1? = nil) throws {
         guard let sample = fullResolution ? photo : preview, let chosen = override ?? draft ?? recipe else { return }
         guard let renderer else { throw ContractError.unsupported("The renderer could not start.") }
-        if originalImage?.width != sample.width || originalImage?.height != sample.height {
-            originalImage = try StillMedia.displayImage(sample.rgba, width: sample.width, height: sample.height)
+        let needOriginal = originalImage?.width != sample.width || originalImage?.height != sample.height
+        let lookup = bypass ? nil : try lut(for: chosen)
+        let isBypassed = bypass
+        if synchronousVerification {
+            let display = try PreviewRenderer.draw(sample, recipe: chosen, lut: lookup, renderer: renderer,
+                                                  needOriginal: needOriginal, bypass: isBypassed)
+            updatePreview(display, sample: sample)
+            return
         }
-        if bypass { resultImage = originalImage; return }
-        let frame = try renderer.render(sample.rgba, width: sample.width, height: sample.height,
-                                        recipe: chosen, lut: lut(for: chosen), viewProfile: .sRGB)
-        resultImage = try StillMedia.displayImage(frame.rgba, width: sample.width, height: sample.height)
+        let generation = UUID()
+        previewGeneration = generation
+        previewTask?.cancel()
+        previewTask = Task { [weak self, previewRenderer] in
+            do {
+                let display = try await previewRenderer.draw(sample, recipe: chosen, lut: lookup, renderer: renderer,
+                                                             needOriginal: needOriginal, bypass: isBypassed)
+                guard let self, self.previewGeneration == generation, !Task.isCancelled else { return }
+                self.updatePreview(display, sample: sample)
+            } catch {
+                guard let self, self.previewGeneration == generation, !Task.isCancelled else { return }
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    private func updatePreview(_ display: PreviewRenderer.Result, sample: StillImage) {
+        if let old = display.original { originalImage = old }
+        resultImage = display.graded ?? originalImage
         diagnosticCounts = "\(sample.width) × \(sample.height)"
     }
 
@@ -443,5 +476,32 @@ final class Studio {
     func makeReferenceImage() throws {
         guard let reference else { referenceImage = nil; return }
         referenceImage = try StillMedia.displayImage(reference.rgba, width: reference.width, height: reference.height)
+    }
+}
+
+private actor PreviewRenderer {
+    struct Result: Sendable {
+        let original: CGImage?
+        let graded: CGImage?
+    }
+
+    func draw(
+        _ image: StillImage, recipe: RecipeV1, lut: CubeLUT?, renderer: ColorRenderer,
+        needOriginal: Bool, bypass: Bool
+    ) throws -> Result {
+        try Self.draw(image, recipe: recipe, lut: lut, renderer: renderer, needOriginal: needOriginal, bypass: bypass)
+    }
+
+    static func draw(
+        _ image: StillImage, recipe: RecipeV1, lut: CubeLUT?, renderer: ColorRenderer,
+        needOriginal: Bool, bypass: Bool
+    ) throws -> Result {
+        try Task.checkCancellation()
+        let original = needOriginal ? try StillMedia.displayImage(image.rgba, width: image.width, height: image.height) : nil
+        if bypass { return Result(original: original, graded: nil) }
+        let frame = try renderer.render(image.rgba, width: image.width, height: image.height,
+                                        recipe: recipe, lut: lut, viewProfile: .sRGB)
+        try Task.checkCancellation()
+        return try Result(original: original, graded: StillMedia.displayImage(frame.rgba, width: image.width, height: image.height))
     }
 }

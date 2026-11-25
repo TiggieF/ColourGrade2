@@ -1,0 +1,31 @@
+# ThemeGrade
+
+ThemeGrade is a native Apple Silicon Mac app for offline still and SDR video grading. The development build targets macOS 14 or later.
+
+Open `dist/ThemeGrade.app` after packaging. Choose **Open Sample** to try the still workflow. The **Import** menu opens either a still or the separate **Video Grading** window. The project library saves immutable grade versions, their source bindings and explicitly approved theme evidence.
+
+## Develop on macOS
+
+Use the Apple Silicon Xcode toolchain and `uv`. Optional video fixture generation and independent file checks use FFmpeg and FFprobe.
+
+```sh
+tools/themegrade bootstrap
+tools/themegrade contracts
+tools/themegrade test-core
+tools/themegrade test-worker
+tools/themegrade test-native
+tools/themegrade package
+open dist/ThemeGrade.app
+```
+
+Bootstrap creates a local Python environment, resolves the locked dependencies and verifies the SQLite amalgamation. The development bundle includes its own Python and NumPy runtime. The package is locally ad-hoc signed.
+
+For synthetic end-to-end checks:
+
+```sh
+tools/themegrade smoke
+tools/make-video-fixtures
+tools/themegrade smoke-video "$PWD"/.build/video-fixtures/{cfr-h264.mp4,prores-hq.mov,portrait-vfr.mp4}
+```
+
+Product stage and acceptance decisions live in [the specification](docs/spec/00_START_HERE.md). Use [the handoff](themegrade-spec/17_CODEX_HANDOFF.md) for the active checkpoint and [development evidence](docs/development-evidence.md) for verified results.
