@@ -264,3 +264,40 @@ The tracking-enabled Apple Silicon development app from clean `9cd09f1` is at `.
 The integrated removal tests use disposable libraries. They exercise exact retry, stale revision, active-job rejection, retired-export admission, rollback under write failure, linked and shared managed sources, reopened theme evidence and retained tracked masks. On the Mac desktop the project-specific confirmation appeared as an attached sheet, listed what is kept and focused Cancel by default. Escape returned to the existing workspace with both projects listed. The desktop check stopped at cancellation. Physical deletion of managed source copies requires a separate confirmed, dependency-aware maintenance operation.
 
 The locked-preview optimization and its before/after timing, output hashes and resource limits are recorded separately. [Spatial workflow benchmark](tg-057-spatial-workflow.md#paused-locked-preview-source-reuse)
+
+
+### Native regional correction and export walkthrough
+
+The single-window walkthrough used package `9cd09f1` and a disposable library created by the bundled tracking verifier. The source was a synthetic 16-frame VFR clip with a rotated raster. The desktop viewer displayed it in the expected 360 × 640 portrait orientation.
+
+- Opened the approved tracked assembly for frames 3–7, jumped to frame 3 at 0.133 s, pinned its saved appearance, and stepped to frame 4 at 0.167 s. The lock remained visible.
+- Selected a different revision labelled Needs Review for frames 3–6. Frame 4 showed unknown visibility, zero confidence and an anchor-required marker. The general approval action was disabled and the prior appearance lock was retained. Drew and saved a correction box on frame 4, explicitly approved its anchor, retracked with the bundled worker, and approved the new proposed frames 3–6. The existing lock continued to refer to the earlier saved grade and approved assembly.
+- Exported the locked grade through the attached save sheet. Independent FFprobe comparison verified all 16 source presentation intervals and two exact source durations of 1/30 s and 1/10 s through one second. The reopened 360 × 640 ProRes 422 HQ master was 10-bit 4:2:2 with BT.709 metadata. The successful SQLite receipt matched the file SHA-256, and the frozen recipe contained one local layer and one appearance lock. SQLite integrity and foreign-key checks passed.
+- The silent fixture’s save sheet said it would preserve audio even though the final snapshot correctly recorded an omitted audio track. The exported timing and pixels use the frozen recipe. The later `8db1aa2` package updated the label and estimate to use the same selected audio track as the output configuration.
+
+Raw input/output probes, hashes and the checked receipt identifiers are in `.build/p4-region-desktop.jX8Hi1/independent-export.json` in the integration checkout. The source SHA-256 is `28d197388c6cdb6c31ee93890c970ecab9e59f7fea75bc1aaafda27cbeb124e4` and this master SHA-256 is `7ca0c9e2396eabf6ce97ac2f4035788833d979f5cbc0ac41140985f1dedccbef`. This run covers the native box path, review, correction, pinning and export on the test clip. Representative moving-footage performance, brush and polygon desktop gestures, and screen-reader checks are still open.
+
+### Preview cache retention and audio preflight
+
+The tracking-enabled Apple Silicon development package from clean `8db1aa2` is at `.worktrees/colourGrade-p0-p4/.build/p4-preview-cache-verified/ThemeGrade.app`. Its build ID is `74bf09a858b57bf3b4cc43fc97ec89207458f61dc77ba66e9c3c5a816ddd2390`. Strict signature and detached byte verification passed. The catalogue SHA-256 is `3fd05bc7cc316ba1ca84afdf88565f10e64d2f9286f8b6bdc1a40ec0274d1a97`.
+
+- **Clear Preview Cache** drops the bounded paused-video input buffers and rebuildable local-preview binding. A cache generation prevents queued or already-decoded older requests from refilling the cleared entries. The packaged Metal verifier proved cache hit → clear → miss for local and locked paths, exact pixels, stale-request isolation and saved locked replay with a freshly opened coordinator. Removing the write guard reproduced a stale refill in the implementing worktree. The separate packaged still workflow also replayed in a new process.
+- In the regional test library, Settings showed cached buffers at 7 MB and then zero immediately after clear. The main window reopened the same preview frame with the saved appearance lock. The reported count covers bounded retained video cache entries. The current display keeps its own buffers. The same clear handler is wired to macOS warning and critical memory pressure. Actual OS pressure delivery and process-wide memory savings remain unmeasured.
+- The ProRes save sheet reads **No source audio** for the silent VFR clip. A synthetic 48 kHz mono AAC clip displays **Preserve audio programme** and estimated 563 KB for the H.264 review. Turning off **Preserve source audio** changes that sheet to **Video only** and 550 KB. The save-sheet checks were cancelled after reading the estimates.
+
+The non-Final Cut Swift run passed all 116 selected tests with zero skips. Static inspection checked the Apple Silicon load commands of all 103 native files inventoried in the package. The bundle declares macOS 14.0 and the files declare either 11.0 or 14.0 as their minimum. Actual execution on macOS 14 remains open. Logs are under `.build/evidence/p4-preview-cache/` in the integration checkout. The synthetic regional source, receipt and produced master are recorded in the preceding walkthrough.
+
+### Executable P0 reference fixtures
+
+The clean integration commit `29340dc` passed TG-F001–006 in an arm64 release build with CPU engine `tg-color-1`, ABI 1 and SQLite 3.51.3. All 53 assertions passed across six cases, with zero skips. Eight synthetic fixture artifacts were generated and checked against manifest SHA-256 `b8f9311ca9e7b579a0041ed4590d65893d26a93c9659dd14ecd1913db6e1ea73`.
+
+| Case | Verified outcome |
+|---|---|
+| TG-F001 | Invalid v4 or uppercase UUIDs and malformed digests rejected by the production contract decoders. Valid generated IDs and digests passed. |
+| TG-F002 | All six forbidden tick/timescale encodings were rejected. |
+| TG-F003 | Exact rational normalization and half-open sample boundaries matched the presentation index. |
+| TG-F004 | C01–C04 CPU encoded values met the absolute per-channel tolerance of 0.000002. Both provenance mismatches were rejected and left the destination untouched. |
+| TG-F005 | The nonmonotonic, missing-operation and reordered-operation recipes produced no compiled recipe or output. |
+| TG-F006 | The real library refused UPDATE and DELETE on the saved grade. The grade, recipe digest, pointers, revision and original survived reopen. |
+
+Replay from the bootstrapped integration checkout with `tools/p0-reference-fixtures.py --out .build/evidence/p0-fixtures-integrated` using the pinned Python and Apple SDK environment. Use a fresh output directory for another run. The recorded report SHA-256 is `26fde01c3465b6bc01954279c24ccbd93a8489cacb16c12c623e8c219c88fea2`. This catalogue is limited to the six named local fixtures. Build-bound mappings for the remaining G-P0 IPC, durability and colour cases are open.
