@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+import os
 import ThemeGradeContracts
 import ThemeGradePersistence
 import UniformTypeIdentifiers
@@ -171,6 +172,57 @@ final class CoordinatorTests: XCTestCase {
             XCTAssertEqual(try reopened.grades(clipID: fixture.clip.id).count, 2)
             XCTAssertEqual(try reopened.sourceData(assetID: fixture.clip.sourceAssetID), fixture.png)
             XCTAssertEqual(try Data(contentsOf: fixture.sourceURL), fixture.png)
+            try reopened.verifyIntegrity()
+        }
+    }
+
+    func testConcurrentGradeCommandsAtOneRevisionCommitExactlyOneReceipt() throws {
+        try withTemporaryLibrary { root in
+            let state = try ProjectCoordinator(root: root)
+            let fixture = try importFixture(state, root: root)
+            let projectID = fixture.project.id
+            let clipID = fixture.clip.id
+            let baseline = fixture.clip.workingGradeID
+            let contenders = [0.5, -0.5].map { exposure in
+                var recipe = fixture.recipe
+                recipe.globalOps.exposureEV = exposure
+                return (id: UUIDv7.make(), recipe: recipe)
+            }
+            let ready = DispatchGroup()
+            let outcomes = OSAllocatedUnfairLock(initialState: [Result<CommandReceipt, Error>]())
+            for _ in contenders { ready.enter() }
+            DispatchQueue.concurrentPerform(iterations: contenders.count) { index in
+                let contender = contenders[index]
+                let connection = Result { try ProjectCoordinator(root: root) }
+                ready.leave()
+                let outcome = Result {
+                    guard ready.wait(timeout: .now() + 5) == .success else {
+                        throw PersistenceError.invalid("Concurrent command fixture timed out")
+                    }
+                    return try connection.get().commitManualGrade(projectID: projectID, expectedRevision: 2,
+                        clipID: clipID, baseGradeID: baseline, recipe: contender.recipe, commandID: contender.id)
+                }
+                outcomes.withLock { $0.append(outcome) }
+            }
+            let results = outcomes.withLock { $0 }
+            let rejected = results.compactMap { result -> PersistenceError? in
+                guard case .failure(let error) = result else { return nil }
+                return error as? PersistenceError
+            }
+            XCTAssertEqual(results.count, 2)
+            XCTAssertEqual(rejected, [.stale(expected: 2, actual: 3)])
+            let receipt = try XCTUnwrap(results.compactMap { try? $0.get() }.first)
+            let winner = try XCTUnwrap(contenders.first { $0.id == receipt.commandID })
+            let gradeID = try XCTUnwrap(receipt.gradeID)
+            let reopened = try ProjectCoordinator(root: root)
+            XCTAssertEqual(receipt.beforeRevision, 2)
+            XCTAssertEqual(receipt.afterRevision, 3)
+            XCTAssertEqual(try reopened.project(id: projectID).revision, 3)
+            XCTAssertEqual(try reopened.clip(id: clipID).workingGradeID, gradeID)
+            XCTAssertEqual(try reopened.grades(clipID: clipID).count, 2)
+            XCTAssertEqual(try reopened.recipe(gradeID: gradeID), winner.recipe)
+            XCTAssertEqual(try reopened.commitManualGrade(projectID: projectID, expectedRevision: 2,
+                clipID: clipID, baseGradeID: baseline, recipe: winner.recipe, commandID: winner.id), receipt)
             try reopened.verifyIntegrity()
         }
     }
@@ -436,7 +488,9 @@ final class CoordinatorTests: XCTestCase {
             let cancelled = try state.beginJob(projectID: fixture.project.id, expectedRevision: 2,
                                                method: "planner.propose", input: Data("{}".utf8))
             XCTAssertEqual(try state.cancelJob(cancelled), .cancelRequested)
-            XCTAssertEqual(try state.finishJob(cancelled, output: Data("late".utf8)), .cancelled)
+            let late = Data("late".utf8)
+            XCTAssertEqual(try state.finishJob(cancelled, output: late), .cancelled)
+            XCTAssertThrowsError(try state.artifact(digest: ContentDigest.sha256(late)))
             XCTAssertEqual(try state.cancelJob(cancelled), .cancelled)
             let restarting = try state.beginJob(projectID: fixture.project.id, expectedRevision: 2,
                                                 method: "planner.propose", input: Data("{}".utf8))
@@ -447,13 +501,40 @@ final class CoordinatorTests: XCTestCase {
             XCTAssertEqual(retry.jobID, restarting.jobID)
             XCTAssertNotEqual(retry.attemptID, restarting.attemptID)
             XCTAssertEqual(try reopened.jobInput(retry), Data("{}".utf8))
-            XCTAssertEqual(try reopened.finishJob(retry, output: Data("fresh".utf8)), .succeeded)
+            let fresh = Data("fresh".utf8)
+            XCTAssertEqual(try reopened.finishJob(retry, output: fresh), .succeeded)
+            XCTAssertEqual(try reopened.cancelJob(retry), .succeeded)
+            XCTAssertEqual(try reopened.artifact(digest: ContentDigest.sha256(fresh)), fresh)
             XCTAssertEqual(try reopened.jobState(restarting), .interrupted)
             XCTAssertEqual(try reopened.project(id: fixture.project.id).revision, 2)
             let queued = try reopened.enqueueJob(projectID: fixture.project.id, expectedRevision: 2, method: "planner.propose", input: Data("{}".utf8))
             XCTAssertEqual(try reopened.jobState(queued), .queued)
             XCTAssertEqual(try reopened.cancelJob(queued), .cancelled)
             XCTAssertEqual(try reopened.startJob(queued), .cancelled)
+            XCTAssertEqual(try reopened.clip(id: fixture.clip.id), fixture.clip)
+            let saved = try ProjectCoordinator(root: root)
+            XCTAssertEqual(try saved.jobState(retry), .succeeded)
+            XCTAssertEqual(try saved.artifact(digest: ContentDigest.sha256(fresh)), fresh)
+            XCTAssertEqual(try saved.clip(id: fixture.clip.id), fixture.clip)
+        }
+    }
+
+    func testUnknownWorkerMethodLeavesNoJobInputOrGradeChange() throws {
+        try withTemporaryLibrary { root in
+            let state = try ProjectCoordinator(root: root)
+            let fixture = try importFixture(state, root: root)
+            let input = Data("unknown-method fixture".utf8)
+            XCTAssertThrowsError(try state.beginJob(projectID: fixture.project.id, expectedRevision: 2,
+                                                   method: "CommitManualGrade", input: input)) {
+                XCTAssertEqual($0 as? PersistenceError, .invalid("Unsupported job method or oversized job input"))
+            }
+            let reopened = try ProjectCoordinator(root: root)
+            XCTAssertEqual(try reopened.project(id: fixture.project.id).revision, 2)
+            XCTAssertEqual(try reopened.clip(id: fixture.clip.id), fixture.clip)
+            XCTAssertEqual(try reopened.grades(clipID: fixture.clip.id).count, 1)
+            XCTAssertEqual(try reopened.recipe(gradeID: fixture.clip.workingGradeID), fixture.recipe)
+            XCTAssertThrowsError(try reopened.artifact(digest: ContentDigest.sha256(input)))
+            try reopened.verifyIntegrity()
         }
     }
 

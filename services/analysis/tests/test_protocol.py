@@ -73,11 +73,12 @@ class FramingTests(unittest.TestCase):
 
     def test_hello_then_unknown_method_returns_typed_failure(self):
         with tempfile.TemporaryDirectory() as directory:
-            commands = pack(request("worker.hello", HELLO)) + pack(request("no_such_method", {}, ID[:-1] + "2"))
+            commands = pack(request("worker.hello", HELLO)) + pack(request("CommitManualGrade", {}, uid(0x405)))
             result = subprocess.run(
                 [sys.executable, "-m", "themegrade_worker", "--staging-root", directory],
                 input=commands, capture_output=True, check=True, timeout=15,
             )
+            self.assertEqual(list(Path(directory).iterdir()), [])
         reader = io.BytesIO(result.stdout)
         hello = read_frame(reader)
         self.assertEqual(hello["result"]["operation_version"], "tg-color-1")
@@ -85,6 +86,31 @@ class FramingTests(unittest.TestCase):
         self.assertEqual(read_frame(reader)["error"]["code"], -32601)
         self.assertEqual(reader.read(), b"")
         self.assertEqual(result.stderr, b"")
+
+    def test_invalid_connection_does_not_dispatch_following_frame_and_fresh_worker_negotiates(self):
+        cases = (
+            ("duplicate length", b"Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}", True),
+            ("oversized header", b"x" * 8193 + b"\r\n\r\n", True),
+            ("oversized body", b"Content-Length: 8388609\r\n\r\n", True),
+            ("incomplete body on EOF", b"Content-Length: 3\r\n\r\n{}", False),
+        )
+        hello = pack(request("worker.hello", HELLO | {"app_build": "é 🟩"}))
+        with tempfile.TemporaryDirectory() as directory:
+            worker = [sys.executable, "-m", "themegrade_worker", "--staging-root", directory]
+            for name, invalid, append_hello in cases:
+                with self.subTest(name=name):
+                    result = subprocess.run(worker, input=invalid + (hello if append_hello else b""),
+                                            capture_output=True, timeout=5)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertEqual(result.stdout, b"")
+                    self.assertIn(b"framing was invalid", result.stderr)
+                    self.assertEqual(list(Path(directory).iterdir()), [])
+
+            fresh = subprocess.run(worker, input=hello, capture_output=True, check=True, timeout=5)
+            reader = io.BytesIO(fresh.stdout)
+            self.assertEqual(read_frame(reader)["result"]["protocol_version"], "1.0.0")
+            self.assertEqual(reader.read(), b"")
+            self.assertEqual(fresh.stderr, b"")
 
 
 if __name__ == "__main__":
