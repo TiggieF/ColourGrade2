@@ -62,3 +62,55 @@ export PYTHONPATH="$PWD/services/analysis"
 .build/venv/bin/python -m unittest discover -s services/analysis/tests -p test_protocol.py -v
 .build/venv/bin/python -m unittest discover -s services/analysis/tests -p test_worker_subprocess.py -v
 ```
+
+## Packaged cancellation and worker recovery
+
+The clean `777c56df7924627bd5fc310b1da576ac325e8c50` Mac bundle passed strict
+and detached integrity checks and ran the signed AnalysisHost XPC service
+and its bundled worker. Build ID is
+`db88d614da1834ac2c9e407dacc47ac607c4cb04d5e2e25a537b4ddb9f7d298c`
+and the detached catalogue SHA-256 is
+`89d4e7d397d7793449bc0186359e3a3710120d453db35d035210515ca8647760`.
+Three isolated runs used the generated tagged sRGB fixture and the
+recorded `slow_cancel` computation on a Mac14,9 running arm64
+macOS 27.0.1 (26A434).
+
+| Scenario | Observed result |
+|---|---|
+| Cancel during computation | The native coordinator committed cancellation intent after receiving the attempt's compute-start notification. The matching worker acknowledgement arrived in 0.173–0.185 ms, meeting the 2 s target. The real worker returned `E_CANCELLED` and closed in 94–103 ms after cancellation. |
+| Worker suspended during computation | No acknowledgement or cancellation result arrived. The ten-second response and grace window elapsed, and separate XPC teardown reaped the worker. Total observed closure was 10.021–10.024 s. |
+| Worker killed during computation | Transport reported failure and closed the attempt in 0.005–0.075 s. The job was recorded as failed. |
+| Recovery and cancel after success | A new logical job on a fresh worker completed and retained its output when cancellation was requested after success. None of the proposal jobs materialized a candidate, changed the active grade or created theme evidence. Reopen preserved the terminal states, and a later manual grade committed. |
+
+An independent read-only SQLite check verified both cancelled attempts
+recorded intent before reaching their terminal state, the two cancelled
+jobs and the crash produced no output, and the successful output matched
+its content hash. The three libraries passed integrity and foreign-key
+checks and contained two grade versions each, from import and the later
+manual save. These timings cover the headless packaged path and its
+synthetic computation. Malformed and fragmented replies were tested
+separately at the native transport boundary. Recovery above exercised a
+new job and a fresh worker process.
+
+The focused regression failed before the change when the client exited
+without observing the matching acknowledgement. The fixed client handles
+cancellation across a fragmented original response and discards its late
+result. The integrated non-Final Cut Swift suite passed 143 selected
+XCTest cases and nine Swift Testing methods. All 45 Python worker tests
+passed on the implementation commit.
+
+The tested bundle is `.build/p0-ipc-verified/ThemeGrade.app` in the
+integration checkout. To replay from that checkout, run:
+
+```sh
+trial="$(mktemp -d)"
+isolated="$(mktemp -d)"
+env -i CFFIXED_USER_HOME="$isolated" \
+  .build/p0-ipc-verified/ThemeGrade.app/Contents/MacOS/ThemeGrade \
+  --verify-analysis-ipc "$trial"
+```
+
+The diagnostic writes an isolated library inside the supplied empty
+directory. Logs and the independent report are under integration
+`.build/evidence/p0-packaged-ipc/`. The report SHA-256 is
+`5de7fd3d99dadaf7ed1247b64ee5c8af9d719fe104c081fa1c439374408dc67d`.
