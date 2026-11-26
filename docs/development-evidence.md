@@ -329,7 +329,7 @@ The native regression reproduced stale preview acceptance before the change. The
 
 The package from `20933bc` opened the synthetic target and the reference picker in one main workspace. The keyboard opened the file chooser for a distinct portrait VFR source. Selecting display frame 8 persisted one manual video reference at zero-based sample 7 and rational PTS 13/30 s. An independent FFprobe result agreed, and the content store verified the source and selected derivative hashes.
 
-The bundled local worker completed the reference fit, the workspace showed it ready for review, and **Apply Reference Match** committed the worker's candidate as a hold keyframe at the target's time zero. The persisted job used the selected reference ID and exact options. No approved example was created. SQLite integrity and foreign-key checks passed. The developer evidence is at `.build/p2-reference-desktop.SAgDT6/independent-reference-report.json` in the integration checkout. This covers the representative-frame route in the media contract. Selection of a bounded multi-frame segment remains open.
+The bundled local worker completed the reference fit, the workspace showed it ready for review, and **Apply Reference Match** committed the worker's candidate as a hold keyframe at the target's time zero. The persisted job used the selected reference ID and exact options. No approved example was created. SQLite integrity and foreign-key checks passed. The developer evidence is at `.build/p2-reference-desktop.SAgDT6/independent-reference-report.json` in the integration checkout. This covers the representative-frame route in the media contract. The bounded segment implementation is recorded below.
 
 
 ### CPU fallback, shared still comparison and schema 3
@@ -352,3 +352,16 @@ The arm64 `8535b95` package passed strict signature and detached integrity verif
 ### P2 pre-encode range oracles
 
 The native Core Video decoder reused its actual production range and chroma conversion for M02 and the scoped M03 fixture. Nine paired bars use independent rounded full-range and limited-range code choices. Each decoded channel was checked both against its independent target and against the paired range. The fixture-specific pair bounds, including floating-point rounding allowance, were 0.01084715 for red, 0.00699238 for green and 0.01202453 for blue. A deliberate wrong-range run failed both tests. Reversing Cb and Cr failed the chromatic comparison while the neutral endpoint still passed. The original implementation passed all nine media tests. Raw logs are in the nested `.worktrees/colourGrade-p2-media-range-oracles/.build/evidence/` directory. This test adds a reproducible pre-encode check while the release-level owner tolerance and remaining media matrix stay open.
+
+
+### Packaged unsupported media admission
+
+The `8535b95` package refused a still with an embedded Display P3 profile and videos with declared PQ, HLG and Log transfer. It also refused the 4160-pixel-wide, 61 fps and 1801-second video fixtures. The still run left an empty schema-3 library, and the rejected video commands did not create an output library. Inputs and refusal logs are in integration `.build/evidence/p0-media-rejections.ubGkQG/`. These commands exercised the packaged admission paths in a disposable home.
+
+### Bounded video reference segments
+
+The implementation at `d916b6e` adds a Segment mode to the attached native video reference picker. The samples are the inclusive In and Out frames and the available interior frame nearest the exact rational midpoint, with earlier PTS winning a tie. The author chooses the sample used for the offline fit. The selection persists that primary frame first, and the optional planner receives the exact frozen selected frame IDs. The default single-frame route remains available in the same sheet.
+
+Four segment cases, two coordinator cases and eight mocked cloud cases passed on the feature source. On the rotated VFR fixture with PTS of 0, 1, 4, 5 and 9 ticks at 30 Hz, the sampled times were 0, 4 and 9 ticks. Selecting Out as primary persisted the order 9, 0 and 4. The segment checks covered cancellation, stale completion and same-length source replacement. See `.worktrees/colourGrade-p2-reference-segment/.build/reference-final.log`. The segment route still needs a complete native desktop walkthrough.
+
+The clean `1c943f9` development package contains the integrated feature. Its detached inventory, nested signatures, entitlement shape and deployment load commands passed verification. The catalogue SHA-256 is `51b94fd62f646450086511c8816b5dca79235a57dfdf42a06e647e09d7c4d847`. The bundle is at integration `.build/p4-reference-segment-verified/ThemeGrade.app` and the package logs are under `.build/evidence/p4-reference-segment-verified/`.

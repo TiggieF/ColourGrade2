@@ -81,3 +81,11 @@ The packaged `20933bc` build completed the same 1600 × 960 six-frame workload. 
 The unlocked ProRes repeats took 694–930 ms and the locked repeats took 901–924 ms. The overlap case wrote all six frames and assigned all six playback previews. The cancelled case acknowledged in 2.087 ms, settled in 20.920 ms and stopped after two packed frames. The protected region had zero maximum channel delta, with a 0.026255697 change outside. The complete 45.59-second run reached 328,646,656 bytes maximum resident size, with nominal thermal readings at the recorded export boundaries.
 
 Raw results and build provenance are in integration `.build/benchmark-video-spatial.p2yG1M/`. This is one short workload retest during development. It establishes observed correctness and timings for the packaged path. Physical presentation, sustained thermal/pressure behaviour and isolated causal comparison remain open.
+
+## Sustained portrait playback processing and export
+
+The tracking-enabled `8535b95` package ran the archived 1080 × 1920 Rec.709 24 fps source for 60 source seconds. The test decoded all 1,440 frames for preview processing while encoding a global-grade ProRes HQ master. The native trace proved that the two streams overlapped. It did not measure delivery to the physical display.
+
+Preview processing p95 was 284.190 ms and the concurrent interval was 284.522 seconds. Maximum resident size was 851,345,408 bytes and peak memory footprint was 1,100,187,208 bytes. No system thermal, performance or CPU power warning was recorded before or after the workload. Independent FFprobe confirmed all 1,440 exact intervals, 10-bit 4:2:2 ProRes HQ and the BT.709 tags. The concurrent diagnostic uses video only. The earlier standalone portrait tests cover PCM sync. A separate in-flight cancel published no file.
+
+This run used AC power on the development Mac with ordinary development activity. Raw process, host and independent output evidence is in integration `.build/evidence/p4-sustained-portrait/run.uNOesN/`. Regional workloads at this duration, simultaneous analysis, pressure handling under an OS notification and presented latency remain open.
