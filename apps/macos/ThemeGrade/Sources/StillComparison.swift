@@ -154,7 +154,7 @@ extension Studio {
             "width": .number(Double(sample.width)), "height": .number(Double(sample.height)),
             "orientation": .number(Double(sample.orientation)), "input_profile": .string(base.inputProfileID.rawValue),
             "output_profile": .string(anchor.outputProfileID.rawValue), "display_profile": .string(ColorProfile.sRGB.rawValue),
-            "renderer_semantics": .string(RecipeV1.engineVersion), "render_backend": .string(renderBackend.rawValue),
+            "renderer_semantics": .string(RecipeV1.engineVersion), "render_backend": .string(renderer.backend.rawValue),
             "anchor_recipe": try CanonicalJSON.value(anchor), "feature_schema": .string(PreferenceFeatures.schemaVersion)
         ])
         let scopeDigest = ContentDigest.sha256(try CanonicalJSON.encode(scope))

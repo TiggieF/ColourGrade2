@@ -14,7 +14,6 @@ final class Studio {
     let root: URL
     let coordinator: ProjectCoordinator?
     let renderer: ColorRenderer?
-    let renderBackend: RenderBackend
     let worker: WorkerClient?
 
     var projects: [ProjectRecord] = []
@@ -77,19 +76,29 @@ final class Studio {
         var label: String
     }
 
-    init(root: URL? = nil) {
+    init(
+        root: URL? = nil,
+        acquireMetalRenderer: () throws -> ColorRenderer = { try ColorRenderer(backend: .metal) }
+    ) {
         let base = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("ThemeGrade", isDirectory: true)
         self.root = base
         synchronousVerification = root != nil
-        let nativeMetal = try? ColorRenderer(backend: .metal)
-        renderer = nativeMetal ?? (try? ColorRenderer(backend: .cpu))
-        renderBackend = nativeMetal == nil ? .cpu : .metal
+        renderer = (try? acquireMetalRenderer()) ?? (try? ColorRenderer(backend: .cpu))
         worker = WorkerClient(root: base.appendingPathComponent("AnalysisStaging", isDirectory: true), appBundle: .main)
         do { coordinator = try ProjectCoordinator(root: base) }
         catch { coordinator = nil; self.error = error.localizedDescription }
         refreshLibrary()
         if let active = projects.first { selectProject(active.id) }
+    }
+
+    var renderBackend: RenderBackend? { renderer?.backend }
+    var renderBackendLabel: String {
+        switch renderBackend {
+        case .metal: "Metal"
+        case .cpu: "CPU"
+        case nil: "Unavailable"
+        }
     }
 
     var visibleOps: OpsV1 { (draft ?? recipe)?.globalOps ?? .identity }
