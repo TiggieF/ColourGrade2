@@ -139,7 +139,7 @@ extension ProjectCoordinator {
             "selected_clip_ids": .array(snapshot.rows("clip_instances").compactMap { row in
                 row["project_id"]?.uuidValue == projectID && projectID != nil ? row["id"]?.stringValue : nil
             }.sorted().map(WireValue.string)),
-            "required_engine_versions": .array(["tg-color-1"]),
+            "required_engine_versions": .array([.string(RecipeV1.engineVersion)]),
             "object_digests": .array(objectDigests.sorted().map(WireValue.string)),
             "originals": .array(originals.map(\.fields))
         ]
@@ -191,8 +191,12 @@ extension ProjectCoordinator {
             // Directory enumeration uses normalized paths. Actual reads and copies
             // stay anchored to the selected directory descriptor.
             let resolved = selected.resolvingSymlinksInPath()
+            var metadataBytesRemaining = maxBytes
             func read(_ path: String, limit: Int64) throws -> Data {
-                try ContentStore.readAuthorizedFile(directory: directory, relativePath: path, limit: min(maxBytes, limit))
+                let bytes = try ContentStore.readAuthorizedFile(
+                    directory: directory, relativePath: path, limit: min(metadataBytesRemaining, limit))
+                metadataBytesRemaining -= Int64(bytes.count)
+                return bytes
             }
             func object(_ bytes: Data) throws -> [String: WireValue] {
                 let canonical = try CanonicalJSON.canonicalize(bytes)
@@ -225,10 +229,20 @@ extension ProjectCoordinator {
                   let policy = BundleMediaPolicy(rawValue: policyRaw),
                   let kind = manifest["kind"]?.stringValue,
                   (kind == "project" && projectID.map(UUIDv7.isValid) == true || kind == "theme" && projectID == nil),
-                  manifest["required_engine_versions"]?.arrayValue?.compactMap(\.stringValue) == ["tg-color-1"],
                   let samples = manifest["originals"]?.arrayValue,
                   let objectValues = manifest["object_digests"]?.arrayValue else {
-                throw PersistenceError.invalid("Bundle manifest fields, engine support or identity are invalid")
+                throw PersistenceError.invalid("Bundle manifest fields or identity are invalid")
+            }
+            guard let engineValues = manifest["required_engine_versions"]?.arrayValue else {
+                throw PersistenceError.invalid("Bundle engine requirements must be a nonempty list of unique names")
+            }
+            let engineNames = engineValues.compactMap(\.stringValue)
+            guard !engineNames.isEmpty, engineNames.count == engineValues.count,
+                  Set(engineNames).count == engineNames.count, engineNames.allSatisfy({ !$0.isEmpty }) else {
+                throw PersistenceError.invalid("Bundle engine requirements must be a nonempty list of unique names")
+            }
+            guard engineNames == [RecipeV1.engineVersion] else {
+                throw PersistenceError.invalid("This bundle requires a colour engine unavailable in this build")
             }
             try Self.validateBundleObjectCount(objectValues.count)
             let digests = objectValues.compactMap(\.stringValue)
@@ -247,6 +261,11 @@ extension ProjectCoordinator {
             }
             let fileSizes = try bundleFiles(resolved, expectedFiles: objectPaths.union(["manifest.json", "entities.json", "checksums.json"]),
                                             maxBytes: maxBytes)
+            guard fileSizes["checksums.json"] == Int64(sumData.count),
+                  fileSizes["manifest.json"] == Int64(manifestData.count),
+                  fileSizes["entities.json"] == Int64(entityData.count) else {
+                throw PersistenceError.corrupt("Bundle metadata lengths changed while opening the bundle")
+            }
             let entities = try object(entityData)
             guard Set(entities.keys) == ["schema_version", "tables"], let rawTables = entities["tables"]?.objectValue,
                   Set(rawTables.keys).isSubset(of: BundleRows.tables) else {
