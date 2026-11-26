@@ -9,7 +9,6 @@ import ThemeGradePlanning
 struct VideoOfflineControls: View {
     let video: VideoStudio
     @State private var draft: Draft?
-    @State private var examples: [ApprovedExampleRecord] = []
     @State private var confirmRemember = false
     @State private var error: String?
 
@@ -35,24 +34,20 @@ struct VideoOfflineControls: View {
                     Button("Apply Reference Match") { apply(draft) }
                     Button("Dismiss") { self.draft = nil }
                 }
-                Menu("Adapt Approved Example") {
-                    ForEach(examples, id: \.id) { item in
-                        Button(label(item)) {
-                            guard let state = video.studio.coordinator else { return }
-                            do {
-                                let image = try StillMedia.open(state.artifact(digest: item.resultPreviewDigest))
-                                fit(image, referenceID: item.id, label: "Adapt approved look to shot")
-                            } catch { self.error = error.localizedDescription }
-                        }
+                DisclosureGroup("Approved Examples") {
+                    ApprovedOutcomesView(studio: video.studio, outcomes: video.studio.approvedOutcomes,
+                            themeName: video.studio.currentTheme?.name ?? "Unavailable",
+                            emptyMessage: "No approved examples in the pinned theme.") { item, resultAvailable in
+                        Button("Adapt Approved Example") {
+                            adapt(item.example)
+                        }.disabled(!resultAvailable || video.sourcePreview == nil || video.operation != nil)
                     }
-                }.disabled(examples.isEmpty || video.sourcePreview == nil || video.operation != nil)
+                }
                 Button("Approve Grade") { approve() }
                 Button("Remember for This Theme…") { confirmRemember = true }.disabled(video.operation != nil)
                 if let error { Text(error).font(.caption).foregroundStyle(.red) }
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
-        .onAppear { refreshExamples() }
-        .onChange(of: video.project?.themeVersionID) { refreshExamples() }
         .onChange(of: video.clip?.id) { draft = nil }
         .confirmationDialog("Add this video grade to the pinned theme?", isPresented: $confirmRemember) {
             Button("Add to Theme") { remember() }
@@ -62,13 +57,15 @@ struct VideoOfflineControls: View {
         }
     }
 
-    private func label(_ example: ApprovedExampleRecord) -> String {
-        (try? video.studio.coordinator?.asset(id: example.sourceAssetID).name) ?? "Approved example"
-    }
-
-    private func refreshExamples() {
+    private func adapt(_ item: ApprovedExampleRecord) {
         guard let project = video.project, let state = video.studio.coordinator else { return }
-        examples = (try? state.approvedExamples(projectID: project.id)) ?? []
+        do {
+            guard try state.approvedExamples(projectID: project.id).contains(item) else {
+                throw ContractError.invalid("Choose an approved example from the pinned theme version.")
+            }
+            let image = try StillMedia.open(state.artifact(digest: item.resultPreviewDigest))
+            fit(image, referenceID: item.id, label: "Adapt approved look to shot")
+        } catch { self.error = error.localizedDescription }
     }
 
     private func approve() {
@@ -101,7 +98,8 @@ struct VideoOfflineControls: View {
                 lutValue = .object(["manifest": try CanonicalJSON.decode(JSONValue.self, from: lut.manifest),
                                     "artifact": bytes.reference])
             }
-            let options = video.studio.facets.map(\.rawValue).sorted()
+            let facets = video.studio.facets
+            let options = facets.map(\.rawValue).sorted()
             let payload = JSONValue.object([
                 "source_image": try imageInfo(input, sample: sample, time: frame.pts),
                 "reference_image": ref.image(width: target.width, height: target.height, profile: .sRGB),
@@ -122,12 +120,13 @@ struct VideoOfflineControls: View {
                       let ops = fitted["candidate_ops"] else { return }
                 let candidateOps = try CanonicalJSON.decode(OpsV1.self, from: CanonicalJSON.encode(ops))
                 try model.studio.assertValidFacets(base: resolved.globalOps, fit: candidateOps,
-                    allowed: Set(options.compactMap(ReferenceFacet.init(rawValue:))))
+                    allowed: facets)
                 guard candidateOps != resolved.globalOps else { model.status = "Reference fit kept the current grade."; return }
                 let adjusted = try recipe.replacing(range, with: candidateOps, sampleTimes: source.frameIndex.samples.map(\.pts))
                 let proposed = ProposedGrade(recipe: adjusted, label: label)
                 let receipt = try state.materializeCandidates(projectID: project.id, expectedRevision: project.revision,
-                    clipID: clip.id, baseGradeID: clip.workingGradeID, candidates: [proposed], provenance: "deterministic_reference_fit_v1")
+                    clipID: clip.id, baseGradeID: clip.workingGradeID, candidates: [proposed],
+                    provenance: "deterministic_reference_fit_v1", referenceFacetsByCandidate: [proposed.id: facets])
                 guard let gradeID = receipt.candidateGrades[proposed.id] else { throw WorkerError.protocolFailure }
                 self.draft = Draft(project: project, clip: clip, gradeID: gradeID, label: label)
                 model.status = "Reference match ready for review"
@@ -186,7 +185,6 @@ struct VideoOfflineControls: View {
                 try model.studio.refreshProject(choose: clip.id)
                 model.clip = model.studio.clip
                 model.status = remembered.state == .succeeded ? "Theme updated for future proposals" : "Theme evidence saved, update pending"
-                refreshExamples()
             }
         } catch { self.error = error.localizedDescription }
     }

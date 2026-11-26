@@ -48,11 +48,19 @@ extension ProjectCoordinator {
               let provenance = manifest["provenance"]?.stringValue else {
             throw PersistenceError.corrupt("Invalid grade provenance")
         }
+        let facets = try manifest["reference_facets"].map { value -> Set<ReferenceFacet> in
+            guard let items = value.arrayValue, !items.isEmpty else {
+                throw PersistenceError.corrupt("Invalid selected reference facets")
+            }
+            let facets = Set(items.compactMap { $0.stringValue.flatMap(ReferenceFacet.init(rawValue:)) })
+            guard facets.count == items.count else { throw PersistenceError.corrupt("Invalid selected reference facets") }
+            return facets
+        }
         return try GradeRecord(id: row.id("id"), clipID: row.id("clip_instance_id"), sourceAssetID: row.id("source_asset_id"),
                                mappingID: row.id("clip_mapping_version_id"), parentID: row["parent_id"].id,
                                themeID: row.id("theme_id"), themeVersionID: row.id("theme_version_id"),
                                recipeDigest: row.text("recipe_sha256"), technicalFingerprint: row.text("technical_fingerprint"),
-                               label: label, provenance: provenance, createdAt: row.text("created_at"))
+                               label: label, provenance: provenance, referenceFacets: facets, createdAt: row.text("created_at"))
     }
 
     public func grade(id: UUID) throws -> GradeRecord {
@@ -131,7 +139,8 @@ extension ProjectCoordinator {
     }
 
     func insertGrade(id: UUID, parentID: UUID?, mappingID: UUID, project: ProjectRecord, recipe: RecipeV1,
-                     provenance: String, label: String, now: String, unlocking: Set<UUID> = []) throws {
+                     provenance: String, label: String, now: String, unlocking: Set<UUID> = [],
+                     referenceFacets: Set<ReferenceFacet>? = nil) throws {
         try recipe.validated()
         let source = try asset(id: recipe.sourceAssetID)
         guard source.profile == recipe.inputProfileID else {
@@ -167,10 +176,14 @@ extension ProjectCoordinator {
             ])
         ])
         let technicalDigest = ContentDigest.sha256(try CanonicalJSON.encode(technical))
-        let provenanceDigest = try registerJSON([
+        var gradeProvenance: [String: WireValue] = [
             "schema_version": "1.0.0", "provenance": .string(provenance), "label": .string(label),
             "theme_version_id": .uuid(project.themeVersionID), "technical_fingerprint": .string(technicalDigest)
-        ] as [String: WireValue], role: "grade_provenance", at: now)
+        ]
+        if let referenceFacets {
+            gradeProvenance["reference_facets"] = .array(referenceFacets.map(\.rawValue).sorted().map(WireValue.string))
+        }
+        let provenanceDigest = try registerJSON(gradeProvenance, role: "grade_provenance", at: now)
         try db.execute("""
             INSERT INTO grade_versions(id,clip_instance_id,source_asset_id,clip_mapping_version_id,parent_id,theme_id,
                 theme_version_id,recipe_sha256,provenance_sha256,technical_fingerprint,engine_version,created_at)
@@ -278,13 +291,22 @@ extension ProjectCoordinator {
 
     public func materializeCandidates(projectID: UUID, expectedRevision: Int64, clipID: UUID, baseGradeID: UUID,
                                       candidates: [ProposedGrade], provenance: String = "recorded_mock_v1",
+                                      referenceFacetsByCandidate: [UUID: Set<ReferenceFacet>] = [:],
                                       commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
-        guard (1...3).contains(candidates.count), Set(candidates.map(\.id)).count == candidates.count else {
+        let candidateIDs = Set(candidates.map(\.id))
+        guard (1...3).contains(candidates.count), candidateIDs.count == candidates.count else {
             throw PersistenceError.invalid("A proposal needs one to three unique candidate IDs")
         }
-        let values = try proposalCandidateValues(candidates)
+        guard referenceFacetsByCandidate.isEmpty ||
+                (provenance == "deterministic_reference_fit_v1" &&
+                 Set(referenceFacetsByCandidate.keys).isSubset(of: candidateIDs) &&
+                 referenceFacetsByCandidate.values.allSatisfy({ !$0.isEmpty })) else {
+            throw PersistenceError.invalid("Reference facets must identify a fitted candidate")
+        }
+        let values = try proposalCandidateValues(candidates, referenceFacetsByCandidate: referenceFacetsByCandidate)
         return try publishCandidates(projectID: projectID, expectedRevision: expectedRevision, clipID: clipID,
-            baseGradeID: baseGradeID, commandID: commandID, provenance: provenance, candidatePayload: values) { _, base in
+            baseGradeID: baseGradeID, commandID: commandID, provenance: provenance, candidatePayload: values,
+            referenceFacetsByCandidate: referenceFacetsByCandidate) { _, base in
                 guard candidates.allSatisfy({
                     $0.recipe.localLayers == base.localLayers && $0.recipe.appearanceLocks == base.appearanceLocks
                 }) else {
@@ -294,17 +316,23 @@ extension ProjectCoordinator {
             }
     }
 
-    private func proposalCandidateValues(_ candidates: [ProposedGrade]) throws -> [WireValue] {
-        try candidates.map {
-            try Self.validateID($0.id)
-            return try .object(["id": .uuid($0.id), "recipe": WireValue.encode($0.recipe),
-                                "label": .string(Self.validatedName($0.label, max: 120))])
+    private func proposalCandidateValues(_ candidates: [ProposedGrade],
+                                         referenceFacetsByCandidate: [UUID: Set<ReferenceFacet>]) throws -> [WireValue] {
+        try candidates.map { candidate in
+            try Self.validateID(candidate.id)
+            var fields: [String: WireValue] = try ["id": .uuid(candidate.id), "recipe": WireValue.encode(candidate.recipe),
+                                                   "label": .string(Self.validatedName(candidate.label, max: 120))]
+            if let facets = referenceFacetsByCandidate[candidate.id] {
+                fields["reference_facets"] = .array(facets.map(\.rawValue).sorted().map(WireValue.string))
+            }
+            return .object(fields)
         }
     }
 
     func publishCandidates(projectID: UUID, expectedRevision: Int64, clipID: UUID, baseGradeID: UUID,
                            commandID: UUID, provenance: String, candidatePayload: [WireValue],
                            contextID pinnedContextID: UUID? = nil, contextFields: [String: WireValue] = [:],
+                           referenceFacetsByCandidate: [UUID: Set<ReferenceFacet>] = [:],
                            compile: (ClipRecord, RecipeV1) throws -> [ProposedGrade]) throws -> CommandReceipt {
         let provenance = try Self.validatedName(provenance, max: 120)
         var payload: [String: WireValue] = ["clip_instance_id": .uuid(clipID), "base_grade_version_id": .uuid(baseGradeID),
@@ -318,7 +346,7 @@ extension ProjectCoordinator {
             guard let project else { throw PersistenceError.missing("Project") }
             let clip = try requireClip(clipID, projectID: projectID, baseGradeID: baseGradeID)
             let candidates = try compile(clip, recipe(gradeID: baseGradeID))
-            let values = try proposalCandidateValues(candidates)
+            let values = try proposalCandidateValues(candidates, referenceFacetsByCandidate: referenceFacetsByCandidate)
             let contextID = pinnedContextID ?? Self.newID()
             let bindings: [String: WireValue] = [
                 "schema_version": "1.0.0", "context_id": .uuid(contextID),
@@ -348,7 +376,8 @@ extension ProjectCoordinator {
                 try requireSourceBinding(candidate.recipe, clip: clip)
                 let gradeID = Self.newID()
                 try insertGrade(id: gradeID, parentID: baseGradeID, mappingID: clip.mappingID, project: project, recipe: candidate.recipe,
-                                provenance: provenance, label: Self.validatedName(candidate.label, max: 120), now: now)
+                                provenance: provenance, label: Self.validatedName(candidate.label, max: 120), now: now,
+                                referenceFacets: referenceFacetsByCandidate[candidate.id])
                 try db.execute("INSERT INTO proposal_candidates(proposal_id,candidate_id,grade_version_id) VALUES(?,?,?)",
                                [.uuid(proposalID), .uuid(candidate.id), .uuid(gradeID)])
                 result[candidate.id.uuidString.lowercased()] = gradeID

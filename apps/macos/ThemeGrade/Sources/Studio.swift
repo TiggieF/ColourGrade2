@@ -56,7 +56,8 @@ final class Studio {
     var comparisonSelection: ComparisonSelection?
     var comparisonTurn = ComparisonTurn()
     var comparisonPending = false
-    var approvedExamples: [ApprovedExampleRecord] = []
+    var approvedOutcomes: [ApprovedOutcomeDetails] = []
+    var relevantOutcomeIDs: [UUID]?
     var pendingRemember: RememberResult?
     var dismissedRememberIDs = Set<UUID>()
     var activeJob: JobTicket?
@@ -111,7 +112,9 @@ final class Studio {
 
     func refreshProject(choose clipID: UUID? = nil) throws {
         guard let state = coordinator, let projectID = project?.id else { return }
+        let previousPin = project?.themeVersionID
         project = try state.project(id: projectID)
+        if project?.themeVersionID != previousPin { refreshExamples() }
         pendingRemember = try state.pendingRemember(projectID: projectID).first { !dismissedRememberIDs.contains($0.macroID) }
         clips = try state.clips(projectID: projectID)
         finalCutTimeline = try state.importedFCPXMLTimeline(projectID: projectID)
@@ -149,15 +152,16 @@ final class Studio {
             clearReferenceDisplay()
             finalCutTimeline = nil
             project = try $0.project(id: id)
+            refreshExamples()
             try refreshProject()
             try restoreReference()
-            refreshExamples()
         }
     }
 
     func selectClip(_ id: UUID) {
         cancelAnalysis()
         guard let item = clips.first(where: { $0.id == id }) else { return }
+        if clip?.id != item.id { relevantOutcomeIDs = nil }
         perform { _ in try loadClip(item) }
     }
 

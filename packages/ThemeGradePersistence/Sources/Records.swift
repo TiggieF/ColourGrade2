@@ -157,6 +157,7 @@ public struct GradeRecord: Identifiable, Equatable, Sendable {
     public let technicalFingerprint: String
     public let label: String
     public let provenance: String
+    public let referenceFacets: Set<ReferenceFacet>?
     public let createdAt: String
 }
 
