@@ -143,10 +143,10 @@ extension VideoStudio {
         } catch { issue = error.localizedDescription }
     }
 
-    private func runReservedVideoExport(
+    func runReservedVideoExport(
         source: VideoSource, recipe: RecipeV1, renderer: ColorRenderer, lut: CubeLUT?, options: VideoEncodeOptions,
         geometry: VideoOutputGeometry, job: JobTicket, stage: ReservedVideoStage, state: ProjectCoordinator,
-        localGrade: FrozenLocalGrade?
+        localGrade: FrozenLocalGrade?, frameProcessed: (@Sendable (Int) -> Void)? = nil
     ) {
         operationJob = job
         status = "Rendering frozen \(options.preset == .masterProRes422HQ ? "master" : "review") export…"
@@ -155,12 +155,12 @@ extension VideoStudio {
             defer { if access { stage.parent.stopAccessingSecurityScopedResource() } }
             return try Self.encodeVideo(source: source, recipe: recipe, renderer: renderer, lut: lut,
                                         destination: stage.output, options: options, geometry: geometry,
-                                        localGrade: localGrade) { [weak self] processed, total in
+                                        localGrade: localGrade, progress: { [weak self] processed, total in
                 Task { @MainActor [weak self] in
                     guard let self, self.operationJob?.jobID == job.jobID else { return }
                     self.status = "Rendering source frames \(processed) of \(total)…"
                 }
-            }
+            }, frameProcessed: frameProcessed)
         }
         operation = Task { [weak self] in
             defer {
@@ -196,7 +196,7 @@ extension VideoStudio {
     nonisolated static func encodeVideo(
         source: VideoSource, recipe: RecipeV1, renderer: ColorRenderer, lut: CubeLUT?,
         destination: URL, options: VideoEncodeOptions, geometry: VideoOutputGeometry, localGrade: FrozenLocalGrade? = nil,
-        progress: (@Sendable (Int, Int) -> Void)? = nil
+        progress: (@Sendable (Int, Int) -> Void)? = nil, frameProcessed: (@Sendable (Int) -> Void)? = nil
     ) throws -> VideoEncodingResult {
         let scoped = source.url.startAccessingSecurityScopedResource()
         defer { if scoped { source.url.stopAccessingSecurityScopedResource() } }
@@ -229,6 +229,7 @@ extension VideoStudio {
             let packed = try VideoOutputPixels.pack(output.rgba, sourceWidth: source.orientedWidth, sourceHeight: source.orientedHeight,
                                                     geometry: geometry, format: options.preset.outputPixelFormat)
             rendered += 1
+            frameProcessed?(rendered)
             let now = ProcessInfo.processInfo.systemUptime
             if now - lastReported >= 0.1 {
                 progress?(min(rendered, covered), covered)

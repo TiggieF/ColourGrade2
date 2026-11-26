@@ -416,28 +416,71 @@ final class CoordinatorTests: XCTestCase {
         }
     }
 
+    func testBundleRejectsUnavailableAndMalformedEnginesBeforeImport() throws {
+        try withTemporaryLibrary { root in
+            let state = try ProjectCoordinator(root: root.appending(path: "Library"))
+            let fixture = try importFixture(state, root: root)
+            let bundle = root.appending(path: "Grade.themegrade")
+            _ = try state.exportProjectBundle(projectID: fixture.project.id, to: bundle)
+            let imported = try ProjectCoordinator(root: root.appending(path: "Imported"))
+            let unsupported: JSONValue = .array([.string("future-colour-engine")])
+            try rewriteBundleManifest(bundle, key: "required_engine_versions", value: unsupported)
+            XCTAssertThrowsError(try imported.importBundle(from: bundle)) {
+                XCTAssertEqual($0 as? PersistenceError, .invalid("This bundle requires a colour engine unavailable in this build"))
+            }
+            XCTAssertTrue(try imported.projects().isEmpty)
+
+            let malformed: JSONValue = .array([.string(RecipeV1.engineVersion), .null])
+            try rewriteBundleManifest(bundle, key: "required_engine_versions", value: malformed)
+            XCTAssertThrowsError(try imported.importBundle(from: bundle)) {
+                XCTAssertEqual($0 as? PersistenceError, .invalid("Bundle engine requirements must be a nonempty list of unique names"))
+            }
+            XCTAssertTrue(try imported.projects().isEmpty)
+        }
+    }
+
+    func testBundleBudgetCountsCatalogueAndMediaAndRequiresAllObjects() throws {
+        try withTemporaryLibrary { root in
+            let state = try ProjectCoordinator(root: root.appending(path: "Library"))
+            let fixture = try importFixture(state, root: root)
+            let bundle = root.appending(path: "Grade.themegrade")
+            _ = try state.exportProjectBundle(projectID: fixture.project.id, to: bundle, mediaPolicy: .includeSources)
+            let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey]
+            let files = try XCTUnwrap(FileManager.default.enumerator(at: bundle, includingPropertiesForKeys: keys))
+            var totalBytes: Int64 = 0
+            for case let file as URL in files {
+                let facts = try file.resourceValues(forKeys: Set(keys))
+                if facts.isRegularFile == true { totalBytes += try Int64(XCTUnwrap(facts.fileSize)) }
+            }
+            let imported = try ProjectCoordinator(root: root.appending(path: "Imported"))
+            XCTAssertThrowsError(try imported.importBundle(from: bundle, maxBytes: totalBytes - 1))
+            XCTAssertTrue(try imported.projects().isEmpty)
+
+            let probe = try state.asset(id: fixture.clip.sourceAssetID).probeDigest
+            let object = bundle.appending(path: "objects/sha256/\(probe.prefix(2))/\(probe.dropFirst(2).prefix(2))/\(probe)")
+            let savedBytes = try Data(contentsOf: object)
+            try FileManager.default.removeItem(at: object)
+            XCTAssertThrowsError(try imported.importBundle(from: bundle, maxBytes: totalBytes)) {
+                XCTAssertEqual($0 as? PersistenceError, .missing("Required bundle file"))
+            }
+            XCTAssertTrue(try imported.projects().isEmpty)
+
+            try savedBytes.write(to: object)
+            XCTAssertEqual(try imported.importBundle(from: bundle, maxBytes: totalBytes).projectID, fixture.project.id)
+            XCTAssertEqual(try imported.sourceData(assetID: fixture.clip.sourceAssetID), fixture.png)
+            try imported.verifyIntegrity()
+        }
+    }
+
     func testBundleRejectsAnOversizedObjectCatalogueBeforePublication() throws {
         try withTemporaryLibrary { root in
             let state = try ProjectCoordinator(root: root.appending(path: "Library"))
             let fixture = try importFixture(state, root: root)
             let bundle = root.appending(path: "Large.themegrade")
             _ = try state.exportProjectBundle(projectID: fixture.project.id, to: bundle)
-            let manifestURL = bundle.appending(path: "manifest.json")
-            let checksumsURL = bundle.appending(path: "checksums.json")
-            let decoder = JSONDecoder()
-            var manifest = try decoder.decode([String: JSONValue].self, from: Data(contentsOf: manifestURL))
             let prefix = String(repeating: "0", count: 58)
-            manifest["object_digests"] = .array((0...100_000).map { .string(prefix + String(format: "%06x", $0)) })
-            let bytes = try CanonicalJSON.encode(manifest)
-            try bytes.write(to: manifestURL)
-            var sums = try decoder.decode([String: JSONValue].self, from: Data(contentsOf: checksumsURL))
-            guard case var .object(files)? = sums["files"] else {
-                XCTFail("The exported checksum catalogue is missing its file entries")
-                return
-            }
-            files["manifest.json"] = .string(ContentDigest.sha256(bytes))
-            sums["files"] = .object(files)
-            try CanonicalJSON.encode(sums).write(to: checksumsURL)
+            let oversized: JSONValue = .array((0...100_000).map { .string(prefix + String(format: "%06x", $0)) })
+            try rewriteBundleManifest(bundle, key: "object_digests", value: oversized)
 
             let imported = try ProjectCoordinator(root: root.appending(path: "Imported"))
             XCTAssertThrowsError(try imported.importBundle(from: bundle)) { error in
@@ -483,6 +526,23 @@ final class CoordinatorTests: XCTestCase {
             XCTAssertThrowsError(try verify("symlink"))
             XCTAssertThrowsError(try verify("input", digest: String(repeating: "0", count: 64)))
         }
+    }
+
+    private func rewriteBundleManifest(_ bundle: URL, key: String, value: JSONValue) throws {
+        let manifestURL = bundle.appending(path: "manifest.json")
+        let checksumsURL = bundle.appending(path: "checksums.json")
+        let decoder = JSONDecoder()
+        var manifest = try decoder.decode([String: JSONValue].self, from: Data(contentsOf: manifestURL))
+        manifest[key] = value
+        let bytes = try CanonicalJSON.encode(manifest)
+        try bytes.write(to: manifestURL)
+        var sums = try decoder.decode([String: JSONValue].self, from: Data(contentsOf: checksumsURL))
+        guard case var .object(files)? = sums["files"] else {
+            throw PersistenceError.corrupt("Missing fixture checksum catalogue")
+        }
+        files["manifest.json"] = .string(ContentDigest.sha256(bytes))
+        sums["files"] = .object(files)
+        try CanonicalJSON.encode(sums).write(to: checksumsURL)
     }
 
     private func withTemporaryLibrary(_ test: (URL) throws -> Void) throws {

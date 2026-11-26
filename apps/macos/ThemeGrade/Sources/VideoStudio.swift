@@ -57,6 +57,8 @@ final class VideoStudio {
     private var playGeneration: UUID?
     private var pendingPreview: PreviewRequest?
     private let viewportDecoder = VideoViewportDecoder()
+    @ObservationIgnored var observePreview: ((UUID, Int, PreviewRenderTiming, ContinuousClock.Instant) -> Void)?
+    @ObservationIgnored var observePlayback: ((Int, ContinuousClock.Instant) -> Void)?
 
     enum VideoEditScope: String, CaseIterable { case shot = "This Shot", project = "This Clip" }
 
@@ -224,7 +226,8 @@ final class VideoStudio {
         do {
             pendingPreview = try PreviewRequest(generation: generation, source: source, frame: frame,
                 recipe: draft, renderer: renderer, lut: studio.lut(for: recipe),
-                localGrade: previewLocalGrade(for: recipe), sourcePixels: inspectSourcePixels)
+                localGrade: previewLocalGrade(for: recipe), sourcePixels: inspectSourcePixels,
+                measure: observePreview != nil)
             preparingPreview = true
             drainPreviews(after: previousPlayback)
         } catch {
@@ -266,7 +269,10 @@ final class VideoStudio {
                     let result = try await self.viewportDecoder.preview(request)
                     guard !Task.isCancelled, request.generation == self.focusGeneration,
                           self.selectionMatches else { continue }
-                    self.display(result)
+                    self.display(result.preview)
+                    if let timing = result.timing {
+                        self.observePreview?(request.generation, request.frame.sampleIndex, timing, .now)
+                    }
                 } catch is CancellationError {
                     return
                 } catch {
@@ -316,6 +322,7 @@ final class VideoStudio {
                     guard self.playGeneration == generation, self.playing, self.selectionMatches else { break }
                     self.sample = frame.sample.sampleIndex
                     self.display(frame.preview)
+                    self.observePlayback?(frame.sample.sampleIndex, .now)
                     self.updateControls(frame.sample)
                 }
             } catch is CancellationError {
@@ -644,6 +651,12 @@ final class VideoStudio {
 }
 
 
+struct PreviewRenderTiming: Sendable {
+    let sourceReady: ContinuousClock.Instant
+    let imageReady: ContinuousClock.Instant
+    let reusedProxy: Bool
+}
+
 private struct PreviewRequest: Sendable {
     let generation: UUID
     let source: VideoSource
@@ -653,20 +666,30 @@ private struct PreviewRequest: Sendable {
     let lut: CubeLUT?
     let localGrade: FrozenLocalGrade?
     let sourcePixels: Bool
+    let measure: Bool
 }
 
 private actor VideoViewportDecoder {
     private var playback: (generation: UUID, reader: VideoFrameSource)?
     private var recentProxy: (sourceDigest: String, pts: RationalTime, image: StillImage)?
 
-    func preview(_ request: PreviewRequest) async throws -> VideoStudio.RenderedPreview {
+    func preview(_ request: PreviewRequest) async throws
+        -> (preview: VideoStudio.RenderedPreview, timing: PreviewRenderTiming?) {
+        func run(reusedProxy: Bool, render: () throws -> VideoStudio.RenderedPreview) rethrows
+            -> (VideoStudio.RenderedPreview, PreviewRenderTiming?) {
+            let ready = request.measure ? ContinuousClock.now : nil
+            let preview = try render()
+            return (preview, ready.map { PreviewRenderTiming(sourceReady: $0, imageReady: .now, reusedProxy: reusedProxy) })
+        }
+
         try Task.checkCancellation()
         if !request.sourcePixels, request.recipe.appearanceLocks.isEmpty,
            let recentProxy, recentProxy.sourceDigest == request.source.sha256,
            recentProxy.pts == request.frame.pts {
-            return try VideoStudio.renderPreview(proxy: recentProxy.image, recipe: request.recipe,
-                                                 renderer: request.renderer, lut: request.lut,
-                                                 frame: request.frame, localGrade: request.localGrade)
+            return try run(reusedProxy: true) {
+                try VideoStudio.renderPreview(proxy: recentProxy.image, recipe: request.recipe,
+                    renderer: request.renderer, lut: request.lut, frame: request.frame, localGrade: request.localGrade)
+            }
         }
         let reader = try await VideoMedia.openFrameSource(request.source, startingAt: request.frame.time)
         while let frame = try reader.frame() {
@@ -675,11 +698,12 @@ private actor VideoViewportDecoder {
             guard frame.pts == request.frame.time else {
                 throw VideoMediaError.read("The exact requested sample was not decoded.")
             }
-            let result = try VideoStudio.renderPreview(frame.rgba, source: request.source, recipe: request.recipe,
-                                                        renderer: request.renderer, lut: request.lut,
-                                                        sourcePixels: request.sourcePixels,
-                                                        frame: request.frame, localGrade: request.localGrade)
-            recentProxy = (request.source.sha256, request.frame.pts, result.proxy)
+            let result = try run(reusedProxy: false) {
+                try VideoStudio.renderPreview(frame.rgba, source: request.source, recipe: request.recipe,
+                    renderer: request.renderer, lut: request.lut, sourcePixels: request.sourcePixels,
+                    frame: request.frame, localGrade: request.localGrade)
+            }
+            recentProxy = (request.source.sha256, request.frame.pts, result.0.proxy)
             return result
         }
         throw VideoMediaError.read("The selected presentation sample is missing.")
