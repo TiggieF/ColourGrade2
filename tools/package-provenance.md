@@ -1,6 +1,6 @@
 # Development package provenance
 
-Build from the local bootstrap inputs. This example keeps the bundle in the checkout’s build directory.
+Run `tools/bootstrap` before packaging. This example keeps the bundle in the checkout’s build directory.
 
 ```sh
 export THEMEGRADE_APP_BUNDLE="$PWD/.build/package/ThemeGrade.app"
@@ -37,9 +37,14 @@ archive members. The selected NumPy and OpenCV wheel hashes came from uv's local
 download cache and are present in the developer lock. The staged wheel files are
 independently checked against the cached archives’ extracted RECORD fingerprints.
 If those wheel files are retained under `.build/downloads/` with their original
-filenames, packaging rehashes them directly too. The CPython archive digest
-remains pending. The observed runtime version and the verified input and signed
-interpreter hashes are recorded separately.
+filenames, packaging rehashes them directly too.
+
+Bootstrap retains the pinned Python Build Standalone archive under
+`.build/downloads/`. Packaging verifies its SHA-256 before extracting the
+runtime into private staging. The manifest records the archive, original
+interpreter and library hashes, then records the packaged interpreter separately
+after signing. Development tools still use the uv-managed Python environment.
+[Astral release](https://github.com/astral-sh/python-build-standalone/releases/tag/20261026)
 
 The package is ad-hoc signed for local development. Distribution identity,
 notarization, clean-machine installation, minimum-target runtime, release
