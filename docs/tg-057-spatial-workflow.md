@@ -67,3 +67,17 @@ The baseline and candidate used the same source above and measured 100 warmed lo
 The candidate improved warm p95 by 23.45% and increased peak resident memory by 16,154,624 bytes. All six checked image hashes matched across runs. The reopened ProRes comparison retained zero protected-region channel difference and 0.026255697 surrounding-region difference. All six expected playback assignments completed in the overlap run. Export cancellation acknowledged in 1.852 ms, settled in 23.319 ms, and left the packed count at two with no published output. Physical presentation, larger clips, sustained loads, forced pressure and two locked clips were outside the measured scope.
 
 The two machine-readable reports are in the preview-reuse worktree, under `.build/benchmark-video-spatial.uwYycv/workflow/report.json` and `.build/benchmark-video-spatial.jPsy06/workflow/report.json`.
+
+
+## Retest with linked-source validation
+
+The packaged `20933bc` build completed the same 1600 × 960 six-frame workload. There were 100 warmed requests per condition and 100 cache hits in each. Timings end at viewport-model assignment.
+
+| Scenario | Warm p50 | Warm p95 | Warm p99 | Warm maximum | First active request |
+|---|---:|---:|---:|---:|---:|
+| Four local layers | 32.443 ms | 34.886 ms | 39.386 ms | 47.575 ms | 38.141 ms |
+| Four layers and one lock | 209.936 ms | 221.254 ms | 225.099 ms | 251.120 ms | 449.569 ms |
+
+The unlocked ProRes repeats took 694–930 ms and the locked repeats took 901–924 ms. The overlap case wrote all six frames and assigned all six playback previews. The cancelled case acknowledged in 2.087 ms, settled in 20.920 ms and stopped after two packed frames. The protected region had zero maximum channel delta, with a 0.026255697 change outside. The complete 45.59-second run reached 328,646,656 bytes maximum resident size, with nominal thermal readings at the recorded export boundaries.
+
+Raw results and build provenance are in integration `.build/benchmark-video-spatial.p2yG1M/`. This is one short workload retest during development. It establishes observed correctness and timings for the packaged path. Physical presentation, sustained thermal/pressure behaviour and isolated causal comparison remain open.
