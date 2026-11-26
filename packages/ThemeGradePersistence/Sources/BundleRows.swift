@@ -162,7 +162,8 @@ struct BundleRows {
                 try select("feedback_revocations", by: "revocation_event_id", row["id"])
             case "blob_records":
                 let sql = "SELECT * FROM blob_edges WHERE parent_sha256=?" +
-                    (mediaPolicy == .linked ? " AND role<>'managed_original'" : "")
+                    (mediaPolicy == .linked ? " AND role<>'managed_original'" :
+                        " AND (role<>'managed_original' OR child_sha256 IN (SELECT sha256 FROM available_blob_records))")
                 try start(table: "blob_edges", sql: sql, values: [row["sha256"]])
             default:
                 break

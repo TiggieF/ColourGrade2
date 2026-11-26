@@ -5,12 +5,20 @@ import ThemeGradeContracts
 
 struct ContentStore: Sendable {
     let root: URL
+    private let directory: LibraryDirectory
 
-    init(root: URL, create: Bool = true) throws {
+    init(root: URL, create: Bool = true, directory: LibraryDirectory? = nil) throws {
+        if create, directory == nil {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+        }
+        self.directory = try directory ?? LibraryDirectory(root)
         self.root = root.appending(path: "objects/sha256", directoryHint: .isDirectory)
         if create {
-            try FileManager.default.createDirectory(at: self.root, withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o700])
+            let objects = try openChild(parent: self.directory.descriptor, name: "objects", digest: "", create: true)
+            defer { close(objects) }
+            let sha256 = try openChild(parent: objects, name: "sha256", digest: "", create: true)
+            close(sha256)
         }
     }
 
@@ -25,33 +33,110 @@ struct ContentStore: Sendable {
             .appending(path: digest, directoryHint: .notDirectory)
     }
 
-    private func openDirectory(_ url: URL) throws -> Int32 {
-        let fd = open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard fd >= 0 else { throw Self.fileError("Open directory") }
+    private func openBucket(_ digest: String, create: Bool) throws -> Int32 {
+        let objects = try openChild(parent: directory.descriptor, name: "objects", digest: digest, create: false)
+        defer { close(objects) }
+        let root = try openChild(parent: objects, name: "sha256", digest: digest, create: false)
+        defer { close(root) }
+        let first = try openChild(parent: root, name: String(digest.prefix(2)), digest: digest, create: create)
+        defer { close(first) }
+        return try openChild(parent: first, name: String(digest.dropFirst(2).prefix(2)), digest: digest, create: create)
+    }
+
+    private func openChild(parent: Int32, name: String, digest: String, create: Bool) throws -> Int32 {
+        if create {
+            if mkdirat(parent, name, 0o700) == 0 {
+                guard fsync(parent) == 0 else { throw Self.fileError("Sync content directory") }
+            } else if errno != EEXIST {
+                throw Self.fileError("Create content directory")
+            }
+        }
+        let fd = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else {
+            if errno == ENOENT { throw PersistenceError.missing("Artifact \(digest)") }
+            throw Self.fileError("Open content directory")
+        }
         return fd
     }
 
-    private func openBucket(_ digest: String, create: Bool) throws -> Int32 {
-        let rootFD = try openDirectory(root)
-        defer { close(rootFD) }
-        func openChild(parent: Int32, name: String) throws -> Int32 {
-            if create {
-                if mkdirat(parent, name, 0o700) == 0 {
-                    guard fsync(parent) == 0 else { throw Self.fileError("Sync content directory") }
-                } else if errno != EEXIST {
-                    throw Self.fileError("Create content directory")
-                }
-            }
-            let fd = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-            guard fd >= 0 else {
-                if errno == ENOENT { throw PersistenceError.missing("Artifact \(digest)") }
-                throw Self.fileError("Open content directory")
-            }
-            return fd
+    func containsLibraryFile(_ url: URL) throws -> Bool {
+        try directory.containsParent(of: url)
+    }
+
+    struct ObjectIdentity: Equatable, Sendable {
+        let device: Int64
+        let inode: Int64
+        let birthSeconds: Int64
+        let birthNanoseconds: Int64
+
+        init(device: Int64, inode: Int64, birthSeconds: Int64, birthNanoseconds: Int64) {
+            self.device = device
+            self.inode = inode
+            self.birthSeconds = birthSeconds
+            self.birthNanoseconds = birthNanoseconds
         }
-        let first = try openChild(parent: rootFD, name: String(digest.prefix(2)))
-        defer { close(first) }
-        return try openChild(parent: first, name: String(digest.dropFirst(2).prefix(2)))
+
+        init(_ info: stat) {
+            self.init(device: Int64(info.st_dev), inode: Int64(bitPattern: info.st_ino),
+                      birthSeconds: Int64(info.st_birthtimespec.tv_sec),
+                      birthNanoseconds: Int64(info.st_birthtimespec.tv_nsec))
+        }
+    }
+
+    func objectIdentity(_ digest: String, length: Int64) throws -> ObjectIdentity {
+        try withVerifiedObject(digest, length: length) { _, info in ObjectIdentity(info) }
+    }
+
+    func syncBucket(_ digest: String) throws {
+        _ = try objectURL(digest)
+        let folder = try openBucket(digest, create: false)
+        defer { close(folder) }
+        guard fsync(folder) == 0 else { throw Self.fileError("Sync managed source directory") }
+    }
+
+    func unlinkObject(_ digest: String, length: Int64, expected: ObjectIdentity, beforeUnlink: () throws -> Void) throws {
+        try withVerifiedObject(digest, length: length) { folder, snapshot in
+            guard ObjectIdentity(snapshot) == expected else { throw PersistenceError.conflict("The managed copy has changed since confirmation") }
+            try beforeUnlink()
+            try directory.requireCurrentPath()
+            var entry = stat()
+            guard fstatat(folder, digest, &entry, AT_SYMLINK_NOFOLLOW) == 0,
+                  Self.isSameRegularFile(snapshot, entry) else {
+                throw PersistenceError.conflict("The managed copy has changed since verification")
+            }
+            guard unlinkat(folder, digest, 0) == 0 else { throw Self.fileError("Remove managed source copy") }
+            guard fsync(folder) == 0 else { throw Self.fileError("Sync managed source directory") }
+        }
+    }
+
+    private func withVerifiedObject<T>(_ digest: String, length: Int64,
+                                       use: (Int32, stat) throws -> T) throws -> T {
+        _ = try objectURL(digest)
+        let folder = try openBucket(digest, create: false)
+        defer { close(folder) }
+        let fd = openat(folder, digest, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else {
+            if errno == ENOENT { throw PersistenceError.missing("Artifact \(digest)") }
+            throw Self.fileError("Open content object")
+        }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0 else { throw Self.fileError("Inspect content object") }
+        try Self.verifyAndCopy(fd, length: length, digest: digest, output: nil)
+        var verified = stat()
+        guard fstat(fd, &verified) == 0, Self.isSameRegularFile(info, verified) else {
+            throw PersistenceError.corrupt("The managed object changed while it was being verified")
+        }
+        return try use(folder, verified)
+    }
+
+    private static func isSameRegularFile(_ previous: stat, _ current: stat) -> Bool {
+        current.st_mode & S_IFMT == S_IFREG && ObjectIdentity(previous) == ObjectIdentity(current) &&
+            previous.st_size == current.st_size &&
+            previous.st_mtimespec.tv_sec == current.st_mtimespec.tv_sec &&
+            previous.st_mtimespec.tv_nsec == current.st_mtimespec.tv_nsec &&
+            previous.st_ctimespec.tv_sec == current.st_ctimespec.tv_sec &&
+            previous.st_ctimespec.tv_nsec == current.st_ctimespec.tv_nsec
     }
 
     private static func fileError(_ action: String) -> PersistenceError {

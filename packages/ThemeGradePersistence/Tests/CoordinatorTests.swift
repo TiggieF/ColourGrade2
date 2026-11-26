@@ -7,6 +7,347 @@ import UniformTypeIdentifiers
 import XCTest
 
 final class CoordinatorTests: XCTestCase {
+    func testRetireManagedSourceAfterExactRelinkRetainsRecipeAndRestoresBackup() throws {
+        for importFromBundle in [false, true] {
+            try withTemporaryLibrary { root in
+                let original = try ProjectCoordinator(root: root.appending(path: "OriginalLibrary"))
+                let fixture = try importFixture(original, root: root, managed: !importFromBundle)
+                let library = root.appending(path: importFromBundle ? "Imported" : "OriginalLibrary")
+                let state: ProjectCoordinator
+                if importFromBundle {
+                    let bundle = root.appending(path: "FromLinked.themegrade")
+                    _ = try original.exportProjectBundle(projectID: fixture.project.id, to: bundle, mediaPolicy: .includeSources)
+                    state = try ProjectCoordinator(root: library)
+                    _ = try state.importBundle(from: bundle)
+                } else {
+                    state = original
+                }
+                let assetID = fixture.clip.sourceAssetID
+                let source = try state.asset(id: assetID)
+                let managed = try state.sourceURL(assetID: assetID)
+                XCTAssertNotEqual(managed.path, fixture.sourceURL.path)
+                let current = try state.project(id: fixture.project.id)
+                _ = try state.relinkAsset(projectID: current.id, expectedRevision: current.revision,
+                                          assetID: assetID, url: fixture.sourceURL)
+                let relinked = try state.project(id: current.id)
+                _ = try state.removeProject(projectID: current.id, expectedRevision: relinked.revision)
+
+                let copies = try state.managedCopiesForRetirement(projectID: current.id)
+                let copy = try XCTUnwrap(copies.first)
+                XCTAssertEqual(copies.count, 1)
+                XCTAssertEqual(copy.sourceSHA256, source.sha256)
+                XCTAssertEqual(copy.byteLength, Int64(fixture.png.count))
+                XCTAssertEqual(copy.displayName, fixture.sourceURL.lastPathComponent)
+                XCTAssertNil(copy.blockReason)
+                XCTAssertTrue(FileManager.default.fileExists(atPath: managed.path))
+                let commandID = ProjectCoordinator.newID()
+                try state.retireManagedCopy(projectID: current.id, confirmed: copy, commandID: commandID)
+                XCTAssertFalse(FileManager.default.fileExists(atPath: managed.path))
+                XCTAssertEqual(try Data(contentsOf: fixture.sourceURL), fixture.png)
+                XCTAssertEqual(try state.sourceData(assetID: assetID), fixture.png)
+                XCTAssertEqual(try state.recipe(gradeID: fixture.clip.workingGradeID), fixture.recipe)
+                XCTAssertEqual(try state.artifact(digest: source.probeDigest).isEmpty, false)
+                try state.verifyIntegrity()
+
+                let reopened = try ProjectCoordinator(root: library)
+                try reopened.retireManagedCopy(projectID: current.id, confirmed: copy, commandID: commandID)
+                let backup = root.appending(path: "Backup")
+                try reopened.makeBackup(to: backup)
+                let restored = try ProjectCoordinator(root: backup)
+                XCTAssertEqual(try restored.asset(id: assetID), source)
+                XCTAssertEqual(try restored.recipe(gradeID: fixture.clip.workingGradeID), fixture.recipe)
+                try restored.verifyIntegrity()
+                XCTAssertEqual(try restored.sourceData(assetID: assetID), fixture.png)
+
+                // Attach the same immutable source to a new project as a linked original.
+                // Its historical managed edge still exists in the native-import case.
+                let linked = try reopened.createProject(name: "Linked again", themeID: current.themeID)
+                let input = StillAssetInput(id: assetID, url: fixture.sourceURL, width: 2, height: 2, profile: .sRGB)
+                let recipe = RecipeV1(sourceAssetID: assetID, clipInstanceID: input.clipID, inputProfileID: .sRGB)
+                _ = try reopened.importStill(projectID: linked.id, expectedRevision: linked.revision, asset: input, recipe: recipe)
+                let portable = root.appending(path: "FromRetired.themegrade")
+                _ = try reopened.exportProjectBundle(projectID: linked.id, to: portable, mediaPolicy: .includeSources)
+                let receiver = try ProjectCoordinator(root: root.appending(path: "BundleReceiver"))
+                _ = try receiver.importBundle(from: portable)
+                XCTAssertEqual(try receiver.sourceData(assetID: assetID), fixture.png)
+                XCTAssertFalse(FileManager.default.fileExists(atPath: managed.path))
+            }
+        }
+    }
+
+    func testManagedCopyRetirementRecoversBothCrashWindowsWithoutDeletingReimport() throws {
+        for checkpoint in [PersistenceCheckpoint.afterManagedCopyRetirementIntent, .afterManagedCopyUnlink] {
+            try withTemporaryLibrary { root in
+                let library = root.appending(path: "Library")
+                let state = try ProjectCoordinator(root: library) {
+                    if $0 == checkpoint { throw PersistenceError.diskFull }
+                }
+                let fixture = try importFixture(state, root: root, managed: true)
+                let assetID = fixture.clip.sourceAssetID
+                let managed = try state.sourceURL(assetID: assetID)
+                let candidate = try prepareManagedCopyRetirement(state, projectID: fixture.project.id,
+                                                                 assetID: assetID, external: fixture.sourceURL)
+                let command = ProjectCoordinator.newID()
+                XCTAssertThrowsError(try state.retireManagedCopy(projectID: fixture.project.id, confirmed: candidate,
+                                                                  commandID: command)) {
+                    XCTAssertEqual($0 as? PersistenceError, .diskFull)
+                }
+                XCTAssertEqual(FileManager.default.fileExists(atPath: managed.path), checkpoint == .afterManagedCopyRetirementIntent)
+                XCTAssertEqual(try Data(contentsOf: fixture.sourceURL), fixture.png)
+
+                let reopened = try ProjectCoordinator(root: library)
+                XCTAssertFalse(FileManager.default.fileExists(atPath: managed.path))
+                try reopened.retireManagedCopy(projectID: fixture.project.id, confirmed: candidate, commandID: command)
+                try reopened.verifyIntegrity()
+
+                let replacementID: UUID
+                if checkpoint == .afterManagedCopyRetirementIntent {
+                    let project = try reopened.createProject(name: "New live project", themeID: fixture.project.themeID)
+                    let reimport = StillAssetInput(url: fixture.sourceURL, width: 2, height: 2, profile: .sRGB, managed: true)
+                    let recipe = RecipeV1(sourceAssetID: reimport.id, clipInstanceID: reimport.clipID, inputProfileID: .sRGB)
+                    _ = try reopened.importStill(projectID: project.id, expectedRevision: project.revision, asset: reimport,
+                                                 recipe: recipe)
+                    replacementID = reimport.id
+                } else {
+                    let publisher = try ProjectCoordinator(root: root.appending(path: "Publisher"))
+                    let original = try importFixture(publisher, root: root)
+                    let bundle = root.appending(path: "New.themegrade")
+                    _ = try publisher.exportProjectBundle(projectID: original.project.id, to: bundle, mediaPolicy: .includeSources)
+                    _ = try reopened.importBundle(from: bundle)
+                    replacementID = original.clip.sourceAssetID
+                }
+                try state.retireManagedCopy(projectID: fixture.project.id, confirmed: candidate, commandID: command)
+                XCTAssertThrowsError(try state.retireManagedCopy(projectID: fixture.project.id, confirmed: candidate))
+                XCTAssertEqual(try reopened.sourceURL(assetID: replacementID), managed)
+                XCTAssertEqual(try Data(contentsOf: managed), fixture.png)
+                try reopened.verifyIntegrity()
+            }
+        }
+    }
+
+    func testManagedCopyRetirementCannotReviewAReplacementLibraryAtTheSamePath() throws {
+        try withTemporaryLibrary { root in
+            let library = root.appending(path: "Library")
+            let moved = root.appending(path: "Moved")
+            let state = try ProjectCoordinator(root: library)
+            let fixture = try importFixture(state, root: root, managed: true)
+            let candidate = try prepareManagedCopyRetirement(state, projectID: fixture.project.id,
+                                                             assetID: fixture.clip.sourceAssetID, external: fixture.sourceURL)
+            XCTAssertNil(candidate.blockReason)
+            try FileManager.default.moveItem(at: library, to: moved)
+            let replacement = try ProjectCoordinator(root: library)
+            let replacementFixture = try importFixture(replacement, root: root, managed: true)
+            let replacementSource = try replacement.sourceURL(assetID: replacementFixture.clip.sourceAssetID)
+            XCTAssertThrowsError(try state.managedCopiesForRetirement(projectID: fixture.project.id))
+            XCTAssertThrowsError(try state.retireManagedCopy(projectID: fixture.project.id, confirmed: candidate))
+            XCTAssertEqual(try Data(contentsOf: replacementSource), fixture.png)
+            try replacement.verifyIntegrity()
+        }
+    }
+
+    func testBackupWaitsForManagedCopyRetirementAtTheSameLibraryRoot() throws {
+        try withTemporaryLibrary { root in
+            let library = root.appending(path: "Library")
+            let backup = root.appending(path: "Backup")
+            let state = try ProjectCoordinator(root: library)
+            let fixture = try importFixture(state, root: root, managed: true)
+            let assetID = fixture.clip.sourceAssetID
+            let projectID = fixture.project.id
+            let candidate = try prepareManagedCopyRetirement(state, projectID: projectID, assetID: assetID,
+                                                             external: fixture.sourceURL)
+            let pause = DispatchSemaphore(value: 0)
+            let intentCommitted = DispatchSemaphore(value: 0)
+            let backupReady = DispatchSemaphore(value: 0)
+            let startBackup = DispatchSemaphore(value: 0)
+            let backupStarted = DispatchSemaphore(value: 0)
+            let backupCompleted = DispatchSemaphore(value: 0)
+            let writerDone = expectation(description: "Retirement writer finished")
+            let readerDone = expectation(description: "Consistent backup finished")
+            DispatchQueue.global().async {
+                defer { readerDone.fulfill() }
+                do {
+                    let reader = try ProjectCoordinator(root: library)
+                    backupReady.signal()
+                    guard startBackup.wait(timeout: .now() + 10) == .success else { throw PersistenceError.diskFull }
+                    backupStarted.signal()
+                    try reader.makeBackup(to: backup)
+                    backupCompleted.signal()
+                } catch {
+                    XCTFail("Backup failed: \(error)")
+                }
+            }
+            XCTAssertEqual(backupReady.wait(timeout: .now() + 10), .success)
+            DispatchQueue.global().async {
+                defer { writerDone.fulfill() }
+                do {
+                    let writer = try ProjectCoordinator(root: library) {
+                        guard $0 == .afterManagedCopyRetirementIntent else { return }
+                        intentCommitted.signal()
+                        guard pause.wait(timeout: .now() + 10) == .success else { throw PersistenceError.diskFull }
+                    }
+                    try writer.retireManagedCopy(projectID: projectID, confirmed: candidate)
+                } catch {
+                    XCTFail("Retirement failed: \(error)")
+                }
+            }
+            XCTAssertEqual(intentCommitted.wait(timeout: .now() + 10), .success)
+            startBackup.signal()
+            XCTAssertEqual(backupStarted.wait(timeout: .now() + 10), .success)
+            XCTAssertEqual(backupCompleted.wait(timeout: .now() + 0.15), .timedOut)
+            pause.signal()
+            wait(for: [writerDone, readerDone], timeout: 10)
+            XCTAssertEqual(backupCompleted.wait(timeout: .now()), .success)
+            let reopened = try ProjectCoordinator(root: backup)
+            try reopened.verifyIntegrity()
+            XCTAssertThrowsError(try reopened.artifact(digest: candidate.sourceSHA256))
+            XCTAssertEqual(try reopened.sourceData(assetID: assetID), fixture.png)
+        }
+    }
+
+    func testManagedCopyRecoveryPreservesTheCopyWhenTheConfirmedReplacementHasChanged() throws {
+        try withTemporaryLibrary { root in
+            let library = root.appending(path: "Library")
+            let state = try ProjectCoordinator(root: library) {
+                if $0 == .afterManagedCopyRetirementIntent { throw PersistenceError.diskFull }
+            }
+            let fixture = try importFixture(state, root: root, managed: true)
+            let projectID = fixture.project.id
+            let assetID = fixture.clip.sourceAssetID
+            let managed = try state.sourceURL(assetID: assetID)
+            let review = try prepareManagedCopyRetirement(state, projectID: projectID, assetID: assetID,
+                                                          external: fixture.sourceURL)
+            let command = ProjectCoordinator.newID()
+            XCTAssertThrowsError(try state.retireManagedCopy(projectID: projectID, confirmed: review, commandID: command))
+            try Data(repeating: 0, count: fixture.png.count).write(to: fixture.sourceURL)
+            let reopened = try ProjectCoordinator(root: library)
+            XCTAssertThrowsError(try reopened.retireManagedCopy(projectID: projectID, confirmed: review, commandID: command)) {
+                XCTAssertTrue($0.localizedDescription.contains("byte-identical external file"))
+            }
+            XCTAssertEqual(try Data(contentsOf: managed), fixture.png)
+            try reopened.verifyIntegrity()
+            try fixture.png.write(to: fixture.sourceURL)
+            let newReview = try XCTUnwrap(reopened.managedCopiesForRetirement(projectID: projectID).first)
+            try reopened.retireManagedCopy(projectID: projectID, confirmed: newReview)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: managed.path))
+            XCTAssertEqual(try Data(contentsOf: fixture.sourceURL), fixture.png)
+        }
+    }
+
+    func testManagedCopyRetirementBlocksAReplacementInsideTheLibraryAndShowsManagedReferences() throws {
+        try withTemporaryLibrary { root in
+            let state = try ProjectCoordinator(root: root.appending(path: "Library"))
+            let fixture = try importFixture(state, root: root, managed: true)
+            let assetID = fixture.clip.sourceAssetID
+            let managed = try state.sourceURL(assetID: assetID)
+            let alternateSpelling = URL(fileURLWithPath: managed.path.replacingOccurrences(of: "/Library/", with: "/LIBRARY/"))
+            let alias = FileManager.default.fileExists(atPath: alternateSpelling.path) ? alternateSpelling : managed
+            let candidate = try prepareManagedCopyRetirement(state, projectID: fixture.project.id, assetID: assetID,
+                                                             external: alias)
+            XCTAssertTrue(try XCTUnwrap(candidate.blockReason).contains("external file"))
+            XCTAssertThrowsError(try state.retireManagedCopy(projectID: fixture.project.id, confirmed: candidate))
+
+            let owner = try state.createProject(name: "Reference owner", themeID: fixture.project.themeID)
+            let reference = StillAssetInput(url: fixture.sourceURL, width: 2, height: 2, profile: .sRGB, managed: true)
+            _ = try state.importReference(projectID: owner.id, expectedRevision: owner.revision, asset: reference)
+            let retained = try prepareManagedCopyRetirement(state, projectID: owner.id, assetID: reference.id,
+                                                            external: fixture.sourceURL)
+            XCTAssertTrue(try XCTUnwrap(retained.blockReason).contains("reference membership"))
+            XCTAssertThrowsError(try state.retireManagedCopy(projectID: owner.id, confirmed: retained))
+            XCTAssertEqual(try Data(contentsOf: managed), fixture.png)
+        }
+    }
+
+    func testManagedCopyRetirementBlocksAReplacedManagedEntryAndChangedExternalSource() throws {
+        try withTemporaryLibrary { root in
+            let state = try ProjectCoordinator(root: root.appending(path: "Library"))
+            let fixture = try importFixture(state, root: root, managed: true)
+            let managed = try state.sourceURL(assetID: fixture.clip.sourceAssetID)
+            XCTAssertThrowsError(try state.managedCopiesForRetirement(projectID: fixture.project.id))
+            let candidate = try prepareManagedCopyRetirement(state, projectID: fixture.project.id,
+                                                             assetID: fixture.clip.sourceAssetID, external: fixture.sourceURL)
+            try Data(repeating: 0, count: fixture.png.count).write(to: fixture.sourceURL)
+            XCTAssertThrowsError(try state.retireManagedCopy(projectID: fixture.project.id, confirmed: candidate)) {
+                XCTAssertTrue($0.localizedDescription.contains("byte-identical external file"))
+            }
+            XCTAssertEqual(try Data(contentsOf: managed), fixture.png)
+            try fixture.png.write(to: fixture.sourceURL)
+            try FileManager.default.removeItem(at: managed)
+            try FileManager.default.createSymbolicLink(at: managed, withDestinationURL: fixture.sourceURL)
+            XCTAssertThrowsError(try state.retireManagedCopy(projectID: fixture.project.id, confirmed: candidate))
+            XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: managed.path), fixture.sourceURL.path)
+            XCTAssertEqual(try Data(contentsOf: fixture.sourceURL), fixture.png)
+        }
+    }
+
+    func testManagedCopyRetirementBlocksAnExistingSourceDigestAlsoRetainedAsAnArtifact() throws {
+        try withTemporaryLibrary { root in
+            let state = try ProjectCoordinator(root: root.appending(path: "Library"))
+            let fixture = try importFixture(state, root: root, managed: true)
+            let managed = try state.sourceURL(assetID: fixture.clip.sourceAssetID)
+            let source = try state.asset(id: fixture.clip.sourceAssetID)
+            let independentlyRetained = try state.putArtifact(fixture.png, mediaType: "application/octet-stream", role: "source")
+            XCTAssertEqual(independentlyRetained, source.sha256)
+            let candidate = try prepareManagedCopyRetirement(state, projectID: fixture.project.id, assetID: source.id,
+                                                             external: fixture.sourceURL)
+            XCTAssertTrue(try XCTUnwrap(candidate.blockReason).contains("other retained artifact"))
+            XCTAssertThrowsError(try state.retireManagedCopy(projectID: fixture.project.id, confirmed: candidate))
+            XCTAssertEqual(try Data(contentsOf: managed), fixture.png)
+        }
+    }
+
+    func testManagedCopyRetirementBlocksApprovedHistoryAndSharedDigest() throws {
+        for approved in [false, true] {
+            try withTemporaryLibrary { root in
+                let state = try ProjectCoordinator(root: root.appending(path: "Library"))
+                let fixture = try importFixture(state, root: root, managed: true)
+                let managed = try state.sourceURL(assetID: fixture.clip.sourceAssetID)
+                if approved {
+                    let result = try state.rememberGrade(projectID: fixture.project.id, expectedRevision: 2,
+                                                        clipID: fixture.clip.id, gradeID: fixture.clip.workingGradeID,
+                                                        sourcePreview: fixture.png, resultPreview: fixture.png,
+                                                        descriptor: Data("{}".utf8))
+                    XCTAssertEqual(result.state, .succeeded)
+                } else {
+                    let other = try state.createProject(name: "Other source", themeID: fixture.project.themeID)
+                    let asset = StillAssetInput(url: fixture.sourceURL, width: 2, height: 2, profile: .sRGB, managed: true)
+                    let recipe = RecipeV1(sourceAssetID: asset.id, clipInstanceID: asset.clipID, inputProfileID: .sRGB)
+                    _ = try state.importStill(projectID: other.id, expectedRevision: other.revision, asset: asset, recipe: recipe)
+                }
+                let candidate = try prepareManagedCopyRetirement(state, projectID: fixture.project.id,
+                                                                 assetID: fixture.clip.sourceAssetID, external: fixture.sourceURL)
+                let reason = try XCTUnwrap(candidate.blockReason)
+                XCTAssertTrue(reason.contains(approved ? "historical grade evidence" : "shared or inconsistent"))
+                XCTAssertThrowsError(try state.retireManagedCopy(projectID: fixture.project.id, confirmed: candidate))
+                XCTAssertEqual(try Data(contentsOf: managed), fixture.png)
+                XCTAssertEqual(try Data(contentsOf: fixture.sourceURL), fixture.png)
+                try state.verifyIntegrity()
+            }
+        }
+    }
+
+    func testManagedCopyRetirementBlocksOpaqueArtifactsAndRetryableJobs() throws {
+        for opaqueRole in [nil, "third_party_input", "source"] {
+            try withTemporaryLibrary { root in
+                let state = try ProjectCoordinator(root: root.appending(path: "Library"))
+                let fixture = try importFixture(state, root: root, managed: true)
+                let managed = try state.sourceURL(assetID: fixture.clip.sourceAssetID)
+                if let opaqueRole {
+                    try state.putArtifact(Data("untyped payload".utf8), mediaType: "text/plain", role: opaqueRole)
+                } else {
+                    let job = try state.enqueueJob(projectID: nil, expectedRevision: nil, method: "analysis.probe", input: Data())
+                    _ = try state.cancelJob(job)
+                    XCTAssertEqual(try state.jobState(job), .cancelled)
+                }
+                let candidate = try prepareManagedCopyRetirement(state, projectID: fixture.project.id,
+                                                                 assetID: fixture.clip.sourceAssetID, external: fixture.sourceURL)
+                let reason = try XCTUnwrap(candidate.blockReason)
+                XCTAssertTrue(reason.contains(opaqueRole == nil ? "retryable" : "opaque artifact"))
+                XCTAssertThrowsError(try state.retireManagedCopy(projectID: fixture.project.id, confirmed: candidate))
+                XCTAssertEqual(try Data(contentsOf: managed), fixture.png)
+            }
+        }
+    }
+
     func testRemoveProjectPreservesLinkedSourceAndHistoricalThemeEvidence() throws {
         try withTemporaryLibrary { root in
             let originals = root.appending(path: "Originals")
@@ -738,6 +1079,15 @@ final class CoordinatorTests: XCTestCase {
         files["manifest.json"] = .string(ContentDigest.sha256(bytes))
         sums["files"] = .object(files)
         try CanonicalJSON.encode(sums).write(to: checksumsURL)
+    }
+
+    private func prepareManagedCopyRetirement(_ state: ProjectCoordinator, projectID: UUID, assetID: UUID,
+                                               external: URL) throws -> ManagedCopyRetirementCandidate {
+        let project = try state.project(id: projectID)
+        _ = try state.relinkAsset(projectID: projectID, expectedRevision: project.revision, assetID: assetID, url: external)
+        let relinked = try state.project(id: projectID)
+        _ = try state.removeProject(projectID: projectID, expectedRevision: relinked.revision)
+        return try XCTUnwrap(state.managedCopiesForRetirement(projectID: projectID).first)
     }
 
     private func withTemporaryLibrary(_ test: (URL) throws -> Void) throws {

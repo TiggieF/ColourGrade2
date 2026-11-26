@@ -77,6 +77,7 @@ extension ProjectCoordinator {
               !FileManager.default.fileExists(atPath: destination.path) else {
             throw PersistenceError.invalid("Choose an unused local .themegrade destination")
         }
+        try recoverManagedCopyRetirements()
         // All selections and pointers are frozen in one read transaction. Large objects are immutable.
         try db.script("BEGIN")
         let snapshot: BundleRows
@@ -308,11 +309,13 @@ extension ProjectCoordinator {
                 throw PersistenceError.corrupt("Bundle object count or byte length differs from its entity closure")
             }
             for (digest, length) in expectedObjects {
+                try requireNoPendingCopyRetirement(digest)
                 try store.copyAuthorizedFile(directory: directory, relativePath: Self.objectPath(digest),
                                              digest: digest, length: length)
             }
             try db.transaction {
                 try db.script("PRAGMA defer_foreign_keys=ON")
+                for digest in expectedObjects.keys { try prepareBlobPublication(digest) }
                 for table in records.keys.sorted() {
                     for row in records[table, default: []] { try importer.insert(row, into: table) }
                 }

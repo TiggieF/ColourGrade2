@@ -139,7 +139,10 @@ extension ProjectCoordinator {
             let output = try captureTrackedMaskChunk(worker: worker, scope: scope, payload: plan.payload,
                 inputs: plan.inputs, expectation: plan.expectation) { digest, bytes in
                 // The native verifier supplies each plane. Install the bytes without publishing SQLite references.
-                guard try store.put(bytes) == digest else { throw MaskBundleError.planeDigestMismatch }
+                try locked {
+                    try requireNoPendingCopyRetirement(digest)
+                    guard try store.put(bytes) == digest else { throw MaskBundleError.planeDigestMismatch }
+                }
             }
             try checkTrackedAnchors(output.bundle, against: plan.anchors)
             if let cached = plan.cachedAnchor {
@@ -463,6 +466,7 @@ extension ProjectCoordinator {
                 let bundle = output.bundle
                 let planeLength = Int64(bundle.size.width * bundle.size.height * 2)
                 for digest in bundle.dependencyDigests {
+                    try prepareBlobPublication(digest)
                     try db.execute("""
                         INSERT OR IGNORE INTO blob_records(sha256,byte_length,media_type,role,created_at)
                         VALUES(?,?,'application/octet-stream','tracked_mask_plane',?)
