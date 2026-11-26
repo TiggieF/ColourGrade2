@@ -7,6 +7,49 @@ import UniformTypeIdentifiers
 import XCTest
 
 final class CoordinatorTests: XCTestCase {
+    func testRemovedProjectReviewUsesAnExternalStillOriginalLinkedWhileLive() throws {
+        try withTemporaryLibrary { root in
+            let state = try ProjectCoordinator(root: root.appending(path: "Library"))
+            let fixture = try importFixture(state, root: root, managed: true)
+            let assetID = fixture.clip.sourceAssetID
+            let managed = try state.sourceURL(assetID: assetID)
+            let project = try state.project(id: fixture.project.id)
+            let different = root.appending(path: "different.png")
+            try Data("different".utf8).write(to: different)
+
+            XCTAssertTrue(try state.removedProjects().isEmpty)
+            XCTAssertThrowsError(try state.managedCopiesForRetirement(projectID: project.id))
+            XCTAssertThrowsError(try state.linkExternalStillOriginal(projectID: project.id,
+                expectedRevision: project.revision, assetID: assetID, url: managed))
+            XCTAssertThrowsError(try state.linkExternalStillOriginal(projectID: project.id,
+                expectedRevision: project.revision, assetID: assetID, url: different))
+            XCTAssertEqual(try state.project(id: project.id), project)
+            XCTAssertEqual(try state.sourceURL(assetID: assetID), managed)
+
+            let link = try state.linkExternalStillOriginal(projectID: project.id,
+                expectedRevision: project.revision, assetID: assetID, url: fixture.sourceURL)
+            XCTAssertEqual(try Data(contentsOf: managed), fixture.png)
+            let refreshed = try XCTUnwrap(state.projects().first(where: { $0.id == project.id }))
+            XCTAssertEqual(try state.project(id: project.id), refreshed)
+            XCTAssertEqual(refreshed.revision, project.revision)
+            XCTAssertEqual(link.afterRevision, refreshed.revision)
+
+            _ = try state.removeProject(projectID: refreshed.id, expectedRevision: refreshed.revision)
+            XCTAssertTrue(try state.projects().isEmpty)
+            let removed = try XCTUnwrap(state.removedProjects().first)
+            XCTAssertEqual(removed.id, project.id)
+            XCTAssertEqual(removed.name, project.name)
+            XCTAssertEqual(removed.revision, refreshed.revision + 1)
+            let copies = try state.managedCopiesForRetirement(projectID: project.id)
+            XCTAssertEqual(copies.map(\.assetID), [assetID])
+            XCTAssertEqual(copies.map(\.displayName), [fixture.sourceURL.lastPathComponent])
+            XCTAssertEqual(copies.map(\.byteLength), [Int64(fixture.png.count)])
+            XCTAssertNil(copies.first?.blockReason)
+            XCTAssertEqual(try Data(contentsOf: managed), fixture.png)
+            XCTAssertEqual(try Data(contentsOf: fixture.sourceURL), fixture.png)
+        }
+    }
+
     func testRetireManagedSourceAfterExactRelinkRetainsRecipeAndRestoresBackup() throws {
         for importFromBundle in [false, true] {
             try withTemporaryLibrary { root in

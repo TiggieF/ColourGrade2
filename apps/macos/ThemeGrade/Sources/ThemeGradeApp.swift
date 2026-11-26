@@ -292,6 +292,7 @@ struct Workspace: View {
                         Button("Clear Preview Cache") { video.clearPreviewCache() }
                         Text("Preview data is stored in memory and rebuilt on demand.").font(.caption)
                     }
+                    ManagedCopySettings(studio: studio)
                     DiagnosticsExport(capabilities: capabilities)
                     #if THEMEGRADE_PROVIDER_UI
                     CloudSettings(model: cloud)
@@ -341,6 +342,12 @@ struct Workspace: View {
                 .help("Undo Grade").accessibilityLabel("Undo Grade").disabled(showingSettings || studio.clip == nil)
             Button { studio.history(redo: true) } label: { Image(systemName: "arrow.uturn.forward") }
                 .help("Redo Grade").accessibilityLabel("Redo Grade").disabled(showingSettings || studio.clip == nil)
+            if !showingSettings, studio.asset?.mediaKind == .still {
+                Menu("Source") {
+                    Button("Link External Original…") { studio.linkExternalStillOriginal() }
+                }
+                .disabled(studio.isBusy || studio.linkingExternalOriginal)
+            }
             if showsVideo {
                 Menu {
                     Button("ProRes 422 HQ Master…") { video.exportVideo(.masterProRes422HQ) }
@@ -385,7 +392,8 @@ struct Workspace: View {
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                 }.buttonStyle(.plain)
                                 ProjectRemovalButton(studio: studio, project: item,
-                                    busy: studio.project?.id == item.id && (studio.isBusy || video.operation != nil))
+                                    busy: studio.project?.id == item.id &&
+                                        (studio.isBusy || studio.linkingExternalOriginal || video.operation != nil))
                             }
                         }
                     }
@@ -764,7 +772,7 @@ struct Workspace: View {
                 Text(video.status).lineLimit(1)
                 Button("Cancel Video Job") { video.cancel() }
             } else {
-                if studio.isBusy { ProgressView().controlSize(.small) }
+                if studio.isBusy || studio.linkingExternalOriginal { ProgressView().controlSize(.small) }
                 Text(studio.status).lineLimit(1)
                 if studio.isBusy { Button("Cancel") { studio.cancelAnalysis() } }
             }
