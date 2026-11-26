@@ -47,6 +47,42 @@ final class WorkerTransportTests: XCTestCase {
         }
     }
 
+    func testInvalidLengthHeadersAndTruncatedReplyFailWithinTheCallDeadline() throws {
+        let cases = [
+            "duplicate length": "Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}",
+            "oversized header": String(repeating: "x", count: 8193) + "\r\n\r\n",
+            "oversized body": "Content-Length: 8388609\r\n\r\n",
+            "EOF mid-body": "Content-Length: 3\r\n\r\n{}"
+        ]
+        for (label, frame) in cases {
+            let requests = Pipe()
+            let responses = Pipe()
+            try responses.fileHandleForWriting.write(contentsOf: Data(frame.utf8))
+            try responses.fileHandleForWriting.close()
+            var transport = try RPCTransport(writer: requests.fileHandleForWriting,
+                                             reader: responses.fileHandleForReading)
+            XCTAssertThrowsError(try transport.call("analysis.fixture", params: .null, timeout: 0.5), label) { error in
+                guard case WorkerError.protocolFailure = error else {
+                    return XCTFail("\(label) expected a protocol failure, got \(error).")
+                }
+            }
+        }
+    }
+
+    func testMaximumLengthHeaderWaitsForTheRestOfItsFragmentedSeparator() throws {
+        let requests = Pipe()
+        let responses = Pipe()
+        let field = "Content-Length:2"
+        let partialFrame = "Content-Length:" + String(repeating: " ", count: 8_192 - field.utf8.count) + "2\r"
+        try responses.fileHandleForWriting.write(contentsOf: Data(partialFrame.utf8))
+        var transport = try RPCTransport(writer: requests.fileHandleForWriting, reader: responses.fileHandleForReading)
+        XCTAssertThrowsError(try transport.call("analysis.fixture", params: .null, timeout: 0.2)) { error in
+            guard case WorkerError.timeout = error else {
+                return XCTFail("Expected to wait for the remaining separator bytes, got \(error).")
+            }
+        }
+    }
+
     @MainActor
     func testCancelledWriteReturnsWhileWorkerIsUnresponsive() async throws {
         let requests = Pipe()

@@ -359,11 +359,12 @@ struct RPCTransport {
 
     private mutating func readFrame(before deadline: TimeInterval) throws -> JSONValue {
         let separator = Data([13, 10, 13, 10])
+        let headerLimit = 8192
         while pending.range(of: separator) == nil {
-            guard pending.count <= 8192 else { throw WorkerError.protocolFailure }
+            guard pending.count <= headerLimit + separator.count - 1 else { throw WorkerError.protocolFailure }
             try fill(before: deadline)
         }
-        guard let end = pending.range(of: separator), end.lowerBound - pending.startIndex <= 8192,
+        guard let end = pending.range(of: separator), end.lowerBound - pending.startIndex <= headerLimit,
               let header = String(data: pending[..<end.lowerBound], encoding: .ascii) else {
             throw WorkerError.protocolFailure
         }

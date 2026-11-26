@@ -39,6 +39,7 @@ final class VideoExportRecoveryTests: XCTestCase {
             try data.write(to: restart.output)
             try reopened.completeVideoExport(next, outputSHA256: ContentDigest.sha256(data), receipt: Data("receipt".utf8))
             try reopened.discardVideoStage(next)
+            XCTAssertEqual(try reopened.cancelJob(next), .succeeded)
             XCTAssertEqual(try Data(contentsOf: destination), data)
             XCTAssertEqual(try reopened.jobState(next), .succeeded)
             XCTAssertTrue(try reopened.recoverableVideoExports(projectID: started.project.id).isEmpty)

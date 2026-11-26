@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 from hashlib import sha256
 import io
@@ -66,6 +67,33 @@ def recorded_context(scope):
 
 
 class WorkerIntegrationTests(unittest.TestCase):
+
+    def test_recorded_worker_rejects_invalid_schema_fields_ids_and_foreign_theme(self):
+        scope = suite_scope()
+        context = recorded_context(scope)
+        payload = {
+            "adapter_id": "recorded_mock_v1", "context": context, "fixture_id": "contrast_single",
+            "proposal_id": uid(1600), "candidate_ids": [uid(1601)],
+        }
+        params = wrap(scope, payload)
+        control = wrap(scope | {"attempt_id": uid(1604)}, payload)
+        cases = (
+            ("unknown schema", params | {"schema_version": "2.0.0"}, "E_VERSION"),
+            ("unknown field", params | {"unexpected": True}, "E_SCHEMA"),
+            ("invalid candidate ID", wrap(scope, payload | {"candidate_ids": ["not-a-uuid"]}), "E_SCHEMA"),
+            ("foreign theme", wrap(scope, payload | {"context": context | {"theme_id": uid(1699)}}), "E_OUT_OF_SCOPE"),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, invalid, expected_error in cases:
+                with self.subTest(name=name):
+                    invalid_id, valid_id = uid(1602), uid(1603)
+                    response = call(root, request("planner.propose", invalid, invalid_id),
+                                    request("planner.propose", control, valid_id))
+                    self.assertNotIn("result", response[invalid_id])
+                    self.assertEqual(response[invalid_id]["error"]["data"]["code"], expected_error)
+                    self.assertEqual(response[valid_id]["result"]["proposal_id"], payload["proposal_id"])
+                    self.assertEqual(list(root.iterdir()), [])
 
     def test_preference_training_uses_frozen_theme_scope_and_content_addressed_results(self):
         scope = suite_scope()
@@ -211,6 +239,41 @@ class WorkerIntegrationTests(unittest.TestCase):
         self.assertEqual(response[cancel_id]["result"]["already_terminal"], False)
         self.assertEqual(response[cancel_id]["result"]["acknowledged"], True)
         self.assertEqual(response[stale_id]["error"]["data"]["code"], "E_STALE_CONTEXT")
+
+    def test_worker_cancel_after_success_reports_already_terminal(self):
+        scope = suite_scope()
+        payload = {
+            "adapter_id": "recorded_mock_v1", "context": recorded_context(scope), "fixture_id": "contrast_single",
+            "proposal_id": uid(1700), "candidate_ids": [uid(1701)],
+        }
+        cancel = {
+            "schema_version": "1.0.0", "job_id": scope["job_id"], "attempt_id": scope["attempt_id"],
+            "reason": "user_requested",
+        }
+        with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor(max_workers=1) as reader:
+            worker = [sys.executable, "-m", "themegrade_worker", "--staging-root", directory]
+            with subprocess.Popen(worker, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+                def exchange(message):
+                    process.stdin.write(pack(message))
+                    process.stdin.flush()
+                    reply = reader.submit(read_frame, process.stdout).result(timeout=5)
+                    self.assertEqual(reply["id"], message["id"])
+                    return reply["result"]
+
+                try:
+                    exchange(request("worker.hello", HELLO))
+                    completed = exchange(request("planner.propose", wrap(scope, payload), uid(1702)))
+                    self.assertEqual(completed["proposal_id"], payload["proposal_id"])
+                    status = exchange(request("worker.cancel", cancel, uid(1703)))
+                    self.assertIs(status["already_terminal"], True)
+                    self.assertIs(status["acknowledged"], True)
+                    process.stdin.close()
+                    self.assertEqual(process.wait(timeout=5), 0)
+                    self.assertEqual(process.stdout.read(), b"")
+                    self.assertEqual(process.stderr.read(), b"")
+                finally:
+                    if process.poll() is None:
+                        process.kill()
 
 
 if __name__ == "__main__":
