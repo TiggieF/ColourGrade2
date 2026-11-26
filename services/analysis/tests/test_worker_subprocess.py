@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 from hashlib import sha256
 import io
@@ -238,6 +239,41 @@ class WorkerIntegrationTests(unittest.TestCase):
         self.assertEqual(response[cancel_id]["result"]["already_terminal"], False)
         self.assertEqual(response[cancel_id]["result"]["acknowledged"], True)
         self.assertEqual(response[stale_id]["error"]["data"]["code"], "E_STALE_CONTEXT")
+
+    def test_worker_cancel_after_success_reports_already_terminal(self):
+        scope = suite_scope()
+        payload = {
+            "adapter_id": "recorded_mock_v1", "context": recorded_context(scope), "fixture_id": "contrast_single",
+            "proposal_id": uid(1700), "candidate_ids": [uid(1701)],
+        }
+        cancel = {
+            "schema_version": "1.0.0", "job_id": scope["job_id"], "attempt_id": scope["attempt_id"],
+            "reason": "user_requested",
+        }
+        with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor(max_workers=1) as reader:
+            worker = [sys.executable, "-m", "themegrade_worker", "--staging-root", directory]
+            with subprocess.Popen(worker, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+                def exchange(message):
+                    process.stdin.write(pack(message))
+                    process.stdin.flush()
+                    reply = reader.submit(read_frame, process.stdout).result(timeout=5)
+                    self.assertEqual(reply["id"], message["id"])
+                    return reply["result"]
+
+                try:
+                    exchange(request("worker.hello", HELLO))
+                    completed = exchange(request("planner.propose", wrap(scope, payload), uid(1702)))
+                    self.assertEqual(completed["proposal_id"], payload["proposal_id"])
+                    status = exchange(request("worker.cancel", cancel, uid(1703)))
+                    self.assertIs(status["already_terminal"], True)
+                    self.assertIs(status["acknowledged"], True)
+                    process.stdin.close()
+                    self.assertEqual(process.wait(timeout=5), 0)
+                    self.assertEqual(process.stdout.read(), b"")
+                    self.assertEqual(process.stderr.read(), b"")
+                finally:
+                    if process.poll() is None:
+                        process.kill()
 
 
 if __name__ == "__main__":

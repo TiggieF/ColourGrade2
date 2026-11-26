@@ -138,7 +138,12 @@ final class CloudPlannerTests: XCTestCase {
     }
 
     func testDisabledAndUnauthorizedProposalsDoNotBecomeApplicableEdits() async throws {
-        let mock = HTTPFixture([.valid, .unapprovedEdit, .invalidPrivacyClaim])
+        let invalidPath = JSONValue.object(["edit_type": .string("set_global_parameter"),
+            "path": .string("/global_ops/0/params/unknown"), "value": .number(0.5), "purpose": .string("aesthetic")])
+        let recognizedPath = JSONValue.object(["edit_type": .string("set_global_parameter"),
+            "path": .string("/global_ops/0/params/ev"), "value": .number(0.5), "purpose": .string("aesthetic")])
+        let mock = HTTPFixture([.valid, .unapprovedEdit, .invalidPrivacyClaim,
+                                .proposedEdit(invalidPath), .proposedEdit(recognizedPath)])
         let planner = AnthropicPlanner(credentials: FixtureCredentials(), transport: mock)
         let configuration = try configuration()
         let snapshot = try snapshot()
@@ -151,15 +156,18 @@ final class CloudPlannerTests: XCTestCase {
         XCTAssertTrue(requests.isEmpty)
 
         let capability = try await planner.probe(configuration: configuration, policy: permitted)
-        for _ in 0..<2 {
+        for _ in 0..<3 {
             do {
                 _ = try await planner.propose(snapshot: snapshot, configuration: configuration, capability: capability,
                                               policy: permitted, validate: { _ in })
                 XCTFail("An unauthorized provider attempt became a proposal")
             } catch let error as CloudPlannerError { XCTAssertEqual(error, .invalidProposal) }
         }
+        let accepted = try await planner.propose(snapshot: snapshot, configuration: configuration, capability: capability,
+                                                 policy: permitted, validate: { _ in })
+        XCTAssertEqual(accepted.proposal["candidates"]?.arrayValue?.first?["edits"]?.arrayValue, [recognizedPath])
         requests = await mock.recorded()
-        XCTAssertEqual(requests.count, 3)
+        XCTAssertEqual(requests.count, 5)
     }
 
     func testHTTPFailuresTruncationAndMultipleToolCallsRemainTyped() async throws {
