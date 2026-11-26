@@ -78,6 +78,28 @@ The `tools/themegrade benchmark-video SOURCE` command runs three fresh app proce
 - The native worker connection has bounded writes and reads, one active worker slot, version and handler negotiation, and input staging limits. Native tests passed write timeout, cancellation during a blocked write, closed pipes and malformed JSON. The packaged worker still completed both still smokes and all six video fixture smokes. The latest native suite ran 46 tests, and the worker suite ran 13 tests.
 - The paused video workspace posts a coalesced assistive-technology announcement for the loaded clip, source time, saved grade and scope. Its Swift build passed. The speech and Reduce Motion checks require an unlocked desktop session.
 
+### P2 media fixture inventory
+
+These are archived development results from the primary checkout's `.build/evidence/` directory. The owner contract defines the required oracle for every fixture. A named evidence file identifies the recorded result, which can cover a narrower subcase. [Media acceptance fixtures](spec/10_MEDIA_AND_EXPORT.md#11-acceptance-fixtures-and-tolerances)
+
+| Fixture | Development evidence and remaining coverage |
+|---|---|
+| M01 tagged sRGB PNG identity | The native capability probe round-tripped sRGB PNG16 within one code value. See `native-capabilities.json`. The separate graded still smoke measured peak error 0.00000447 against its rendered buffer. |
+| M02 limited-range neutral | `independent-workflow-review.json` records exact decoded output codes 64 and 940 for input Y 16 and 235. The independently observed endpoints are from the encoded output path. |
+| M03 range metadata | `independent-workflow-review.json` records mean 0.002116 and maximum 0.007324 for full/limited bars. Retain the explicit converter tolerance and evaluate the paired pre-encode result at acceptance. |
+| M04 10-bit working values | `p2-video-decode-tests.log` covers all 1,024 pre-render ramp codes. The independent identity export retained all 877 tested legal codes with zero maximum difference. |
+| M05 orientation | `p2-video-decode-tests.log` covers eight orientation and mirror modes. The independent rotated export was upright at 108 × 192. Desktop presentation of that fixture remains open. |
+| M06 CFR | `p2-60s-uhd-independent.log` and `p2-60s-portrait-independent.log` each compare 1,440 intervals across three published masters. |
+| M07 VFR | `p2-zoom-video-matrix.log` records source-timing master and explicit CFR review for the portrait VFR source. The native verification checks every master interval against the frozen source range. |
+| M08 PCM sync | The six long-run masters in the independent logs each have 2,880,000 PCM samples and zero offset across 60 impulses. The independent 44.1 kHz stereo record retains left and right impulse positions at 4,400 and 6,600. |
+| M09 ProRes patches | `independent-workflow-review.json` records mean 0.0002842 and maximum 0.0012207 across 16,200 normalized channel samples, below the declared bounds. Representative codec PSNR, SSIM and human review remain open. |
+| M10 unsupported HDR | `p2-media-negative.log` records native refusal for PQ, HLG and declared Log. |
+| M11 cancellation | `final-native-tests.log` records writer cancellation, exclusive publication and recovery tests. The overlap benchmark also cancelled during export and found no new final file. |
+| M12 repeated occurrences | `p2-final-occurrences.log` and `p2-occurrence-pixels.log` record distinct clip IDs and masters from the same sources, with per-frame comparison of graded and unaffected intervals. Import and reference acceptance in the external editor remain deferred. |
+| M13 disk exhaustion | `encoder-bounded-disk-full.txt` records AVFoundation wrapping ENOSPC on an isolated image and zero published or visible partial output. |
+| M14 handles | The native occurrence encoder case in `final-native-tests.log` requests 5/24 s per side, truncates lead-in to 2/24 s and writes 11 exact frames. External-editor timing acceptance remains deferred. |
+| M15 unsupported audio | `final-native-tests.log` records rejection of multichannel input and successful video-only export only after explicit omission. |
+
 ### Single-window workspace
 
 The packaged `0fd90b3` app uses one native workspace scene. On the Mac desktop I closed the two earlier test copies and launched one updated copy. Command–Comma opened Settings inline. Selecting the UHD clip and importing the portrait VFR fixture both used the same main window. Video import appeared as an attached Open sheet. Returning from Settings kept the portrait clip at frame 1 of 16. The still and video packaged smokes passed on the updated bundle.
@@ -222,3 +244,23 @@ The optimized local build at `3a0cc91` adds **Help → ThemeGrade Guide** inside
 
 
 The optimized development package from clean `bbaa0c1` is at `.worktrees/colourGrade-p0-p4/.build/p4-integrated-local-verified/ThemeGrade.app`. The integrated checkpoint passed 112 Swift tests, 40 worker tests, both provenance tests, the detached byte catalog, strict signature verification, headless still import and replay, diagnostics export, and sandboxed five-frame VFR assembled-mask ProRes export. Final Cut tests were excluded at the user's request. The package catalog SHA-256 is `5d27aa837180d2999784196b56272c40747a98d18b8d606cd0eb2269654619fa`. The local inventory showed zero Developer ID Application identities and no Resolve app in the standard Applications folders. G-P4 remains open.
+
+
+### Native theme evidence walkthrough
+
+The disposable single-window desktop run used the tracking-enabled development bundle from clean `89ea702`, build ID `0ca1f38084e4a101ba074d26804c3a55852b82cddf30780c32fbc4bbca109e68`. Settings displayed a temporary Application Support path inside the integration checkout. The temporary library was seeded by the packaged synthetic still workflow and had a saved +1 EV grade.
+
+- The native sidebar reopened the fixture at +1.00 EV. The theme evidence inspector opened as an attached sheet. Expanding the recorded approval showed theme scope, explicit user action, source range, result grade and labels for the original and approved previews.
+- The approved-example gallery showed source-media, luminance, colour-profile and selected-aspect filters. The Video filter excluded the synthetic still. Switching to version 1 exposed the separate project-pin and current-theme actions. The persistence test also covers selected aspects, recorded reasons, revocation, rollback, reopen and portable import.
+- Dismissing the sheet returned to the main workspace. The Settings button and Diagnostics preview worked inside the same main window. The test app was quit. A complete keyboard-only menu path, VoiceOver speech, Reduce Motion, and the entire end-to-end T-UI-02 workflow remain open.
+
+The independently repeated evidence-browser test run passed 34 selected XCTest cases, including the ranker worker against the dedicated local fixture. Logs are in `.build/evidence/p4-evidence-browser-merge/`. The native C++ renderer suite and seven Swift colour tests passed at the same source revision. CPU/Metal maximum channel differences across the tested global and local workloads were 0.0000129379332 and 0.0000024177134. See `.build/evidence/p4-evidence-desktop/core.log`.
+
+
+### Integrated preview reuse and confirmed project removal
+
+The tracking-enabled Apple Silicon development app from clean `9cd09f1` is at `.worktrees/colourGrade-p0-p4/.build/p4-preview-removal-verified/ThemeGrade.app`. Build ID is `9b4d341295d4150e1410419a24c440cd1ddf8bedfd0f35499ef40d7ded9a49b7`. The detached package catalogue SHA-256 is `ee0a6118747360ddb0309a72ca75c8b1d7f4265bac82e47a0865fbfa0dad6875`. The ad hoc signature and detached verification passed. The integrated Swift run passed all 116 selected tests, with zero skips and no Final Cut cases. The worker passed all 40 tests. The packaged still workflow and separate-process replay, diagnostics and five-frame rotated VFR tracking, portable reopen and assembled-mask ProRes export passed. Package and smoke evidence is in `.build/evidence/p4-preview-removal/`, alongside `.build/integration-preview-removal-swift-test.log` in the integration checkout.
+
+The integrated removal tests use disposable libraries. They exercise exact retry, stale revision, active-job rejection, retired-export admission, rollback under write failure, linked and shared managed sources, reopened theme evidence and retained tracked masks. On the Mac desktop the project-specific confirmation appeared as an attached sheet, listed what is kept and focused Cancel by default. Escape returned to the existing workspace with both projects listed. The desktop check stopped at cancellation. Physical deletion of managed source copies requires a separate confirmed, dependency-aware maintenance operation.
+
+The locked-preview optimization and its before/after timing, output hashes and resource limits are recorded separately. [Spatial workflow benchmark](tg-057-spatial-workflow.md#paused-locked-preview-source-reuse)

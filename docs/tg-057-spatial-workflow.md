@@ -45,3 +45,25 @@ Both draft series returned different pixels for the two edits and matched their 
 Freezing and reservation took 77.396–82.516 ms for the four-layer exports and 280.248–285.611 ms for the locked exports. Every published master reopened at 1600 × 960 with all six exact sample intervals and 10-bit precision. At the second frame, the maximum absolute RGB channel difference between the reopened local and locked exports was 0 at the protected-region probe and 0.026255697 at the surrounding-region probe. The concurrent locked export took 922.536 ms and assigned all six playback samples, with one assignment between the first and last packed export frames. The cancel case acknowledged the command in 2.172 ms and settled in 23.433 ms after the command. It had packed exactly two frames when cancelled and at settlement. The operation ended cancelled, removed staging and published no final output. The benchmark reported zero unexpected failures.
 
 The source treatment and first/warm figures cover one short landscape clip and one active spatial sample. This run measured neither the physical display path nor GPU residency. The 720p global-only presented-preview target and 60-second 4K or portrait throughput targets in spec 12 require their separate workloads. The full spatial TG-057/TG-068 gates still require continuous spatial grades on longer frames and clips, sustained thermal/load and forced memory-pressure evidence, export with analysis concurrency, and production capability and release measurements. Companion editor measurements are excluded from this run.
+
+
+## Paused locked-preview source reuse
+
+Commit `5614bc7` adds bounded reuse of one exact locked source sample and its original proxy, with at most 64 MiB of Float32 payload. For the paused route, the retained input is keyed by clip, source, frame index and exact sample and is eligible only while the source file version matches its inspection. The current recipe is still rendered and locks are composited at source resolution. Source-pixel inspection, playback and adjacent-sample or source-file changes do not use that retained sample. Frozen export follows its existing exact frame path.
+
+The baseline and candidate used the same source above and measured 100 warmed locked updates each. Times are milliseconds to viewport-model assignment.
+
+| Metric | Current-base baseline | Reuse candidate |
+|---|---:|---:|
+| Cache hits | 0/100 | 100/100 |
+| First locked request | 431.321 | 456.999 |
+| Warm p50 | 421.631 | 226.212 |
+| Warm p95 | 437.295 | 334.737 |
+| Warm p99 | 490.199 | 417.933 |
+| Slowest warm request | 516.468 | 755.614 |
+| Warm source-ready p95 | 21.268 | 1.955 |
+| Peak resident bytes | 292,585,472 | 308,740,096 |
+
+The candidate improved warm p95 by 23.45% and increased peak resident memory by 16,154,624 bytes. All six checked image hashes matched across runs. The reopened ProRes comparison retained zero protected-region channel difference and 0.026255697 surrounding-region difference. All six expected playback assignments completed in the overlap run. Export cancellation acknowledged in 1.852 ms, settled in 23.319 ms, and left the packed count at two with no published output. Physical presentation, larger clips, sustained loads, forced pressure and two locked clips were outside the measured scope.
+
+The two machine-readable reports are in the preview-reuse worktree, under `.build/benchmark-video-spatial.uwYycv/workflow/report.json` and `.build/benchmark-video-spatial.jPsy06/workflow/report.json`.
