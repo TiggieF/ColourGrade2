@@ -36,6 +36,9 @@ struct ThemeGradeApp: App {
         if ProcessInfo.processInfo.arguments.contains("--verify-video-workflow") {
             VideoWorkflowVerification.run()
         }
+        if ProcessInfo.processInfo.arguments.contains("--verify-preview-cache") {
+            SpatialVideoBenchmark.run(cacheOnly: true)
+        }
         if ProcessInfo.processInfo.arguments.contains("--benchmark-video-spatial") {
             SpatialVideoBenchmark.run()
         }
@@ -277,6 +280,12 @@ struct Workspace: View {
                     LabeledContent("FCPXML 1.10 schema",
                                    value: (try? FCPWorkspace.reviewedDTD()) == nil ? "Reviewed local schema required" : "Reviewed local schema verified")
                     LabeledContent("Projects", value: studio.root.path).textSelection(.enabled)
+                    Section("Preview Cache") {
+                        LabeledContent("Cached video buffers",
+                                       value: video.previewCacheBufferBytes.formatted(.byteCount(style: .memory)))
+                        Button("Clear Preview Cache") { video.clearPreviewCache() }
+                        Text("Preview data is stored in memory and rebuilt on demand.").font(.caption)
+                    }
                     DiagnosticsExport(capabilities: capabilities)
                     #if THEMEGRADE_PROVIDER_UI
                     CloudSettings(model: cloud)

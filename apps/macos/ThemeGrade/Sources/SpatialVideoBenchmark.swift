@@ -69,7 +69,7 @@ enum SpatialVideoBenchmark {
         let exports: [String: [ExportRun]]
     }
 
-    static func run() -> Never {
+    static func run(cacheOnly: Bool = false) -> Never {
         let args = ProcessInfo.processInfo.arguments
         Task {
             do {
@@ -84,7 +84,10 @@ enum SpatialVideoBenchmark {
                 try FileManager.default.createDirectory(at: fixtureDirectory, withIntermediateDirectories: false)
                 let fixture = fixtureDirectory.appendingPathComponent(input.lastPathComponent)
                 try FileManager.default.copyItem(at: input, to: fixture)
-                let report = try await exercise(fixture, root: root)
+                guard let report = try await exercise(fixture, root: root, cacheOnly: cacheOnly) else {
+                    print("Verified preview cache hits, clears, queued and in-flight request isolation, and saved spatial replay.")
+                    exit(EXIT_SUCCESS)
+                }
                 let encoder = JSONEncoder()
                 encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
                 try encoder.encode(report).write(to: root.appendingPathComponent("report.json"), options: .atomic)
@@ -102,13 +105,14 @@ enum SpatialVideoBenchmark {
         fatalError("Spatial video benchmark run loop exited.")
     }
 
-    private static func exercise(_ url: URL, root: URL) async throws -> Report {
+    private static func exercise(_ url: URL, root: URL, cacheOnly: Bool) async throws -> Report? {
         let source = try await VideoMedia.inspect(url)
         let samples = source.frameIndex.samples
         guard source.orientedWidth == 1600, source.orientedHeight == 960, samples.count == 6 else {
             throw ContractError.invalid("Use the 1600 × 960 six-frame spatial verification fixture.")
         }
-        let app = Studio(root: root.appendingPathComponent("Library", isDirectory: true))
+        let library = root.appendingPathComponent("Library", isDirectory: true)
+        let app = Studio(root: library)
         guard let state = app.coordinator, app.renderBackend == .metal else {
             throw ContractError.invalid("The spatial benchmark requires the native Metal workflow.")
         }
@@ -134,7 +138,7 @@ enum SpatialVideoBenchmark {
         guard let frame = video.manualMaskFrame else { throw ContractError.invalid("The exact mask frame is unavailable.") }
         let layers = try approveLayers(state, projectID: project.id, frame: frame, source: source)
         try app.refreshProject(choose: inputs.clipID)
-        _ = try await NativeCapabilities.current()
+        if !cacheOnly { _ = try await NativeCapabilities.current() }
 
         guard let originalGrade = app.clip?.workingGradeID else {
             throw ContractError.invalid("The initial saved grade is missing.")
@@ -145,8 +149,9 @@ enum SpatialVideoBenchmark {
             clipID: inputs.clipID, baseGradeID: originalGrade, recipe: localRecipe, label: "Four approved benchmark layers")
         try app.refreshProject(choose: inputs.clipID)
         let localFirst = try await measurePreview(video, sample: target) { video.synchronizeGrade() }
-        let local = try await measureDrafts(video, first: localFirst, sample: target)
-        let localExports = try await repeatedExports(video, source: source, root: root, name: "local")
+        if cacheOnly { try await verifyPreviewCacheClear(video, sample: target) }
+        let local = cacheOnly ? nil : try await measureDrafts(video, first: localFirst, sample: target)
+        let localExports = cacheOnly ? [] : try await repeatedExports(video, source: source, root: root, name: "local")
         guard let baseline = app.clip?.workingGradeID else {
             throw ContractError.invalid("The spatial benchmark baseline is missing.")
         }
@@ -162,6 +167,12 @@ enum SpatialVideoBenchmark {
             label: "Darken the frame around the pinned region")
         try app.refreshProject(choose: inputs.clipID)
         let lockedFirst = try await measurePreview(video, sample: target) { video.synchronizeGrade() }
+        if cacheOnly {
+            try await verifyPreviewCacheClear(video, sample: target)
+            try await verifyReopenedPreview(video, library: library, projectID: project.id, sample: target)
+            return nil
+        }
+        guard let local else { throw ContractError.invalid("The local preview measurements are missing.") }
         let locked = try await measureDrafts(video, first: lockedFirst, sample: target)
         var lockedExports = try await repeatedExports(video, source: source, root: root, name: "locked")
         lockedExports.append(try await export(video, source: source, root: root, name: "locked-playback", mode: "concurrent_playback"))
@@ -269,6 +280,87 @@ enum SpatialVideoBenchmark {
             maskManifestSHA256: recipe.localLayers.map(\.maskRevisionDigest), proxyWidth: 1280, proxyHeight: 768,
             firstActiveRequest: first, warmupCount: 20, warmed: warm, originalSHA256: expectedOriginal,
             brighterGradeSHA256: bright, darkerGradeSHA256: dark)
+    }
+
+    private static func verifyPreviewCacheClear(_ video: VideoStudio, sample: Int) async throws {
+        let hit = try await measurePreview(video, sample: sample) { video.seek(sample) }
+        guard hit.reusedProxy, video.previewCacheBufferBytes > 0 else {
+            throw ContractError.invalid("The identical preview did not reuse its decoded input before clearing.")
+        }
+        let expectedGrade = try imageDigest(video.image)
+        let expectedOriginal = try imageDigest(video.sourceFrameImage)
+        video.clearPreviewCache()
+        guard video.previewCacheBufferBytes == 0, !video.showingPreviousPreview,
+              try imageDigest(video.image) == expectedGrade,
+              try imageDigest(video.sourceFrameImage) == expectedOriginal else {
+            throw ContractError.invalid("Clearing the cache changed the currently displayed preview.")
+        }
+        let miss = try await measurePreview(video, sample: sample) { video.seek(sample) }
+        guard !miss.reusedProxy, try imageDigest(video.image) == expectedGrade,
+              try imageDigest(video.sourceFrameImage) == expectedOriginal else {
+            throw ContractError.invalid("The cleared preview reused its decoded input or rendered different pixels.")
+        }
+
+        // Both actions run on the main actor, so the request is queued under the old cache generation.
+        let queued = try await measurePreview(video, sample: sample) {
+            video.seek(sample)
+            video.clearPreviewCache()
+        }
+        guard !queued.reusedProxy, video.previewCacheBufferBytes == 0,
+              try imageDigest(video.image) == expectedGrade else {
+            throw ContractError.invalid("A request queued before clear reused or restored evicted preview data.")
+        }
+        let afterQueued = try await measurePreview(video, sample: sample) { video.seek(sample) }
+        guard !afterQueued.reusedProxy else {
+            throw ContractError.invalid("A request queued before clear warmed the new cache.")
+        }
+
+        video.clearPreviewCache()
+        var clearedDuringDecode = false
+        video.observePreviewDecoded = { [weak video] in
+            clearedDuringDecode = true
+            video?.clearPreviewCache()
+        }
+        defer { video.observePreviewDecoded = nil }
+        let decoding = try await measurePreview(video, sample: sample) { video.seek(sample) }
+        video.observePreviewDecoded = nil
+        guard clearedDuringDecode, !decoding.reusedProxy, video.previewCacheBufferBytes == 0,
+              try imageDigest(video.image) == expectedGrade else {
+            throw ContractError.invalid("A preview in flight during clear restored evicted data or changed pixels.")
+        }
+        let afterDecode = try await measurePreview(video, sample: sample) { video.seek(sample) }
+        guard !afterDecode.reusedProxy else {
+            throw ContractError.invalid("A preview in flight during clear warmed the new cache.")
+        }
+    }
+
+    private static func verifyReopenedPreview(_ video: VideoStudio, library: URL, projectID: UUID, sample: Int) async throws {
+        guard let gradeID = video.clip?.workingGradeID, let state = video.studio.coordinator else {
+            throw ContractError.invalid("The saved preview grade is missing.")
+        }
+        let expectedPixels = try imageDigest(video.image)
+        let expectedRecipe = try state.grade(id: gradeID).recipeDigest
+        let dependencies = try state.previewLocalGrade(gradeID: gradeID).dependencyDigests
+        let sourceDigest = video.source?.sha256
+        video.clearPreviewCache()
+        video.close()
+
+        let reopenedStudio = Studio(root: library)
+        reopenedStudio.selectProject(projectID)
+        let reopenedVideo = VideoStudio(studio: reopenedStudio)
+        defer { reopenedVideo.close() }
+        reopenedVideo.reopenSelected()
+        try await wait("reopen the cleared project", video: reopenedVideo) {
+            reopenedVideo.operation == nil && reopenedVideo.image != nil && !reopenedVideo.preparingPreview
+        }
+        let cold = try await measurePreview(reopenedVideo, sample: sample) { reopenedVideo.seek(sample) }
+        guard let reopenedState = reopenedStudio.coordinator, reopenedVideo.clip?.workingGradeID == gradeID,
+              reopenedVideo.source?.sha256 == sourceDigest, !cold.reusedProxy,
+              try reopenedState.grade(id: gradeID).recipeDigest == expectedRecipe,
+              try reopenedState.previewLocalGrade(gradeID: gradeID).dependencyDigests == dependencies,
+              try imageDigest(reopenedVideo.image) == expectedPixels else {
+            throw ContractError.invalid("The cleared project did not reproduce its saved grade, dependencies and pixels.")
+        }
     }
 
     private static func verifyLockedPreviewIsolation(_ video: VideoStudio, sample: Int, fixture: URL) async throws {

@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import Foundation
 import Observation
+import os
 import ThemeGradeContracts
 import ThemeGradeCore
 import ThemeGradeMedia
@@ -57,12 +58,29 @@ final class VideoStudio {
     private var playGeneration: UUID?
     private var pendingPreview: PreviewRequest?
     private let viewportDecoder = VideoViewportDecoder()
+    @ObservationIgnored private let previewMemoryPressure: any DispatchSourceMemoryPressure
+    private(set) var previewCacheBufferBytes = 0
     @ObservationIgnored var observePreview: ((UUID, Int, PreviewRenderTiming, ContinuousClock.Instant) -> Void)?
+    @ObservationIgnored var observePreviewDecoded: (@MainActor @Sendable () -> Void)?
     @ObservationIgnored var observePlayback: ((Int, ContinuousClock.Instant) -> Void)?
 
     enum VideoEditScope: String, CaseIterable { case shot = "This Shot", project = "This Clip" }
 
-    init(studio: Studio) { self.studio = studio }
+    init(studio: Studio) {
+        self.studio = studio
+        let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        previewMemoryPressure = pressure
+        pressure.setEventHandler { [weak self] in
+            Task { @MainActor in self?.clearPreviewCache() }
+        }
+        pressure.activate()
+    }
+
+    func clearPreviewCache() {
+        viewportDecoder.clearPreviewCache()
+        localPreview = nil
+        previewCacheBufferBytes = 0
+    }
 
     var project: ProjectRecord? { studio.project }
     var previewing: CGImage? { showOriginal ? sourceFrameImage : image }
@@ -224,11 +242,12 @@ final class VideoStudio {
         draft.globalOps.saturation = saturation
         hasDraftControls = draft.globalOps != saved.globalOps
         do {
-            pendingPreview = try PreviewRequest(generation: generation, source: source,
+            pendingPreview = try PreviewRequest(generation: generation,
+                cacheGeneration: viewportDecoder.cacheGeneration, source: source,
                 frameIndexDigest: sourceFrameIndexDigest, frame: frame,
                 recipe: draft, renderer: renderer, lut: studio.lut(for: recipe),
                 localGrade: previewLocalGrade(for: recipe), sourcePixels: inspectSourcePixels,
-                measure: observePreview != nil)
+                measure: observePreview != nil, observeDecoded: observePreviewDecoded)
             preparingPreview = true
             drainPreviews(after: previousPlayback)
         } catch {
@@ -257,6 +276,7 @@ final class VideoStudio {
             guard let self else { return }
             defer {
                 self.frameTask = nil
+                self.previewCacheBufferBytes = self.viewportDecoder.cacheBufferBytes
                 if self.pendingPreview != nil {
                     self.drainPreviews()
                 } else {
@@ -313,6 +333,7 @@ final class VideoStudio {
             do {
                 try Task.checkCancellation()
                 try await self.viewportDecoder.startPlayback(generation, source: source, at: from.time)
+                self.previewCacheBufferBytes = self.viewportDecoder.cacheBufferBytes
                 let start = ContinuousClock.now
                 while let frame = try await self.viewportDecoder.nextPlayback(generation, source: source,
                                                                               recipe: recipe, renderer: renderer,
@@ -331,6 +352,7 @@ final class VideoStudio {
                 if self.playGeneration == generation, self.selectionMatches { self.issue = error.localizedDescription }
             }
             await self.viewportDecoder.endPlayback(generation)
+            self.previewCacheBufferBytes = self.viewportDecoder.cacheBufferBytes
             if self.playGeneration == generation {
                 self.playGeneration = nil
                 self.playTask = nil
@@ -660,6 +682,7 @@ struct PreviewRenderTiming: Sendable {
 
 private struct PreviewRequest: Sendable {
     let generation: UUID
+    let cacheGeneration: UUID
     let source: VideoSource
     let frameIndexDigest: String
     let frame: VideoFrameSample
@@ -669,10 +692,11 @@ private struct PreviewRequest: Sendable {
     let localGrade: FrozenLocalGrade?
     let sourcePixels: Bool
     let measure: Bool
+    let observeDecoded: (@MainActor @Sendable () -> Void)?
 }
 
 private actor VideoViewportDecoder {
-    private struct LockedInput {
+    private struct LockedInput: Sendable {
         struct Key: Equatable {
             let clipID: UUID
             let sourceID: UUID
@@ -706,9 +730,35 @@ private actor VideoViewportDecoder {
         let proxy: StillImage
     }
 
-    private var lockedInput: LockedInput?
+    private struct RecentProxy: Sendable {
+        let sourceDigest: String
+        let pts: RationalTime
+        let image: StillImage
+    }
+
+    private struct PreviewCache: Sendable {
+        let generation = UUID()
+        var lockedInput: LockedInput?
+        var recentProxy: RecentProxy?
+
+        var bufferBytes: Int {
+            let source = lockedInput?.sourceRGBA.count ?? 0
+            let lockedProxy = lockedInput?.proxy.rgba.count ?? 0
+            let proxy = recentProxy?.image.rgba.count ?? 0
+            return (source + lockedProxy + proxy) * MemoryLayout<Float>.stride
+        }
+    }
+
+    // A request captures the epoch when queued. The lock lets clear advance it without waiting for decode.
+    private let cache = OSAllocatedUnfairLock(initialState: PreviewCache())
     private var playback: (generation: UUID, reader: VideoFrameSource)?
-    private var recentProxy: (sourceDigest: String, pts: RationalTime, image: StillImage)?
+
+    nonisolated var cacheGeneration: UUID { cache.withLock { $0.generation } }
+    nonisolated var cacheBufferBytes: Int { cache.withLock { $0.bufferBytes } }
+
+    nonisolated func clearPreviewCache() {
+        cache.withLock { $0 = PreviewCache() }
+    }
 
     func preview(_ request: PreviewRequest) async throws
         -> (preview: VideoStudio.RenderedPreview, timing: PreviewRenderTiming?) {
@@ -722,18 +772,27 @@ private actor VideoViewportDecoder {
         try Task.checkCancellation()
         let lockedKey = !request.sourcePixels && !request.recipe.appearanceLocks.isEmpty
             && request.source.hasUnchangedFileVersion ? LockedInput.Key(request) : nil
-        if let lockedKey, let lockedInput, lockedKey == lockedInput.key {
+        let inputs: (locked: LockedInput?, recent: RecentProxy?) = cache.withLock { current in
+            guard current.generation == request.cacheGeneration else {
+                return (nil, nil)
+            }
+            if let lockedKey, let locked = current.lockedInput, locked.key == lockedKey {
+                return (locked, nil)
+            }
+            current.lockedInput = nil
+            guard !request.sourcePixels, request.recipe.appearanceLocks.isEmpty,
+                  let recent = current.recentProxy, recent.sourceDigest == request.source.sha256,
+                  recent.pts == request.frame.pts else { return (nil, nil) }
+            return (nil, recent)
+        }
+        if let lockedInput = inputs.locked {
             return try run(reusedProxy: true) {
                 try VideoStudio.renderPreview(proxy: lockedInput.proxy, recipe: request.recipe,
                     renderer: request.renderer, lut: request.lut, frame: request.frame, localGrade: request.localGrade,
                     lockedSource: (lockedInput.sourceRGBA, request.source))
             }
         }
-        lockedInput = nil
-
-        if !request.sourcePixels, request.recipe.appearanceLocks.isEmpty,
-           let recentProxy, recentProxy.sourceDigest == request.source.sha256,
-           recentProxy.pts == request.frame.pts {
+        if let recentProxy = inputs.recent {
             return try run(reusedProxy: true) {
                 try VideoStudio.renderPreview(proxy: recentProxy.image, recipe: request.recipe,
                     renderer: request.renderer, lut: request.lut, frame: request.frame, localGrade: request.localGrade)
@@ -746,17 +805,24 @@ private actor VideoViewportDecoder {
             guard frame.pts == request.frame.time else {
                 throw VideoMediaError.read("The exact requested sample was not decoded.")
             }
+            if let observeDecoded = request.observeDecoded { await observeDecoded() }
             let result = try run(reusedProxy: false) {
                 try VideoStudio.renderPreview(frame.rgba, source: request.source, recipe: request.recipe,
                     renderer: request.renderer, lut: request.lut, sourcePixels: request.sourcePixels,
                     frame: request.frame, localGrade: request.localGrade)
             }
-            if let lockedKey, frame.rgba.count + result.0.proxy.rgba.count <= LockedInput.maxFloatCount,
-               request.source.hasUnchangedFileVersion {
-                try Task.checkCancellation()
-                lockedInput = LockedInput(key: lockedKey, sourceRGBA: frame.rgba, proxy: result.0.proxy)
-            } else if request.recipe.appearanceLocks.isEmpty {
-                recentProxy = (request.source.sha256, request.frame.pts, result.0.proxy)
+            try Task.checkCancellation()
+            let canCacheLocked = lockedKey != nil
+                && frame.rgba.count + result.0.proxy.rgba.count <= LockedInput.maxFloatCount
+                && request.source.hasUnchangedFileVersion
+            cache.withLock { current in
+                guard current.generation == request.cacheGeneration else { return }
+                if canCacheLocked, let lockedKey {
+                    current.lockedInput = LockedInput(key: lockedKey, sourceRGBA: frame.rgba, proxy: result.0.proxy)
+                } else if request.recipe.appearanceLocks.isEmpty {
+                    current.recentProxy = RecentProxy(sourceDigest: request.source.sha256,
+                                                       pts: request.frame.pts, image: result.0.proxy)
+                }
             }
             return result
         }
@@ -764,7 +830,7 @@ private actor VideoViewportDecoder {
     }
 
     func startPlayback(_ generation: UUID, source: VideoSource, at time: CMTime) async throws {
-        lockedInput = nil
+        cache.withLock { $0.lockedInput = nil }
         let reader = try await VideoMedia.openFrameSource(source, startingAt: time)
         try Task.checkCancellation()
         playback = (generation, reader)
