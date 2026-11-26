@@ -15,7 +15,7 @@ mkdir -p .build/spatial-fixture
 python3 -c 'import sys; n = 1600 * 960; sys.stdout.buffer.write((bytes([98]) * n + bytes([128]) * (n // 2)) * 6)' \
   | ffmpeg -hide_banner -loglevel error -f rawvideo -pixel_format yuv420p \
     -video_size 1600x960 -framerate 24 -color_range tv -colorspace bt709 -i - \
-    -c:v libx264 -crf 12 -pix_fmt yuv420p -color_range tv -color_primaries bt709 \
+    -vf setsar=1 -c:v libx264 -crf 12 -pix_fmt yuv420p -color_range tv -color_primaries bt709 \
     -color_trc bt709 -colorspace bt709 -movflags +write_colr+faststart \
     .build/spatial-fixture/NeutralSDR1600.mp4
 tools/themegrade package
