@@ -84,7 +84,8 @@ extension ProjectCoordinator {
             try db.query("""
                 SELECT j.id,j.latest_attempt_id,j.project_id,j.input_sha256,j.state,r.filename
                 FROM jobs j JOIN native_export_reservations r ON r.job_id=j.id
-                WHERE j.project_id=? AND j.state IN ('interrupted','failed','cancelled')
+                JOIN projects p ON p.id=j.project_id
+                WHERE p.id=? AND p.deleted_at IS NULL AND j.state IN ('interrupted','failed','cancelled')
                 ORDER BY j.updated_at DESC,j.id DESC
                 """, [.uuid(projectID)]).map { row in
                 guard let state = JobState(rawValue: try row.text("state")) else {
@@ -97,6 +98,7 @@ extension ProjectCoordinator {
 
     public func retryVideoExport(_ previous: JobTicket) throws -> JobTicket {
         try locked {
+            if let owner = previous.projectID { _ = try project(id: owner) }
             if try reconcilePublishedVideo(previous) {
                 throw PersistenceError.conflict("The previous export was already published and has been recovered")
             }

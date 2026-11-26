@@ -590,14 +590,15 @@ extension ProjectCoordinator {
         let prior = try trackedDependency(manifest, role: "tracking_prior_revision")
         let bytes = try artifact(digest: provenance)
         let metadata = try CanonicalJSON.decode(JSONValue.self, from: bytes)
-        let clip = try clip(id: row.id("clip_instance_id"))
+        let clipID = try row.id("clip_instance_id")
+        let clip = try retainedClipBinding(clipID)
         let regionID = try row.id("region_id")
         let revisionID = try row.id("id")
         let range = try maskRange(row)
         let wireRange = try CanonicalJSON.value(range)
         guard try CanonicalJSON.encode(metadata) == bytes, metadata["schema_version"] == .string("1.0.0"),
               metadata["manifest_sha256"] == .string(manifest), metadata["revision_id"] == .uuid(revisionID),
-              metadata["region_id"] == .uuid(regionID), metadata["clip_instance_id"] == .uuid(clip.id),
+              metadata["region_id"] == .uuid(regionID), metadata["clip_instance_id"] == .uuid(clipID),
               metadata["project_id"] == .uuid(clip.projectID), metadata["source_range"] == wireRange,
               metadata["prior_manifest_sha256"] == .string(prior), metadata["snapshot_sha256"] == .string(snapshotDigest),
               bundle.revisionID == revisionID, try bundle.maskTrackID == row.id("mask_track_id"),
@@ -611,7 +612,7 @@ extension ProjectCoordinator {
             throw PersistenceError.corrupt("Tracked mask publication does not match its stored revision.")
         }
         let mappingID = try UUIDv7.parse(mapping)
-        _ = try clipMappingDigest(clipID: clip.id, mappingID: mappingID)
+        _ = try clipMappingDigest(clipID: clipID, mappingID: mappingID)
         let snapshotBytes = try artifact(digest: snapshotDigest)
         let snapshot = try CanonicalJSON.decode(JSONValue.self, from: snapshotBytes)
         guard let request = snapshot["request"], let payload = snapshot["payload"],
@@ -619,7 +620,7 @@ extension ProjectCoordinator {
               snapshot["clip_mapping_version_id"] == .string(mapping),
               try ContentDigest.sha256(CanonicalJSON.encode(request)) == requestDigest,
               request["project_id"] == .uuid(clip.projectID), request["project_revision"] == .string(revisionText),
-              request["clip_instance_id"] == .uuid(clip.id), request["source_range"] == wireRange,
+              request["clip_instance_id"] == .uuid(clipID), request["source_range"] == wireRange,
               request["region_id"] == .uuid(regionID), request["revision_id"] == .uuid(revisionID),
               request["prior_manifest_sha256"] == .string(prior),
               payload["frame_index_digest"] == .string(bundle.binding.frameIndexDigest),

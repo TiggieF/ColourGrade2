@@ -9,11 +9,27 @@ extension ProjectCoordinator {
     }
 
     public func clip(id: UUID) throws -> ClipRecord {
-        try locked { try decodeClip(required("SELECT * FROM clip_instances WHERE id=?", [.uuid(id)], label: "Clip occurrence")) }
+        try locked {
+            try decodeClip(required("""
+                SELECT c.* FROM clip_instances c JOIN projects p ON p.id=c.project_id
+                WHERE c.id=? AND p.deleted_at IS NULL
+                """, [.uuid(id)], label: "Clip occurrence"))
+        }
     }
 
     public func clips(projectID: UUID) throws -> [ClipRecord] {
-        try locked { try db.query("SELECT * FROM clip_instances WHERE project_id=? ORDER BY created_at,id", [.uuid(projectID)]).map(decodeClip) }
+        try locked {
+            try db.query("""
+                SELECT c.* FROM clip_instances c JOIN projects p ON p.id=c.project_id
+                WHERE p.id=? AND p.deleted_at IS NULL ORDER BY c.created_at,c.id
+                """, [.uuid(projectID)]).map(decodeClip)
+        }
+    }
+
+    func retainedClipBinding(_ id: UUID) throws -> (projectID: UUID, sourceAssetID: UUID) {
+        let row = try required("SELECT project_id,source_asset_id FROM clip_instances WHERE id=?",
+                               [.uuid(id)], label: "Retained clip occurrence")
+        return try (row.id("project_id"), row.id("source_asset_id"))
     }
 
     func requireClip(_ clipID: UUID, projectID: UUID, baseGradeID: UUID? = nil) throws -> ClipRecord {

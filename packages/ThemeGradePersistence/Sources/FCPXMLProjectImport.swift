@@ -265,7 +265,10 @@ extension ProjectCoordinator {
             expectedStart = item.timelineRange.end
             if let clipID = item.clipInstanceID, let mappingID = item.mappingVersionID,
                let sourceRange = item.nativeSourceRange, let xmlID = item.xmlAssetID {
-                let clip = try requireClip(clipID, projectID: projectID)
+                let clip = try retainedClipBinding(clipID)
+                guard clip.projectID == projectID else {
+                    throw PersistenceError.corrupt("Final Cut occurrence belongs to a different project")
+                }
                 let recorded = try Self.indexedRange(sourceRange)
                 let mapping = try required("""
                     SELECT source_start_ticks,source_end_ticks,source_timescale,mapping_sha256 FROM clip_mapping_versions

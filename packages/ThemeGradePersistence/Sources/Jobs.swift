@@ -96,6 +96,8 @@ extension ProjectCoordinator {
                 }
                 if ticket.method != "export" {
                     try validateJobRevision(projectID: ticket.projectID, revision: ticket.projectRevision)
+                } else if let owner = ticket.projectID {
+                    _ = try project(id: owner)
                 }
                 try requireJobLane(method: ticket.method)
                 let number = try row.int("attempt_number").addingReportingOverflow(1)
