@@ -14,7 +14,7 @@ struct ThemeGradeApp: App {
     @State private var capabilities: CapabilityManifest?
     @State private var capabilityStatus = "Checking local media capabilities…"
     #if THEMEGRADE_PROVIDER_UI
-    @State private var cloud = CloudSettingsModel()
+    @State private var cloud: CloudSettingsModel
     #endif
 
     init() {
@@ -63,6 +63,9 @@ struct ThemeGradeApp: App {
         let studio = Studio()
         _studio = State(initialValue: studio)
         _video = State(initialValue: VideoStudio(studio: studio))
+        #if THEMEGRADE_PROVIDER_UI
+        _cloud = State(initialValue: CloudSettingsModel())
+        #endif
     }
 
     var body: some Scene {
