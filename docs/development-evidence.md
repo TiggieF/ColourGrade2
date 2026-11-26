@@ -78,6 +78,28 @@ The `tools/themegrade benchmark-video SOURCE` command runs three fresh app proce
 - The native worker connection has bounded writes and reads, one active worker slot, version and handler negotiation, and input staging limits. Native tests passed write timeout, cancellation during a blocked write, closed pipes and malformed JSON. The packaged worker still completed both still smokes and all six video fixture smokes. The latest native suite ran 46 tests, and the worker suite ran 13 tests.
 - The paused video workspace posts a coalesced assistive-technology announcement for the loaded clip, source time, saved grade and scope. Its Swift build passed. The speech and Reduce Motion checks require an unlocked desktop session.
 
+### P2 media fixture inventory
+
+These are archived development results from the primary checkout's `.build/evidence/` directory. The owner contract defines the required oracle for every fixture. A named evidence file identifies the recorded result, which can cover a narrower subcase. [Media acceptance fixtures](spec/10_MEDIA_AND_EXPORT.md#11-acceptance-fixtures-and-tolerances)
+
+| Fixture | Development evidence and remaining coverage |
+|---|---|
+| M01 tagged sRGB PNG identity | The native capability probe round-tripped sRGB PNG16 within one code value. See `native-capabilities.json`. The separate graded still smoke measured peak error 0.00000447 against its rendered buffer. |
+| M02 limited-range neutral | `independent-workflow-review.json` records exact decoded output codes 64 and 940 for input Y 16 and 235. The independently observed endpoints are from the encoded output path. |
+| M03 range metadata | `independent-workflow-review.json` records mean 0.002116 and maximum 0.007324 for full/limited bars. Retain the explicit converter tolerance and evaluate the paired pre-encode result at acceptance. |
+| M04 10-bit working values | `p2-video-decode-tests.log` covers all 1,024 pre-render ramp codes. The independent identity export retained all 877 tested legal codes with zero maximum difference. |
+| M05 orientation | `p2-video-decode-tests.log` covers eight orientation and mirror modes. The independent rotated export was upright at 108 × 192. Desktop presentation of that fixture remains open. |
+| M06 CFR | `p2-60s-uhd-independent.log` and `p2-60s-portrait-independent.log` each compare 1,440 intervals across three published masters. |
+| M07 VFR | `p2-zoom-video-matrix.log` records source-timing master and explicit CFR review for the portrait VFR source. The native verification checks every master interval against the frozen source range. |
+| M08 PCM sync | The six long-run masters in the independent logs each have 2,880,000 PCM samples and zero offset across 60 impulses. The independent 44.1 kHz stereo record retains left and right impulse positions at 4,400 and 6,600. |
+| M09 ProRes patches | `independent-workflow-review.json` records mean 0.0002842 and maximum 0.0012207 across 16,200 normalized channel samples, below the declared bounds. Representative codec PSNR, SSIM and human review remain open. |
+| M10 unsupported HDR | `p2-media-negative.log` records native refusal for PQ, HLG and declared Log. |
+| M11 cancellation | `final-native-tests.log` records writer cancellation, exclusive publication and recovery tests. The overlap benchmark also cancelled during export and found no new final file. |
+| M12 repeated occurrences | `p2-final-occurrences.log` and `p2-occurrence-pixels.log` record distinct clip IDs and masters from the same sources, with per-frame comparison of graded and unaffected intervals. Import and reference acceptance in the external editor remain deferred. |
+| M13 disk exhaustion | `encoder-bounded-disk-full.txt` records AVFoundation wrapping ENOSPC on an isolated image and zero published or visible partial output. |
+| M14 handles | The native occurrence encoder case in `final-native-tests.log` requests 5/24 s per side, truncates lead-in to 2/24 s and writes 11 exact frames. External-editor timing acceptance remains deferred. |
+| M15 unsupported audio | `final-native-tests.log` records rejection of multichannel input and successful video-only export only after explicit omission. |
+
 ### Single-window workspace
 
 The packaged `0fd90b3` app uses one native workspace scene. On the Mac desktop I closed the two earlier test copies and launched one updated copy. Command–Comma opened Settings inline. Selecting the UHD clip and importing the portrait VFR fixture both used the same main window. Video import appeared as an attached Open sheet. Returning from Settings kept the portrait clip at frame 1 of 16. The still and video packaged smokes passed on the updated bundle.
