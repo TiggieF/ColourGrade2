@@ -23,9 +23,9 @@ struct VideoOfflineControls: View {
         GroupBox("Offline Grade and Theme") {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Button("Match Selected Reference") {
-                        if let reference = video.studio.reference {
-                            fit(reference, referenceID: video.studio.referenceID, label: "Video reference match")
+                    Button(video.studio.selectedReferences.count > 1 ? "Match Offline Reference Frame" : "Match Selected Reference") {
+                        if let reference = video.studio.reference, let primary = video.studio.primaryReference {
+                            fit(reference, referenceID: primary.id, label: "Video reference match")
                         }
                     }.disabled(video.studio.reference == nil || video.sourcePreview == nil || video.operation != nil)
                 }
@@ -49,6 +49,7 @@ struct VideoOfflineControls: View {
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
         .onChange(of: video.clip?.id) { draft = nil }
+        .onChange(of: video.project?.activeReferenceSelectionID) { draft = nil }
         .confirmationDialog("Add this video grade to the pinned theme?", isPresented: $confirmRemember) {
             Button("Add to Theme") { remember() }
             Button("Cancel", role: .cancel) {}

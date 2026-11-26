@@ -37,9 +37,8 @@ final class Studio {
     var resultImage: CGImage?
     var referenceImage: CGImage?
     var reference: StillImage?
-    var referenceAssetID: UUID?
-    var referenceSampleIndex: Int?
-    var referenceID = UUIDv7.make()
+    var selectedReferences: [SelectedReferenceRecord] = []
+    var primaryReference: SelectedReferenceRecord? { selectedReferences.first }
     var fullResolution = false
     var bypass = false
     var comparisonPosition = 0.5
@@ -252,12 +251,14 @@ final class Studio {
                                         declaredProfile: imported.profileWasDeclared, expectedSourceDigest: imported.sourceDigest)
             if asReference {
                 _ = try coordinator.importReference(projectID: project.id, expectedRevision: project.revision, asset: input)
-                referenceAssetID = input.id
-                referenceSampleIndex = nil
-                referenceID = UUIDv7.make()
-                reference = imported.preview()
-                try makeReferenceImage()
-                try saveReferenceOptions()
+                let preview = imported.preview()
+                let png = try StillMedia.encode(preview.rgba, width: preview.width, height: preview.height, preset: .png)
+                let selection = ReferenceInput(sourceAssetID: input.id, imagePNG: png, width: preview.width,
+                                               height: preview.height, facets: facets.map(\.rawValue).sorted(),
+                                               strength: strength)
+                _ = try coordinator.setReferenceSelection(projectID: project.id, expectedRevision: project.revision,
+                                                          references: [selection])
+                try refreshSavedReference()
                 status = "Reference selected"
             } else {
                 let identity = RecipeV1(sourceAssetID: input.id, clipInstanceID: input.clipID, inputProfileID: .sRGB)
@@ -515,14 +516,7 @@ final class Studio {
     func clearReferenceDisplay() {
         reference = nil
         referenceImage = nil
-        referenceAssetID = nil
-        referenceSampleIndex = nil
-        referenceID = UUIDv7.make()
-    }
-
-    func makeReferenceImage() throws {
-        guard let reference else { referenceImage = nil; return }
-        referenceImage = try StillMedia.displayImage(reference.rgba, width: reference.width, height: reference.height)
+        selectedReferences = []
     }
 }
 

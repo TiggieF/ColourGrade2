@@ -460,12 +460,15 @@ struct VideoDirectionControls: View {
             .union([seed.selectedSample]).sorted()
         let worker = video.studio.worker
         let approvedRecords = try state.approvedExamples(themeID: seed.project.themeID, versionID: seed.project.themeVersionID)
-        let records = try state.referenceSelection(projectID: seed.project.id)
+        let records = try seed.project.activeReferenceSelectionID.map {
+            try state.referenceSelection(projectID: seed.project.id, versionID: $0)
+        } ?? []
         let references = try records.map { reference in
             let image = try StillMedia.open(state.artifact(digest: reference.imageDigest)).preview(maxEdge: configuration.maximumImageLongEdge)
             let display = try StillMedia.displayImage(image.rgba, width: image.width, height: image.height)
             return try CloudReferenceFrame(
-                image: CloudProxyImage(id: reference.id, pixels: display, maximumLongEdge: configuration.maximumImageLongEdge),
+                image: CloudProxyImage(id: reference.id, pixels: display, maximumLongEdge: configuration.maximumImageLongEdge,
+                                       sourceTime: reference.sourceTime),
                 facets: reference.facets, strength: reference.strength
             )
         }
