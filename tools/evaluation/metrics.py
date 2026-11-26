@@ -64,7 +64,7 @@ def binary_predictions(rows):
         "neither": sum(target is None for _, target in rows),
         "log_loss": share(sum(-math.log(max(1e-15, p if target else 1 - p)) for p, target in decisive), len(decisive)),
         "brier": share(sum((p - target) ** 2 for p, target in decisive), len(decisive)),
-        "accuracy": share(sum((p > .5) == bool(target) for p, target in decisive), len(decisive)),
+        "accuracy": share(sum(.5 if p == .5 else (p > .5) == bool(target) for p, target in decisive), len(decisive)),
     }
 
 

@@ -94,14 +94,16 @@ class Source:
 
 
 def generate(root):
-    sources = []
-    group_ids = [uid(0xA0100 + i) for i in range(11)]
-    # Same deterministic split used by the production solver for the eight fit-eligible groups.
-    fit_groups = sorted(group_ids[:8], key=lambda group: (sha256(f"{THEME}:{group}:{SEED}".encode()).digest(), group))
+    group_ids = [uid(0xA0100 + i) for i in range(15)]
+    # Keep the three motion scenarios outside the production solver's development/validation split.
+    calibration_groups = group_ids[:8] + group_ids[11:]
+    fit_groups = sorted(calibration_groups,
+                        key=lambda group: (sha256(f"{THEME}:{group}:{SEED}".encode()).digest(), group))
+    train_end = len(fit_groups) - (len(fit_groups) + 3) // 4
     for number, group in enumerate(group_ids):
         session = f"synthetic-session-{number:02d}"
-        partition = ("development" if group in fit_groups[:6] else
-                     "validation" if group in fit_groups[6:] else "test")
+        partition = ("development" if group in fit_groups[:train_end] else
+                     "validation" if group in fit_groups[train_end:] else "test")
         scenario = {8: "translation", 9: "occlusion_reentry", 10: "cut_and_exposure"}.get(number, "static_calibration")
         rng = np.random.default_rng(SEED + number)
         y, x = np.indices((HEIGHT, WIDTH))
@@ -135,19 +137,20 @@ def generate(root):
                        "oriented_width": WIDTH, "oriented_height": HEIGHT}
         truth_set = write(root, f"{prefix}/truth.u16le",
                           (np.stack(truth).astype("<u2") * 65535).tobytes())
-        sources.append(Source(number, group, session, partition, scenario, media,
+        source = Source(number, group, session, partition, scenario, media,
                               write(root, f"{prefix}/frame-index.json", canonical_json(frame_index).encode()),
                               write(root, f"{prefix}/orientation.json", canonical_json(orientation).encode()),
                               tuple(frames), tuple(truth), cuts, tuple(shifts),
-                              [0.16, 0.4, 0.64][number % 3]))
-        yield sources[-1], truth_set
+                              [0.16, 0.4, 0.64][number % 3])
+        yield source, truth_set
 
 
 def freeze_split(root, fixtures):
     records = [{"session_id": source.session, "source_group_id": source.group, "source_asset_id": source.group,
                 "partition": source.partition, "scenario": source.scenario, "source": source.source,
                 "frame_index": source.frame_index, "orientation": source.orientation, "analytic_masks": truth,
-                "profile_id": SRGB, "frame_count": FRAME_COUNT, "cadence": CADENCE, "cut_before": list(source.cuts)}
+                "profile_id": SRGB, "frame_count": FRAME_COUNT, "cadence": CADENCE, "cut_before": list(source.cuts),
+                "oracle_exposure_ev": source.oracle_ev, "analytic_motion_shift_x": list(source.source_shifts)}
                for source, truth in fixtures]
     validate_split(records)
     return write(root, "split.json", json_bytes({"schema_version": SCHEMA, "seed": SEED, "sources": records}))
