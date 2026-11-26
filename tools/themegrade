@@ -145,6 +145,22 @@ PY
     trial="$(mktemp -d "$root/.build/benchmark.XXXXXX")"
     "$app" --verify-still-workflow "$trial" ${2:+"$2"} ${3:+"$3"}
     ;;
+  benchmark-evaluation)
+    [[ "$#" -le 2 ]] || { printf '%s\n' 'Usage: tools/themegrade benchmark-evaluation [NEW_OUTPUT_DIR]' >&2; exit 64; }
+    core="$root/.build/evaluation-portable-core"
+    "$cmake" -S native/core -B "$core" -DCMAKE_OSX_SYSROOT="$SDKROOT" \
+      -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DCMAKE_CXX_COMPILER="$(xcrun --find clang++)"
+    "$cmake" --build "$core" --parallel --target tg-render
+    trial="${2:-}"
+    if [[ -z "$trial" ]]; then
+      trial="$(mktemp -d "$root/.build/evaluation.XXXXXX")/run"
+    fi
+    exec "$python" tools/evaluation/run.py run --renderer "$core/tg-render" --out "$trial"
+    ;;
+  benchmark-evaluation-report)
+    [[ "$#" == 2 ]] || { printf '%s\n' 'Usage: tools/themegrade benchmark-evaluation-report RUN_DIR' >&2; exit 64; }
+    exec "$python" tools/evaluation/run.py report "$2"
+    ;;
   benchmark-video)
     [[ "$#" == 2 && -f "$2" ]] || { printf '%s\n' 'Usage: tools/themegrade benchmark-video SOURCE' >&2; exit 64; }
     app="$bundle"
@@ -166,5 +182,5 @@ PY
       "$root/.build/evidence/native-capabilities.json"
     ;;
   check-spec-links) "$python" tools/check-spec.py ;;
-  *) printf '%s\n' 'Usage: tools/themegrade bootstrap|contracts|fixtures|test-core|test-worker|test-native|package|verify-package|smoke|smoke-video|benchmark|benchmark-video|benchmark-video-preview|probe-capabilities|check-spec-links' >&2; exit 64 ;;
+  *) printf '%s\n' 'Usage: tools/themegrade bootstrap|contracts|fixtures|test-core|test-worker|test-native|package|verify-package|smoke|smoke-video|benchmark|benchmark-evaluation|benchmark-evaluation-report|benchmark-video|benchmark-video-preview|probe-capabilities|check-spec-links' >&2; exit 64 ;;
 esac
