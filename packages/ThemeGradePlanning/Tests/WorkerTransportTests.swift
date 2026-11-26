@@ -4,6 +4,89 @@ import ThemeGradeContracts
 @testable import ThemeGradePlanning
 
 final class WorkerTransportTests: XCTestCase {
+    @MainActor
+    func testSubmittedCancellationWaitsForAcknowledgementAcrossFragmentedReply() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let python = root.appending(path: "Python/bin/python3.11")
+        try FileManager.default.createDirectory(at: python.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        let script = #"""
+        #!/usr/bin/python3
+        import json
+        import pathlib
+        import sys
+        import time
+
+        source = sys.stdin.buffer
+        output = sys.stdout.buffer
+        root = pathlib.Path(__file__).parents[2]
+
+        def receive():
+            size = int(source.readline().split(b":")[1])
+            assert source.readline() == b"\r\n"
+            return json.loads(source.read(size))
+
+        def reply(identifier, result):
+            body = json.dumps({"jsonrpc": "2.0", "id": identifier, "result": result}).encode()
+            return f"Content-Length: {len(body)}\r\n\r\n".encode() + body
+
+        hello = receive()
+        output.write(reply(hello["id"], {
+            "protocol_version": "1.0.0", "schema_version": "1.0.0",
+            "supported_schema_versions": ["1.0.0"], "operation_version": "tg-color-1",
+            "adapter_capabilities": {"methods": ["analysis.describe"]},
+        }))
+        output.flush()
+        computation = receive()
+        late_result = reply(computation["id"], {"unexpected_result": True})
+        output.write(late_result[:late_result.index(b"{") + 1])
+        output.flush()
+        (root / "submitted").touch()
+
+        cancel = receive()
+        assert cancel["method"] == "worker.cancel"
+        assert cancel["params"]["attempt_id"] == computation["params"]["scope"]["attempt_id"]
+        time.sleep(0.15)
+        (root / "acknowledged").touch()
+        output.write(late_result[late_result.index(b"{") + 1:] + reply(cancel["id"], {
+            "schema_version": "1.0.0", "acknowledged": True, "already_terminal": True,
+        }))
+        output.flush()
+        """#
+        try Data(script.utf8).write(to: python)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: python.path)
+
+        let worker = WorkerClient(root: root.appending(path: "Staging"), resources: root)
+        let id = UUIDv7.make()
+        let scope = WorkerScope(projectID: id, revision: 1, sourceAssetID: id,
+            sourceDigest: String(repeating: "0", count: 64), clipInstanceID: id,
+            mappingID: id, gradeID: id, themeID: id, themeVersionID: id)
+        let task = Task.detached {
+            var acknowledged = false
+            do {
+                _ = try worker.run(method: "analysis.describe", scope: scope, payload: .null) { event in
+                    if case .cancellationAcknowledged(alreadyTerminal: true) = event { acknowledged = true }
+                }
+                return false
+            } catch is CancellationError {
+                return acknowledged
+            }
+        }
+        let submitted = root.appending(path: "submitted").path
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(5)
+        while !FileManager.default.fileExists(atPath: submitted) && clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let didSubmit = FileManager.default.fileExists(atPath: submitted)
+        task.cancel()
+        let acknowledged = try await task.value
+        XCTAssertTrue(didSubmit)
+        XCTAssertTrue(acknowledged, "Cancellation should consume the matching acknowledgement and discard the late reply.")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appending(path: "acknowledged").path))
+    }
+
     func testMissingBundledHostFailsBeforeCreatingAnAttempt() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         let worker = WorkerClient(root: root, appBundle: .main)

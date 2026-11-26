@@ -107,6 +107,13 @@ public struct WorkerInput: Sendable {
     }
 }
 
+package enum WorkerAttemptEvent {
+    case launched(workerPID: Int32)
+    case started
+    case cancellationAcknowledged(alreadyTerminal: Bool)
+    case computationCancelled
+}
+
 public struct WorkerClient: Sendable {
     private static let workerSlot = DispatchSemaphore(value: 1)
     public let root: URL
@@ -160,6 +167,12 @@ public struct WorkerClient: Sendable {
                 payload: payload, inputs: inputs) { result, _ in result }
     }
 
+    package func run(method: String, scope: WorkerScope, payload: JSONValue,
+                     observe: (WorkerAttemptEvent) throws -> Void) throws -> JSONValue {
+        try run(method: method, jobID: scope.jobID, attemptID: scope.attemptID, scope: scope.json,
+                payload: payload, inputs: [], observe: observe) { result, _ in result }
+    }
+
     /// The native consumer reads approved derivative paths while this attempt still owns them.
     public func runMaskTracking<Result>(
         scope: WorkerScope, payload: JSONValue, inputs: [WorkerInput],
@@ -198,7 +211,8 @@ public struct WorkerClient: Sendable {
 
     private func run<Result>(
         method: String, jobID: UUID, attemptID: UUID, scope: JSONValue,
-        payload: JSONValue, inputs: [WorkerInput], consume: (JSONValue, URL) throws -> Result
+        payload: JSONValue, inputs: [WorkerInput],
+        observe: (WorkerAttemptEvent) throws -> Void = { _ in }, consume: (JSONValue, URL) throws -> Result
     ) throws -> Result {
         guard runtimePresent else { throw WorkerError.unavailable }
         try Task.checkCancellation()
@@ -238,11 +252,13 @@ public struct WorkerClient: Sendable {
         let host: BundledAnalysisHost?
         let developmentWorker: WorkerProcess?
         var transport: RPCTransport
+        let workerPID: Int32
         if bundledHost != nil {
             let service = BundledAnalysisHost()
             host = service
             developmentWorker = nil
-            transport = try service.launch(jobID: jobID, attemptID: attemptID, manifest: manifest, inputs: inputs, at: attempt)
+            (transport, workerPID) = try service.launch(jobID: jobID, attemptID: attemptID, manifest: manifest,
+                                                       inputs: inputs, at: attempt)
         } else {
             host = nil
             for item in inputs {
@@ -252,6 +268,7 @@ public struct WorkerClient: Sendable {
             try manifest.write(to: attempt.appending(path: "capability.json"), options: .withoutOverwriting)
             let process = try WorkerProcess(resources: resources, root: root, attempt: attempt)
             developmentWorker = process
+            workerPID = process.pid
             do {
                 transport = try RPCTransport(writer: process.writer, reader: process.reader)
             } catch {
@@ -259,10 +276,12 @@ public struct WorkerClient: Sendable {
                 throw error
             }
         }
+        var hostCompleted = false
         defer {
             developmentWorker?.stop()
-            withExtendedLifetime(host) {}
+            if !hostCompleted { try? host?.complete(timeout: 1, checkTask: false) }
         }
+        try observe(.launched(workerPID: workerPID))
         let hello = try transport.call("worker.hello", params: .object([
             "protocol_version": .string("1.0.0"), "app_build": .string("0.1.0-dev"),
             "supported_schema_versions": .array([.string("1.0.0")]),
@@ -283,16 +302,24 @@ public struct WorkerClient: Sendable {
         case "analysis.describe", "analysis.retrieve", "preference.train": timeout = 120
         default: timeout = 60
         }
+        let requestID = UUIDv7.make()
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        // Only a fully submitted request can be followed by another frame on this connection.
+        try transport.send(method, id: requestID, params: .object([
+            "schema_version": .string("1.0.0"), "scope": scope, "payload": payload
+        ]), before: deadline)
         let result: JSONValue
         do {
-            result = try transport.call(method, params: .object([
-                "schema_version": .string("1.0.0"), "scope": scope, "payload": payload
-            ]), timeout: timeout)
+            result = try transport.reply(to: requestID, before: deadline) { progress in
+                guard progress["job_id"] == .uuid(jobID), progress["attempt_id"] == .uuid(attemptID),
+                      progress["stage"] == .string("compute"), progress["event_sequence"] == .string("1") else { return }
+                try observe(.started)
+            }
         } catch is CancellationError {
-            try? transport.send("worker.cancel", id: UUIDv7.make(), params: .object([
-                "job_id": .uuid(jobID), "attempt_id": .uuid(attemptID),
-                "reason": .string("user_cancelled"), "schema_version": .string("1.0.0")
-            ]), before: ProcessInfo.processInfo.systemUptime + 0.025, checkTask: false)
+            // The two-second acknowledgement target is measured independently of the
+            // additional eight seconds allowed for an unresponsive worker to return.
+            try? transport.cancel(jobID: jobID, attemptID: attemptID, requestID: requestID,
+                                  before: ProcessInfo.processInfo.systemUptime + 10, observe: observe)
             throw CancellationError()
         }
         try Task.checkCancellation()
@@ -300,6 +327,7 @@ public struct WorkerClient: Sendable {
             try host.collectTrackingOutputs(at: attempt, inputBytes: AnalysisHostWire.stagingLimit - remainingBytes)
         }
         try host?.complete()
+        hostCompleted = true
         try Task.checkCancellation()
         return try consume(result, attempt)
     }
@@ -343,26 +371,75 @@ struct RPCTransport {
         let id = UUIDv7.make()
         let deadline = ProcessInfo.processInfo.systemUptime + timeout
         try send(method, id: id, params: params, before: deadline)
-        while true {
-            let response = try readFrame(before: deadline)
-            guard response["jsonrpc"] == .string("2.0") else { throw WorkerError.protocolFailure }
-            if let notification = response["method"]?.stringValue,
-               ["worker.progress", "worker.log"].contains(notification), response["id"] == nil { continue }
-            guard response["id"] == .uuid(id) else { throw WorkerError.protocolFailure }
-            if let error = response["error"] {
-                throw WorkerError.rejection(error["message"]?.stringValue ?? "The analysis worker rejected the request.")
+        return try reply(to: id, before: deadline)
+    }
+
+    mutating func reply(to id: UUID, before deadline: TimeInterval,
+                        progress: (JSONValue) throws -> Void = { _ in }) throws -> JSONValue {
+        let response = try nextResponse(before: deadline, checkTask: true, progress: progress)
+        guard response["id"] == .uuid(id) else { throw WorkerError.protocolFailure }
+        if let error = response["error"] {
+            throw WorkerError.rejection(error["message"]?.stringValue ?? "The analysis worker rejected the request.")
+        }
+        guard let result = response["result"] else { throw WorkerError.protocolFailure }
+        return result
+    }
+
+    mutating func cancel(jobID: UUID, attemptID: UUID, requestID: UUID, before deadline: TimeInterval,
+                         observe: (WorkerAttemptEvent) throws -> Void) throws {
+        let id = UUIDv7.make()
+        try send("worker.cancel", id: id, params: .object([
+            "job_id": .uuid(jobID), "attempt_id": .uuid(attemptID),
+            "reason": .string("user_cancelled"), "schema_version": .string("1.0.0")
+        ]), before: deadline, checkTask: false)
+        var acknowledged = false
+        var computationEnded = false
+        while !acknowledged || !computationEnded {
+            let response = try nextResponse(before: deadline, checkTask: false)
+            switch response["id"] {
+            case .uuid(id) where !acknowledged:
+                guard let result = response["result"], result["schema_version"] == .string("1.0.0"),
+                      result["acknowledged"] == .bool(true), case let .bool(alreadyTerminal) = result["already_terminal"] else {
+                    throw WorkerError.protocolFailure
+                }
+                acknowledged = true
+                try observe(.cancellationAcknowledged(alreadyTerminal: alreadyTerminal))
+            case .uuid(requestID) where !computationEnded:
+                computationEnded = true
+                if response["error"]?["data"]?["code"] == .string("E_CANCELLED") {
+                    try observe(.computationCancelled)
+                }
+            default: throw WorkerError.protocolFailure
             }
-            guard let result = response["result"] else { throw WorkerError.protocolFailure }
-            return result
         }
     }
 
-    private mutating func readFrame(before deadline: TimeInterval) throws -> JSONValue {
+    private mutating func nextResponse(before deadline: TimeInterval, checkTask: Bool,
+                                        progress: (JSONValue) throws -> Void = { _ in }) throws -> JSONValue {
+        while true {
+            let response = try readFrame(before: deadline, checkTask: checkTask)
+            guard response["jsonrpc"] == .string("2.0") else { throw WorkerError.protocolFailure }
+            if response["id"] == nil {
+                if response["method"] == .string("worker.progress"), let params = response["params"] {
+                    try progress(params)
+                    continue
+                }
+                if response["method"] == .string("worker.log") { continue }
+                throw WorkerError.protocolFailure
+            }
+            guard (response["error"] == nil) != (response["result"] == nil) else {
+                throw WorkerError.protocolFailure
+            }
+            return response
+        }
+    }
+
+    private mutating func readFrame(before deadline: TimeInterval, checkTask: Bool) throws -> JSONValue {
         let separator = Data([13, 10, 13, 10])
         let headerLimit = 8192
         while pending.range(of: separator) == nil {
             guard pending.count <= headerLimit + separator.count - 1 else { throw WorkerError.protocolFailure }
-            try fill(before: deadline)
+            try fill(before: deadline, checkTask: checkTask)
         }
         guard let end = pending.range(of: separator), end.lowerBound - pending.startIndex <= headerLimit,
               let header = String(data: pending[..<end.lowerBound], encoding: .ascii) else {
@@ -378,10 +455,11 @@ struct RPCTransport {
               let length = Int(value), (1...8_388_608).contains(length) else {
             throw WorkerError.protocolFailure
         }
-        pending.removeSubrange(..<end.upperBound)
-        while pending.count < length { try fill(before: deadline) }
-        let body = pending.prefix(length)
-        pending.removeFirst(length)
+        // Keep a fragmented frame intact if cancellation interrupts the read.
+        let frameLength = end.upperBound - pending.startIndex + length
+        while pending.count < frameLength { try fill(before: deadline, checkTask: checkTask) }
+        let body = pending[end.upperBound..<pending.startIndex + frameLength]
+        pending.removeFirst(frameLength)
         do {
             return try CanonicalJSON.decode(JSONValue.self, from: Data(body))
         } catch {
@@ -389,9 +467,9 @@ struct RPCTransport {
         }
     }
 
-    private mutating func fill(before deadline: TimeInterval) throws {
+    private mutating func fill(before deadline: TimeInterval, checkTask: Bool) throws {
         let fd = reader.fileDescriptor
-        try wait(fd: fd, events: Int16(POLLIN), before: deadline)
+        try wait(fd: fd, events: Int16(POLLIN), before: deadline, checkTask: checkTask)
         var bytes = [UInt8](repeating: 0, count: 16_384)
         let count = bytes.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
         guard count > 0 else { throw WorkerError.protocolFailure }

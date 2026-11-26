@@ -12,7 +12,7 @@ final class BundledAnalysisHost {
 
     deinit { connection.invalidate() }
 
-    func launch(jobID: UUID, attemptID: UUID, manifest: Data, inputs: [WorkerInput], at attempt: URL) throws -> RPCTransport {
+    func launch(jobID: UUID, attemptID: UUID, manifest: Data, inputs: [WorkerInput], at attempt: URL) throws -> (RPCTransport, Int32) {
         let job = jobID.uuidString.lowercased()
         let id = attemptID.uuidString.lowercased()
         let prepared = try request(timeout: 5) { proxy, complete in
@@ -40,11 +40,11 @@ final class BundledAnalysisHost {
               workerPID != hostPID, workerPID != getpid() else {
             throw WorkerError.protocolFailure
         }
-        return try RPCTransport(writer: writer, reader: reader)
+        return (try RPCTransport(writer: writer, reader: reader), workerPID)
     }
 
-    func complete() throws {
-        let status = try request(timeout: 5) { proxy, complete in
+    func complete(timeout: TimeInterval = 5, checkTask: Bool = true) throws {
+        let status = try request(timeout: timeout, checkTask: checkTask) { proxy, complete in
             proxy.complete { complete($0) }
         }
         try AnalysisHostStatus.check(status)
@@ -78,10 +78,10 @@ final class BundledAnalysisHost {
         }
     }
 
-    private func request<Value: Sendable>(timeout: TimeInterval,
+    private func request<Value: Sendable>(timeout: TimeInterval, checkTask: Bool = true,
         _ send: (AnalysisHostProtocol, @escaping @Sendable (Value) -> Void) -> Void
     ) throws -> Value {
-        try Task.checkCancellation()
+        if checkTask { try Task.checkCancellation() }
         let reply = AnalysisHostReply<Value>()
         guard let proxy = connection.remoteObjectProxyWithErrorHandler({ _ in
             reply.complete(.failure(WorkerError.unavailable))
@@ -89,7 +89,7 @@ final class BundledAnalysisHost {
             throw WorkerError.unavailable
         }
         send(proxy) { reply.complete(.success($0)) }
-        return try reply.get(timeout: timeout)
+        return try reply.get(timeout: timeout, checkTask: checkTask)
     }
 }
 
@@ -108,10 +108,10 @@ private final class AnalysisHostReply<Value: Sendable>: @unchecked Sendable {
         }
     }
 
-    func get(timeout: TimeInterval) throws -> Value {
+    func get(timeout: TimeInterval, checkTask: Bool) throws -> Value {
         let deadline = ProcessInfo.processInfo.systemUptime + timeout
         while true {
-            try Task.checkCancellation()
+            if checkTask { try Task.checkCancellation() }
             let remaining = deadline - ProcessInfo.processInfo.systemUptime
             guard remaining > 0 else { throw WorkerError.timeout }
             if ready.wait(timeout: .now() + min(remaining, 0.1)) == .success {

@@ -188,6 +188,12 @@ class Worker:
                 attempt.check_cancel()
                 handler, _ = HANDLERS[attempt.method]
                 access = ArtifactAccess(self.root, attempt.scope)
+                self._send({
+                    "method": "worker.progress",
+                    "params": {"job_id": job_id, "attempt_id": key[1], "event_sequence": "1",
+                               "stage": "compute", "completed_units": "0", "total_units": None,
+                               "label": "Analysis started"},
+                })
                 result = handler(attempt.payload, attempt.scope, access, attempt.check_cancel)
                 error = None
             except WorkerError as failure:
