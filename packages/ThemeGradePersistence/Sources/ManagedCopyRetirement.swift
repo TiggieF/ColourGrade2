@@ -139,6 +139,18 @@ extension ProjectCoordinator {
         guard try db.query("SELECT 1 FROM reference_asset_members WHERE source_asset_id=? LIMIT 1", [assetID]).isEmpty else {
             throw PersistenceError.conflict("Retained reference membership uses this source")
         }
+        if let hold = try db.query("SELECT retained_by FROM independently_retained_blobs WHERE sha256=?", [digest]).first {
+            if hold["retained_by"].string == "legacy_source" {
+                throw PersistenceError.conflict("This source predates managed-copy ownership tracking and must stay in the library")
+            }
+            throw PersistenceError.conflict("The same content is used by another retained artifact")
+        }
+        // Older open clients can use managed paths and stage bytes outside the SQLite writer transaction.
+        let origin = try required("SELECT origin FROM managed_copy_retirement_origin WHERE id=1",
+                                  label: "Managed-copy retirement origin")
+        guard origin["origin"].string == "fresh" else {
+            throw PersistenceError.conflict("Physical retirement is unavailable in a migrated library because older clients may still access managed copies")
+        }
         let canonical = "objects/sha256/\(asset.sha256.prefix(2))/\(asset.sha256.dropFirst(2).prefix(2))/\(asset.sha256)"
         let locators = try db.query("""
             SELECT source_asset_id,verified_sha256,managed_relative_path FROM source_locations
@@ -166,6 +178,14 @@ extension ProjectCoordinator {
             """, [assetID, assetID, assetID, assetID, project, assetID]).isEmpty else {
             throw PersistenceError.conflict("Approved or shared historical grade evidence uses this source")
         }
+        // A different coordinator may record an interruption while the original worker still uses the source.
+        // A successful retry changes the latest job state without establishing the older attempt has exited.
+        guard try db.query("""
+            SELECT 1 FROM job_attempts a JOIN jobs j ON j.id=a.job_id
+            WHERE (j.project_id=? OR j.project_id IS NULL) AND a.state='interrupted' LIMIT 1
+            """, [project]).isEmpty else {
+            throw PersistenceError.conflict("An interrupted job may still hold the managed source")
+        }
         guard try db.query("""
             SELECT 1 FROM jobs j LEFT JOIN projects p ON p.id=j.project_id
             WHERE j.state NOT IN ('succeeded','failed','cancelled','interrupted','stale')
@@ -180,9 +200,6 @@ extension ProjectCoordinator {
                 (child_sha256=? AND (role<>'managed_original' OR parent_sha256<>?)) LIMIT 1
             """, [digest, digest, .text(asset.probeDigest)]).isEmpty else {
             throw PersistenceError.conflict("Another retained artifact depends on the managed copy")
-        }
-        guard try db.query("SELECT 1 FROM independently_retained_blobs WHERE sha256=?", [digest]).isEmpty else {
-            throw PersistenceError.conflict("The same content is used by another retained artifact")
         }
         try requireNoAdditionalForeignKeys(to: "blob_records", identity: digest,
                                          excluding: ["blob_edges", "managed_copy_retirements"])

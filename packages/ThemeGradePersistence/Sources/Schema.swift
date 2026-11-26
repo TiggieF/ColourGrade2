@@ -655,7 +655,12 @@ enum PersistenceSchema {
     CREATE UNIQUE INDEX managed_copy_active_retirement ON managed_copy_retirements(sha256)
       WHERE state IN ('pending','retired');
     CREATE TABLE independently_retained_blobs(
-        sha256 TEXT PRIMARY KEY REFERENCES blob_records(sha256)
+        sha256 TEXT PRIMARY KEY REFERENCES blob_records(sha256),
+        retained_by TEXT NOT NULL DEFAULT 'artifact' CHECK(retained_by IN ('artifact','legacy_source'))
+    ) STRICT;
+    CREATE TABLE managed_copy_retirement_origin(
+        id INTEGER PRIMARY KEY CHECK(id=1),
+        origin TEXT NOT NULL CHECK(origin IN ('fresh','migrated'))
     ) STRICT;
     CREATE VIEW available_blob_records AS
       SELECT b.* FROM blob_records b WHERE NOT EXISTS (

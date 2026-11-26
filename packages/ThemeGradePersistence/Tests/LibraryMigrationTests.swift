@@ -27,7 +27,7 @@ final class LibraryMigrationTests: XCTestCase {
             let theme = try state.createTheme(name: "Saved theme")
             let project = try state.createProject(name: "Saved project", themeID: theme.id)
             let digest = try state.putArtifact(bytes, mediaType: "text/plain", role: "fixture")
-            try executeSQL(root, "DROP VIEW available_blob_records; DROP TABLE independently_retained_blobs; DROP TABLE managed_copy_retirements; DROP TABLE IF EXISTS fcpxml_return_publications; PRAGMA user_version=1;")
+            try executeSQL(root, "DROP VIEW available_blob_records; DROP TABLE independently_retained_blobs; DROP TABLE managed_copy_retirements; DROP TABLE managed_copy_retirement_origin; DROP TABLE IF EXISTS fcpxml_return_publications; PRAGMA user_version=1;")
 
             let migrated = try ProjectCoordinator(root: root)
             XCTAssertEqual(try schemaVersion(root), 3)
@@ -60,6 +60,7 @@ final class LibraryMigrationTests: XCTestCase {
                 DROP VIEW available_blob_records;
                 DROP TABLE independently_retained_blobs;
                 DROP TABLE managed_copy_retirements;
+                DROP TABLE managed_copy_retirement_origin;
                 PRAGMA user_version=2;
                 """)
             let migrated = try ProjectCoordinator(root: root)
@@ -83,7 +84,7 @@ final class LibraryMigrationTests: XCTestCase {
         try withLibrary { root in
             let state = try ProjectCoordinator(root: root)
             let theme = try state.createTheme(name: "Theme before migration")
-            try executeSQL(root, "DROP VIEW available_blob_records; DROP TABLE independently_retained_blobs; DROP TABLE managed_copy_retirements; DROP TABLE fcpxml_return_publications; PRAGMA user_version=1;")
+            try executeSQL(root, "DROP VIEW available_blob_records; DROP TABLE independently_retained_blobs; DROP TABLE managed_copy_retirements; DROP TABLE managed_copy_retirement_origin; DROP TABLE fcpxml_return_publications; PRAGMA user_version=1;")
 
             XCTAssertThrowsError(try ProjectCoordinator(root: root) { checkpoint in
                 if checkpoint == .beforeMigrationCommit { throw PersistenceError.diskFull }
@@ -111,7 +112,7 @@ final class LibraryMigrationTests: XCTestCase {
             let digest = try state.putArtifact(payload, mediaType: "text/plain", role: "fixture")
             let object = root.appending(path: "objects/sha256/\(digest.prefix(2))/\(digest.dropFirst(2).prefix(2))/\(digest)")
             try FileManager.default.removeItem(at: object)
-            try executeSQL(root, "DROP VIEW available_blob_records; DROP TABLE independently_retained_blobs; DROP TABLE managed_copy_retirements; DROP TABLE fcpxml_return_publications; PRAGMA user_version=1;")
+            try executeSQL(root, "DROP VIEW available_blob_records; DROP TABLE independently_retained_blobs; DROP TABLE managed_copy_retirements; DROP TABLE managed_copy_retirement_origin; DROP TABLE fcpxml_return_publications; PRAGMA user_version=1;")
 
             XCTAssertThrowsError(try ProjectCoordinator(root: root)) {
                 XCTAssertEqual($0 as? PersistenceError, .missing("Artifact \(digest)"))

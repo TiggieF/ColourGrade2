@@ -123,7 +123,7 @@ final class VideoExportRecoveryTests: XCTestCase {
         XCTAssertEqual(sqlite3_open_v2(url.path, &database, SQLITE_OPEN_READWRITE, nil), SQLITE_OK)
         let connection = try XCTUnwrap(database)
         defer { sqlite3_close(connection) }
-        let sql = "BEGIN IMMEDIATE; DROP VIEW available_blob_records; DROP TABLE independently_retained_blobs; DROP TABLE managed_copy_retirements; DROP TABLE fcpxml_return_publications; PRAGMA user_version=1; COMMIT;"
+        let sql = "BEGIN IMMEDIATE; DROP VIEW available_blob_records; DROP TABLE independently_retained_blobs; DROP TABLE managed_copy_retirements; DROP TABLE managed_copy_retirement_origin; DROP TABLE fcpxml_return_publications; PRAGMA user_version=1; COMMIT;"
         XCTAssertEqual(sqlite3_exec(connection, sql, nil, nil, nil), SQLITE_OK, String(cString: sqlite3_errmsg(connection)))
     }
 

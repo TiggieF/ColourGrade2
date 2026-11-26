@@ -29,7 +29,7 @@ enum LibraryMigration {
                     }
                     try db.script(PersistenceSchema.migration1)
                     try db.script(PersistenceSchema.migration2)
-                    try db.script(PersistenceSchema.migration3)
+                    try installManagedCopyRetirement(db, migrated: false)
                 case 1, 2:
                     let source = try SQLiteConnection(url: url, readOnly: true)
                     let backups = root.appending(path: ".migration-backups", directoryHint: .isDirectory)
@@ -41,7 +41,7 @@ enum LibraryMigration {
                     let destination = backups.appending(path: "schema-\(liveVersion)-\(UUID().uuidString)", directoryHint: .isDirectory)
                     try LibraryBackup.publish(from: source, store: ContentStore(root: root, create: false), to: destination)
                     if liveVersion == 1 { try db.script(PersistenceSchema.migration2) }
-                    try db.script(PersistenceSchema.migration3)
+                    try installManagedCopyRetirement(db, migrated: true)
                     try faultInjector?(.beforeMigrationCommit)
                 default:
                     break
@@ -53,6 +53,23 @@ enum LibraryMigration {
             try db.verifyRecoveryTables()
         }
         return db
+    }
+
+    private static func installManagedCopyRetirement(_ db: SQLiteConnection, migrated: Bool) throws {
+        try db.script(PersistenceSchema.migration3)
+        try db.execute("INSERT INTO managed_copy_retirement_origin(id,origin) VALUES(1,?)",
+                       [.text(migrated ? "migrated" : "fresh")])
+        if migrated {
+            // Older blob registration deduplicated by digest and kept no record of a second owner.
+            try db.script("""
+                INSERT INTO independently_retained_blobs(sha256,retained_by)
+                SELECT sha256,'legacy_source' FROM blob_records WHERE role='source'
+                UNION
+                SELECT b.sha256,'legacy_source' FROM blob_records b
+                JOIN source_locations l ON l.verified_sha256=b.sha256
+                WHERE l.locator_kind='managed';
+                """)
+        }
     }
 
     private static func requireSupportedVersion(_ version: Int64) throws {
@@ -69,9 +86,12 @@ extension SQLiteConnection {
                 FROM fcpxml_return_publications LIMIT 0;
             SELECT command_id,project_id,source_asset_id,sha256,byte_length,external_location_id,device,inode,
                 birth_seconds,birth_nanoseconds,state,failure FROM managed_copy_retirements LIMIT 0;
-            SELECT sha256 FROM independently_retained_blobs LIMIT 0;
+            SELECT sha256,retained_by FROM independently_retained_blobs LIMIT 0;
             SELECT sha256,byte_length FROM available_blob_records LIMIT 0;
             """)
+        guard try query("SELECT origin FROM managed_copy_retirement_origin WHERE id=1").first?["origin"].string != nil else {
+            throw PersistenceError.corrupt("The library's managed-copy retirement origin is missing")
+        }
     }
 
     func schemaVersion() throws -> Int64 {
