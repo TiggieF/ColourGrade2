@@ -129,6 +129,11 @@ PY
     codesign --verify --deep --strict "$bundle"
     printf '%s\n' "Verified development package: $bundle"
     ;;
+  audit-distribution)
+    [[ "$#" == 3 ]] || { printf '%s\n' 'Usage: tools/themegrade audit-distribution CHECKSUMS REPORT_JSON' >&2; exit 64; }
+    "$python" tools/package-provenance.py audit-distribution "$bundle" "$2" "$3"
+    printf '%s\n' "Verified static package audit: $3"
+    ;;
   smoke)
     app="$bundle/Contents/MacOS/ThemeGrade"
     trial="$(mktemp -d "$root/.build/workflow.XXXXXX")"
@@ -204,5 +209,5 @@ PY
       "$root/.build/evidence/native-capabilities.json"
     ;;
   check-spec-links) "$python" tools/check-spec.py ;;
-  *) printf '%s\n' 'Usage: tools/themegrade bootstrap|contracts|fixtures|test-core|test-worker|test-native|package|verify-package|smoke|smoke-video|benchmark|benchmark-evaluation|benchmark-evaluation-report|benchmark-video|benchmark-video-preview|benchmark-video-spatial|probe-capabilities|check-spec-links' >&2; exit 64 ;;
+  *) printf '%s\n' 'Usage: tools/themegrade bootstrap|contracts|fixtures|test-core|test-worker|test-native|package|verify-package|audit-distribution|smoke|smoke-video|benchmark|benchmark-evaluation|benchmark-evaluation-report|benchmark-video|benchmark-video-preview|benchmark-video-spatial|probe-capabilities|check-spec-links' >&2; exit 64 ;;
 esac

@@ -2,6 +2,7 @@
 import argparse
 import base64
 import csv
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import email
 import hashlib
@@ -9,6 +10,7 @@ import importlib.metadata
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import stat
 import subprocess
@@ -407,6 +409,76 @@ def verify_manifest(app):
     if manifest["format"] != "themegrade-development-package-1":
         raise ValueError("Unsupported package manifest format")
     compare_files(inventory(app, MANIFEST_EXCLUSIONS), manifest["bundleFiles"])
+    return manifest
+
+
+def audit_distribution(app, catalog, report):
+    manifest = verify_manifest(app)
+    verify_checksums(app, catalog)
+    codesign = "/usr/bin/codesign"
+    subprocess.run([codesign, "--verify", "--deep", "--strict", str(app)], check=True)
+    helper = app / "Contents/XPCServices/AnalysisHost.xpc"
+    interpreter = helper / "Contents/Resources/Python/bin/python3.11"
+    sandbox = "com.apple.security.app-sandbox"
+    inherit = "com.apple.security.inherit"
+    expected_entitlements = {"helper": {sandbox: True}, "python": {sandbox: True, inherit: True}}
+    signatures = {}
+    for label, target in (("app", app), ("helper", helper), ("python", interpreter)):
+        details = subprocess.run([codesign, "--display", "--verbose=4", str(target)],
+                                 check=True, capture_output=True, text=True).stderr
+        lines = details.splitlines()
+        fields = dict(line.split("=", 1) for line in lines if "=" in line)
+        flags = next((line.partition(" flags=")[2].split(" hashes=", 1)[0]
+                      for line in lines if line.startswith("CodeDirectory ")), "")
+        entitlements = subprocess.run([codesign, "--display", "--entitlements", "-", "--xml", str(target)],
+                                      check=True, capture_output=True).stdout
+        actual = plistlib.loads(entitlements) if entitlements else {}
+        required = expected_entitlements.get(label)
+        if required is not None and actual != required:
+            raise ValueError(f"The {label} entitlements differ from the audited sandbox profile")
+        signatures[label] = {
+            "identifier": fields["Identifier"], "adHoc": fields.get("Signature") == "adhoc",
+            "developerID": any(line.startswith("Authority=Developer ID Application:") for line in lines),
+            "hardenedRuntime": "runtime" in flags,
+            "secureTimestampListed": "Timestamp" in fields, "entitlementKeys": sorted(actual),
+        }
+
+    declared = plistlib.loads((app / "Contents/Info.plist").read_bytes())["LSMinimumSystemVersion"]
+    if declared != manifest["target"]["minimumMacOS"]:
+        raise ValueError("The bundle and its manifest declare different macOS minimums")
+    vtool = tool_output("/usr/bin/xcrun", "--find", "vtool")
+
+    def inspect(path):
+        load = tool_output(vtool, "-arch", "arm64", "-show-build", str(app / path))
+        build = re.search(r"(?m)^\s+platform MACOS\s*\n\s+minos (\d+(?:\.\d+)+)", load)
+        if not build and "LC_VERSION_MIN_MACOSX" in load:
+            build = re.search(r"(?m)^\s+version (\d+(?:\.\d+)+)$", load)
+        if not build:
+            raise ValueError(f"The arm64 Mach-O macOS deployment target is unavailable: {path}")
+        return path, build[1]
+
+    native_linkage = manifest["linkedNativeLibraries"]
+    for path, loads in native_linkage.items():
+        for entry in loads:
+            dependency = entry.split(" (", 1)[0]
+            if dependency.startswith("/") and not dependency.startswith(("/usr/lib/", "/System/Library/")):
+                raise ValueError(f"A packaged Mach-O has a non-system absolute dependency: {path}")
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        targets = dict(pool.map(inspect, sorted(native_linkage)))
+    def version_key(version):
+        parts = tuple(int(part) for part in version.split("."))
+        return parts + (0,) * (3 - len(parts))
+
+    if not targets or any(version_key(v) > version_key(declared) for v in targets.values()):
+        raise ValueError("A packaged Mach-O target exceeds the app's declared macOS minimum")
+    pending = sorted(component for component, record in manifest["components"].items()
+                     if record["redistribution"]["status"] != "approved")
+    write_bytes(report, json_bytes({
+        "format": "themegrade-static-distribution-audit-1", "build": manifest["build"],
+        "catalogueSHA256": sha256(catalog), "strictSignatureAndInventoryVerified": True,
+        "signatures": signatures, "declaredMinimumMacOS": declared, "arm64MachOTargets": targets,
+        "componentRedistributionReviewPending": pending, "recordedReleaseChecks": manifest["releaseChecks"],
+    }))
 
 
 def development_inventory(root, site, tracking):
@@ -448,6 +520,10 @@ def main():
     stage_python.add_argument("root", type=Path)
     stage_python.add_argument("destination", type=Path)
     commands.add_parser("verify-manifest").add_argument("app", type=Path)
+    audit = commands.add_parser("audit-distribution")
+    audit.add_argument("app", type=Path)
+    audit.add_argument("catalog", type=Path)
+    audit.add_argument("report", type=Path)
     manifest = commands.add_parser("manifest")
     manifest.add_argument("app", type=Path)
     manifest.add_argument("root", type=Path)
@@ -467,6 +543,8 @@ def main():
         verify_checksums(args.app, args.catalog)
     elif args.command == "verify-manifest":
         verify_manifest(args.app)
+    elif args.command == "audit-distribution":
+        audit_distribution(args.app, args.catalog, args.report)
     elif args.command == "prune-wheel-bytecode":
         remove_local_bytecode(args.dependencies)
     elif args.command in ("verify-inputs", "fetch-cpython", "stage-cpython"):
