@@ -13,7 +13,7 @@ extension VideoStudio {
         guard let source, let clip, let project, let recipe, let record = studio.asset, let state = studio.coordinator,
               let renderer = studio.renderer else { return }
         stop()
-        let preserveAudio = self.preserveAudio
+        let audioTrack = preserveAudio ? source.audio : nil
         do {
             let geometry = try VideoOutputGeometry(sourceWidth: source.orientedWidth, sourceHeight: source.orientedHeight,
                                                    review: preset == .reviewH264)
@@ -23,7 +23,7 @@ extension VideoStudio {
             panel.nameFieldStringValue = source.url.deletingPathExtension().lastPathComponent + "-" +
                 clip.id.uuidString.suffix(8) + "-" + recipeDigest.prefix(8) + "." + preset.fileExtension
             let conversion = preset == .reviewH264 && reviewCFR
-            if preserveAudio && source.audio?.supported == false {
+            if audioTrack?.supported == false {
                 throw VideoMediaError.unsupported("The source audio layout or rate is unsupported. Choose video-only export explicitly.")
             }
             let samples = source.frameIndex.samples
@@ -40,22 +40,25 @@ extension VideoStudio {
             let estimate: String
             if preset == .reviewH264 {
                 let videoRate = max(4_000_000, (pixelCount * rate * 0.12).rounded())
-                estimate = ByteCountFormatter.string(fromByteCount: Int64((videoRate + 192_000) * duration / 8 * 1.1),
+                let audioRate = audioTrack.map { $0.channels == 1 ? 96_000.0 : 192_000.0 } ?? 0
+                estimate = ByteCountFormatter.string(fromByteCount: Int64((videoRate + audioRate) * duration / 8 * 1.1),
                                                       countStyle: .file)
             } else {
-                let pcm = preserveAudio ? Double((source.audio?.sampleRate ?? 0) * (source.audio?.channels ?? 0) * 3) : 0
+                let pcm = audioTrack.map { Double($0.sampleRate * $0.channels * 3) } ?? 0
                 estimate = ByteCountFormatter.string(fromByteCount: Int64(pixelCount * 2.5 * Double(frames) + pcm * duration),
                                                       countStyle: .file)
             }
+            let audioSummary = source.audio == nil ? "No source audio"
+                : (audioTrack == nil ? "Video only" : "Preserve audio programme")
             panel.message = "\(geometry.contentWidth) × \(geometry.contentHeight) · SDR Rec.709 · " +
                 (conversion ? "24 fps sample hold" : "Preserve source timing") + " · " +
-                (preserveAudio ? "Preserve audio programme" : "Video only") +
+                audioSummary +
                 (preset == .reviewH264 ? "\nEstimated output: " : "\nUncompressed planning size: ") + estimate
             panel.chooseWorkspaceURL { [weak self] target in
                 guard let self, self.selectionMatches, self.clip?.id == clip.id, self.operation == nil else { return }
                 do {
                     let options = VideoEncodeOptions(width: geometry.width, height: geometry.height,
-                        range: CMTimeRange(start: start, end: end), preset: preset, preserveAudio: preserveAudio,
+                        range: CMTimeRange(start: start, end: end), preset: preset, preserveAudio: audioTrack != nil,
                         expectedFrameRateNumerator: n, expectedFrameRateDenominator: d,
                         timing: conversion ? .cfrSampleHold(numerator: 24, denominator: 1) : .preserveSource,
                         sourcePixelFormat: source.decoderPixelFormat,
@@ -70,13 +73,13 @@ extension VideoStudio {
                             (Double(geometry.width * geometry.height) * Double(n) / Double(d) * 0.12).rounded())),
                         "expected_frame_rate": rateJSON, "gop_frames": .number(master ? 1 : ceil(2 * Double(n) / Double(d)))
                     ])
-                    let audio: JSONValue = preserveAudio ? source.audio.map { audio in
+                    let audio: JSONValue = audioTrack.map { audio in
                         .object(["codec": .string(master ? "pcm_s24le" : "aac_lc"), "sample_rate": .number(Double(audio.sampleRate)),
                                  "channels": .number(Double(audio.channels)), "channel_layout": .string(audio.channels == 1 ? "mono" : "stereo"),
                                  "bitrate_bps": master ? .null : .number(audio.channels == 1 ? 96_000 : 192_000),
                                  "source_priming_policy": .string("trim_source_metadata"),
                                  "sample_boundary_rounding": .string("nearest_ties_away")])
-                    } ?? .null : .null
+                    } ?? .null
                     let output = OutputBinding(preset: preset.rawValue, outputProfile: .rec709, mediaKind: "video",
                         container: master ? "mov" : "mp4", contentWidth: geometry.contentWidth, contentHeight: geometry.contentHeight,
                         encodedWidth: geometry.width, encodedHeight: geometry.height, alphaPolicy: "opaque", background: nil,

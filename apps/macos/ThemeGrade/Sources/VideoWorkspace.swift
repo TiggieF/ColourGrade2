@@ -171,7 +171,11 @@ struct VideoWorkspace: View {
                             Text("Frames \(video.rangeStart + 1)–\(video.rangeEnd ?? video.frameCount)").font(.caption)
                         }
                         Divider()
-                        Toggle("Preserve source audio", isOn: $video.preserveAudio)
+                        if video.source?.audio == nil {
+                            Text("No source audio").font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            Toggle("Preserve source audio", isOn: $video.preserveAudio)
+                        }
                         Toggle("Review copy at 24 fps CFR", isOn: $video.reviewCFR)
                         if video.reviewCFR { Text("Review export may repeat or drop frames.").font(.caption).foregroundStyle(.secondary) }
                         Divider()
