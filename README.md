@@ -33,3 +33,8 @@ tools/themegrade smoke-video "$PWD"/.build/video-fixtures/{cfr-h264.mp4,prores-h
 Run `tools/themegrade benchmark-video /path/to/tagged-sdr-clip.mp4` for three ProRes master exports. It retains the verified masters and timing, memory and thermal-state logs under `.build/benchmark-video.*`. Run `tools/themegrade benchmark-video-preview /path/to/tagged-sdr-clip.mp4` to measure warm draft updates and uncached seeks through the native viewer model.
 
 Product stage and acceptance decisions live in [the specification](docs/spec/00_START_HERE.md). Use [the handoff](themegrade-spec/17_CODEX_HANDOFF.md) for the active checkpoint and [development evidence](docs/development-evidence.md) for verified results.
+
+
+## Local macOS checkouts
+
+The repository and the archived P2 build live in this folder. On the development Mac, the current P0–P4 integration checkout is under `.worktrees/colourGrade-p0-p4`. Run current build commands from that checkout. The handoff identifies the verified app bundle and any in-progress worktrees.
