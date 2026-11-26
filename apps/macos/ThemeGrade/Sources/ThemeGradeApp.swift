@@ -502,21 +502,18 @@ struct Workspace: View {
                     case .result: viewerPhoto(studio.resultImage)
                     case .reference: viewerPhoto(studio.referenceImage)
                     case .split:
-                        viewerPhoto(studio.resultImage)
-                        viewerPhoto(studio.originalImage)
-                            .clipShape(.rect)
-                            .mask(alignment: .leading) {
-                                Rectangle().frame(width: canvas.size.width * studio.comparisonPosition)
+                        if let original = studio.originalImage, let result = studio.resultImage {
+                            viewerPhoto(result, comparison: .init(original: original, fraction: studio.comparisonPosition))
+                            VStack {
+                                Spacer()
+                                Slider(value: $studio.comparisonPosition, in: 0...1)
+                                    .accessibilityLabel("Before and after divider")
+                                    .accessibilityValue(Text("\(Int((studio.comparisonPosition * 100).rounded())) percent"))
+                                    .frame(maxWidth: 220)
+                                    .padding(12)
                             }
-                        Rectangle().fill(.white.opacity(0.85)).frame(width: 1)
-                            .position(x: canvas.size.width * studio.comparisonPosition, y: canvas.size.height / 2)
-                            .accessibilityHidden(true)
-                        VStack { Spacer()
-                            Slider(value: $studio.comparisonPosition, in: 0...1)
-                                .accessibilityLabel("Before and after divider")
-                                .accessibilityValue(Text("\(Int(studio.comparisonPosition * 100)) percent"))
-                                .frame(maxWidth: 220)
-                                .padding(12)
+                        } else {
+                            viewerPhoto(studio.resultImage ?? studio.originalImage)
                         }
                     }
                     if showSafeArea {
@@ -546,14 +543,16 @@ struct Workspace: View {
         }
     }
 
-    @ViewBuilder private func viewerPhoto(_ image: CGImage?) -> some View {
+    @ViewBuilder private func viewerPhoto(_ image: CGImage?, comparison: StillPreview.Comparison? = nil) -> some View {
         if let image {
+            let preview = StillPreview(image: image, sourcePixels: studio.fullResolution, comparison: comparison)
             if studio.fullResolution {
                 ScrollView([.horizontal, .vertical]) {
-                    Image(decorative: image, scale: 1).interpolation(.none)
+                    preview
                 }
+                .defaultScrollAnchor(.center)
             } else {
-                Image(decorative: image, scale: 1).resizable().scaledToFit()
+                preview
             }
         }
     }
