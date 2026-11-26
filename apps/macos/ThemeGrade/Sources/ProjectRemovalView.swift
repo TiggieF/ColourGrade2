@@ -1,0 +1,53 @@
+import SwiftUI
+import ThemeGradePersistence
+
+struct ProjectRemovalButton: View {
+    let studio: Studio
+    let project: ProjectRecord
+    let busy: Bool
+    @State private var confirmation: ProjectRecord?
+
+    var body: some View {
+        Menu {
+            Button("Remove Project…", role: .destructive) { confirmation = project }
+                .disabled(busy)
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .accessibilityLabel("Actions for \(project.name)")
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .alert("Remove Project?", isPresented: Binding(
+            get: { confirmation != nil },
+            set: { if !$0 { confirmation = nil } }
+        ), presenting: confirmation) { reviewed in
+            Button("Remove Project", role: .destructive) { studio.removeProject(reviewed) }
+                .disabled(busy)
+            Button("Cancel", role: .cancel) {}
+        } message: { reviewed in
+            Text("“\(reviewed.name)” will be removed from the library. Original files, managed copies, and saved evidence will be kept.")
+        }
+    }
+}
+
+extension Studio {
+    func removeProject(_ reviewed: ProjectRecord) {
+        perform { coordinator in
+            defer { refreshLibrary() }
+            _ = try coordinator.removeProject(projectID: reviewed.id, expectedRevision: reviewed.revision)
+            finalCutAudioBundles[reviewed.id] = nil
+            if project?.id == reviewed.id {
+                cancelAnalysis()
+                project = nil
+                clips = []
+                finalCutTimeline = nil
+                profileRequest = nil
+                pendingRemember = nil
+                clearClip()
+                clearReferenceDisplay()
+                refreshExamples()
+            }
+            status = "Removed “\(reviewed.name)” from the library."
+        }
+    }
+}

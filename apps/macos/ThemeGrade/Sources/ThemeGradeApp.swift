@@ -364,10 +364,14 @@ struct Workspace: View {
                 List {
                     Section("Projects") {
                         ForEach(studio.projects, id: \.id) { item in
-                            Button { showingSettings = false; studio.selectProject(item.id) } label: {
-                                Label(item.name, systemImage: studio.project?.id == item.id ? "folder.fill" : "folder")
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }.buttonStyle(.plain)
+                            HStack {
+                                Button { showingSettings = false; studio.selectProject(item.id) } label: {
+                                    Label(item.name, systemImage: studio.project?.id == item.id ? "folder.fill" : "folder")
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }.buttonStyle(.plain)
+                                ProjectRemovalButton(studio: studio, project: item,
+                                    busy: studio.project?.id == item.id && (studio.isBusy || video.operation != nil))
+                            }
                         }
                     }
                     if let timeline = studio.finalCutTimeline {

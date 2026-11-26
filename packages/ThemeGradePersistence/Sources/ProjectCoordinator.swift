@@ -17,6 +17,7 @@ struct Mutation {
     var candidates: [String: UUID] = [:]
     var semantic = false
     var projectEvent: (id: UUID, payloadDigest: String)?
+    var removesProject = false
 }
 
 public final class ProjectCoordinator {
@@ -201,6 +202,15 @@ public final class ProjectCoordinator {
                 let resultThemeID = themeID ?? existing?.themeID ?? change.bindings["theme"]
                 let afterVersion = try projectID.flatMap { try findProject($0)?.themeVersionID }
                     ?? resultThemeID.flatMap { try findTheme($0)?.currentVersionID }
+                if change.removesProject {
+                    guard let projectID, let afterRevision, change.semantic,
+                          try db.execute("""
+                              UPDATE projects SET deleted_at=?,active_reference_selection_version_id=NULL
+                              WHERE id=? AND project_revision=? AND deleted_at IS NULL
+                              """, [.text(now), .uuid(projectID), .int(afterRevision)]) == 1 else {
+                        throw PersistenceError.conflict("The project is no longer available for removal")
+                    }
+                }
                 let ids = Set(change.bindings.values).union(change.candidates.values)
                 let receipt = CommandReceipt(commandID: commandID, commandDigest: commandDigest, projectID: projectID,
                                              beforeRevision: beforeRevision, afterRevision: afterRevision,
@@ -247,6 +257,21 @@ public final class ProjectCoordinator {
 
     public func projects() throws -> [ProjectRecord] {
         try locked { try db.query("SELECT * FROM projects WHERE deleted_at IS NULL ORDER BY updated_at DESC,id").map(decodeProject) }
+    }
+
+    /// Removes the project from the live library and preserves its historical evidence and source files.
+    public func removeProject(projectID: UUID, expectedRevision: Int64,
+                              commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
+        try mutation(commandID: commandID, type: "RemoveProject", projectID: projectID, expectedRevision: expectedRevision,
+                     payload: [:]) { _, _ in
+            let activeJobs = try db.query("""
+                SELECT 1 FROM jobs WHERE project_id=? AND state IN ('queued','running','cancel_requested') LIMIT 1
+                """, [.uuid(projectID)])
+            guard activeJobs.isEmpty else {
+                throw PersistenceError.conflict("Finish or cancel the project's active jobs before removing it")
+            }
+            return Mutation(bindings: ["project": projectID], semantic: true, removesProject: true)
+        }
     }
 
     func decodeTheme(_ row: SQLRow) throws -> ThemeRecord {

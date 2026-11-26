@@ -212,7 +212,9 @@ extension ProjectCoordinator {
         try locked {
             let row = try required("""
                 SELECT m.source_start_ticks,m.source_end_ticks,m.source_timescale FROM clip_instances c
-                JOIN clip_mapping_versions m ON m.id=c.current_mapping_version_id AND m.clip_instance_id=c.id WHERE c.id=?
+                JOIN projects p ON p.id=c.project_id
+                JOIN clip_mapping_versions m ON m.id=c.current_mapping_version_id AND m.clip_instance_id=c.id
+                WHERE c.id=? AND p.deleted_at IS NULL
                 """, [.uuid(clipID)], label: "Current clip source range")
             return try RationalRange(start: RationalTime(ticks: row.int("source_start_ticks"), timescale: Int32(row.int("source_timescale"))),
                                      end: RationalTime(ticks: row.int("source_end_ticks"), timescale: Int32(row.int("source_timescale"))))

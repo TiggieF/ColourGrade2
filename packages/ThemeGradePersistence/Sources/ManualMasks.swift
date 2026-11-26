@@ -421,8 +421,11 @@ extension ProjectCoordinator {
 
     func validatedMaskOccurrence(projectID: UUID, frame: ManualMaskFrame,
                                  requireCurrentMapping: Bool = true) throws -> AssetRecord {
-        let clip = try required("SELECT source_asset_id,current_mapping_version_id FROM clip_instances WHERE id=? AND project_id=?",
-                                [.uuid(frame.clipID), .uuid(projectID)], label: "Mask occurrence")
+        let clip = try required("""
+            SELECT c.source_asset_id,c.current_mapping_version_id FROM clip_instances c
+            JOIN projects p ON p.id=c.project_id
+            WHERE c.id=? AND p.id=? AND (p.deleted_at IS NULL OR ?=0)
+            """, [.uuid(frame.clipID), .uuid(projectID), .int(requireCurrentMapping ? 1 : 0)], label: "Mask occurrence")
         guard (!requireCurrentMapping || clip["current_mapping_version_id"].id == frame.mappingID),
               clip["source_asset_id"].id == frame.sourceAssetID else {
             throw PersistenceError.conflict("The video occurrence changed. Select the frame again.")

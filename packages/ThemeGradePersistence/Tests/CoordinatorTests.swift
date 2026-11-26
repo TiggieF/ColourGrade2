@@ -6,6 +6,120 @@ import UniformTypeIdentifiers
 import XCTest
 
 final class CoordinatorTests: XCTestCase {
+    func testRemoveProjectPreservesLinkedSourceAndHistoricalThemeEvidence() throws {
+        try withTemporaryLibrary { root in
+            let originals = root.appending(path: "Originals")
+            try FileManager.default.createDirectory(at: originals, withIntermediateDirectories: false)
+            let library = root.appending(path: "Library")
+            let state = try ProjectCoordinator(root: library)
+            let fixture = try importFixture(state, root: originals)
+            let grade = fixture.clip.workingGradeID
+            let remembered = try state.rememberGrade(projectID: fixture.project.id, expectedRevision: 2,
+                                                     clipID: fixture.clip.id, gradeID: grade,
+                                                     sourcePreview: fixture.png, resultPreview: fixture.png,
+                                                     descriptor: Data("{}".utf8))
+            XCTAssertEqual(remembered.state, .succeeded)
+            let theme = try state.theme(id: fixture.project.themeID)
+            let other = try state.createProject(name: "Keep this project", themeID: theme.id)
+            let project = try state.project(id: fixture.project.id)
+            let commandID = ProjectCoordinator.newID()
+            let removed = try state.removeProject(projectID: project.id, expectedRevision: project.revision,
+                                                  commandID: commandID)
+            XCTAssertEqual(removed.beforeRevision, project.revision)
+            XCTAssertEqual(removed.afterRevision, project.revision + 1)
+
+            let reopened = try ProjectCoordinator(root: library)
+            XCTAssertEqual(try reopened.removeProject(projectID: project.id, expectedRevision: project.revision,
+                                                      commandID: commandID), removed)
+            XCTAssertEqual(try reopened.projects(), [other])
+            XCTAssertThrowsError(try reopened.project(id: project.id))
+            XCTAssertTrue(try reopened.clips(projectID: project.id).isEmpty)
+            XCTAssertThrowsError(try reopened.clip(id: fixture.clip.id))
+            XCTAssertThrowsError(try reopened.clipSourceRange(clipID: fixture.clip.id))
+            XCTAssertThrowsError(try reopened.pinTheme(projectID: project.id, expectedRevision: project.revision + 1,
+                                                       themeID: theme.id, themeVersionID: theme.currentVersionID))
+            XCTAssertEqual(try Data(contentsOf: fixture.sourceURL), fixture.png)
+            XCTAssertEqual(try reopened.sourceData(assetID: fixture.clip.sourceAssetID), fixture.png)
+            XCTAssertEqual(try reopened.recipe(gradeID: grade), fixture.recipe)
+            XCTAssertEqual(try reopened.approvedExamples(themeID: theme.id,
+                                                         versionID: theme.currentVersionID).map(\.gradeID), [grade])
+            try reopened.verifyIntegrity()
+        }
+    }
+
+    func testRemoveProjectRejectsActiveJobsAndRetiredExportsCannotRetry() throws {
+        try withTemporaryLibrary { root in
+            let state = try ProjectCoordinator(root: root)
+            let theme = try state.createTheme(name: "Summer")
+            let project = try state.createProject(name: "Export owner", themeID: theme.id)
+            let export = try state.enqueueJob(projectID: project.id, expectedRevision: project.revision,
+                                              method: "export", input: Data())
+            let commandID = ProjectCoordinator.newID()
+            func remove() throws -> CommandReceipt {
+                try state.removeProject(projectID: project.id, expectedRevision: project.revision,
+                                        commandID: commandID)
+            }
+
+            XCTAssertThrowsError(try remove())
+            XCTAssertEqual(try state.project(id: project.id), project)
+            XCTAssertEqual(try state.jobState(export), .queued)
+            XCTAssertEqual(try state.startJob(export), .running)
+            XCTAssertThrowsError(try remove())
+            XCTAssertEqual(try state.cancelJob(export), .cancelRequested)
+            XCTAssertThrowsError(try remove())
+            XCTAssertEqual(try state.finishJob(export), .cancelled)
+            _ = try remove()
+
+            XCTAssertEqual(try state.jobState(export), .cancelled)
+            XCTAssertThrowsError(try state.retryJob(export))
+            XCTAssertThrowsError(try state.enqueueJob(projectID: project.id, expectedRevision: project.revision + 1,
+                                                       method: "analysis.probe", input: Data()))
+        }
+    }
+
+    func testRemoveProjectRollsBackAndRetainsManagedCopySharedByAnotherProject() throws {
+        try withTemporaryLibrary { root in
+            var shouldFail = false
+            let state = try ProjectCoordinator(root: root) { checkpoint in
+                if shouldFail, checkpoint == .beforeCommandCommit { throw PersistenceError.diskFull }
+            }
+            let fixture = try importFixture(state, root: root, managed: true)
+            let other = try state.createProject(name: "Uses the same bytes", themeID: fixture.project.themeID)
+            let input = StillAssetInput(url: fixture.sourceURL, width: 2, height: 2, profile: .sRGB, managed: true)
+            let recipe = RecipeV1(sourceAssetID: input.id, clipInstanceID: input.clipID, inputProfileID: .sRGB)
+            _ = try state.importStill(projectID: other.id, expectedRevision: other.revision, asset: input, recipe: recipe)
+            let sharedURL = try state.sourceURL(assetID: input.id)
+            XCTAssertEqual(sharedURL, try state.sourceURL(assetID: fixture.clip.sourceAssetID))
+            XCTAssertNotEqual(sharedURL.path, fixture.sourceURL.path)
+
+            let current = try state.project(id: fixture.project.id)
+            let commandID = ProjectCoordinator.newID()
+            XCTAssertThrowsError(try state.removeProject(projectID: current.id, expectedRevision: current.revision - 1,
+                                                         commandID: commandID)) {
+                XCTAssertEqual($0 as? PersistenceError, .stale(expected: 1, actual: 2))
+            }
+            shouldFail = true
+            XCTAssertThrowsError(try state.removeProject(projectID: current.id, expectedRevision: current.revision,
+                                                         commandID: commandID)) {
+                XCTAssertEqual($0 as? PersistenceError, .diskFull)
+            }
+            let reopened = try ProjectCoordinator(root: root)
+            XCTAssertEqual(try reopened.project(id: current.id), current)
+            XCTAssertEqual(try reopened.clips(projectID: current.id), [fixture.clip])
+            XCTAssertEqual(try Data(contentsOf: sharedURL), fixture.png)
+            _ = try reopened.removeProject(projectID: current.id, expectedRevision: current.revision, commandID: commandID)
+            XCTAssertThrowsError(try reopened.removeProject(projectID: current.id, expectedRevision: current.revision + 1,
+                                                            commandID: commandID)) {
+                XCTAssertEqual($0 as? PersistenceError, .conflict("IDEMPOTENCY_MISMATCH"))
+            }
+            XCTAssertEqual(try reopened.projects().map(\.id), [other.id])
+            XCTAssertEqual(try reopened.sourceData(assetID: input.id), fixture.png)
+            XCTAssertEqual(try Data(contentsOf: fixture.sourceURL), fixture.png)
+            XCTAssertEqual(try Data(contentsOf: sharedURL), fixture.png)
+            try reopened.verifyIntegrity()
+        }
+    }
+
     func testProjectReopensWithSameSemanticRevision() throws {
         try withTemporaryLibrary { root in
             let coordinator = try ProjectCoordinator(root: root)
@@ -552,14 +666,14 @@ final class CoordinatorTests: XCTestCase {
         try test(root)
     }
 
-    private func importFixture(_ state: ProjectCoordinator, root: URL) throws
+    private func importFixture(_ state: ProjectCoordinator, root: URL, managed: Bool = false) throws
     -> (project: ProjectRecord, clip: ClipRecord, recipe: RecipeV1, png: Data, sourceURL: URL) {
         let theme = try state.createTheme(name: "Summer")
         let project = try state.createProject(name: "First still", themeID: theme.id)
         let url = root.appending(path: "Original.png")
         let png = try fixturePNG()
         try png.write(to: url)
-        let input = StillAssetInput(url: url, width: 2, height: 2, profile: .sRGB)
+        let input = StillAssetInput(url: url, width: 2, height: 2, profile: .sRGB, managed: managed)
         let recipe = RecipeV1(sourceAssetID: input.id, clipInstanceID: input.clipID, inputProfileID: .sRGB)
         let imported = try state.importStill(projectID: project.id, expectedRevision: 1, asset: input, recipe: recipe)
         XCTAssertEqual(imported.afterRevision, 2)
