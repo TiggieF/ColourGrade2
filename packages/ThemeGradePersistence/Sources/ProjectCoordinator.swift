@@ -10,6 +10,8 @@ public enum PersistenceCheckpoint: Sendable, Equatable {
     case afterVideoPublication
     case afterEditorPublication
     case afterTrackingCapture
+    case afterManagedCopyRetirementIntent
+    case afterManagedCopyUnlink
 }
 
 struct Mutation {
@@ -26,7 +28,7 @@ public final class ProjectCoordinator {
     let root: URL
     let detachedExportAttempts: Set<UUID>
     let faultInjector: ((PersistenceCheckpoint) throws -> Void)?
-    private let lock = NSRecursiveLock()
+    private let maintenance: LibraryMaintenance
 
     public static var databaseSchemaVersion: Int64 { PersistenceSchema.version }
     public static var sqliteVersion: String { String(cString: sqlite3_libversion()) }
@@ -38,18 +40,25 @@ public final class ProjectCoordinator {
         self.faultInjector = faultInjector
         try FileManager.default.createDirectory(at: self.root, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
-        db = try LibraryMigration.open(root: self.root, faultInjector: faultInjector)
-        store = try ContentStore(root: self.root)
-        detachedExportAttempts = try LibraryBackup.detachedExportAttempts(at: self.root)
-        try recoverVideoExports()
-        try recoverFCPXMLReturns()
-        try recoverInterruptedJobs()
+        let maintenance = try LibraryMaintenance(root: self.root)
+        self.maintenance = maintenance
+        let libraryRoot = self.root
+        (db, store, detachedExportAttempts) = try maintenance.withLock {
+            let database = try LibraryMigration.open(root: libraryRoot, faultInjector: faultInjector)
+            let content = try ContentStore(root: libraryRoot, directory: maintenance.directory)
+            let attempts = try LibraryBackup.detachedExportAttempts(at: libraryRoot)
+            return (database, content, attempts)
+        }
+        try locked {
+            try recoverManagedCopyRetirements()
+            try recoverVideoExports()
+            try recoverFCPXMLReturns()
+            try recoverInterruptedJobs()
+        }
     }
 
-    func locked<T>(_ work: () throws -> T) rethrows -> T {
-        lock.lock()
-        defer { lock.unlock() }
-        return try work()
+    func locked<T>(_ work: () throws -> T) throws -> T {
+        try maintenance.withLock(work)
     }
 
     static func timestamp() -> String {
@@ -81,7 +90,9 @@ public final class ProjectCoordinator {
 
     @discardableResult
     func register(_ data: Data, mediaType: String, role: String, at now: String) throws -> String {
-        let digest = try store.put(data)
+        let digest = ContentDigest.sha256(data)
+        try prepareBlobPublication(digest)
+        _ = try store.put(data)
         try faultInjector?(.installedBlob)
         try db.execute("""
             INSERT OR IGNORE INTO blob_records(sha256,byte_length,media_type,role,created_at) VALUES(?,?,?,?,?)
@@ -107,7 +118,7 @@ public final class ProjectCoordinator {
 
     public func artifact(digest: String) throws -> Data {
         try locked {
-            let row = try required("SELECT byte_length FROM blob_records WHERE sha256=?", [.text(digest)], label: "Artifact \(digest)")
+            let row = try required("SELECT byte_length FROM available_blob_records WHERE sha256=?", [.text(digest)], label: "Artifact \(digest)")
             let length = try row.int("byte_length")
             let bytes = try store.get(digest, maxBytes: length)
             guard bytes.count == length else { throw PersistenceError.corrupt("Artifact length mismatch") }
@@ -122,6 +133,7 @@ public final class ProjectCoordinator {
             for child in dependencies { _ = try artifact(digest: child) }
             return try db.transaction {
                 let digest = try register(data, mediaType: mediaType, role: role, at: Self.timestamp())
+                try db.execute("INSERT OR IGNORE INTO independently_retained_blobs(sha256) VALUES(?)", [.text(digest)])
                 for child in dependencies { try edge(digest, child, role: "dependency") }
                 return digest
             }
@@ -161,6 +173,9 @@ public final class ProjectCoordinator {
         let commandDigest = ContentDigest.sha256(try CanonicalJSON.encode(envelope))
         return try locked {
             try db.transaction {
+                guard try db.query("SELECT 1 FROM managed_copy_retirements WHERE command_id=?", [.uuid(commandID)]).isEmpty else {
+                    throw PersistenceError.conflict("IDEMPOTENCY_MISMATCH")
+                }
                 if let previous = try db.query("SELECT command_sha256,result_sha256 FROM command_results WHERE command_id=?",
                                                [.uuid(commandID)]).first {
                     guard try previous.text("command_sha256") == commandDigest else {
@@ -323,8 +338,9 @@ public final class ProjectCoordinator {
 
     public func verifyIntegrity() throws {
         try locked {
+            try recoverManagedCopyRetirements()
             try db.verify()
-            for row in try db.query("SELECT sha256,byte_length FROM blob_records ORDER BY sha256") {
+            for row in try db.query("SELECT sha256,byte_length FROM available_blob_records ORDER BY sha256") {
                 try store.verifyObject(row.text("sha256"), length: row.int("byte_length"))
             }
             for row in try db.query("SELECT id FROM grade_versions") {
@@ -363,6 +379,7 @@ public final class ProjectCoordinator {
 
     public func makeBackup(to destination: URL) throws {
         try locked {
+            try recoverManagedCopyRetirements()
             try LibraryBackup.publish(from: db, store: store, to: destination)
         }
     }

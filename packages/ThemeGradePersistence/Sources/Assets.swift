@@ -81,9 +81,14 @@ extension ProjectCoordinator {
             let original = try asset(id: assetID)
             for location in try sourceLocations(assetID) {
                 try Task.checkCancellation()
-                guard let url = try? sourceLocationURL(row: location),
-                      let actual = try? fingerprintFile(url),
-                      actual.length == original.byteLength, actual.digest == original.sha256 else { continue }
+                guard let url = try? sourceLocationURL(row: location) else { continue }
+                if location["locator_kind"].string == "managed" {
+                    guard url.lastPathComponent == original.sha256,
+                          (try? store.verifyObject(original.sha256, length: original.byteLength)) != nil else { continue }
+                } else {
+                    guard let actual = try? fingerprintFile(url),
+                          actual.length == original.byteLength, actual.digest == original.sha256 else { continue }
+                }
                 return url
             }
             try Task.checkCancellation()
@@ -92,8 +97,13 @@ extension ProjectCoordinator {
     }
 
     func sourceLocations(_ assetID: UUID) throws -> [SQLRow] {
-        try db.query("SELECT * FROM source_locations WHERE source_asset_id=? ORDER BY last_verified_at DESC,id DESC",
-                     [.uuid(assetID)])
+        try db.query("""
+            SELECT l.* FROM source_locations l
+            WHERE l.source_asset_id=? AND (l.locator_kind<>'managed' OR NOT EXISTS (
+                SELECT 1 FROM managed_copy_retirements r WHERE r.sha256=l.verified_sha256 AND r.state='retired'
+            ))
+            ORDER BY l.last_verified_at DESC,l.id DESC
+            """, [.uuid(assetID)])
     }
 
     func fingerprintFile(_ url: URL) throws -> (digest: String, length: Int64) {

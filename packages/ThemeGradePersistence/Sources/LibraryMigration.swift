@@ -29,7 +29,8 @@ enum LibraryMigration {
                     }
                     try db.script(PersistenceSchema.migration1)
                     try db.script(PersistenceSchema.migration2)
-                case 1:
+                    try db.script(PersistenceSchema.migration3)
+                case 1, 2:
                     let source = try SQLiteConnection(url: url, readOnly: true)
                     let backups = root.appending(path: ".migration-backups", directoryHint: .isDirectory)
                     if mkdir(backups.path, 0o700) != 0 && errno != EEXIST {
@@ -37,9 +38,10 @@ enum LibraryMigration {
                     }
                     try LibraryBackup.syncDirectory(backups)
                     try LibraryBackup.syncDirectory(root)
-                    let destination = backups.appending(path: "schema-1-\(UUID().uuidString)", directoryHint: .isDirectory)
+                    let destination = backups.appending(path: "schema-\(liveVersion)-\(UUID().uuidString)", directoryHint: .isDirectory)
                     try LibraryBackup.publish(from: source, store: ContentStore(root: root, create: false), to: destination)
-                    try db.script(PersistenceSchema.migration2)
+                    if liveVersion == 1 { try db.script(PersistenceSchema.migration2) }
+                    try db.script(PersistenceSchema.migration3)
                     try faultInjector?(.beforeMigrationCommit)
                 default:
                     break
@@ -65,6 +67,10 @@ extension SQLiteConnection {
             SELECT attempt_id,stage_device,stage_inode,output_device,output_inode,output_sha256,receipt FROM native_export_stages LIMIT 0;
             SELECT job_id,attempt_id,parent_bookmark,output_name,stage_name,stage_device,stage_inode,manifest_sha256
                 FROM fcpxml_return_publications LIMIT 0;
+            SELECT command_id,project_id,source_asset_id,sha256,byte_length,external_location_id,device,inode,
+                birth_seconds,birth_nanoseconds,state,failure FROM managed_copy_retirements LIMIT 0;
+            SELECT sha256 FROM independently_retained_blobs LIMIT 0;
+            SELECT sha256,byte_length FROM available_blob_records LIMIT 0;
             """)
     }
 

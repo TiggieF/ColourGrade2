@@ -1,6 +1,6 @@
 // Migration 1. The normative DDL comes from specification 09, sections 3–4.
 enum PersistenceSchema {
-    static let version: Int64 = 2
+    static let version: Int64 = 3
     static let migration1 = """
     CREATE TABLE blob_records(
       sha256 TEXT PRIMARY KEY CHECK(length(sha256)=64 AND sha256 NOT GLOB '*[^0-9a-f]*'),
@@ -635,4 +635,33 @@ enum PersistenceSchema {
     ) STRICT;
     PRAGMA user_version=2;
     """
+
+    static let migration3 = """
+    CREATE TABLE managed_copy_retirements(
+        command_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id),
+        source_asset_id TEXT NOT NULL REFERENCES source_assets(id),
+        sha256 TEXT NOT NULL REFERENCES blob_records(sha256),
+        byte_length INTEGER NOT NULL CHECK(byte_length>=0),
+        external_location_id TEXT NOT NULL REFERENCES source_locations(id),
+        device INTEGER NOT NULL,
+        inode INTEGER NOT NULL,
+        birth_seconds INTEGER NOT NULL,
+        birth_nanoseconds INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('pending','retired','cancelled','reactivated')),
+        failure TEXT,
+        CHECK((state='cancelled')=(failure IS NOT NULL))
+    ) STRICT;
+    CREATE UNIQUE INDEX managed_copy_active_retirement ON managed_copy_retirements(sha256)
+      WHERE state IN ('pending','retired');
+    CREATE TABLE independently_retained_blobs(
+        sha256 TEXT PRIMARY KEY REFERENCES blob_records(sha256)
+    ) STRICT;
+    CREATE VIEW available_blob_records AS
+      SELECT b.* FROM blob_records b WHERE NOT EXISTS (
+        SELECT 1 FROM managed_copy_retirements r WHERE r.sha256=b.sha256 AND r.state='retired'
+      );
+    PRAGMA user_version=3;
+    """
+
 }

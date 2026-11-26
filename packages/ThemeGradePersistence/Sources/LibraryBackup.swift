@@ -59,10 +59,14 @@ enum LibraryBackup {
         guard fsync(parentFD) == 0 else { throw fileError("The backup directory could not be synchronized") }
     }
 
+    private static func blobCatalogue(_ database: SQLiteConnection) throws -> String {
+        try database.schemaVersion() >= 3 ? "available_blob_records" : "blob_records"
+    }
+
     private static func requireSpace(for source: SQLiteConnection, at destination: URL) throws {
         let pages = try source.query("PRAGMA page_count").first?["page_count"].integer ?? 0
         let pageSize = try source.query("PRAGMA page_size").first?["page_size"].integer ?? 0
-        let bytes = try source.query("SELECT COALESCE(SUM(byte_length),0) AS total FROM blob_records").first?["total"].integer ?? 0
+        let bytes = try source.query("SELECT COALESCE(SUM(byte_length),0) AS total FROM \(blobCatalogue(source))").first?["total"].integer ?? 0
         let (databaseBytes, sizeOverflow) = pages.multipliedReportingOverflow(by: pageSize)
         let (required, totalOverflow) = databaseBytes.addingReportingOverflow(bytes)
         let values = try destination.resourceValues(forKeys: [.volumeAvailableCapacityKey])
@@ -79,7 +83,7 @@ enum LibraryBackup {
             throw PersistenceError.database("Could not finalize the standalone backup database")
         }
         let destinationStore = try ContentStore(root: destination)
-        let rows = try snapshot.query("SELECT sha256,byte_length FROM blob_records ORDER BY sha256")
+        let rows = try snapshot.query("SELECT sha256,byte_length FROM \(blobCatalogue(snapshot)) ORDER BY sha256")
         let objects = try rows.map { row in
             let digest = try row.text("sha256")
             let length = try row.int("byte_length")
