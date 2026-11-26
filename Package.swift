@@ -66,7 +66,7 @@ if hasSources("apps/macos/ThemeGrade/Sources/ThemeGradeApp.swift")
         swiftSettings: hasSources("apps/macos/ThemeGrade/Sources/VideoDirectionControls.swift")
             ? [.define("THEMEGRADE_PROVIDER_UI")] : []))
     targets.append(.testTarget(name: "ThemeGradeTests", dependencies: ["ThemeGrade"],
-                               path: "apps/macos/ThemeGrade/Tests"))
+                               path: "apps/macos/ThemeGrade/Tests", resources: [.copy("Fixtures")]))
 }
 if hasSources("packages/ThemeGradeMedia/Tests") {
     targets.append(.testTarget(name: "ThemeGradeMediaTests", dependencies: ["ThemeGradeMedia"],

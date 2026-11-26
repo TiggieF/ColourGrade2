@@ -10,29 +10,50 @@ import UniformTypeIdentifiers
 
 extension Studio {
     func restoreReference() throws {
-        guard let project, let coordinator,
-              let selection = try coordinator.referenceSelection(projectID: project.id).first else { return }
-        reference = try StillMedia.open(coordinator.artifact(digest: selection.imageDigest))
-        referenceAssetID = selection.sourceAssetID
-        referenceSampleIndex = selection.sampleIndex
-        referenceID = selection.id
-        facets = Set(selection.facets.compactMap(ReferenceFacet.init(rawValue:)))
-        strength = selection.strength
-        try makeReferenceImage()
+        guard let project, let coordinator, let version = project.activeReferenceSelectionID else {
+            clearReferenceDisplay()
+            return
+        }
+        let selection = try coordinator.referenceSelection(projectID: project.id, versionID: version)
+        guard let primary = selection.first else {
+            clearReferenceDisplay()
+            return
+        }
+        let image = try StillMedia.open(coordinator.artifact(digest: primary.imageDigest))
+        let display = try StillMedia.displayImage(image.rgba, width: image.width, height: image.height)
+        selectedReferences = selection
+        reference = image
+        referenceImage = display
+        facets = Set(primary.facets.compactMap(ReferenceFacet.init(rawValue:)))
+        strength = primary.strength
     }
 
     func saveReferenceOptions() throws {
+        guard let project, let coordinator, let primaryReference else { return }
+        do {
+            let inputs = try selectedReferences.map { reference in
+                let primary = reference.id == primaryReference.id
+                return ReferenceInput(id: reference.id, sourceAssetID: reference.sourceAssetID,
+                                      imagePNG: try coordinator.artifact(digest: reference.imageDigest),
+                                      width: reference.width, height: reference.height,
+                                      facets: primary ? facets.map(\.rawValue).sorted() : reference.facets,
+                                      strength: primary ? strength : reference.strength,
+                                      sampleIndex: reference.sampleIndex)
+            }
+            _ = try coordinator.setReferenceSelection(projectID: project.id, expectedRevision: project.revision,
+                                                       references: inputs)
+            try refreshSavedReference()
+        } catch {
+            facets = Set(primaryReference.facets.compactMap(ReferenceFacet.init(rawValue:)))
+            strength = primaryReference.strength
+            throw error
+        }
+    }
+
+    func refreshSavedReference() throws {
         guard let project, let coordinator else { return }
-        let inputs: [ReferenceInput]
-        if let reference, let referenceAssetID {
-            guard !facets.isEmpty else { throw ContractError.invalid("Select at least one reference facet.") }
-            let png = try StillMedia.encode(reference.rgba, width: reference.width, height: reference.height, preset: .png)
-            inputs = [ReferenceInput(id: referenceID, sourceAssetID: referenceAssetID, imagePNG: png,
-                                     width: reference.width, height: reference.height,
-                                     facets: facets.map(\.rawValue).sorted(), strength: strength, sampleIndex: referenceSampleIndex)]
-        } else { inputs = [] }
-        _ = try coordinator.setReferenceSelection(projectID: project.id, expectedRevision: project.revision, references: inputs)
         self.project = try coordinator.project(id: project.id)
+        try restoreReference()
         let showingComparison = candidates.contains { $0.gradeID == activeCandidate }
         resetComparison()
         if showingComparison { cancelDraft() }
@@ -47,14 +68,17 @@ extension Studio {
     }
 
     func removeReference() {
-        clearReferenceDisplay()
-        if viewerMode == .reference { viewerMode = .result }
-        perform { _ in try saveReferenceOptions() }
+        guard let project else { return }
+        perform { state in
+            _ = try state.setReferenceSelection(projectID: project.id, expectedRevision: project.revision, references: [])
+            try refreshSavedReference()
+            if viewerMode == .reference { viewerMode = .result }
+        }
     }
 
     func fitSelectedReference() {
-        guard let reference else { return }
-        fitReference(reference, id: referenceID, label: "Reference match")
+        guard let reference, let primaryReference else { return }
+        fitReference(reference, id: primaryReference.id, label: "Reference match")
     }
 
     func fitApprovedExample(_ example: ApprovedExampleRecord) {

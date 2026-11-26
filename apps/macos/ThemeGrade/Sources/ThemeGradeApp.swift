@@ -670,7 +670,7 @@ struct Workspace: View {
                 if studio.reference != nil { Button("Clear") { studio.removeReference() } }
             }
             if studio.reference != nil {
-                Text("Match selected facets").font(.headline)
+                Text(studio.selectedReferences.count > 1 ? "Offline match frame options" : "Match selected facets").font(.headline)
                 ForEach(ReferenceFacet.allCases) { facet in
                     Toggle(facet.title, isOn: Binding(get: { studio.facets.contains(facet) },
                                                       set: { _ in studio.toggleFacet(facet) }))
