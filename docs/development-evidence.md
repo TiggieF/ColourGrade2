@@ -347,7 +347,7 @@ The package at `8535b95` adds **Source → Link External Original** for a live s
 
 In a fresh disposable library, the native app linked a byte-identical external original, then soft-removed the fixture project. Settings showed the 92-byte managed copy and its digest. The destructive confirmation named the file and project, disclosed that the external original and saved evidence would be kept, and focused Cancel. Escape returned to Settings and both copies remained. The independent database check found one removed project, both location rows and zero retirement intents. The confirmed-removal path ran in synthetic coordinator tests. No production library was used.
 
-The arm64 `8535b95` package passed strict signature and detached integrity verification. The catalogue SHA-256 is `9e5ba00a0d483632ef5c3b3c8de7ab24bdf59817109ce48f5d87edac4e87c622`. All 135 selected XCTest cases and five Swift Testing methods passed. Logs and the independent desktop check are in `.build/evidence/p4-managed-controls-verified/` in the integration checkout.
+The arm64 `8535b95` package passed strict signature and detached integrity verification. The catalogue SHA-256 is `9e5ba00a0d483632ef5c3b3c8de7ab24bdf59817109ce48f5d87edac4e87c622`. All 135 selected XCTest cases and five Swift Testing methods passed. Bundled rotated VFR tracking also passed through portable reopen and assembled-mask ProRes export on schema 3. Logs and the independent desktop check are in `.build/evidence/p4-managed-controls-verified/` in the integration checkout.
 
 ### P2 pre-encode range oracles
 
