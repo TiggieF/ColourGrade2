@@ -207,3 +207,8 @@ P4 remains open. Live Final Cut last reached the subscription screen. The rechec
 ### Local project folder consolidation
 
 On 26 November 2026, all 30 linked Git worktrees moved under the primary `colourGrade/.worktrees/` directory. Git registration, branch heads and tracked and untracked status were checked before and after. The move rebased 33 symlinks and 13 ignored virtual-environment launchers or configuration files. Archived evidence retains its original recorded paths. Worktree paths in the handoff are relative to the primary checkout.
+
+
+The original Swift and CMake caches retained absolute module paths. The integration checkout archived those generated caches inside its own `.build/` and rebuilt from the consolidated path. The relocated checkout passed 110 Swift tests, 40 worker tests and the native renderer checks. The preserved signed app passed its detached byte-catalog check and completed still import and offline replay with an empty inherited environment from the new folder. No Final Cut tests ran during this checkpoint.
+
+The optimized local build at `3a0cc91` adds **Help → ThemeGrade Guide** inside the existing Settings view, with export instructions gated by the native capability checks. The tracking-enabled bundle is `.worktrees/colourGrade-p0-p4/.build/p4-local-guide-verified/ThemeGrade.app`. Signature, package checksums, empty-environment still replay and bundled VFR tracking through assembled-mask ProRes export passed. Guide interaction and a clean secondary Mac install remain unverified. Raw logs are in `.build/evidence/p4-local-finish/` in the integration checkout. [Release readiness audit](tg-071-release-readiness.md)
