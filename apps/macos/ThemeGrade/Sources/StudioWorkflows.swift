@@ -58,8 +58,11 @@ extension Studio {
     }
 
     func fitApprovedExample(_ example: ApprovedExampleRecord) {
-        guard example.themeID == project?.themeID else { return }
+        guard let project else { return }
         perform {
+            guard try $0.approvedExamples(projectID: project.id).contains(example) else {
+                throw ContractError.invalid("Choose an approved example from the pinned theme version.")
+            }
             let grade = try StillMedia.open($0.artifact(digest: example.resultPreviewDigest))
             fitReference(grade, id: example.id, label: "Adapt approved look")
         }
@@ -103,7 +106,8 @@ extension Studio {
                 guard fitted != recipe else { self.status = "The fit kept the current grade."; return }
                 let fit = ProposedGrade(recipe: fitted, label: label)
                 let current = ProposedGrade(recipe: recipe, label: "Current treatment")
-                try self.prepareStillComparison([fit, current], provenance: "deterministic_reference_fit_v1", state: state)
+                try self.prepareStillComparison([fit, current], provenance: "deterministic_reference_fit_v1", state: state,
+                                                referenceFacetsByCandidate: [fit.id: allowed])
             }
         }
     }
@@ -157,15 +161,16 @@ extension Studio {
             let resumed = try state.resumeRemember(macroID: pendingRemember.macroID,
                 expectedProjectRevision: project.revision, expectedThemeVersionID: currentTheme.currentVersionID)
             try refreshProject()
-            refreshExamples()
             status = resumed.state == .succeeded ? "Theme updated for future proposals."
                 : "The update is still pending review."
         }
     }
 
     func refreshExamples() {
-        guard let project else { approvedExamples = []; return }
-        perform { approvedExamples = try $0.approvedExamples(projectID: project.id) }
+        relevantOutcomeIDs = nil
+        approvedOutcomes = []
+        guard let project else { return }
+        perform { approvedOutcomes = try $0.approvedOutcomeDetails(themeID: project.themeID, versionID: project.themeVersionID) }
     }
 
     func suggestExamples() {
@@ -173,14 +178,24 @@ extension Studio {
         perform { state in
             let scope = try refreshScope()
             let eligible = try state.approvedExamples(projectID: project.id)
-            guard !eligible.isEmpty else { approvedExamples = []; status = "This theme has no approved examples."; return }
+            guard !eligible.isEmpty else { status = "This theme has no approved examples."; return }
             let input = Self.workerImage("source.rgba", sample, role: "source")
             let descriptor = JSONValue.object(["image": input.image(width: sample.width, height: sample.height, profile: .sRGB)])
-            let examples: [JSONValue] = try eligible.map { item in
-                .object(["approved_example_id": .uuid(item.id), "theme_id": .uuid(item.themeID),
-                         "theme_version_id": .uuid(project.themeVersionID), "explicit_theme_approval": .bool(true),
-                         "revoked": .bool(false), "available": .bool(true),
-                         "descriptor": try CanonicalJSON.decode(JSONValue.self, from: state.artifact(digest: item.descriptorDigest))])
+            let examples: [JSONValue] = eligible.compactMap { item in
+                guard let bytes = try? state.artifact(digest: item.descriptorDigest),
+                      let facts = try? CanonicalJSON.decode(JSONValue.self, from: bytes),
+                      facts["extractor_version"]?.stringValue == "tg-source-descriptor-1",
+                      (try? state.artifact(digest: item.resultPreviewDigest)) != nil,
+                      (try? state.artifact(digest: item.sourcePreviewDigest)) != nil,
+                      (try? state.recipe(gradeID: item.gradeID)) != nil else { return nil }
+                return .object(["approved_example_id": .uuid(item.id), "theme_id": .uuid(item.themeID),
+                                "theme_version_id": .uuid(project.themeVersionID), "explicit_theme_approval": .bool(true),
+                                "revoked": .bool(false), "available": .bool(true), "descriptor": facts])
+            }
+            guard !examples.isEmpty else {
+                relevantOutcomeIDs = []
+                status = "No eligible approved examples."
+                return
             }
             launchWorker(method: "analysis.describe", scope: scope, payload: descriptor, inputs: [input],
                          status: "Finding theme examples…") { [weak self] result, _, bound in
@@ -194,12 +209,9 @@ extension Studio {
                 self.launchWorker(method: "analysis.retrieve", scope: next, payload: payload, inputs: [],
                                   status: "Ranking approved examples…") { [weak self] ranked, _, _ in
                     guard let self, let matches = ranked["examples"]?.arrayValue else { throw WorkerError.protocolFailure }
-                    self.approvedExamples = matches.compactMap { result in
-                        guard let id = result["approved_example_id"]?.stringValue else { return nil }
-                        return eligible.first { $0.id.uuidString.lowercased() == id }
-                    }
-                    self.status = self.approvedExamples.isEmpty ? "No eligible approved examples."
-                        : "\(self.approvedExamples.count) relevant theme examples"
+                    let ids = matches.compactMap { $0["approved_example_id"]?.stringValue.flatMap(UUID.init(uuidString:)) }
+                    self.relevantOutcomeIDs = ids
+                    self.status = ids.isEmpty ? "No eligible approved examples." : "\(ids.count) relevant theme examples"
                 }
             }
         }
@@ -220,7 +232,6 @@ extension Studio {
             _ = try $0.pinTheme(projectID: project.id, expectedRevision: project.revision,
                                 themeID: id, themeVersionID: item.currentVersionID)
             try refreshProject()
-            refreshExamples()
             status = "Theme selected for future proposals."
         }
     }

@@ -92,7 +92,8 @@ extension Studio {
         }
     }
 
-    func prepareStillComparison(_ options: [ProposedGrade], provenance: String, state: ProjectCoordinator) throws {
+    func prepareStillComparison(_ options: [ProposedGrade], provenance: String, state: ProjectCoordinator,
+                                referenceFacetsByCandidate: [UUID: Set<ReferenceFacet>] = [:]) throws {
         guard let project, let clip, let asset, let base = recipe, let preview, let renderer,
               let first = options.first, draft == nil, asset.mediaKind == .still,
               preview.sourceDigest == asset.sha256, base.inputProfileID == .sRGB else {
@@ -159,8 +160,10 @@ extension Studio {
         let scopeDigest = ContentDigest.sha256(try CanonicalJSON.encode(scope))
         var selected: [StillComparisonRequest.Candidate] = []
         if !accepted.isEmpty {
+            let acceptedIDs = Set(accepted.map(\.option.id))
             let receipt = try state.materializeCandidates(projectID: project.id, expectedRevision: project.revision,
-                clipID: clip.id, baseGradeID: clip.workingGradeID, candidates: accepted.map(\.option), provenance: provenance)
+                clipID: clip.id, baseGradeID: clip.workingGradeID, candidates: accepted.map(\.option), provenance: provenance,
+                referenceFacetsByCandidate: referenceFacetsByCandidate.filter { acceptedIDs.contains($0.key) })
             var technicalFingerprint: String?
             for item in accepted {
                 guard let gradeID = receipt.candidateGrades[item.option.id] else { throw WorkerError.protocolFailure }
