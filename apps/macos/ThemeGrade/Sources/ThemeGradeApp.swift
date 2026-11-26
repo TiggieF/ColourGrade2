@@ -663,19 +663,12 @@ struct Workspace: View {
                 Spacer()
                 Button("Find Relevant") { studio.suggestExamples() }.disabled(studio.photo == nil || studio.isBusy)
             }
-            ForEach(studio.approvedExamples, id: \.id) { example in
-                let images = studio.exampleImages(example)
-                HStack(spacing: 6) {
-                    galleryImage(images.0, label: "Original")
-                    galleryImage(images.1, label: "Approved")
-                }
-                HStack {
-                    Button("Replay") { studio.replayExample(example) }
-                    Button("Adapt") { studio.fitApprovedExample(example) }.disabled(studio.isBusy || studio.photo == nil)
-                }
-            }
-            if studio.approvedExamples.isEmpty {
-                Text("No approved examples in the pinned theme.").font(.caption).foregroundStyle(.secondary)
+            if let ranked = studio.relevantOutcomeIDs {
+                Button("Show All Approved Examples") { studio.relevantOutcomeIDs = nil }
+                approvedOutcomes(ranked.compactMap { id in studio.approvedOutcomes.first { $0.id == id } },
+                                 emptyMessage: "No relevant approved examples.")
+            } else {
+                approvedOutcomes(studio.approvedOutcomes, emptyMessage: "No approved examples in the pinned theme.")
             }
             Divider()
             Button("Compare Treatments") { studio.compareTreatments() }
@@ -683,15 +676,16 @@ struct Workspace: View {
         }
     }
 
-    private func galleryImage(_ image: CGImage?, label: String) -> some View {
-        VStack(spacing: 4) {
-            if let image {
-                Image(decorative: image, scale: 1).resizable().scaledToFit().frame(height: 56)
-            } else {
-                Text("Unavailable").font(.caption2)
+    private func approvedOutcomes(_ outcomes: [ApprovedOutcomeDetails], emptyMessage: String) -> some View {
+        ApprovedOutcomesView(studio: studio, outcomes: outcomes, themeName: studio.currentTheme?.name ?? "Unavailable",
+                             emptyMessage: emptyMessage) { outcome, resultAvailable in
+            HStack {
+                Button("Replay") { studio.replayExample(outcome.example) }
+                    .disabled(outcome.source?.mediaKind != .still || outcome.grade == nil || studio.isBusy)
+                Button("Adapt") { studio.fitApprovedExample(outcome.example) }
+                    .disabled(!resultAvailable || studio.isBusy || studio.photo == nil)
             }
-            Text(label).font(.caption2).foregroundStyle(.secondary)
-        }.frame(maxWidth: .infinity)
+        }
     }
 
     private var history: some View {
@@ -784,6 +778,10 @@ extension Studio {
 
     func replayExample(_ example: ApprovedExampleRecord) {
         perform {
+            guard let project, try $0.approvedExamples(projectID: project.id).contains(example),
+                  try $0.asset(id: example.sourceAssetID).mediaKind == .still else {
+                throw ContractError.unsupported("Replay needs an approved still in the pinned theme.")
+            }
             let grade = try $0.grade(id: example.gradeID)
             if let ownClip = clips.first(where: { $0.id == grade.clipID }) {
                 selectClip(ownClip.id)
