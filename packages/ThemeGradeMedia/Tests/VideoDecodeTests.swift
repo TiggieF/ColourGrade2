@@ -3,6 +3,77 @@ import XCTest
 @testable import ThemeGradeMedia
 
 final class VideoDecodeTests: XCTestCase {
+    private typealias YCbCr8 = (y: UInt8, cb: UInt8, cr: UInt8)
+    private let barWidth = 6
+
+    func testLimitedRangeNeutralEndpointsBeforeEncoding() throws {
+        let buffer = try makeBars([(16, 128, 128), (235, 128, 128)],
+                                  format: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
+        let actual = try VideoMedia.decode(buffer)
+        let black: [Float] = [0, 0, 0, 1]
+        let white: [Float] = [1, 1, 1, 1]
+        let row = Array(repeating: black, count: barWidth).flatMap { $0 }
+            + Array(repeating: white, count: barWidth).flatMap { $0 }
+        XCTAssertEqual(actual, row + row)
+    }
+
+    func testPairedSDRBarsMatchWithinEightBitQuantizationBeforeEncoding() throws {
+        // Independent BT.709 RGB' targets and their nearest 8-bit codes. To derive the
+        // literals, form Y' = 0.2126R' + 0.7152G' + 0.0722B', Cb = (B' - Y') / 1.8556
+        // and Cr = (R' - Y') / 1.5748. Apply each range's scale and offset, then round.
+        let bars: [(name: String, rgb: [Double], full: YCbCr8, limited: YCbCr8)] = [
+            ("25% grey", [0.25, 0.25, 0.25], (64, 128, 128), (71, 128, 128)),
+            ("50% grey", [0.50, 0.50, 0.50], (128, 128, 128), (126, 128, 128)),
+            ("75% grey", [0.75, 0.75, 0.75], (191, 128, 128), (180, 128, 128)),
+            ("red",     [0.75, 0.25, 0.25], (91, 113, 192), (94, 115, 184)),
+            ("green",   [0.25, 0.75, 0.25], (155, 79, 70), (149, 85, 77)),
+            ("blue",    [0.25, 0.25, 0.75], (73, 192, 122), (79, 184, 123)),
+            ("yellow",  [0.75, 0.75, 0.25], (182, 64, 134), (172, 72, 133)),
+            ("cyan",    [0.25, 0.75, 0.75], (164, 143, 64), (157, 141, 72)),
+            ("magenta", [0.75, 0.25, 0.75], (100, 177, 186), (102, 171, 179)),
+        ]
+        let full = try VideoMedia.decode(makeBars(bars.map { $0.full },
+                                                 format: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange))
+        let limited = try VideoMedia.decode(makeBars(bars.map { $0.limited },
+                                                    format: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange))
+        let width = bars.count * barWidth
+        XCTAssertEqual(full.count, width * 2 * 4)
+        XCTAssertEqual(limited.count, width * 2 * 4)
+        guard full.count == width * 2 * 4, limited.count == width * 2 * 4 else { return }
+
+        // A nearest code contributes at most half a Y' LSB and half a Cb/Cr LSB.
+        // Use the spec's BT.709 absolute chroma coefficient sums to bound their RGB'
+        // contribution, plus one Float ulp per conversion for output rounding.
+        let chromaWeights = [1.5748, 0.1873242729306488 + 0.4681242729306488, 1.8556]
+        let floatAllowance = Double(Float(1).ulp)
+        var maximumFullError = 0.0
+        var maximumLimitedError = 0.0
+        var maximumPairError = 0.0
+        for (index, bar) in bars.enumerated() {
+            for y in 0..<2 {
+                // Interior pixels share the same chroma on both sides of the interpolant.
+                for x in 2..<(barWidth - 2) {
+                    let offset = (y * width + index * barWidth + x) * 4
+                    for (channel, chromaWeight) in chromaWeights.enumerated() {
+                        let fullBound = 0.5 / 255 + 0.5 * chromaWeight / 255 + floatAllowance
+                        let limitedBound = 0.5 / 219 + 0.5 * chromaWeight / 224 + floatAllowance
+                        let fullValue = Double(full[offset + channel])
+                        let limitedValue = Double(limited[offset + channel])
+                        let context = "\(bar.name), interior (\(x), \(y)), RGB channel \(channel)"
+                        XCTAssertEqual(fullValue, bar.rgb[channel], accuracy: fullBound, "Full: \(context)")
+                        XCTAssertEqual(limitedValue, bar.rgb[channel], accuracy: limitedBound, "Limited: \(context)")
+                        XCTAssertEqual(fullValue, limitedValue, accuracy: fullBound + limitedBound, "Pair: \(context)")
+                        maximumFullError = max(maximumFullError, abs(fullValue - bar.rgb[channel]))
+                        maximumLimitedError = max(maximumLimitedError, abs(limitedValue - bar.rgb[channel]))
+                        maximumPairError = max(maximumPairError, abs(fullValue - limitedValue))
+                    }
+                }
+            }
+        }
+        print("BT.709 bar RGB' peak errors (full-to-target, limited-to-target, paired): "
+              + "\(maximumFullError), \(maximumLimitedError), \(maximumPairError)")
+    }
+
     func testAsymmetricFrameRespectsAllOrientationsIncludingMirrors() throws {
         let buffer = try makeBuffer(width: 4, height: 2, format: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange) {
             pixels in
@@ -51,6 +122,26 @@ final class VideoDecodeTests: XCTestCase {
         let actual = stride(from: 0, to: rgba.count, by: 4).map { rgba[$0] }
         XCTAssertEqual(Set(actual).count, 1024)
         XCTAssertEqual(actual, (0..<1024).map { Float(Double($0 - 64) / 876) })
+    }
+
+    private func makeBars(_ bars: [YCbCr8], format: OSType) throws -> CVPixelBuffer {
+        try makeBuffer(width: bars.count * barWidth, height: 2, format: format) { buffer in
+            let luma = try XCTUnwrap(CVPixelBufferGetBaseAddressOfPlane(buffer, 0))
+            let lumaStride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0)
+            let chroma = try XCTUnwrap(CVPixelBufferGetBaseAddressOfPlane(buffer, 1))
+            for (index, bar) in bars.enumerated() {
+                let start = index * barWidth
+                for row in 0..<2 {
+                    for column in start..<(start + barWidth) {
+                        luma.storeBytes(of: bar.y, toByteOffset: row * lumaStride + column, as: UInt8.self)
+                    }
+                }
+                for column in stride(from: start, to: start + barWidth, by: 2) {
+                    chroma.storeBytes(of: bar.cb, toByteOffset: column, as: UInt8.self)
+                    chroma.storeBytes(of: bar.cr, toByteOffset: column + 1, as: UInt8.self)
+                }
+            }
+        }
     }
 
     private func makeBuffer(width: Int, height: Int, format: OSType,
