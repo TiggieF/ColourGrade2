@@ -4325,7 +4325,7 @@ Planning revision 1.1.0. This is the canonical handoff for the specification and
 
 ### Current checkpoint
 
-Updated 26 November 2026. The native P2 build is maintained on `p0-p2` and runs from `dist/ThemeGrade.app`. It uses one workspace for stills, video, and Settings. P3 and P4 development uses `p0-p4` at `.worktrees/colourGrade-p0-p4`. The optimized and verified integration package at `92a770d` is in that checkout at `.build/p4-workflow-verified/ThemeGrade.app`. The primary `colourGrade` checkout owns the Git repository and earlier P2 evidence. All 30 linked worktrees are under its ignored `.worktrees/` directory. Paths starting with `.worktrees/` are relative to the primary checkout, including when this handoff is read from the integration worktree. `docs/spec` points to the numbered specification directory.
+Updated 26 November 2026. The native P2 build is maintained on `p0-p2` and runs from `dist/ThemeGrade.app`. It uses one workspace for stills, video, and Settings. P3 and P4 development uses `p0-p4` at `.worktrees/colourGrade-p0-p4`. The locally verified optimized app at `3a0cc91` is in that checkout at `.build/p4-local-guide-verified/ThemeGrade.app`. The prior `92a770d` package remains the reference for the earlier full checkpoint. The primary `colourGrade` checkout owns the Git repository and earlier P2 evidence. All 30 linked worktrees are under its ignored `.worktrees/` directory. Paths starting with `.worktrees/` are relative to the primary checkout, including when this handoff is read from the integration worktree. `docs/spec` points to the numbered specification directory.
 
 | Item | State |
 |---|---|
@@ -4336,8 +4336,8 @@ Updated 26 November 2026. The native P2 build is maintained on `p0-p2` and runs 
 | Provider and release | Live provider capability is optional, disabled by default and unverified. This is an ad-hoc-signed development app. |
 | Host access | The user deferred live Final Cut testing. Earlier host inventory found no available Final Cut editor session, Resolve installation or Developer ID Application identity. |
 | P3 and P4 integration | The main workspace supports reviewed-region planning, assembling approved mask chunks for local grades and final export, pinned appearance locks, and bounded still comparisons on frozen inputs. Portable objects are read beneath the selected directory descriptor. Schema 1 libraries are backed up before migration to schema 2. The package passed native replay, sandboxed tracking through ProRes export, Final Cut XML return, both archived migration and rollback fixtures, and dependency checksums. |
-| Evaluation checkpoint | TG-056 is preserved in `.worktrees/colourGrade-p3-engineering-evaluation` on `p3-engineering-evaluation` at `91fd8c0`. The dirty worktree contains the renderer probe in `native/core/tools/render_cli.cpp` and the unfinished `tools/evaluation/` CLI and tests. Its standalone pre-clamp tracer ran. No complete B0–B5 result exists, and the ranker remains inactive. |
-| Next work | Finish B0–B5 CLI orchestration, matched controls and report generation under 15 sections 2 and 4–10 and TG-056 in 16. Run the frozen engineering cases and record genuinely unavailable user or real-media results. End-to-end spatial performance, VoiceOver, Reduce Motion, display presentation, live editor acceptance and signed distribution remain open. |
+| Evaluation checkpoint | TG-056 continues in `.worktrees/colourGrade-p3-engineering-evaluation`. Commit `533e6ed` preserves the prior renderer probe and partial `tools/evaluation/` CLI and tests. A completed B0–B5 report was not present at this checkpoint. The ranker remains inactive. |
+| Next work | Finish B0–B5 CLI orchestration, matched controls and report generation under 15 sections 2 and 4–10 and TG-056 in 16. End-to-end spatial measurements are in progress under `.worktrees/colourGrade-p4-spatial-workflow`. Use `docs/tg-071-release-readiness.md` for the 54-requirement audit and tracked desktop, privacy, portability and distribution gaps. Live Final Cut work remains deferred. |
 
 For replay and grading checks, inspect `apps/macos/ThemeGrade/Sources/StillWorkflowVerification.swift` and `VideoWorkflowVerification.swift`, then `tools/themegrade`. Read sections P1/P2 in 27 and G-P1/G-P2 in 23 for required evidence. For video export use `VideoExport.swift`, `ExportSnapshot.swift`, `packages/ThemeGradeMedia/Sources/VideoEncoder.swift` and `packages/ThemeGradePersistence/Sources/ExportRecovery.swift`. The repeated export logs are `.build/evidence/p2-60s-uhd.log` and `.build/evidence/p2-60s-portrait.log`.
 
@@ -5731,7 +5731,7 @@ The table below fingerprints the 28 current design documents. This report and th
 | 14_QUALITY_AND_TEST_PLAN.md | `abbd8bd534922e47e69c81e3d6100febdcab68ca7332c3863aa1ea5e2da0bafc` |
 | 15_EVALUATION_AND_BENCHMARKS.md | `de7b2e73e3eac62c59147e02a966d00b42b353a4ba6282ce0de9686e321f051d` |
 | 16_IMPLEMENTATION_BACKLOG.md | `33acb4706699914f11c8b9abf08ddf861cbbc262e9cb16a22c39db9b916aac72` |
-| 17_CODEX_HANDOFF.md | `9a847ef521c9f2af97e30855652e56843ce1d3553736437f2f6b94af831c4a13` |
+| 17_CODEX_HANDOFF.md | `1aa3b374084da17ab6be2033f8f83318be238c94257bbc9a52421be1be92a3e3` |
 | 18_RISK_REGISTER.md | `467c7f06d38c6369fb3c26bd4e528ad127eb531bace7776ff94a089ef67af943` |
 | 19_REFERENCE_FIXTURES.md | `f30025ec37da21f3881e450d41710605cb521ff09ef601cb05558a7d40c072ce` |
 | 20_RESEARCH_AND_SOURCE_REGISTER.md | `068c7468d050bb742713cb4694edc97402cb914b16545de6c8682b9b346d6eb8` |
