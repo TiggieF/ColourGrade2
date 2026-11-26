@@ -73,7 +73,7 @@ struct SceneMatchSheet: View {
 
 extension VideoStudio {
     func prepareSceneMatch() -> SceneMatchSelection? {
-        guard selectionMatches, let source, let clip, let project, !cuts.isEmpty else { return nil }
+        guard canUseSource, let source, let clip, let project, !cuts.isEmpty else { return nil }
         stop()
         let partition = [0] + cuts.sorted() + [source.frameIndex.samples.count]
         let shots = zip(partition, partition.dropFirst()).map { $0..<$1 }
@@ -85,7 +85,7 @@ extension VideoStudio {
     }
 
     func matchSceneExposure(_ match: SceneMatchSelection) {
-        guard selectionMatches, let source, let clip, let project, let recipe, let state = studio.coordinator,
+        guard canUseSource, let source, let clip, let project, let recipe, let state = studio.coordinator,
               match.clipID == clip.id, match.projectID == project.id, match.revision == project.revision else {
             issue = "The edit changed while reviewing the scene. Open the shot selection again."
             return

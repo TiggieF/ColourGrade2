@@ -9,7 +9,7 @@ extension VideoStudio {
     var manualMaskFrame: ManualMaskFrame? { manualMaskFrame(at: sample) }
 
     func manualMaskFrame(at sample: Int) -> ManualMaskFrame? {
-        guard selectionMatches, let clip, studio.clip?.mappingID == clip.mappingID, let source, let sourceFrameIndexDigest,
+        guard canUseSource, let clip, studio.clip?.mappingID == clip.mappingID, let source, let sourceFrameIndexDigest,
               source.frameIndex.samples.indices.contains(sample) else { return nil }
         let frame = source.frameIndex.samples[sample]
         return ManualMaskFrame(clipID: clip.id, mappingID: clip.mappingID, sourceAssetID: clip.sourceAssetID,

@@ -95,7 +95,7 @@ struct VideoDirectionControls: View {
                     Button("Generate") { launch(live: true) }
                         .disabled(!canGenerate)
                     Button("Recorded Demo") { launch(live: false) }
-                        .disabled(video.source == nil || task != nil)
+                        .disabled(!video.canUseSource || task != nil)
                     if task != nil {
                         Button("Cancel") { cancel() }
                         ProgressView().controlSize(.small).accessibilityLabel("Preparing a direction proposal")
@@ -117,6 +117,7 @@ struct VideoDirectionControls: View {
                         }
                         ForEach(proposal.grades, id: \.id) { entry in
                             Button(entry.label + " · View separately") { previewRetained(entry) }
+                                .disabled(!video.canUseSource)
                         }
                     }
                 }
@@ -132,7 +133,7 @@ struct VideoDirectionControls: View {
                             HStack {
                                 Button(displayedGrade == candidate.gradeID ? "Show Working" : "Preview") {
                                     preview(candidate.gradeID, in: draft)
-                                }
+                                }.disabled(!video.canUseSource)
                                 Button("Apply") { apply(candidate.gradeID, from: draft) }
                             }
                         }
@@ -214,7 +215,7 @@ struct VideoDirectionControls: View {
 
     private var canGenerate: Bool {
         guard let project = video.project else { return false }
-        return task == nil && video.source != nil && cloud.canPropose(project: project.id)
+        return task == nil && video.canUseSource && cloud.canPropose(project: project.id)
             && !direction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -247,7 +248,7 @@ struct VideoDirectionControls: View {
     }
 
     private func launch(live: Bool) {
-        guard let source = video.source, let recipe = video.recipe, let clip = video.clip,
+        guard video.canUseSource, let source = video.source, let recipe = video.recipe, let clip = video.clip,
               let project = video.project, let state = video.studio.coordinator, task == nil,
               !live || canGenerate else { return }
         video.stop()
@@ -716,7 +717,7 @@ struct VideoDirectionControls: View {
     }
 
     private func preview(_ grade: UUID, in draft: MaterializedDirection) {
-        guard let state = video.studio.coordinator, let renderer = video.studio.renderer,
+        guard video.canUseSource, let state = video.studio.coordinator, let renderer = video.studio.renderer,
               let source = video.source else { return }
         video.stop()
         previewTask?.cancel()
@@ -800,7 +801,8 @@ struct VideoDirectionControls: View {
     }
 
     private func previewRetained(_ grade: GradeRecord) {
-        guard let state = video.studio.coordinator, let source = video.source, let renderer = video.studio.renderer,
+        guard video.canUseSource, let state = video.studio.coordinator, let source = video.source,
+              let renderer = video.studio.renderer,
               grade.clipID == video.clip?.id, grade.mappingID == video.clip?.mappingID,
               source.frameIndex.samples.indices.contains(video.sample) else { return }
         previewTask?.cancel()

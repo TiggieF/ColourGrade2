@@ -10,7 +10,7 @@ import ThemeGradePlanning
 
 extension VideoStudio {
     func exportVideo(_ preset: VideoEncodePreset) {
-        guard let source, let clip, let project, let recipe, let record = studio.asset, let state = studio.coordinator,
+        guard canExportVideo, let source, let clip, let project, let recipe, let record = studio.asset, let state = studio.coordinator,
               let renderer = studio.renderer else { return }
         stop()
         let audioTrack = preserveAudio ? source.audio : nil
@@ -55,7 +55,7 @@ extension VideoStudio {
                 audioSummary +
                 (preset == .reviewH264 ? "\nEstimated output: " : "\nUncompressed planning size: ") + estimate
             panel.chooseWorkspaceURL { [weak self] target in
-                guard let self, self.selectionMatches, self.clip?.id == clip.id, self.operation == nil else { return }
+                guard let self, self.canUseSource, self.clip?.id == clip.id, self.operation == nil else { return }
                 do {
                     let options = VideoEncodeOptions(width: geometry.width, height: geometry.height,
                         range: CMTimeRange(start: start, end: end), preset: preset, preserveAudio: audioTrack != nil,
