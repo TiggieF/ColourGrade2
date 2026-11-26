@@ -136,6 +136,18 @@ extension TrackedMaskCaptureTests {
             XCTAssertEqual(try imported.trackedMaskChunk(projectID: projectID, clipID: clipID, regionID: regionID,
                                                          revisionID: revisionID), saved)
             try imported.verifyIntegrity()
+
+            _ = try reopened.removeProject(projectID: projectID, expectedRevision: 3)
+            XCTAssertThrowsError(try reopened.trackedMaskChunk(projectID: projectID, clipID: clipID,
+                                                                regionID: regionID, revisionID: revisionID))
+            let asset = try reopened.asset(id: original.sourceAssetID)
+            let frame = try ManualMaskFrame(clipID: clipID, mappingID: original.mappingID, sourceAssetID: asset.id,
+                sourceMediaDigest: asset.sha256, frameIndexDigest: XCTUnwrap(asset.frameIndexDigest), orientation: 1,
+                orientedWidth: 32, orientedHeight: 24, sampleIndex: 0, pts: range.start)
+            XCTAssertThrowsError(try reopened.manualMasks(projectID: projectID, frame: frame))
+            XCTAssertThrowsError(try reopened.trackedMasks(projectID: projectID, frame: frame))
+            XCTAssertEqual(try reopened.jobState(saved.job), .succeeded)
+            try reopened.verifyIntegrity()
         }
     }
 
