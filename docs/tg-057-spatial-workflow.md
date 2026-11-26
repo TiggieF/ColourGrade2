@@ -1,0 +1,47 @@
+# Native spatial workflow benchmark
+
+This benchmark exercises the native Metal video viewport, reviewed mask storage, the frozen export coordinator and ProRes HQ publication. The source is the existing 1600 × 960 BT.709 neutral SDR verification clip, with six 24 fps H.264 frames and no audio. Four approved manual regions affect source sample 1, numbered from zero. The locked case also pins the first region to the immutable four-layer grade and applies a darker global grade around it. Each master contains all six source samples. Only one sample per export carries the spatial workload.
+
+The packaged command creates a disposable library from the supplied fixture and runs headlessly. It records the source, index, recipe, approved-mask, snapshot and output digests, host and toolchain metadata, and process peak memory. Media and persistence run through the app’s existing native services and export job. The viewport runs normal draft and playback requests; instrumentation records image readiness and assignment to the matching generation in the viewport model. Physical display submission and presentation are unmeasured. Warmed drafts use a fixed sample, two alternating edits, 20 warm-up requests and 100 reported requests per recipe. The local recipe reuses the decoded proxy. The lock case decodes its source frame for each request and composites at source dimensions before proxy resampling. The first request for each spatial recipe includes preview-plan preparation. The process had already run a global preview, and the OS cache was uncontrolled.
+
+Each recipe has a first export and two warmed repeats in the same process. Timings include freezing, staging, AVFoundation decode, grade, pack, encode, output validation and publication. The separate reopened-output verification and its pixel probes are outside export timing. The separate concurrency case verifies all six playback assignments and the reopened six-frame master. Cancellation uses the native cancel command after the graded sample is packed, records acknowledgement and settlement before checking that neither staging nor destination was left behind.
+
+## Reproduce
+
+Use the existing `NeutralSDR1600.mp4` from the previous appearance-lock check, or reconstruct the same decoded fixture with Python and FFmpeg. The container and source hash can vary with encoder versions.
+
+```sh
+mkdir -p .build/spatial-fixture
+python3 -c 'import sys; n = 1600 * 960; sys.stdout.buffer.write((bytes([98]) * n + bytes([128]) * (n // 2)) * 6)' \
+  | ffmpeg -hide_banner -loglevel error -f rawvideo -pixel_format yuv420p \
+    -video_size 1600x960 -framerate 24 -color_range tv -colorspace bt709 -i - \
+    -c:v libx264 -crf 12 -pix_fmt yuv420p -color_range tv -color_primaries bt709 \
+    -color_trc bt709 -colorspace bt709 -movflags +write_colr+faststart \
+    .build/spatial-fixture/NeutralSDR1600.mp4
+tools/themegrade package
+tools/themegrade benchmark-video-spatial .build/spatial-fixture/NeutralSDR1600.mp4
+```
+
+The command prints its run directory. See `workflow/report.json` for raw measurements, `host.txt` and `build.json` for provenance, and `run.log` for exit diagnostics and system resource usage. A failed assertion stops the command with a nonzero exit and leaves its output for inspection.
+
+## Measured development run
+
+Commit `7392753`, optimized arm64 and ad hoc signed, on an Apple M2 Pro Mac14,9 with 8 performance and 4 efficiency CPU cores, 19 GPU cores, 16 GiB unified memory, the internal APFS SSD, and a 3024 × 1964 display. The Mac ran macOS 27.0.1 (26A434) on AC power. The build used Swift 6.2.3, Apple Clang 17.0.0, SDK 26.2 and a macOS 14.0 deployment target. The core uses `-ffp-contract=off`. Thermal state was nominal at the beginning and end of every export. The exact input SHA-256 was `810f269d70207c0f6af083cd98c25a0d1932ac8dda501a881806062e083b878c`. The dependency-lock SHA-256 and run-specific digests are in the raw artifacts. Native application-side work ran for 67.59 seconds. The process reached 301,006,848 bytes maximum resident size and a 285,426,744-byte peak memory footprint. The retained run directory used about 3.3 MiB on disk.
+
+Warm distributions use nearest rank over 100 requests per recipe. Each tuple gives p50 / p95 / p99 / maximum in milliseconds.
+
+| 1280 × 768 proxy | First request to assignment | Warm request to source ready | Warm source ready to image ready | Warm image ready to viewport assignment | Warm request to image ready | Warm request to viewport assignment |
+|---|---:|---|---|---|---|---|
+| Four approved local layers | 41.575 | 0.035 / 0.057 / 0.081 / 0.149 | 32.965 / 36.843 / 43.884 / 57.066 | 0.043 / 0.058 / 0.135 / 0.400 | 33.000 / 36.889 / 43.965 / 57.216 | 33.042 / 36.934 / 44.016 / 57.258 |
+| Four layers and one pinned lock | 441.730 | 18.526 / 24.119 / 44.491 / 80.019 | 401.033 / 427.132 / 629.493 / 850.970 | 2.752 / 3.365 / 10.439 / 40.244 | 420.601 / 444.998 / 709.512 / 869.064 | 423.123 / 448.909 / 712.186 / 879.503 |
+
+Both draft series returned different pixels for the two edits and matched their own image hash when checked again at the end. The substantially longer locked route spent most of the measured time after source readiness. That interval includes proxy preparation, grade and lock composition, resampling and image creation. GPU timing for this route was outside this experiment.
+
+| Frozen ProRes HQ workload | First (ms / clip duration) | Warm repeat 1 | Warm repeat 2 |
+|---|---:|---:|---:|
+| Four approved local layers | 832.276 / 3.329× | 710.344 / 2.841× | 716.129 / 2.865× |
+| Four layers and one pinned lock | 942.243 / 3.769× | 935.498 / 3.742× | 933.817 / 3.735× |
+
+Freezing and reservation took 77.396–82.516 ms for the four-layer exports and 280.248–285.611 ms for the locked exports. Every published master reopened at 1600 × 960 with all six exact sample intervals and 10-bit precision. At the second frame, the maximum absolute RGB channel difference between the reopened local and locked exports was 0 at the protected-region probe and 0.026255697 at the surrounding-region probe. The concurrent locked export took 922.536 ms and assigned all six playback samples, with one assignment between the first and last packed export frames. The cancel case acknowledged the command in 2.172 ms and settled in 23.433 ms after the command. It had packed exactly two frames when cancelled and at settlement. The operation ended cancelled, removed staging and published no final output. The benchmark reported zero unexpected failures.
+
+The source treatment and first/warm figures cover one short landscape clip and one active spatial sample. This run measured neither the physical display path nor GPU residency. The 720p global-only presented-preview target and 60-second 4K or portrait throughput targets in spec 12 require their separate workloads. The full spatial TG-057/TG-068 gates still require continuous spatial grades on longer frames and clips, sustained thermal/load and forced memory-pressure evidence, export with analysis concurrency, and production capability and release measurements. Companion editor measurements are excluded from this run.
