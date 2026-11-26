@@ -84,8 +84,15 @@ enum SpatialVideoBenchmark {
                 try FileManager.default.createDirectory(at: fixtureDirectory, withIntermediateDirectories: false)
                 let fixture = fixtureDirectory.appendingPathComponent(input.lastPathComponent)
                 try FileManager.default.copyItem(at: input, to: fixture)
+                if cacheOnly {
+                    // Seed a valid padding box so a replacement can retain the exact byte length and track.
+                    let handle = try FileHandle(forWritingTo: fixture)
+                    defer { try? handle.close() }
+                    _ = try handle.seekToEnd()
+                    try handle.write(contentsOf: Data([0, 0, 0, 9, 102, 114, 101, 101, 0]))
+                }
                 guard let report = try await exercise(fixture, root: root, cacheOnly: cacheOnly) else {
-                    print("Verified preview cache hits, clears, queued and in-flight request isolation, and saved spatial replay.")
+                    print("Verified preview cache isolation, linked source changes during seek and playback, and saved spatial replay.")
                     exit(EXIT_SUCCESS)
                 }
                 let encoder = JSONEncoder()
@@ -149,7 +156,10 @@ enum SpatialVideoBenchmark {
             clipID: inputs.clipID, baseGradeID: originalGrade, recipe: localRecipe, label: "Four approved benchmark layers")
         try app.refreshProject(choose: inputs.clipID)
         let localFirst = try await measurePreview(video, sample: target) { video.synchronizeGrade() }
-        if cacheOnly { try await verifyPreviewCacheClear(video, sample: target) }
+        if cacheOnly {
+            try await verifyPreviewCacheClear(video, sample: target)
+            try await verifyChangedLinkedPreview(video, sample: target, fixture: url)
+        }
         let local = cacheOnly ? nil : try await measureDrafts(video, first: localFirst, sample: target)
         let localExports = cacheOnly ? [] : try await repeatedExports(video, source: source, root: root, name: "local")
         guard let baseline = app.clip?.workingGradeID else {
@@ -169,6 +179,7 @@ enum SpatialVideoBenchmark {
         let lockedFirst = try await measurePreview(video, sample: target) { video.synchronizeGrade() }
         if cacheOnly {
             try await verifyPreviewCacheClear(video, sample: target)
+            try await verifyLockedPreviewIsolation(video, sample: target, fixture: url)
             try await verifyReopenedPreview(video, library: library, projectID: project.id, sample: target)
             return nil
         }
@@ -332,6 +343,123 @@ enum SpatialVideoBenchmark {
         guard !afterDecode.reusedProxy else {
             throw ContractError.invalid("A preview in flight during clear warmed the new cache.")
         }
+    }
+
+    private static func verifyChangedLinkedPreview(_ video: VideoStudio, sample: Int, fixture: URL) async throws {
+        guard let source = video.source, source.url.standardizedFileURL.path == fixture.standardizedFileURL.path else {
+            throw ContractError.invalid("The preview must use the disposable linked video.")
+        }
+        let warm = try await measurePreview(video, sample: sample) { video.seek(sample) }
+        guard warm.reusedProxy else { throw ContractError.invalid("The linked proxy cache is not warm.") }
+        let expected = try imageDigest(video.image)
+        var replacement = try Data(contentsOf: fixture)
+        replacement[replacement.count - 1] = 1 // Change only the payload of the MP4 padding box.
+        let saved = fixture.appendingPathExtension("original")
+        try FileManager.default.moveItem(at: fixture, to: saved)
+        defer {
+            if FileManager.default.fileExists(atPath: saved.path) {
+                try? FileManager.default.removeItem(at: fixture)
+                try? FileManager.default.moveItem(at: saved, to: fixture)
+            }
+        }
+        try replacement.write(to: fixture, options: .atomic)
+        let inspectedReplacement = try await VideoMedia.inspect(fixture)
+        guard inspectedReplacement.sha256 != source.sha256, inspectedReplacement.byteLength == source.byteLength,
+              inspectedReplacement.frameIndex == source.frameIndex else {
+            throw ContractError.invalid("The changed linked fixture must keep the exact presentation index.")
+        }
+        for warmed in [true, false] {
+            if !warmed { video.clearPreviewCache() }
+            try await verifyRejectedSeek(video, expectedPixels: expected, context: warmed ? "Warm seek" : "Cold seek") {
+                video.seek(sample)
+            }
+        }
+        try await verifyRejectedSeek(video, expectedPixels: expected, context: "Source-pixel inspection") {
+            video.setSourceInspection(true)
+        }
+        try await verifyRejectedPlayback(video, expectedAssignments: [])
+        try FileManager.default.removeItem(at: fixture)
+        try FileManager.default.moveItem(at: saved, to: fixture)
+        video.setSourceInspection(false)
+        video.reopenSelected()
+        try await wait("reopen the restored linked source", video: video) {
+            video.operation == nil && !video.preparingPreview && !video.showingPreviousPreview
+        }
+        _ = try await measurePreview(video, sample: sample) { video.seek(sample) }
+
+        let paddingOffset = UInt64(source.byteLength - 1)
+        var changedDuringPlayback: Result<Void, Error>?
+        try await verifyRejectedPlayback(video, expectedAssignments: [sample]) {
+            changedDuringPlayback = Result { try writePaddingByte(1, to: fixture, offset: paddingOffset) }
+        }
+        guard let changedDuringPlayback else { throw ContractError.invalid("Playback did not reach the first frame.") }
+        try changedDuringPlayback.get()
+        try writePaddingByte(0, to: fixture, offset: paddingOffset)
+
+        var changedDuringDecode: Result<Void, Error>?
+        video.observePreviewDecoded = {
+            changedDuringDecode = Result { try writePaddingByte(1, to: fixture, offset: paddingOffset) }
+        }
+        defer { video.observePreviewDecoded = nil }
+        try await verifyRejectedSeek(video, expectedPixels: expected, context: "Seek changed during decode") {
+            video.seek(sample)
+        }
+        guard let changedDuringDecode else { throw ContractError.invalid("The seek did not reach the decoded frame.") }
+        try changedDuringDecode.get()
+        video.observePreviewDecoded = nil
+        try writePaddingByte(0, to: fixture, offset: paddingOffset)
+
+        // The file now has the original bytes and a different modification/change timestamp.
+        for _ in 0..<2 {
+            let restored = try await measurePreview(video, sample: sample) { video.seek(sample) }
+            guard !restored.reusedProxy, try imageDigest(video.image) == expected else {
+                throw ContractError.invalid("A metadata-only source change did not cold-decode the original pixels.")
+            }
+        }
+        video.reopenSelected()
+        try await wait("reinspect the restored linked source", video: video) {
+            video.operation == nil && !video.preparingPreview && !video.showingPreviousPreview
+        }
+        _ = try await measurePreview(video, sample: sample) { video.seek(sample) }
+    }
+
+    private static func writePaddingByte(_ byte: UInt8, to fixture: URL, offset: UInt64) throws {
+        let handle = try FileHandle(forWritingTo: fixture)
+        defer { try? handle.close() }
+        try handle.seek(toOffset: offset)
+        try handle.write(contentsOf: Data([byte]))
+    }
+
+    private static func verifyRejectedSeek(_ video: VideoStudio, expectedPixels: String, context: String,
+                                           request: () -> Void) async throws {
+        var assigned = false
+        video.observePreview = { _, _, _, _ in assigned = true }
+        defer { video.observePreview = nil }
+        request()
+        try await wait("settle the changed source preview", video: video) { !video.preparingPreview }
+        guard video.issue == VideoMediaError.sourceChanged.localizedDescription, !assigned, video.showingPreviousPreview,
+              try imageDigest(video.image) == expectedPixels else {
+            throw ContractError.invalid("\(context) accepted changed linked source bytes.")
+        }
+        video.issue = nil
+    }
+
+    private static func verifyRejectedPlayback(_ video: VideoStudio, expectedAssignments: [Int],
+                                               afterFirstFrame: @escaping () -> Void = {}) async throws {
+        var assigned: [Int] = []
+        video.observePlayback = { sample, _ in
+            assigned.append(sample)
+            if assigned.count == 1 { afterFirstFrame() }
+        }
+        defer { video.observePlayback = nil }
+        video.play()
+        try await wait("stop playback of the changed source", video: video) { !video.playing || video.issue != nil }
+        guard video.issue == VideoMediaError.sourceChanged.localizedDescription, assigned == expectedAssignments,
+              video.showingPreviousPreview else {
+            throw ContractError.invalid("Playback assigned a frame after its linked source changed.")
+        }
+        video.issue = nil
+        try await wait("settle playback of the changed source", video: video) { !video.playing }
     }
 
     private static func verifyReopenedPreview(_ video: VideoStudio, library: URL, projectID: UUID, sample: Int) async throws {

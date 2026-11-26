@@ -9,10 +9,12 @@ import ThemeGradeContracts
 public enum VideoMediaError: LocalizedError {
     case unsupported(String)
     case read(String)
+    case sourceChanged
 
     public var errorDescription: String? {
         switch self {
         case let .unsupported(message), let .read(message): message
+        case .sourceChanged: "The video source changed or is unavailable. Relink it to a file matching the original."
         }
     }
 }
@@ -87,11 +89,6 @@ public struct VideoSource: Sendable {
     public let audio: VideoAudioInfo?
     fileprivate let inspectedFileVersion: VideoFileVersion?
 
-    public var hasUnchangedFileVersion: Bool {
-        guard let inspectedFileVersion else { return false }
-        return inspectedFileVersion == VideoFileVersion(url)
-    }
-
     public var decoderPixelFormat: OSType {
         if bitDepth == 10 {
             return fullRange ? kCVPixelFormatType_422YpCbCr10BiPlanarFullRange : kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange
@@ -102,10 +99,63 @@ public struct VideoSource: Sendable {
     public var orientedHeight: Int { orientation >= 5 ? width : height }
 }
 
+public struct VideoSourceVersion: Sendable {
+    fileprivate let url: URL
+    fileprivate let file: VideoFileVersion
+    public let matchesInspection: Bool
+
+    public func checkCurrent() throws {
+        guard file == VideoFileVersion(url) else { throw VideoMediaError.sourceChanged }
+    }
+
+    fileprivate func fingerprint() throws -> String {
+        let descriptor = url.withUnsafeFileSystemRepresentation { path in
+            guard let path else { return Int32(-1) }
+            return open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        }
+        guard descriptor >= 0 else { throw VideoMediaError.sourceChanged }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
+        defer { try? handle.close() }
+        guard file == VideoFileVersion(descriptor: descriptor) else { throw VideoMediaError.sourceChanged }
+        let identity = try VideoMedia.sourceIdentity(handle)
+        guard identity.length == file.byteLength, file == VideoFileVersion(descriptor: descriptor) else {
+            throw VideoMediaError.sourceChanged
+        }
+        try checkCurrent()
+        return identity.digest
+    }
+}
+
+/// Bind viewport input to the inspected bytes. Keep one stable fallback fingerprint, including a mismatch.
+public struct VideoPreviewSourceVerifier: Sendable {
+    private var lastFingerprint: (url: URL, file: VideoFileVersion, digest: String)?
+
+    public init() {}
+
+    public mutating func verify(_ source: VideoSource) throws -> VideoSourceVersion {
+        guard let inspected = source.inspectedFileVersion,
+              let current = VideoFileVersion(source.url), current.byteLength == source.byteLength else {
+            throw VideoMediaError.sourceChanged
+        }
+        let version = VideoSourceVersion(url: source.url, file: current, matchesInspection: current == inspected)
+        if version.matchesInspection { return version }
+
+        let digest: String
+        if let lastFingerprint, lastFingerprint.url == source.url, lastFingerprint.file == current {
+            digest = lastFingerprint.digest
+        } else {
+            digest = try version.fingerprint()
+            lastFingerprint = (source.url, current, digest)
+        }
+        guard digest == source.sha256 else { throw VideoMediaError.sourceChanged }
+        return version
+    }
+}
+
 fileprivate struct VideoFileVersion: Equatable, Sendable {
     private let device: dev_t
     private let inode: ino_t
-    private let byteLength: off_t
+    let byteLength: off_t
     private let modifiedSeconds: Int
     private let modifiedNanoseconds: Int
     private let changedSeconds: Int
@@ -118,6 +168,17 @@ fileprivate struct VideoFileVersion: Equatable, Sendable {
             return fstatat(AT_FDCWD, path, &info, 0)
         }
         guard status == 0 else { return nil }
+        self.init(info)
+    }
+
+    init?(descriptor: Int32) {
+        var info = stat()
+        guard fstat(descriptor, &info) == 0 else { return nil }
+        self.init(info)
+    }
+
+    private init?(_ info: stat) {
+        guard (info.st_mode & S_IFMT) == S_IFREG else { return nil }
         device = info.st_dev
         inode = info.st_ino
         byteLength = info.st_size
@@ -325,6 +386,10 @@ public enum VideoMedia {
     public static func sourceIdentity(_ url: URL) throws -> (digest: String, length: Int64) {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
+        return try sourceIdentity(handle)
+    }
+
+    fileprivate static func sourceIdentity(_ handle: FileHandle) throws -> (digest: String, length: Int64) {
         var sha = SHA256()
         var length: Int64 = 0
         while let chunk = try handle.read(upToCount: 4 * 1024 * 1024), !chunk.isEmpty {
