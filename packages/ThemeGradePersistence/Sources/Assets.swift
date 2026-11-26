@@ -303,6 +303,22 @@ extension ProjectCoordinator {
         }
     }
 
+    /// Links a byte-identical still original outside the library, including while managed bytes are available.
+    public func linkExternalStillOriginal(projectID: UUID, expectedRevision: Int64, assetID: UUID,
+                                          url: URL) throws -> CommandReceipt {
+        try locked {
+            guard try asset(id: assetID).mediaKind == .still, url.isFileURL else {
+                throw PersistenceError.invalid("Choose a local still original outside the library")
+            }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            guard try !store.containsLibraryFile(url) else {
+                throw PersistenceError.conflict("Choose an original file outside the ThemeGrade library")
+            }
+            return try relinkAsset(projectID: projectID, expectedRevision: expectedRevision, assetID: assetID, url: url)
+        }
+    }
+
     public func relinkAsset(projectID: UUID, expectedRevision: Int64, assetID: UUID, url: URL,
                             commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
         let original = try asset(id: assetID)

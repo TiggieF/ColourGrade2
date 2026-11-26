@@ -45,6 +45,7 @@ final class Studio {
     var comparisonPosition = 0.5
     var viewerMode: ViewerMode = .result
     var status = ""
+    var linkingExternalOriginal = false
     var error: String?
     var currentOperation: Task<Void, Never>?
     var operationID: UUID?

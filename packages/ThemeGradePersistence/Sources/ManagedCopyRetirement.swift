@@ -12,6 +12,14 @@ public struct ManagedCopyRetirementCandidate: Equatable, Sendable {
 }
 
 extension ProjectCoordinator {
+    /// Lists projects available for managed-copy review while keeping them out of the live library.
+    public func removedProjects() throws -> [ProjectRecord] {
+        try locked {
+            try db.query("SELECT * FROM projects WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC,id")
+                .map(decodeProject)
+        }
+    }
+
     /// Reviews still-source copies after the project has left the live library.
     public func managedCopiesForRetirement(projectID: UUID) throws -> [ManagedCopyRetirementCandidate] {
         try locked {
