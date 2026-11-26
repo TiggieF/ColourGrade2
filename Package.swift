@@ -70,4 +70,9 @@ if hasSources("packages/ThemeGradeMedia/Tests") {
     targets.append(.testTarget(name: "ThemeGradeMediaTests", dependencies: ["ThemeGradeMedia"],
                                path: "packages/ThemeGradeMedia/Tests"))
 }
+if hasSources("native/core/src") && hasSources("packages/ThemeGradePersistence/Sources") {
+    targets.append(.executableTarget(name: "ReferenceFixtureBindings",
+        dependencies: ["CSQLite", "TGNativeCore", "ThemeGradeContracts", "ThemeGradeMedia", "ThemeGradePersistence"],
+        path: "tools/reference-fixture-bindings"))
+}
 let package = Package(name: "ThemeGrade", platforms: [.macOS(.v14)], targets: targets, cxxLanguageStandard: .cxx20)

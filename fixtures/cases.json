@@ -1,0 +1,148 @@
+{
+  "schema_version": "1.0.0",
+  "cases": [
+    {
+      "id": "TG-F001",
+      "phase": "P0",
+      "description": "UUIDv7 and SHA-256 strict wire validation before database dispatch",
+      "setup_id": "renderer_unit",
+      "required_capabilities": ["strict_wire_v1"],
+      "steps": [
+        {"action_type": "inspect", "payload": {"schema_version": "1.0.0", "operation": "validate_uuid", "input": {"value": "0195ca00-0000-4000-8000-000000000020"}}, "capture": "version4"},
+        {"action_type": "inspect", "payload": {"schema_version": "1.0.0", "operation": "validate_uuid", "input": {"value": "0195CA00-0000-7000-8000-000000000020"}}, "capture": "uppercase"},
+        {"action_type": "inspect", "payload": {"schema_version": "1.0.0", "operation": "validate_digest", "input": {"value": "7f4686ce733fc39dbfa809b243e11f5a193c839eb72ae61d78faeacda260354"}}, "capture": "short_digest"},
+        {"action_type": "inspect", "payload": {"schema_version": "1.0.0", "operation": "validate_digest", "input": {"value": "7f4686ce733fc39dbfa809b243e11f5a193c839eb72ae61d78faeacda260354g"}}, "capture": "nonhex_digest"},
+        {"action_type": "inspect", "payload": {"schema_version": "1.0.0", "operation": "validate_uuid", "input": {"value": {"capture": "fixture", "path": "/ids/source_a"}}}, "capture": "generated_id"},
+        {"action_type": "inspect", "payload": {"schema_version": "1.0.0", "operation": "validate_uuid", "input": {"value": {"capture": "fixture", "path": "/ids/clip_a"}}}, "capture": "generated_clip_id"},
+        {"action_type": "inspect", "payload": {"schema_version": "1.0.0", "operation": "validate_digest", "input": {"value": {"capture": "fixture", "path": "/named_inputs/source_a/sha256"}}}, "capture": "valid_digest"}
+      ],
+      "assertions": [
+        {"kind": "error_code", "capture": "version4", "path": "/status", "expected": "E_SCHEMA"},
+        {"kind": "error_code", "capture": "uppercase", "path": "/status", "expected": "E_SCHEMA"},
+        {"kind": "error_code", "capture": "short_digest", "path": "/status", "expected": "E_SCHEMA"},
+        {"kind": "error_code", "capture": "nonhex_digest", "path": "/status", "expected": "E_SCHEMA"},
+        {"kind": "equals", "capture": "generated_id", "path": "/status", "expected": "ok"},
+        {"kind": "equals", "capture": "generated_clip_id", "path": "/status", "expected": "ok"},
+        {"kind": "equals", "capture": "valid_digest", "path": "/status", "expected": "ok"}
+      ]
+    },
+    {
+      "id": "TG-F002",
+      "phase": "P0",
+      "description": "Canonical signed ticks and positive timescale",
+      "setup_id": "renderer_unit",
+      "required_capabilities": ["rational_time_v1"],
+      "steps": [
+        {"action_type": "inspect", "payload": {"schema_version": "1.0.0", "operation": "parse_time", "input": {"ticks": "01", "timescale": 1}}, "capture": "leading_zero"},
+        {"action_type": "inspect", "payload": {"schema_version": "1.0.0", "operation": "parse_time", "input": {"ticks": "-0", "timescale": 1}}, "capture": "negative_zero"},
+        {"action_type": "inspect", "payload": {"schema_version": "1.0.0", "operation": "parse_time", "input": {"ticks": "+1", "timescale": 1}}, "capture": "plus"},
+        {"action_type": "inspect", "payload": {"schema_version": "1.0.0", "operation": "parse_time", "input": {"ticks": "1e3", "timescale": 1}}, "capture": "exponent"},
+        {"action_type": "inspect", "payload": {"schema_version": "1.0.0", "operation": "parse_time", "input": {"ticks": "9223372036854775808", "timescale": 1}}, "capture": "overflow"},
+        {"action_type": "inspect", "payload": {"schema_version": "1.0.0", "operation": "parse_time", "input": {"ticks": "1", "timescale": 0}}, "capture": "zero_scale"}
+      ],
+      "assertions": [
+        {"kind": "error_code", "capture": "leading_zero", "path": "/status", "expected": "E_SCHEMA"},
+        {"kind": "error_code", "capture": "negative_zero", "path": "/status", "expected": "E_SCHEMA"},
+        {"kind": "error_code", "capture": "plus", "path": "/status", "expected": "E_SCHEMA"},
+        {"kind": "error_code", "capture": "exponent", "path": "/status", "expected": "E_SCHEMA"},
+        {"kind": "error_code", "capture": "overflow", "path": "/status", "expected": "E_SCHEMA"},
+        {"kind": "error_code", "capture": "zero_scale", "path": "/status", "expected": "E_SCHEMA"}
+      ]
+    },
+    {
+      "id": "TG-F003",
+      "phase": "P0",
+      "description": "Exact normalized equality and half-open sample selection",
+      "setup_id": "renderer_unit",
+      "required_capabilities": ["rational_time_v1"],
+      "steps": [
+        {"action_type": "inspect", "payload": {"schema_version": "1.0.0", "operation": "select_sample", "input": {"half": {"ticks": "1", "timescale": 2}, "equivalent": {"ticks": "2", "timescale": 4}, "end": {"ticks": "1", "timescale": 1}, "index": {"schema_version": "1.0.0", "samples": [{"sample_index": 0, "pts": {"ticks": "0", "timescale": 1}, "duration": {"ticks": "1", "timescale": 2}, "decode_sample_reference": 0, "is_sync_sample": true}, {"sample_index": 1, "pts": {"ticks": "1", "timescale": 2}, "duration": {"ticks": "1", "timescale": 2}, "decode_sample_reference": 1, "is_sync_sample": true}]}}}, "capture": "selection"}
+      ],
+      "assertions": [
+        {"kind": "equals", "capture": "selection", "path": "/equal", "expected": true},
+        {"kind": "equals", "capture": "selection", "path": "/normalized", "expected": {"ticks": "1", "timescale": 2}},
+        {"kind": "equals", "capture": "selection", "path": "/sample_index", "expected": 1},
+        {"kind": "equals", "capture": "selection", "path": "/end_sample_index", "expected": null}
+      ]
+    },
+    {
+      "id": "TG-F004",
+      "phase": "P0",
+      "description": "C01–C04 CPU oracle and working-linear provenance rejection",
+      "setup_id": "renderer_unit",
+      "required_capabilities": ["cpu_renderer_v1"],
+      "steps": [
+        {"action_type": "render", "payload": {"schema_version": "1.0.0", "operation": "render", "input": {"recipe": {"capture": "fixture", "path": "/recipes/identity_recipe"}, "rgb_path": {"capture": "fixture", "path": "/named_inputs/linear_rgb/path"}, "source_digest": {"capture": "fixture", "path": "/named_inputs/linear_rgb/sha256"}, "provenance_digest": {"capture": "fixture", "path": "/named_inputs/linear_rgb/sha256"}, "provenance_profile": "srgb_display_v1", "output_profile": "linear"}}, "capture": "C01"},
+        {"action_type": "render", "payload": {"schema_version": "1.0.0", "operation": "render", "input": {"recipe": {"capture": "fixture", "path": "/recipes/exposure_recipe"}, "rgb_path": {"capture": "fixture", "path": "/named_inputs/linear_rgb/path"}, "source_digest": {"capture": "fixture", "path": "/named_inputs/linear_rgb/sha256"}, "provenance_digest": {"capture": "fixture", "path": "/named_inputs/linear_rgb/sha256"}, "provenance_profile": "srgb_display_v1", "output_profile": "linear"}}, "capture": "C02"},
+        {"action_type": "render", "payload": {"schema_version": "1.0.0", "operation": "render", "input": {"recipe": {"capture": "fixture", "path": "/recipes/exposure_recipe"}, "rgb_path": {"capture": "fixture", "path": "/named_inputs/linear_rgb/path"}, "source_digest": {"capture": "fixture", "path": "/named_inputs/linear_rgb/sha256"}, "provenance_digest": {"capture": "fixture", "path": "/named_inputs/linear_rgb/sha256"}, "provenance_profile": "srgb_display_v1", "output_profile": "srgb_display_v1"}}, "capture": "C03"},
+        {"action_type": "render", "payload": {"schema_version": "1.0.0", "operation": "render", "input": {"recipe": {"capture": "fixture", "path": "/recipes/exposure_rec709_recipe"}, "rgb_path": {"capture": "fixture", "path": "/named_inputs/linear_rgb/path"}, "source_digest": {"capture": "fixture", "path": "/named_inputs/linear_rgb/sha256"}, "provenance_digest": {"capture": "fixture", "path": "/named_inputs/linear_rgb/sha256"}, "provenance_profile": "srgb_display_v1", "output_profile": "rec709_bt1886_zero_black_v1"}}, "capture": "C04"},
+        {"action_type": "render", "payload": {"schema_version": "1.0.0", "operation": "render", "input": {"recipe": {"capture": "fixture", "path": "/recipes/identity_recipe"}, "rgb_path": {"capture": "fixture", "path": "/named_inputs/linear_rgb/path"}, "source_digest": {"capture": "fixture", "path": "/named_inputs/linear_rgb/sha256"}, "provenance_digest": {"capture": "fixture", "path": "/named_inputs/source_b/sha256"}, "provenance_profile": "srgb_display_v1", "output_profile": "linear"}}, "capture": "wrong_source"},
+        {"action_type": "render", "payload": {"schema_version": "1.0.0", "operation": "render", "input": {"recipe": {"capture": "fixture", "path": "/recipes/identity_recipe"}, "rgb_path": {"capture": "fixture", "path": "/named_inputs/linear_rgb/path"}, "source_digest": {"capture": "fixture", "path": "/named_inputs/linear_rgb/sha256"}, "provenance_digest": {"capture": "fixture", "path": "/named_inputs/linear_rgb/sha256"}, "provenance_profile": "rec709_bt1886_zero_black_v1", "output_profile": "linear"}}, "capture": "wrong_input_profile"}
+      ],
+      "assertions": [
+        {"kind": "equals", "capture": "C01", "path": "/status", "expected": "ok"},
+        {"kind": "numeric_abs_error", "capture": "C01", "path": "/rgba", "expected": {"capture": "fixture", "path": "/render_vectors/0/expected_linear"}, "tolerance": 2e-06, "channels": "rgba_repeated_rgb_alpha_1", "pixel_count": 4},
+        {"kind": "equals", "capture": "C02", "path": "/status", "expected": "ok"},
+        {"kind": "numeric_abs_error", "capture": "C02", "path": "/rgba", "expected": {"capture": "fixture", "path": "/render_vectors/1/expected_linear"}, "tolerance": 2e-06, "channels": "rgba_repeated_rgb_alpha_1", "pixel_count": 4},
+        {"kind": "equals", "capture": "C03", "path": "/status", "expected": "ok"},
+        {"kind": "numeric_abs_error", "capture": "C03", "path": "/rgba", "expected": {"capture": "fixture", "path": "/render_vectors/2/expected_srgb"}, "tolerance": 2e-06, "channels": "rgba_repeated_rgb_alpha_1", "pixel_count": 4},
+        {"kind": "equals", "capture": "C04", "path": "/status", "expected": "ok"},
+        {"kind": "numeric_abs_error", "capture": "C04", "path": "/rgba", "expected": {"capture": "fixture", "path": "/render_vectors/3/expected_bt1886"}, "tolerance": 2e-06, "channels": "rgba_repeated_rgb_alpha_1", "pixel_count": 4},
+        {"kind": "error_code", "capture": "wrong_source", "path": "/status", "expected": "E_SCHEMA"},
+        {"kind": "equals", "capture": "wrong_source", "path": "/output_untouched", "expected": true},
+        {"kind": "equals", "capture": "wrong_source", "path": "/published", "expected": false},
+        {"kind": "error_code", "capture": "wrong_input_profile", "path": "/status", "expected": "E_SCHEMA"},
+        {"kind": "equals", "capture": "wrong_input_profile", "path": "/output_untouched", "expected": true},
+        {"kind": "equals", "capture": "wrong_input_profile", "path": "/published", "expected": false}
+      ]
+    },
+    {
+      "id": "TG-F005",
+      "phase": "P0",
+      "description": "Malformed grading operations cannot publish a frame",
+      "setup_id": "renderer_unit",
+      "required_capabilities": ["strict_wire_v1", "cpu_renderer_v1"],
+      "steps": [
+        {"action_type": "render", "payload": {"schema_version": "1.0.0", "operation": "render", "input": {"recipe": {"capture": "fixture", "path": "/recipes/nonmonotone_curve"}, "rgb_path": {"capture": "fixture", "path": "/named_inputs/linear_rgb/path"}, "source_digest": {"capture": "fixture", "path": "/named_inputs/linear_rgb/sha256"}, "provenance_digest": {"capture": "fixture", "path": "/named_inputs/linear_rgb/sha256"}, "provenance_profile": "srgb_display_v1", "output_profile": "linear"}}, "capture": "nonmonotone_curve"},
+        {"action_type": "render", "payload": {"schema_version": "1.0.0", "operation": "render", "input": {"recipe": {"capture": "fixture", "path": "/recipes/missing_saturation"}, "rgb_path": {"capture": "fixture", "path": "/named_inputs/linear_rgb/path"}, "source_digest": {"capture": "fixture", "path": "/named_inputs/linear_rgb/sha256"}, "provenance_digest": {"capture": "fixture", "path": "/named_inputs/linear_rgb/sha256"}, "provenance_profile": "srgb_display_v1", "output_profile": "linear"}}, "capture": "missing_saturation"},
+        {"action_type": "render", "payload": {"schema_version": "1.0.0", "operation": "render", "input": {"recipe": {"capture": "fixture", "path": "/recipes/reordered_ops"}, "rgb_path": {"capture": "fixture", "path": "/named_inputs/linear_rgb/path"}, "source_digest": {"capture": "fixture", "path": "/named_inputs/linear_rgb/sha256"}, "provenance_digest": {"capture": "fixture", "path": "/named_inputs/linear_rgb/sha256"}, "provenance_profile": "srgb_display_v1", "output_profile": "linear"}}, "capture": "reordered_ops"}
+      ],
+      "assertions": [
+        {"kind": "error_code", "capture": "nonmonotone_curve", "path": "/status", "expected": "E_SCHEMA"},
+        {"kind": "equals", "capture": "nonmonotone_curve", "path": "/compiled_recipe", "expected": false},
+        {"kind": "absent", "capture": "nonmonotone_curve", "path": "/rgba"},
+        {"kind": "equals", "capture": "nonmonotone_curve", "path": "/published", "expected": false},
+        {"kind": "error_code", "capture": "missing_saturation", "path": "/status", "expected": "E_SCHEMA"},
+        {"kind": "equals", "capture": "missing_saturation", "path": "/compiled_recipe", "expected": false},
+        {"kind": "absent", "capture": "missing_saturation", "path": "/rgba"},
+        {"kind": "equals", "capture": "missing_saturation", "path": "/published", "expected": false},
+        {"kind": "error_code", "capture": "reordered_ops", "path": "/status", "expected": "E_SCHEMA"},
+        {"kind": "equals", "capture": "reordered_ops", "path": "/compiled_recipe", "expected": false},
+        {"kind": "absent", "capture": "reordered_ops", "path": "/rgba"},
+        {"kind": "equals", "capture": "reordered_ops", "path": "/published", "expected": false}
+      ]
+    },
+    {
+      "id": "TG-F006",
+      "phase": "P0",
+      "description": "Persisted grade UPDATE and DELETE abort before changing the row or recipe",
+      "setup_id": "isolated_storage",
+      "required_capabilities": ["sqlite_grade_v1"],
+      "steps": [
+        {"action_type": "sql_mutation", "payload": {"schema_version": "1.0.0", "operation": "immutability", "input": {"source_path": {"capture": "fixture", "path": "/named_inputs/source_a/path"}, "source_digest": {"capture": "fixture", "path": "/named_inputs/source_a/sha256"}, "recipe": {"capture": "fixture", "path": "/recipes/identity_recipe"}}}, "capture": "grade"}
+      ],
+      "assertions": [
+        {"kind": "error_code", "capture": "grade", "path": "/update", "expected": "IMMUTABLE_ENTITY"},
+        {"kind": "error_code", "capture": "grade", "path": "/delete", "expected": "IMMUTABLE_ENTITY"},
+        {"kind": "row_unchanged", "capture": "grade", "path": "/row_unchanged", "expected": true},
+        {"kind": "equals", "capture": "grade", "path": "/recipe_unchanged", "expected": true},
+        {"kind": "equals", "capture": "grade", "path": "/source_unchanged", "expected": true},
+        {"kind": "equals", "capture": "grade", "path": "/project_unchanged", "expected": true},
+        {"kind": "equals", "capture": "grade", "path": "/pointers_unchanged", "expected": true},
+        {"kind": "digest_equals", "capture": "grade", "path": "/recipe_digest", "expected": {"capture": "fixture", "path": "/named_inputs/identity_recipe/sha256"}},
+        {"kind": "digest_equals", "capture": "grade", "path": "/recorded_recipe_digest", "expected": {"capture": "fixture", "path": "/named_inputs/identity_recipe/sha256"}},
+        {"kind": "count_equals", "capture": "grade", "path": "/grade_count", "expected": 1}
+      ]
+    }
+  ]
+}
