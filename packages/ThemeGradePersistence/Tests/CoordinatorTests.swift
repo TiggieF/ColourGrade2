@@ -505,6 +505,45 @@ final class CoordinatorTests: XCTestCase {
         }
     }
 
+    func testGradeAndExactRelinkPreserveReadOnlyAndWritableSourceBytes() throws {
+        for permissions in [0o444, 0o644] {
+            try withTemporaryLibrary { root in
+                let state = try ProjectCoordinator(root: root.appending(path: "Library"))
+                let fixture = try importFixture(state, root: root, permissions: permissions)
+                let assetID = fixture.clip.sourceAssetID
+                let expectedHash = ContentDigest.sha256(fixture.png)
+                XCTAssertEqual(try state.asset(id: assetID).sha256, expectedHash)
+
+                var adjusted = fixture.recipe
+                adjusted.globalOps.exposureEV = 0.5
+                let saved = try state.commitManualGrade(projectID: fixture.project.id, expectedRevision: 2,
+                    clipID: fixture.clip.id, baseGradeID: fixture.clip.workingGradeID, recipe: adjusted)
+                let revision = try XCTUnwrap(saved.afterRevision)
+                let replacement = root.appending(path: "Exact copy.png")
+                try fixture.png.write(to: replacement)
+                try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: replacement.path)
+                let different = root.appending(path: "Different original.png")
+                try (fixture.png + Data([0])).write(to: different)
+                XCTAssertThrowsError(try state.relinkAsset(projectID: fixture.project.id, expectedRevision: revision,
+                    assetID: assetID, url: different)) {
+                    XCTAssertEqual($0 as? PersistenceError, .conflict("Relink candidate differs from the original media"))
+                }
+                _ = try state.relinkAsset(projectID: fixture.project.id, expectedRevision: revision,
+                                          assetID: assetID, url: replacement)
+
+                let reopened = try ProjectCoordinator(root: root.appending(path: "Library"))
+                XCTAssertEqual(try reopened.recipe(gradeID: XCTUnwrap(saved.gradeID)), adjusted)
+                XCTAssertEqual(ContentDigest.sha256(try reopened.sourceData(assetID: assetID)), expectedHash)
+                for url in [fixture.sourceURL, replacement] {
+                    XCTAssertEqual(ContentDigest.sha256(try Data(contentsOf: url)), expectedHash)
+                    let info = try FileManager.default.attributesOfItem(atPath: url.path)
+                    XCTAssertEqual((info[.posixPermissions] as? NSNumber)?.intValue, permissions)
+                }
+                try reopened.verifyIntegrity()
+            }
+        }
+    }
+
     func testProjectReopensWithSameSemanticRevision() throws {
         try withTemporaryLibrary { root in
             let coordinator = try ProjectCoordinator(root: root)
@@ -607,6 +646,86 @@ final class CoordinatorTests: XCTestCase {
             XCTAssertEqual(try reopened.recipe(gradeID: gradeID), winner.recipe)
             XCTAssertEqual(try reopened.commitManualGrade(projectID: projectID, expectedRevision: 2,
                 clipID: clipID, baseGradeID: baseline, recipe: winner.recipe, commandID: winner.id), receipt)
+            try reopened.verifyIntegrity()
+        }
+    }
+
+    func testCandidateSiblingsAndReceiptAreAtomicAcrossPublicationFailures() throws {
+        try withTemporaryLibrary { root in
+            var failOnInstallation: Int?
+            var installations = 0
+            var failBeforeCommit = false
+            let state = try ProjectCoordinator(root: root) { checkpoint in
+                if checkpoint == .installedBlob {
+                    installations += 1
+                    if installations == failOnInstallation { throw PersistenceError.diskFull }
+                }
+                if checkpoint == .beforeCommandCommit, failBeforeCommit { throw PersistenceError.diskFull }
+            }
+            let fixture = try importFixture(state, root: root)
+            let project = try state.project(id: fixture.project.id)
+            let clip = fixture.clip
+            let baseline = clip.workingGradeID
+            var lighter = fixture.recipe
+            var darker = fixture.recipe
+            lighter.globalOps.exposureEV = 1
+            darker.globalOps.exposureEV = -1
+            let left = ProposedGrade(recipe: lighter, label: "Lighter")
+            let right = ProposedGrade(recipe: darker, label: "Darker")
+            let commandID = UUIDv7.make()
+
+            func publish() throws -> CommandReceipt {
+                try state.materializeCandidates(projectID: project.id, expectedRevision: project.revision,
+                                                clipID: clip.id, baseGradeID: baseline,
+                                                candidates: [left, right], commandID: commandID)
+            }
+
+            func assertRolledBack() throws {
+                let reopened = try ProjectCoordinator(root: root)
+                XCTAssertEqual(try reopened.project(id: project.id), project)
+                XCTAssertEqual(try reopened.clip(id: clip.id).workingGradeID, baseline)
+                XCTAssertEqual(try reopened.clip(id: clip.id).acceptedGradeID, clip.acceptedGradeID)
+                XCTAssertEqual(try reopened.grades(clipID: clip.id).map(\.id), [baseline])
+                XCTAssertEqual(try reopened.recipe(gradeID: baseline), fixture.recipe)
+                XCTAssertTrue(try reopened.approvedExamples(projectID: project.id).isEmpty)
+                try reopened.verifyIntegrity()
+            }
+
+            // First count the installation boundaries in a publication rolled back before commit.
+            installations = 0
+            failBeforeCommit = true
+            XCTAssertThrowsError(try publish()) { XCTAssertEqual($0 as? PersistenceError, .diskFull) }
+            try assertRolledBack()
+            let totalInstallations = installations
+            guard totalInstallations >= 2 else { return XCTFail("Candidate publication checkpoints missing") }
+            failBeforeCommit = false
+
+            for boundary in 1...totalInstallations {
+                installations = 0
+                failOnInstallation = boundary
+                XCTAssertThrowsError(try publish(), "Content installation \(boundary)") {
+                    XCTAssertEqual($0 as? PersistenceError, .diskFull)
+                }
+                try assertRolledBack()
+            }
+
+            failOnInstallation = nil
+            let receipt = try publish()
+            let leftID = try XCTUnwrap(receipt.candidateGrades[left.id])
+            let rightID = try XCTUnwrap(receipt.candidateGrades[right.id])
+            XCTAssertEqual(receipt.beforeRevision, project.revision)
+            XCTAssertEqual(receipt.afterRevision, project.revision)
+            let reopened = try ProjectCoordinator(root: root)
+            XCTAssertEqual(try reopened.project(id: project.id), project)
+            XCTAssertEqual(try reopened.clip(id: clip.id).workingGradeID, baseline)
+            XCTAssertEqual(try reopened.clip(id: clip.id).acceptedGradeID, clip.acceptedGradeID)
+            XCTAssertEqual(Set(try reopened.grades(clipID: clip.id).map(\.id)), [baseline, leftID, rightID])
+            XCTAssertEqual(try reopened.recipe(gradeID: leftID), lighter)
+            XCTAssertEqual(try reopened.recipe(gradeID: rightID), darker)
+            XCTAssertTrue(try reopened.approvedExamples(projectID: project.id).isEmpty)
+            XCTAssertEqual(try reopened.materializeCandidates(projectID: project.id, expectedRevision: project.revision,
+                clipID: clip.id, baseGradeID: baseline, candidates: [left, right], commandID: commandID), receipt)
+            XCTAssertEqual(ContentDigest.sha256(try Data(contentsOf: fixture.sourceURL)), ContentDigest.sha256(fixture.png))
             try reopened.verifyIntegrity()
         }
     }
@@ -1140,13 +1259,16 @@ final class CoordinatorTests: XCTestCase {
         try test(root)
     }
 
-    private func importFixture(_ state: ProjectCoordinator, root: URL, managed: Bool = false) throws
+    private func importFixture(_ state: ProjectCoordinator, root: URL, managed: Bool = false, permissions: Int? = nil) throws
     -> (project: ProjectRecord, clip: ClipRecord, recipe: RecipeV1, png: Data, sourceURL: URL) {
         let theme = try state.createTheme(name: "Summer")
         let project = try state.createProject(name: "First still", themeID: theme.id)
         let url = root.appending(path: "Original.png")
         let png = try fixturePNG()
         try png.write(to: url)
+        if let permissions {
+            try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: url.path)
+        }
         let input = StillAssetInput(url: url, width: 2, height: 2, profile: .sRGB, managed: managed)
         let recipe = RecipeV1(sourceAssetID: input.id, clipInstanceID: input.clipID, inputProfileID: .sRGB)
         let imported = try state.importStill(projectID: project.id, expectedRevision: 1, asset: input, recipe: recipe)

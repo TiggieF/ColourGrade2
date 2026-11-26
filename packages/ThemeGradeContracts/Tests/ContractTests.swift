@@ -11,6 +11,23 @@ final class ContractTests: XCTestCase {
             #"{"x":[0,1,0.000001,1e-7,1e+21],"😀":2,"דּ":1}"#)
     }
 
+    func testCanonicalJSONMatchesSharedWorkerBytesAndDigest() throws {
+        struct Vector: Decodable {
+            let wire: String
+            let canonical: String
+            let sha256: String
+        }
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let bytes = try Data(contentsOf: root.appending(path: "fixtures/canonical-json-vector.json"))
+        let vector = try JSONDecoder().decode(Vector.self, from: bytes)
+        let actual = try CanonicalJSON.canonicalize(Data(vector.wire.utf8))
+        XCTAssertEqual(actual, Data(vector.canonical.utf8))
+        XCTAssertEqual(ContentDigest.sha256(actual), vector.sha256)
+        XCTAssertThrowsError(try CanonicalJSON.canonicalize(Data(#"{"value":1e400}"#.utf8)))
+    }
+
     func testRecipeStrictWireReplay() throws {
         let recipe = RecipeV1(sourceAssetID: UUIDv7.make(), clipInstanceID: UUIDv7.make(), inputProfileID: .sRGB)
         let encoded = try CanonicalJSON.encode(recipe)
@@ -18,6 +35,9 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(value["global_lut"], .null)
         XCTAssertEqual(value["global_ops"]?.arrayValue?.count, 6)
         XCTAssertEqual(try CanonicalJSON.decode(RecipeV1.self, from: encoded), recipe)
+        var adjusted = recipe
+        adjusted.globalOps.exposureEV = 1
+        XCTAssertNotEqual(ContentDigest.sha256(try CanonicalJSON.encode(adjusted)), ContentDigest.sha256(encoded))
         var invalid = recipe
         invalid.globalOps.curve = [0, 0.8, 0.5, 0.75, 1]
         XCTAssertThrowsError(try CanonicalJSON.encode(invalid))

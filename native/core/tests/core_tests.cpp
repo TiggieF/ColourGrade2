@@ -435,11 +435,69 @@ void numericFixtures(TGEngine *engine) {
         {0.5612310241546865, 0.5612310241546865, 0.5612310241546865});
     run(recipe("0", "srgb_display_v1", "[0,0.25,0.5,0.75,1]", "null", "0"),
         {0.2f, 0.1f, 0.05f, 1}, TG_PROFILE_LINEAR, {0.11765, 0.11765, 0.11765});
+    run(recipe("0", "srgb_display_v1", "[0,0.25,0.5,0.75,1]", "null", "1", "1", "1", "1"),
+        {0.25f, 0.25f, 0.25f, 1}, TG_PROFILE_LINEAR, {0.23955900292158028, 0.26124094511556234, 0.16939379546013733});
+    run(recipe("0", "srgb_display_v1", "[0,0.25,0.5,0.75,1]", "null", "1", "1", "0", "0", "[0.1,0,0]", "[0,0,0.1]"),
+        {0.25f, 0.25f, 0.25f, 1}, TG_PROFILE_LINEAR, {0.2929375, 0.2366875, 0.2554375});
     auto reduced = recipe("0", "srgb_display_v1", "[0,0.25,0.5,0.75,1]", "null", "1", "0.5");
     run(reduced, {0.18f, 0.18f, 0.18f, 1}, TG_PROFILE_LINEAR, {0.18, 0.18, 0.18});
     run(reduced, {0.045f, 0.045f, 0.045f, 1}, TG_PROFILE_LINEAR, {0.09, 0.09, 0.09});
     run(recipe("0", "srgb_display_v1", "[0.1,0.25,0.5,0.75,1]"),
         {0, 0, 0, 1}, TG_PROFILE_SRGB, {0.1, 0.1, 0.1});
+}
+
+void profileTransferFixtures(TGEngine *engine) {
+    TGError error{};
+    error.struct_size = sizeof(error);
+    auto *srgb = compile(engine, recipe());
+    auto rec709Wire = recipe();
+    const std::string srgbInput = R"("input_profile_id":"srgb_display_v1")";
+    rec709Wire.replace(rec709Wire.find(srgbInput), srgbInput.size(),
+                       R"("input_profile_id":"rec709_bt1886_zero_black_v1")");
+    auto *rec709 = compile(engine, rec709Wire);
+
+    std::array<float, 4> rgba{0.04044f, 0.04046f, 0.5f, 0.625f};
+    std::array<float, 4> rendered{};
+    auto input = frame(rgba.data(), 1, 1, TG_PROFILE_SRGB);
+    auto output = frame(rendered.data(), 1, 1, TG_PROFILE_LINEAR);
+    auto renderRequest = request();
+    renderRequest.output_stage = TG_WORKING_LINEAR;
+    expect(tg_render(engine, srgb, &input, &output, &renderRequest, &error) == TG_OK, error.detail);
+    // 05 transfer equations evaluated from the actual float32 inputs.
+    close(rendered[0], 0.0031300310057014134, 5e-10);
+    close(rendered[1], 0.0031315946847454176, 5e-10);
+    close(rendered[2], 0.21404114048223255);
+    expect(std::bit_cast<uint32_t>(rendered[3]) == std::bit_cast<uint32_t>(rgba[3]), "transfer changed alpha bits");
+
+    input.profile = TG_PROFILE_REC709;
+    expect(tg_render(engine, rec709, &input, &output, &renderRequest, &error) == TG_OK, error.detail);
+    close(rendered[2], 0.18946457081379978);
+
+    const auto previous = rendered;
+    expect(tg_render(engine, srgb, &input, &output, &renderRequest, &error) == TG_E_COLOR_PROFILE_UNKNOWN,
+           "mismatched input profile accepted");
+    expect(rendered == previous, "mismatched profile modified output");
+
+    rgba = {0.0031307f, 0.0031309f, 0.25f, 0.625f};
+    input.profile = TG_PROFILE_LINEAR;
+    output.profile = TG_PROFILE_SRGB;
+    TGDecodeProvenance provenance{sizeof(TGDecodeProvenance), TG_PROFILE_SRGB, digest, "tg-color-1", 0, 1};
+    renderRequest.input_stage = TG_WORKING_LINEAR;
+    renderRequest.output_stage = TG_PROFILE_ENCODED;
+    renderRequest.source_sha256 = digest;
+    renderRequest.decode_provenance = &provenance;
+    expect(tg_render(engine, srgb, &input, &output, &renderRequest, &error) == TG_OK, error.detail);
+    close(rendered[0], 0.04044864365831018, 2e-9);
+    close(rendered[1], 0.04045117746199647, 2e-9);
+    close(rendered[2], 0.5370987304831942);
+    tg_recipe_destroy(rec709);
+    tg_recipe_destroy(srgb);
+
+    for (const std::string rejected : {"unknown", "pq", "hlg", "log"}) {
+        auto wire = recipe();
+        wire.replace(wire.find(srgbInput), srgbInput.size(), "\"input_profile_id\":\"" + rejected + "\"");
+        assertCompileRejection(engine, wire, TG_E_COLOR_PROFILE_UNKNOWN);
+    }
 }
 
 void frameValidation(TGEngine *engine) {
@@ -461,6 +519,13 @@ void frameValidation(TGEngine *engine) {
     expect(std::all_of(rendered.begin() + 4, rendered.end(), [](float v) { return v == 0; }), "zero alpha RGB");
     expect(diagnostics.input_range_clipped == 2 && diagnostics.pixel_count == 2, "input range diagnostics");
 
+    encoded[7] = 0.5f;
+    expect(tg_render(engine, compiled, &input, &output, &renderRequest, &error) == TG_OK, error.detail);
+    expect(rendered[4] == 1 && rendered[5] == 0 && rendered[6] == 1 && rendered[7] == encoded[7],
+           "visible out-of-range RGB or alpha changed unexpectedly");
+    expect(diagnostics.input_range_clipped == 2 && diagnostics.above_one_channels == 2 &&
+           diagnostics.negative_channels == 0 && diagnostics.pixels_clipped == 1, "import and gamut clipping counts");
+
     renderRequest.purpose = TG_PREVIEW;
     renderRequest.view_profile = TG_PROFILE_SRGB;
     output.profile = TG_PROFILE_SRGB;
@@ -477,9 +542,26 @@ void frameValidation(TGEngine *engine) {
     input = frame(encoded.data(), 2, 1, TG_PROFILE_SRGB);
     auto alias = frame(encoded.data(), 2, 1, TG_PROFILE_SRGB);
     expect(tg_render(engine, compiled, &input, &alias, &renderRequest, &error) == TG_E_SCHEMA, "aliased buffers");
-    input.rgba[0] = std::numeric_limits<float>::quiet_NaN();
-    expect(tg_render(engine, compiled, &input, &output, &renderRequest, &error) == TG_E_UNSUPPORTED_MEDIA,
-           "nonfinite sample accepted");
+    const auto renderedBeforeFailure = rendered;
+    for (float invalid : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(),
+                          -std::numeric_limits<float>::infinity()}) {
+        input.rgba[0] = invalid;
+        expect(tg_render(engine, compiled, &input, &output, &renderRequest, &error) == TG_E_UNSUPPORTED_MEDIA,
+               "nonfinite RGB accepted");
+        expect(rendered == renderedBeforeFailure, "nonfinite RGB modified output");
+    }
+    input.rgba[0] = 0.38857286f;
+    for (float invalidAlpha : {-0.01f, 1.01f, std::numeric_limits<float>::quiet_NaN()}) {
+        input.rgba[3] = invalidAlpha;
+        expect(tg_render(engine, compiled, &input, &output, &renderRequest, &error) == TG_E_UNSUPPORTED_MEDIA,
+               "invalid alpha accepted");
+        expect(rendered == renderedBeforeFailure, "invalid alpha modified output");
+    }
+    input.rgba[3] = 1;
+    input.straight_alpha = 0;
+    expect(tg_render(engine, compiled, &input, &output, &renderRequest, &error) == TG_E_SCHEMA,
+           "premultiplied frame admitted into the straight-alpha ABI");
+    input.straight_alpha = 1;
 
     input.rgba[0] = 1e6f;
     input.profile = TG_PROFILE_LINEAR;
@@ -491,10 +573,19 @@ void frameValidation(TGEngine *engine) {
     renderRequest.decode_provenance = &provenance;
     expect(tg_render(engine, compiled, &input, &output, &renderRequest, &error) == TG_E_RESOURCE_LIMIT,
            "working luminance limit exceeded silently");
+    expect(std::string_view(error.detail) == "NUMERICAL_RANGE_EXCEEDED", "numerical range diagnostic changed");
+    expect(rendered == renderedBeforeFailure, "numerical resource failure modified output");
     tg_recipe_destroy(compiled);
 
     assertCompileRejection(engine, recipe("0", "srgb_display_v1", "[0,0.5,0.4,0.75,1]"), TG_E_SCHEMA);
     assertCompileRejection(engine, recipe("4.1"), TG_E_SCHEMA);
+    assertCompileRejection(engine, recipe("0", "srgb_display_v1", "[0,0.25,0.5,0.75,1]", "null", "2.01"), TG_E_SCHEMA);
+    assertCompileRejection(engine, recipe("0", "srgb_display_v1", "[0,0.25,0.5,0.75,1]", "null", "1", "0.49"), TG_E_SCHEMA);
+    assertCompileRejection(engine, recipe("0", "srgb_display_v1", "[0,0.25,0.5,0.75,1]", "null", "1", "1", "1.01"), TG_E_SCHEMA);
+    assertCompileRejection(engine, recipe("0", "srgb_display_v1", "[0,0.25,0.5,0.75,1]", "null", "1", "1", "0", "-1.01"), TG_E_SCHEMA);
+    assertCompileRejection(engine, recipe("0", "srgb_display_v1", "[0,0.25,0.5,0.75,1.01]"), TG_E_SCHEMA);
+    assertCompileRejection(engine,
+        recipe("0", "srgb_display_v1", "[0,0.25,0.5,0.75,1]", "null", "1", "1", "0", "0", "[0.101,0,0]"), TG_E_SCHEMA);
     assertCompileRejection(engine, recipe("0", "invented_profile"), TG_E_COLOR_PROFILE_UNKNOWN);
     auto duplicate = recipe();
     duplicate.insert(1, "\"schema_version\":\"1.0.0\",");
@@ -549,6 +640,33 @@ void lutFixtures(TGEngine *engine) {
     error.struct_size = sizeof(error);
     expect(tg_render(engine, identity, &input, &output, &renderRequest, &error) == TG_OK, error.detail);
     for (size_t c = 0; c < rgba.size(); ++c) close(rendered[c], rgba[c]);
+    // C14 includes all cube corners and exact grid vertices.
+    std::vector<float> nodes;
+    for (int blue = 0; blue < 17; ++blue) {
+        for (int green = 0; green < 17; ++green) {
+            for (int red = 0; red < 17; ++red) {
+                nodes.insert(nodes.end(), {red / 16.0f, green / 16.0f, blue / 16.0f, 0.625f});
+            }
+        }
+    }
+    std::vector<float> sampled(nodes.size());
+    auto nodesInput = frame(nodes.data(), nodes.size() / 4, 1, TG_PROFILE_SRGB);
+    auto nodesOutput = frame(sampled.data(), nodes.size() / 4, 1, TG_PROFILE_SRGB);
+    expect(tg_render(engine, identity, &nodesInput, &nodesOutput, &renderRequest, &error) == TG_OK, error.detail);
+    double maxError = 0;
+    for (size_t c = 0; c < nodes.size(); c += 4) {
+        for (size_t channel = 0; channel < 3; ++channel) {
+            const double absoluteError = std::abs(static_cast<double>(sampled[c + channel]) - nodes[c + channel]);
+            if (!std::isfinite(absoluteError) || absoluteError > 2e-6) {
+                std::fprintf(stderr, "C14 failed at grid vertex %zu, channel %zu\n", c / 4, channel);
+                close(sampled[c + channel], nodes[c + channel]);
+            }
+            maxError = std::max(maxError, absoluteError);
+        }
+        expect(std::bit_cast<uint32_t>(sampled[c + 3]) == std::bit_cast<uint32_t>(nodes[c + 3]),
+               "identity LUT changed alpha bits");
+    }
+    std::printf("C14 CPU max encoded error on %zu grid vertices: %.9g\n", nodes.size() / 4, maxError);
     expect(tg_render(engine, product, &input, &output, &renderRequest, &error) == TG_OK, error.detail);
     close(rendered[0], 0.02);
     close(rendered[1], 0.3);
@@ -727,6 +845,7 @@ int main() {
     expect(engine, error.detail);
     exposureFixture(engine);
     numericFixtures(engine);
+    profileTransferFixtures(engine);
     signedLocalFixtures(engine);
     appearanceLockFixtures(engine);
     localMaskFixtures(engine);
