@@ -24,6 +24,9 @@ struct ThemeGradeApp: App {
         if ProcessInfo.processInfo.arguments.contains("--verify-diagnostics-export") {
             DiagnosticsExportVerification.run()
         }
+        if ProcessInfo.processInfo.arguments.dropFirst().first == "--verify-still-cpu-fallback" {
+            StillCPUFallbackVerification.run()
+        }
         if ProcessInfo.processInfo.arguments.contains("--verify-still-workflow") {
             StillWorkflowVerification.run()
         }
@@ -269,7 +272,7 @@ struct Workspace: View {
                 Form {
                     WorkspaceGuide(isExpanded: $showingGuide, capabilities: capabilities)
                     Text("ThemeGrade development build")
-                    LabeledContent("Renderer", value: studio.renderBackend == .metal ? "Metal" : "CPU")
+                    LabeledContent("Renderer", value: studio.renderBackendLabel)
                     LabeledContent("Working space", value: "Linear Rec.709 D65")
                     LabeledContent("Still format", value: "SDR sRGB")
                     Text(capabilityStatus).font(.caption)
@@ -768,7 +771,7 @@ struct Workspace: View {
                 Text(studio.diagnosticCounts).monospacedDigit()
                 Text(studio.fullResolution ? "Source pixels" : "sRGB preview")
             }
-            Text(studio.renderBackend == .metal ? "Metal" : "CPU")
+            Text(studio.renderBackendLabel)
         }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 14).padding(.vertical, 7)
     }
 
