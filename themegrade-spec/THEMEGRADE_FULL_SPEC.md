@@ -4336,8 +4336,8 @@ Updated 26 November 2026. The native P2 build is maintained on `p0-p2` and runs 
 | Provider and release | Live provider capability is optional, disabled by default and unverified. This is an ad-hoc-signed development app. |
 | Host access | The user deferred live Final Cut testing. Earlier host inventory found no available Final Cut editor session, Resolve installation or Developer ID Application identity. |
 | P3 and P4 integration | The main workspace supports reviewed-region planning, assembling approved mask chunks for local grades and final export, pinned appearance locks, and bounded still comparisons on frozen inputs. Portable objects are read beneath the selected directory descriptor. Schema 1 libraries are backed up before migration to schema 2. The package passed native replay, sandboxed tracking through ProRes export, Final Cut XML return, both archived migration and rollback fixtures, and dependency checksums. |
-| Evaluation checkpoint | TG-056 continues in `.worktrees/colourGrade-p3-engineering-evaluation`. Commit `533e6ed` preserves the prior renderer probe and partial `tools/evaluation/` CLI and tests. A completed B0–B5 report was not present at this checkpoint. The ranker remains inactive. |
-| Next work | Finish B0–B5 CLI orchestration, matched controls and report generation under 15 sections 2 and 4–10 and TG-056 in 16. End-to-end spatial measurements are in progress under `.worktrees/colourGrade-p4-spatial-workflow`. Use `docs/tg-071-release-readiness.md` for the 54-requirement audit and tracked desktop, privacy, portability and distribution gaps. Live Final Cut work remains deferred. |
+| Evaluation checkpoint | TG-056 completed the B0–B5 held-out synthetic run. All nine methods and controls completed three held-out clips. Two clean runs matched 1,101 deterministic artifacts and the task metrics. The fixture ranker remains inactive. Results are under `.worktrees/colourGrade-p3-engineering-evaluation/.build/evidence/tg-056-engineering/`. |
+| Next work | G-P3 needs authorized moving footage and held-out human judgments. End-to-end spatial measurements are in progress under `.worktrees/colourGrade-p4-spatial-workflow`. Use `docs/tg-071-release-readiness.md` for the 54-requirement audit and tracked desktop, privacy, portability and distribution gaps. Live Final Cut work remains deferred. |
 
 For replay and grading checks, inspect `apps/macos/ThemeGrade/Sources/StillWorkflowVerification.swift` and `VideoWorkflowVerification.swift`, then `tools/themegrade`. Read sections P1/P2 in 27 and G-P1/G-P2 in 23 for required evidence. For video export use `VideoExport.swift`, `ExportSnapshot.swift`, `packages/ThemeGradeMedia/Sources/VideoEncoder.swift` and `packages/ThemeGradePersistence/Sources/ExportRecovery.swift`. The repeated export logs are `.build/evidence/p2-60s-uhd.log` and `.build/evidence/p2-60s-portrait.log`.
 
@@ -5731,7 +5731,7 @@ The table below fingerprints the 28 current design documents. This report and th
 | 14_QUALITY_AND_TEST_PLAN.md | `abbd8bd534922e47e69c81e3d6100febdcab68ca7332c3863aa1ea5e2da0bafc` |
 | 15_EVALUATION_AND_BENCHMARKS.md | `de7b2e73e3eac62c59147e02a966d00b42b353a4ba6282ce0de9686e321f051d` |
 | 16_IMPLEMENTATION_BACKLOG.md | `33acb4706699914f11c8b9abf08ddf861cbbc262e9cb16a22c39db9b916aac72` |
-| 17_CODEX_HANDOFF.md | `1aa3b374084da17ab6be2033f8f83318be238c94257bbc9a52421be1be92a3e3` |
+| 17_CODEX_HANDOFF.md | `52c5753a5fb0db64dafb313cc0a5f13a8d125e8256f8bc959606301fa1a93b16` |
 | 18_RISK_REGISTER.md | `467c7f06d38c6369fb3c26bd4e528ad127eb531bace7776ff94a089ef67af943` |
 | 19_REFERENCE_FIXTURES.md | `f30025ec37da21f3881e450d41710605cb521ff09ef601cb05558a7d40c072ce` |
 | 20_RESEARCH_AND_SOURCE_REGISTER.md | `068c7468d050bb742713cb4694edc97402cb914b16545de6c8682b9b346d6eb8` |
