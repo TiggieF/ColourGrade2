@@ -164,12 +164,31 @@ extension Studio {
                     try await withManagedCopyLibrary(coordinator) {
                         try $0.linkExternalStillOriginal(project: project, assetID: asset.id, url: url)
                     }
-                    status = "Linked the verified external original “\(url.lastPathComponent)”."
                 } catch {
                     status = "External original link failed."
                     self.error = error.localizedDescription
+                    return
+                }
+
+                status = "Linked the verified external original “\(url.lastPathComponent)”."
+                do {
+                    try refreshAfterExternalStillLink(projectID: project.id, assetID: asset.id)
+                } catch {
+                    self.error = "The external original was linked. The workspace could not refresh. \(error.localizedDescription)"
                 }
             }
+        }
+    }
+
+    private func refreshAfterExternalStillLink(projectID: UUID, assetID: UUID) throws {
+        guard let coordinator else { throw PersistenceError.missing("Library") }
+        projects = try coordinator.projects()
+        guard project?.id == projectID else { return }
+        guard let updated = projects.first(where: { $0.id == projectID }) else {
+            throw PersistenceError.missing("Project")
+        }
+        if updated != project || (asset?.id == assetID && photo == nil) {
+            try refreshProject(choose: clip?.id)
         }
     }
 }
