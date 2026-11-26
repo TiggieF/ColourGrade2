@@ -27,7 +27,7 @@ struct VideoOfflineControls: View {
                         if let reference = video.studio.reference, let primary = video.studio.primaryReference {
                             fit(reference, referenceID: primary.id, label: "Video reference match")
                         }
-                    }.disabled(video.studio.reference == nil || video.sourcePreview == nil || video.operation != nil)
+                    }.disabled(!video.canUseSource || video.studio.reference == nil || video.sourcePreview == nil || video.operation != nil)
                 }
                 if let draft {
                     Text(draft.label).font(.caption)
@@ -40,11 +40,12 @@ struct VideoOfflineControls: View {
                             emptyMessage: "No approved examples in the pinned theme.") { item, resultAvailable in
                         Button("Adapt Approved Example") {
                             adapt(item.example)
-                        }.disabled(!resultAvailable || video.sourcePreview == nil || video.operation != nil)
+                        }.disabled(!video.canUseSource || !resultAvailable || video.sourcePreview == nil || video.operation != nil)
                     }
                 }
                 Button("Approve Grade") { approve() }
-                Button("Remember for This Theme…") { confirmRemember = true }.disabled(video.operation != nil)
+                Button("Remember for This Theme…") { confirmRemember = true }
+                    .disabled(!video.canUseSource || video.operation != nil)
                 if let error { Text(error).font(.caption).foregroundStyle(.red) }
             }.frame(maxWidth: .infinity, alignment: .leading)
         }

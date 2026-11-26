@@ -358,7 +358,7 @@ struct Workspace: View {
                     }
                 } label: {
                     Label("Export", systemImage: "square.and.arrow.up")
-                }.disabled(video.source == nil || !video.selectionMatches || video.operation != nil || video.hasDraftControls)
+                }.disabled(!video.canExportVideo)
             } else if !showingSettings {
                 Menu {
                     Button("16-bit sRGB PNG…") { studio.exportStill(.png) }

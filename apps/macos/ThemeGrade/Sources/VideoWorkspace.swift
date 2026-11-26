@@ -11,7 +11,7 @@ struct VideoWorkspace: View {
     @State private var trackedEditor = VideoTrackedMaskEditor()
 
     private var localGradeMask: VideoLocalGradeMask? {
-        guard maskMode, !maskEditor.hasDrawing, maskEditor.correction == nil else { return nil }
+        guard model.canUseSource, maskMode, !maskEditor.hasDrawing, maskEditor.correction == nil else { return nil }
         if let revision = trackedEditor.selected {
             guard revision.bundle.reviewState == .approved else { return nil }
             return VideoLocalGradeMask(label: revision.label, manifestDigest: revision.manifestDigest,
@@ -50,9 +50,17 @@ struct VideoWorkspace: View {
                 }
                 Spacer()
                 if video.source != nil && video.selectionMatches {
-                    Button("Detect Shots") { video.analyze() }.disabled(video.operation != nil)
+                    Button("Detect Shots") { video.analyze() }.disabled(!video.canUseSource || video.operation != nil)
                 }
             }.padding(14)
+            if video.sourceNeedsRelink {
+                HStack {
+                    Label("Video source unavailable. Locate the original to resume preview and export.",
+                          systemImage: "exclamationmark.triangle")
+                    Spacer()
+                    locateOriginal.disabled(!video.canLocateOriginal)
+                }.padding(.horizontal, 14).padding(.bottom, 10)
+            }
             Divider()
             HSplitView {
                 VStack(spacing: 0) {
@@ -70,11 +78,8 @@ struct VideoWorkspace: View {
                             } else {
                                 previewImage(image)
                             }
-                        } else if !video.preparingPreview && video.operation == nil {
-                            Button("Locate Original…") {
-                                video.studio.relink { video.reopenSelected() }
-                            }
-                            .buttonStyle(.borderedProminent)
+                        } else if !video.sourceNeedsRelink && video.canLocateOriginal {
+                            locateOriginal
                         }
                         if video.preparingPreview || video.showingPreviousPreview {
                             Label(video.previewing == nil ? "Preparing preview…" : "Showing previous preview",
@@ -105,7 +110,7 @@ struct VideoWorkspace: View {
                             if enabled { video.setSourceInspection(false) }
                         })).toggleStyle(.button)
                             .disabled(video.playing || video.operation != nil)
-                    }.padding(12).disabled(video.source == nil || !video.selectionMatches)
+                    }.padding(12).disabled(!video.canUseSource)
                     if let source = video.source, video.selectionMatches {
                         HStack {
                             Picker("Preview zoom", selection: Binding(
@@ -116,7 +121,7 @@ struct VideoWorkspace: View {
                             }
                             .pickerStyle(.segmented)
                             .fixedSize()
-                            .disabled(video.playing || maskMode)
+                            .disabled(!video.canUseSource || video.playing || maskMode)
                             if let image = video.previewing {
                                 let scaled = image.width != source.orientedWidth || image.height != source.orientedHeight
                                 Text("\(scaled ? "Proxy" : "Source") · \(image.width) × \(image.height)")
@@ -130,10 +135,12 @@ struct VideoWorkspace: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         if maskMode {
-                            VideoTrackedMaskControls(editor: trackedEditor, drawing: maskEditor, video: video)
-                            if trackedEditor.selected == nil || maskEditor.correction != nil {
-                                VideoMaskControls(editor: maskEditor, tracked: trackedEditor, video: video)
-                            }
+                            Group {
+                                VideoTrackedMaskControls(editor: trackedEditor, drawing: maskEditor, video: video)
+                                if trackedEditor.selected == nil || maskEditor.correction != nil {
+                                    VideoMaskControls(editor: maskEditor, tracked: trackedEditor, video: video)
+                                }
+                            }.disabled(!video.canUseSource)
                             Divider()
                         }
                         if maskMode || video.recipe?.localLayers.isEmpty == false {
@@ -158,7 +165,7 @@ struct VideoWorkspace: View {
                         }
                         if !video.cuts.isEmpty {
                             Button("Match Exposure Across Shots…") { sceneMatch = video.prepareSceneMatch() }
-                                .disabled(video.operation != nil)
+                                .disabled(!video.canUseSource || video.operation != nil)
                         }
                         Divider()
                         Button(video.cuts.contains(video.sample) ? "Remove Cut Here" : "Add Cut Here") { video.setCut() }
@@ -209,6 +216,7 @@ struct VideoWorkspace: View {
             AccessibilityNotification.Announcement(announcement.message).post()
         }
         .task(id: maskMode && !video.playing ? video.manualMaskFrame : nil) {
+            guard !(video.sourceNeedsRelink && video.selectionMatches) else { return }
             maskEditor.load(maskMode && !video.playing ? video.manualMaskFrame : nil, from: video)
             if maskMode && !video.playing { trackedEditor.load(in: video) }
         }
@@ -216,6 +224,12 @@ struct VideoWorkspace: View {
         .sheet(item: $sceneMatch) { selection in
             SceneMatchSheet(selection: selection, confirm: video.matchSceneExposure)
         }
+    }
+
+    private var locateOriginal: some View {
+        Button("Locate Original…") {
+            model.studio.relink { model.reopenSelected() }
+        }.buttonStyle(.borderedProminent)
     }
 
     @ViewBuilder

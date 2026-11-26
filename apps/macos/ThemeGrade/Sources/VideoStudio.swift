@@ -28,6 +28,7 @@ final class VideoStudio {
     var sourcePreview: StillImage?
     var sourceFrameImage: CGImage?
     var issue: String?
+    private var unavailableSourceClipIDs: Set<UUID> = []
     var status = ""
     var diagnostics = ""
     var playing = false
@@ -85,9 +86,19 @@ final class VideoStudio {
     var project: ProjectRecord? { studio.project }
     var previewing: CGImage? { showOriginal ? sourceFrameImage : image }
     var showingPreviousPreview: Bool {
-        previewing != nil && (preparingPreview || !selectionMatches || displayedSample != sample
+        previewing != nil && (preparingPreview || !canUseSource || displayedSample != sample
                               || displayedGeneration != focusGeneration)
     }
+    var sourceNeedsRelink: Bool {
+        guard let clipID = studio.clip?.id else { return false }
+        return unavailableSourceClipIDs.contains(clipID)
+    }
+    var canUseSource: Bool { selectionMatches && source != nil && !sourceNeedsRelink }
+    var canLocateOriginal: Bool {
+        studio.asset?.mediaKind == .video && operation == nil && !preparingPreview
+            && (sourceNeedsRelink || previewing == nil)
+    }
+    var canExportVideo: Bool { canUseSource && operation == nil && !hasDraftControls }
     var frameCount: Int { source?.frameIndex.samples.count ?? 0 }
     var selectionMatches: Bool {
         guard let clip else { return false }
@@ -167,6 +178,7 @@ final class VideoStudio {
               let coordinator = studio.coordinator else {
             cancel()
             source = nil
+            unavailableSourceClipIDs.removeAll()
             sourceFrameIndexDigest = nil
             clip = nil
             recipe = nil
@@ -185,20 +197,30 @@ final class VideoStudio {
             return
         }
         launchOperation(status: "Reading saved video…") { scoped, id in
-            let url = try coordinator.sourceURL(assetID: item.sourceAssetID)
-            let work = Task.detached { try await VideoMedia.inspect(url, expectedManagedDigest: asset.sha256) }
-            let inspected = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
-            try scoped.checkOperation(id)
-            let indexDigest = ContentDigest.sha256(try CanonicalJSON.encode(inspected.frameIndex))
-            guard inspected.sha256 == asset.sha256, scoped.studio.clip?.id == item.id,
-                  indexDigest == asset.frameIndexDigest else {
-                throw VideoMediaError.read("The saved source or exact frame index cannot be verified.")
+            let inspected: VideoSource
+            let indexDigest: String
+            do {
+                let url = try coordinator.sourceURL(assetID: item.sourceAssetID)
+                let work = Task.detached { try await VideoMedia.inspect(url, expectedManagedDigest: asset.sha256) }
+                inspected = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+                indexDigest = ContentDigest.sha256(try CanonicalJSON.encode(inspected.frameIndex))
+                guard inspected.sha256 == asset.sha256, indexDigest == asset.frameIndexDigest else {
+                    throw VideoMediaError.read("The saved source or exact frame index cannot be verified.")
+                }
+            } catch {
+                try scoped.checkOperation(id)
+                guard scoped.studio.clip?.id == item.id else { throw CancellationError() }
+                scoped.markSourceUnavailable(clipID: item.id)
+                throw error
             }
+            try scoped.checkOperation(id)
+            guard scoped.studio.clip?.id == item.id else { throw CancellationError() }
             try scoped.activate(inspected, frameIndexDigest: indexDigest)
         }
     }
 
     private func activate(_ inspected: VideoSource, frameIndexDigest: String) throws {
+        let recovering = sourceNeedsRelink && selectionMatches
         if clip?.id != studio.clip?.id { displayedSample = nil }
         if inspected.sha256 != source?.sha256 {
             image = nil
@@ -219,19 +241,27 @@ final class VideoStudio {
             cuts = []
             shotMapDigest = nil
         }
-        rangeStart = 0
-        rangeStartWasSet = false
-        rangeEnd = nil
+        unavailableSourceClipIDs.removeAll()
+        if !recovering {
+            rangeStart = 0
+            rangeStartWasSet = false
+            rangeEnd = nil
+        }
         status = "\(inspected.codec.uppercased()) · \(inspected.bitDepth)-bit · \(inspected.frameIndex.isVariableFrameRate ? "VFR" : "CFR")"
-        seek(0)
+        seek(recovering ? sample : 0, restoreSavedControls: !recovering || !hasDraftControls)
     }
 
     func seek(_ target: Int, restoreSavedControls: Bool = true) {
-        guard selectionMatches, let source, let sourceFrameIndexDigest, let recipe, let renderer = studio.renderer,
-              source.frameIndex.samples.indices.contains(target) else { return }
+        guard selectionMatches, let source, source.frameIndex.samples.indices.contains(target) else { return }
+        let frame = source.frameIndex.samples[target]
+        guard canUseSource else {
+            // Refreshing saved controls at the current frame only needs the saved index and recipe.
+            if restoreSavedControls, target == sample { updateControls(frame) }
+            return
+        }
+        guard let sourceFrameIndexDigest, let recipe, let renderer = studio.renderer else { return }
         let previousPlayback = playTask
         stop()
-        let frame = source.frameIndex.samples[target]
         let generation = UUID()
         focusGeneration = generation
         sample = target
@@ -258,14 +288,19 @@ final class VideoStudio {
     }
 
     func previewDraft(exposure: Double? = nil, saturation: Double? = nil) {
-        guard selectionMatches, source != nil else { return }
+        guard selectionMatches, let source, let recipe, source.frameIndex.samples.indices.contains(sample) else { return }
         if let exposure { self.exposure = exposure }
         if let saturation { self.saturation = saturation }
-        seek(sample, restoreSavedControls: false)
+        if canUseSource {
+            seek(sample, restoreSavedControls: false)
+        } else {
+            let saved = recipe.resolved(at: source.frameIndex.samples[sample].pts).globalOps
+            hasDraftControls = self.exposure != saved.exposureEV || self.saturation != saved.saturation
+        }
     }
 
     func setSourceInspection(_ enabled: Bool) {
-        guard selectionMatches, source != nil, inspectSourcePixels != enabled else { return }
+        guard canUseSource, inspectSourcePixels != enabled else { return }
         inspectSourcePixels = enabled
         seek(sample, restoreSavedControls: false)
     }
@@ -300,7 +335,7 @@ final class VideoStudio {
                 } catch {
                     guard !Task.isCancelled, request.generation == self.focusGeneration,
                           self.selectionMatches else { continue }
-                    self.issue = error.localizedDescription
+                    self.reportFrameError(error)
                 }
             }
         }
@@ -312,7 +347,7 @@ final class VideoStudio {
             else { stop() }
             return
         }
-        guard selectionMatches, let source, let recipe, let renderer = studio.renderer else { return }
+        guard canUseSource, let source, let recipe, let renderer = studio.renderer else { return }
         let previousPreview = frameTask
         let previousPlayback = playTask
         invalidatePreview()
@@ -350,9 +385,8 @@ final class VideoStudio {
                 }
             } catch is CancellationError {
             } catch {
-                if self.playGeneration == generation, self.selectionMatches {
-                    if case VideoMediaError.sourceChanged = error { self.displayedGeneration = nil }
-                    self.issue = error.localizedDescription
+                if !Task.isCancelled, self.playGeneration == generation, self.selectionMatches {
+                    self.reportFrameError(error)
                 }
             }
             await self.viewportDecoder.endPlayback(generation)
@@ -368,6 +402,21 @@ final class VideoStudio {
     func stop() {
         playTask?.cancel()
         playing = false
+    }
+
+    private func reportFrameError(_ error: Error) {
+        if case VideoMediaError.sourceChanged = error, let clip {
+            markSourceUnavailable(clipID: clip.id)
+        }
+        issue = error.localizedDescription
+    }
+
+    private func markSourceUnavailable(clipID: UUID) {
+        unavailableSourceClipIDs.insert(clipID)
+        status = ""
+        stop()
+        invalidatePreview()
+        clearPreviewCache()
     }
 
     private func invalidatePreview() {
@@ -436,7 +485,7 @@ final class VideoStudio {
     }
 
     func analyze() {
-        guard selectionMatches, let source, let clip, let project,
+        guard canUseSource, let source, let clip, let project,
               let state = studio.coordinator, let worker = studio.worker else { return }
         stop()
         do {
