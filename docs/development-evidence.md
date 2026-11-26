@@ -244,3 +244,23 @@ The optimized local build at `3a0cc91` adds **Help → ThemeGrade Guide** inside
 
 
 The optimized development package from clean `bbaa0c1` is at `.worktrees/colourGrade-p0-p4/.build/p4-integrated-local-verified/ThemeGrade.app`. The integrated checkpoint passed 112 Swift tests, 40 worker tests, both provenance tests, the detached byte catalog, strict signature verification, headless still import and replay, diagnostics export, and sandboxed five-frame VFR assembled-mask ProRes export. Final Cut tests were excluded at the user's request. The package catalog SHA-256 is `5d27aa837180d2999784196b56272c40747a98d18b8d606cd0eb2269654619fa`. The local inventory showed zero Developer ID Application identities and no Resolve app in the standard Applications folders. G-P4 remains open.
+
+
+### Native theme evidence walkthrough
+
+The disposable single-window desktop run used the tracking-enabled development bundle from clean `89ea702`, build ID `0ca1f38084e4a101ba074d26804c3a55852b82cddf30780c32fbc4bbca109e68`. Settings displayed a temporary Application Support path inside the integration checkout. The temporary library was seeded by the packaged synthetic still workflow and had a saved +1 EV grade.
+
+- The native sidebar reopened the fixture at +1.00 EV. The theme evidence inspector opened as an attached sheet. Expanding the recorded approval showed theme scope, explicit user action, source range, result grade and labels for the original and approved previews.
+- The approved-example gallery showed source-media, luminance, colour-profile and selected-aspect filters. The Video filter excluded the synthetic still. Switching to version 1 exposed the separate project-pin and current-theme actions. The persistence test also covers selected aspects, recorded reasons, revocation, rollback, reopen and portable import.
+- Dismissing the sheet returned to the main workspace. The Settings button and Diagnostics preview worked inside the same main window. The test app was quit. A complete keyboard-only menu path, VoiceOver speech, Reduce Motion, and the entire end-to-end T-UI-02 workflow remain open.
+
+The independently repeated evidence-browser test run passed 34 selected XCTest cases, including the ranker worker against the dedicated local fixture. Logs are in `.build/evidence/p4-evidence-browser-merge/`. The native C++ renderer suite and seven Swift colour tests passed at the same source revision. CPU/Metal maximum channel differences across the tested global and local workloads were 0.0000129379332 and 0.0000024177134. See `.build/evidence/p4-evidence-desktop/core.log`.
+
+
+### Integrated preview reuse and confirmed project removal
+
+The tracking-enabled Apple Silicon development app from clean `9cd09f1` is at `.worktrees/colourGrade-p0-p4/.build/p4-preview-removal-verified/ThemeGrade.app`. Build ID is `9b4d341295d4150e1410419a24c440cd1ddf8bedfd0f35499ef40d7ded9a49b7`. The detached package catalogue SHA-256 is `ee0a6118747360ddb0309a72ca75c8b1d7f4265bac82e47a0865fbfa0dad6875`. The ad hoc signature and detached verification passed. The integrated Swift run passed all 116 selected tests, with zero skips and no Final Cut cases. The worker passed all 40 tests. The packaged still workflow and separate-process replay, diagnostics and five-frame rotated VFR tracking, portable reopen and assembled-mask ProRes export passed. Package and smoke evidence is in `.build/evidence/p4-preview-removal/`, alongside `.build/integration-preview-removal-swift-test.log` in the integration checkout.
+
+The integrated removal tests use disposable libraries. They exercise exact retry, stale revision, active-job rejection, retired-export admission, rollback under write failure, linked and shared managed sources, reopened theme evidence and retained tracked masks. On the Mac desktop the project-specific confirmation appeared as an attached sheet, listed what is kept and focused Cancel by default. Escape returned to the existing workspace with both projects listed. The desktop check stopped at cancellation. Physical deletion of managed source copies requires a separate confirmed, dependency-aware maintenance operation.
+
+The locked-preview optimization and its before/after timing, output hashes and resource limits are recorded separately. [Spatial workflow benchmark](tg-057-spatial-workflow.md#paused-locked-preview-source-reuse)
