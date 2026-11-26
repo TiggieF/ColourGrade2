@@ -1,0 +1,427 @@
+import AVFoundation
+import Foundation
+import ThemeGradeContracts
+import ThemeGradeCore
+import ThemeGradeMasks
+import ThemeGradeMedia
+import ThemeGradePersistence
+
+@MainActor
+enum SpatialVideoBenchmark {
+    private struct PreviewSample: Encodable {
+        let requestToSourceReadyMS: Double
+        let sourceReadyToImageReadyMS: Double
+        let imageReadyToViewportAssignmentMS: Double
+        let requestToImageReadyMS: Double
+        let requestToViewportAssignmentMS: Double
+        let reusedProxy: Bool
+    }
+
+    private struct PreviewSeries: Encodable {
+        let recipeSHA256: String
+        let maskManifestSHA256: [String]
+        let proxyWidth: Int
+        let proxyHeight: Int
+        let firstActiveRequest: PreviewSample
+        let warmupCount: Int
+        let warmed: [PreviewSample]
+    }
+
+    private struct ExportRun: Encodable {
+        let mode: String
+        let snapshotSHA256: String
+        let outputSHA256: String?
+        let outputBytes: Int64?
+        let sourceFrameCount: Int
+        let sourceSeconds: Double
+        let freezeAndReserveMS: Double
+        let workUntilJobSettledMS: Double
+        let totalMS: Double
+        let realTimeFactor: Double?
+        let packedFrameCount: Int
+        let playbackFrameCount: Int
+        let playbackAssignmentsDuringFramePacking: Int
+        let cancelAfterPackedFrame: Int?
+        let cancelAcknowledgementMS: Double?
+        let cancelToJobSettledMS: Double?
+        let thermalStart: Int
+        let thermalEnd: Int
+    }
+
+    private struct Report: Encodable {
+        let sourceSHA256: String
+        let frameIndexSHA256: String
+        let sourceWidth: Int
+        let sourceHeight: Int
+        let sourceFrames: Int
+        let spatialSampleIndex: Int
+        let spatialSamplesPerExport: Int
+        let backend: String
+        let displayPresentationMeasured: Bool
+        let failureCount: Int
+        let exportedLockRegionMaxChannelDelta: Float
+        let exportedOutsideRegionMaxChannelDelta: Float
+        let previews: [String: PreviewSeries]
+        let exports: [String: [ExportRun]]
+    }
+
+    static func run() -> Never {
+        let args = ProcessInfo.processInfo.arguments
+        Task {
+            do {
+                guard args.count == 4 else { throw ContractError.invalid("Supply a source and an empty output folder.") }
+                let root = URL(fileURLWithPath: args[3], isDirectory: true)
+                try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+                guard try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty else {
+                    throw ContractError.invalid("The benchmark output folder must be empty.")
+                }
+                let report = try await exercise(URL(fileURLWithPath: args[2]), root: root)
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                try encoder.encode(report).write(to: root.appendingPathComponent("report.json"), options: .atomic)
+                print("Verified spatial viewport completion and frozen ProRes jobs; report \(root.appendingPathComponent("report.json").path)")
+                exit(EXIT_SUCCESS)
+            } catch {
+                FileHandle.standardError.write(Data(("Spatial video benchmark failed: " + error.localizedDescription + "\n").utf8))
+                exit(EXIT_FAILURE)
+            }
+        }
+        RunLoop.current.run()
+        fatalError("Spatial video benchmark run loop exited.")
+    }
+
+    private static func exercise(_ url: URL, root: URL) async throws -> Report {
+        let source = try await VideoMedia.inspect(url)
+        let samples = source.frameIndex.samples
+        guard source.orientedWidth == 1600, source.orientedHeight == 960, samples.count == 6 else {
+            throw ContractError.invalid("Use the 1600 × 960 six-frame spatial verification fixture.")
+        }
+        let app = Studio(root: root.appendingPathComponent("Library", isDirectory: true))
+        guard let state = app.coordinator, app.renderBackend == .metal else {
+            throw ContractError.invalid("The spatial benchmark requires the native Metal workflow.")
+        }
+        app.createProject("Spatial performance fixture")
+        guard let project = app.project else { throw ContractError.invalid("Benchmark project could not be created.") }
+        let range = source.frameIndex.coverage
+        let index = try CanonicalJSON.encode(source.frameIndex)
+        let inputs = try VideoAssetInput(url: url, width: source.orientedWidth, height: source.orientedHeight,
+            sourceStart: RationalTime(range.start), sourceEnd: RationalTime(range.end), frameIndex: index,
+            codec: source.codec, bitDepth: source.bitDepth, orientation: source.orientation,
+            expectedSourceDigest: source.sha256, expectedByteLength: source.byteLength)
+        let original = RecipeV1(sourceAssetID: inputs.id, clipInstanceID: inputs.clipID, inputProfileID: .rec709)
+        _ = try state.importVideo(projectID: project.id, expectedRevision: project.revision, asset: inputs, recipe: original)
+        try app.refreshProject(choose: inputs.clipID)
+        let video = VideoStudio(studio: app)
+        defer { video.close() }
+        video.reopenSelected()
+        try await wait("open a matching preview", video: video) {
+            video.operation == nil && video.image != nil && !video.preparingPreview && !video.showingPreviousPreview
+        }
+        let target = 1
+        _ = try await measurePreview(video, sample: target) { video.seek(target) }
+        guard let frame = video.manualMaskFrame else { throw ContractError.invalid("The exact mask frame is unavailable.") }
+        let layers = try approveLayers(state, projectID: project.id, frame: frame, source: source)
+        try app.refreshProject(choose: inputs.clipID)
+        _ = try await NativeCapabilities.current()
+
+        guard let originalGrade = app.clip?.workingGradeID else {
+            throw ContractError.invalid("The initial saved grade is missing.")
+        }
+        var localRecipe = original
+        localRecipe.localLayers = layers
+        _ = try state.commitManualGrade(projectID: project.id, expectedRevision: state.project(id: project.id).revision,
+            clipID: inputs.clipID, baseGradeID: originalGrade, recipe: localRecipe, label: "Four approved benchmark layers")
+        try app.refreshProject(choose: inputs.clipID)
+        let localFirst = try await measurePreview(video, sample: target) { video.synchronizeGrade() }
+        let local = try await measureDrafts(video, first: localFirst, sample: target, shouldReuseProxy: true)
+        let localExports = try await repeatedExports(video, source: source, root: root, name: "local")
+        guard let baseline = app.clip?.workingGradeID else {
+            throw ContractError.invalid("The spatial benchmark baseline is missing.")
+        }
+        _ = try state.pinAppearance(projectID: project.id, expectedRevision: state.project(id: project.id).revision,
+            clipID: inputs.clipID, baseGradeID: baseline, maskTrackID: layers[0].maskTrackID,
+            maskRevisionDigest: layers[0].maskRevisionDigest, sourceRange: layers[0].sourceRange,
+            baselineGradeVersionID: baseline)
+        let pinned = try state.clip(id: inputs.clipID)
+        var lockedRecipe = try state.recipe(gradeID: pinned.workingGradeID)
+        lockedRecipe.globalOps.exposureEV = -0.25
+        _ = try state.commitManualGrade(projectID: project.id, expectedRevision: state.project(id: project.id).revision,
+            clipID: inputs.clipID, baseGradeID: pinned.workingGradeID, recipe: lockedRecipe,
+            label: "Darken the frame around the pinned region")
+        try app.refreshProject(choose: inputs.clipID)
+        let lockedFirst = try await measurePreview(video, sample: target) { video.synchronizeGrade() }
+        let locked = try await measureDrafts(video, first: lockedFirst, sample: target, shouldReuseProxy: false)
+        var lockedExports = try await repeatedExports(video, source: source, root: root, name: "locked")
+        lockedExports.append(try await export(video, source: source, root: root, name: "locked-playback", mode: "concurrent_playback"))
+        lockedExports.append(try await export(video, source: source, root: root, name: "locked-cancel", mode: "cancel_after_progress"))
+        let (inside, outside) = try await verifyLockReplay(root, sample: target)
+        return Report(sourceSHA256: source.sha256, frameIndexSHA256: ContentDigest.sha256(index),
+            sourceWidth: source.orientedWidth, sourceHeight: source.orientedHeight, sourceFrames: samples.count,
+            spatialSampleIndex: target, spatialSamplesPerExport: 1, backend: "metal", displayPresentationMeasured: false,
+            failureCount: 0, exportedLockRegionMaxChannelDelta: inside, exportedOutsideRegionMaxChannelDelta: outside,
+            previews: ["local": local, "locked": locked], exports: ["local": localExports, "locked": lockedExports])
+    }
+
+    private static func approveLayers(
+        _ state: ProjectCoordinator, projectID: UUID, frame: ManualMaskFrame, source: VideoSource
+    ) throws -> [LocalLayerV1] {
+        let viewport = MaskViewRect(x: 0, y: 0, width: 400, height: 240)
+        var layers: [LocalLayerV1] = []
+        for i in 0..<4 {
+            let x = 0.125 + (i.isMultiple(of: 2) ? 0 : 0.5)
+            let y = 0.125 + (i < 2 ? 0 : 0.5)
+            let box = try ManualMaskEdit(operation: .add, shape: .box(from: MaskPoint(x: x, y: y),
+                to: MaskPoint(x: x + 0.25, y: y + 0.25)))
+            let label = "Spatial region \(i + 1)"
+            _ = try state.saveManualMask(projectID: projectID, expectedRevision: state.project(id: projectID).revision,
+                frame: frame, label: label, edits: [box], viewport: viewport, previewSourceURL: source.url)
+            guard let proposed = try state.manualMasks(projectID: projectID, frame: frame).first(where: { $0.label == label }) else {
+                throw ContractError.invalid("The benchmark mask proposal is missing.")
+            }
+            _ = try state.reviewMaskRevision(projectID: projectID, expectedRevision: state.project(id: projectID).revision,
+                frame: frame, regionID: proposed.id, priorManifestDigest: proposed.manifestDigest,
+                sourceRange: proposed.sourceRange, previewSourceURL: source.url)
+            guard let approved = try state.manualMasks(projectID: projectID, frame: frame).first(where: { $0.id == proposed.id }),
+                  approved.reviewState == .approved else {
+                throw ContractError.invalid("The benchmark mask review is missing.")
+            }
+            let manifest = try MaskBundle.decode(state.artifact(digest: approved.manifestDigest))
+            let ops = OpsV1(exposureEV: 0.25 * Double(i + 1), saturation: 1.15)
+            layers.append(LocalLayerV1(id: UUIDv7.make(), maskTrackID: manifest.maskTrackID,
+                maskRevisionDigest: approved.manifestDigest, sourceRange: approved.sourceRange, opacity: 0.75, ops: ops))
+        }
+        return layers
+    }
+
+    private static func measurePreview(
+        _ video: VideoStudio, sample: Int, request: () throws -> Void
+    ) async throws -> PreviewSample {
+        var received: (UUID, Int, PreviewRenderTiming, ContinuousClock.Instant)?
+        video.observePreview = { received = ($0, $1, $2, $3) }
+        defer { video.observePreview = nil }
+        let previous = video.focusGeneration
+        let start = ContinuousClock.now
+        try request()
+        let requested = video.focusGeneration
+        guard requested != previous else { throw ContractError.invalid("The preview request did not advance its generation.") }
+        try await wait("assign the requested preview", video: video) { received != nil }
+        guard let (generation, assignedSample, timing, assigned) = received,
+              generation == requested, assignedSample == sample, video.sample == sample,
+              timing.sourceReady >= start, timing.imageReady >= timing.sourceReady, assigned >= timing.imageReady else {
+            throw ContractError.invalid("The viewport trace disagrees with the requested preview.")
+        }
+        return PreviewSample(requestToSourceReadyMS: ms(start, timing.sourceReady),
+            sourceReadyToImageReadyMS: ms(timing.sourceReady, timing.imageReady),
+            imageReadyToViewportAssignmentMS: ms(timing.imageReady, assigned),
+            requestToImageReadyMS: ms(start, timing.imageReady),
+            requestToViewportAssignmentMS: ms(start, assigned), reusedProxy: timing.reusedProxy)
+    }
+
+    private static func measureDrafts(
+        _ video: VideoStudio, first: PreviewSample, sample: Int, shouldReuseProxy: Bool
+    ) async throws -> PreviewSeries {
+        guard let recipe = video.recipe else { throw ContractError.invalid("The measured recipe is missing.") }
+        let gradeID = video.clip?.workingGradeID
+        var expectedPixels: [Bool: String] = [:]
+        var warm: [PreviewSample] = []
+        for request in 0..<120 {
+            let bright = request.isMultiple(of: 2)
+            let timing = try await measurePreview(video, sample: sample) {
+                video.previewDraft(exposure: bright ? 0.5 : -0.5)
+            }
+            guard timing.reusedProxy == shouldReuseProxy, let image = video.image,
+                  image.width == 1280, image.height == 768 else {
+                throw ContractError.invalid("The requested spatial workload used the wrong preview route or dimensions.")
+            }
+            if request < 2 || request == 118 || request == 119 {
+                guard let data = image.dataProvider?.data else { throw ContractError.invalid("The preview has no image pixels.") }
+                let digest = ContentDigest.sha256(data as Data)
+                if let expected = expectedPixels[bright], digest != expected {
+                    throw ContractError.invalid("Repeating a draft returned different pixels.")
+                }
+                expectedPixels[bright] = digest
+            }
+            if request >= 20 { warm.append(timing) }
+        }
+        guard expectedPixels[true] != expectedPixels[false], video.clip?.workingGradeID == gradeID else {
+            throw ContractError.invalid("The measured drafts have identical pixels or changed the saved grade.")
+        }
+        _ = try await measurePreview(video, sample: sample) { video.seek(sample) }
+        return PreviewSeries(recipeSHA256: ContentDigest.sha256(try CanonicalJSON.encode(recipe)),
+            maskManifestSHA256: recipe.localLayers.map(\.maskRevisionDigest), proxyWidth: 1280, proxyHeight: 768,
+            firstActiveRequest: first, warmupCount: 20, warmed: warm)
+    }
+
+    private static func repeatedExports(
+        _ video: VideoStudio, source: VideoSource, root: URL, name: String
+    ) async throws -> [ExportRun] {
+        var runs: [ExportRun] = []
+        for i in 1...3 {
+            runs.append(try await export(video, source: source, root: root, name: "\(name)-\(i)",
+                mode: i == 1 ? "first_for_recipe" : "warmed_repeat"))
+        }
+        return runs
+    }
+
+    private static func export(
+        _ video: VideoStudio, source: VideoSource, root: URL, name: String, mode: String
+    ) async throws -> ExportRun {
+        guard let state = video.studio.coordinator, let renderer = video.studio.renderer,
+              let project = video.project, let clip = video.clip, let asset = video.studio.asset, let recipe = video.recipe else {
+            throw ContractError.invalid("Benchmark export lost its saved recipe or source.")
+        }
+        let samples = source.frameIndex.samples
+        if mode == "concurrent_playback" {
+            _ = try await measurePreview(video, sample: 0) { video.seek(0) }
+        }
+        let start = ContinuousClock.now
+        let thermalStart = ProcessInfo.processInfo.thermalState.rawValue
+        let preset = VideoEncodePreset.masterProRes422HQ
+        let range = source.frameIndex.coverage
+        let geometry = try VideoOutputGeometry(sourceWidth: source.orientedWidth, sourceHeight: source.orientedHeight, review: false)
+        let rate = VideoStudio.exactEncoderRate(source)
+        let options = VideoEncodeOptions(width: geometry.width, height: geometry.height, range: range, preset: preset,
+            preserveAudio: false, expectedFrameRateNumerator: rate.0, expectedFrameRateDenominator: rate.1,
+            sourcePixelFormat: source.decoderPixelFormat)
+        let binding = OutputBinding(preset: preset.rawValue, outputProfile: .rec709, mediaKind: "video", container: "mov",
+            contentWidth: geometry.contentWidth, contentHeight: geometry.contentHeight, encodedWidth: geometry.width,
+            encodedHeight: geometry.height, alphaPolicy: "opaque", background: nil, imageQuality: nil, video: .object([
+                "codec": .string("prores422hq"), "bit_depth": .number(10), "chroma_subsampling": .string("422"),
+                "average_bitrate_bps": .null, "gop_frames": .number(1),
+                "expected_frame_rate": .object(["numerator": .number(Double(rate.0)), "denominator": .number(Double(rate.1))])
+            ]), audio: .null, frameRate: .null,
+            platform: .object(["pixel_format": .number(Double(preset.outputPixelFormat)), "colour_tags": .string("BT.709")]),
+            sourceRange: try RationalRange(start: RationalTime(range.start), end: RationalTime(range.end)))
+        let token = UUIDv7.make()
+        let proof = try NativeExportSnapshot.prepare(state: state, project: project, clip: clip, asset: asset,
+            recipe: recipe, output: binding, destinationToken: token)
+        guard let plan = proof.localGrade, recipe.localLayers.allSatisfy({ plan.dependencyDigests.contains($0.maskRevisionDigest) }) else {
+            throw ContractError.invalid("The export snapshot does not retain its reviewed masks.")
+        }
+        let destination = root.appendingPathComponent(name + ".mov")
+        let job = try state.beginVideoExport(projectID: project.id, expectedRevision: project.revision, snapshot: proof.snapshot,
+                                             destination: destination, destinationToken: token)
+        let stage = try state.reserveVideoStage(job)
+        let reserved = ContinuousClock.now
+        let trace = PackedFrameTrace()
+        var playback: [(Int, ContinuousClock.Instant)] = []
+        video.observePlayback = { playback.append(($0, $1)) }
+        defer { video.observePlayback = nil }
+        video.runReservedVideoExport(source: source, recipe: recipe, renderer: renderer, lut: nil, options: options,
+                                     geometry: geometry, job: job, stage: stage, state: state, localGrade: plan,
+                                     frameProcessed: { trace.record($0) })
+        guard let operation = video.operation else { throw ContractError.invalid("The native export operation did not start.") }
+        if mode == "concurrent_playback" { video.play() }
+        var cancelFrame: Int?
+        var cancellationRequested: ContinuousClock.Instant?
+        var cancelAcknowledgementMS: Double?
+        if mode == "cancel_after_progress" {
+            try await wait("pack the spatially graded export frame", video: video) { trace.frames.count >= 2 }
+            cancelFrame = trace.frames.count
+            guard let cancelFrame, cancelFrame < samples.count else {
+                throw ContractError.invalid("The export finished packing before the cancellation request.")
+            }
+            let requested = ContinuousClock.now
+            cancellationRequested = requested
+            video.cancel()
+            cancelAcknowledgementMS = ms(requested, .now)
+            guard try state.jobState(job) == .cancelRequested else {
+                throw ContractError.invalid("The native export did not acknowledge the cancellation request.")
+            }
+        }
+        await operation.value
+        let settled = ContinuousClock.now
+        let thermalEnd = ProcessInfo.processInfo.thermalState.rawValue
+        let packing = trace.frames
+        let stageGone = !FileManager.default.fileExists(atPath: stage.output.deletingLastPathComponent().path)
+        guard stageGone else { throw ContractError.invalid("The native export left its staging directory behind.") }
+        let output: VideoSource?
+        let cancelToSettled = cancellationRequested.map { ms($0, settled) }
+        if let cancelToSettled, let cancelAcknowledgementMS {
+            guard try state.jobState(job) == .cancelled, !FileManager.default.fileExists(atPath: destination.path),
+                  cancelAcknowledgementMS <= 2_000, cancelToSettled <= 10_000 else {
+                throw ContractError.invalid("Cancellation exceeded its limits or published an output.")
+            }
+            output = nil
+        } else {
+            guard try state.jobState(job) == .succeeded, packing.count == samples.count else {
+                throw ContractError.invalid("The native export failed or skipped source frames.")
+            }
+            let published = try await VideoMedia.inspect(destination)
+            guard published.orientedWidth == source.orientedWidth, published.orientedHeight == source.orientedHeight,
+                  published.frameIndex.samples.count == samples.count, published.bitDepth == 10,
+                  zip(published.frameIndex.samples, samples).allSatisfy({ $0.time == $1.time - range.start && $0.length == $1.length }) else {
+                throw ContractError.invalid("The reopened ProRes master changed the source dimensions or presentation intervals.")
+            }
+            output = published
+        }
+        var overlaps = 0
+        if mode == "concurrent_playback" {
+            try await wait("finish concurrent playback", video: video) { !video.playing }
+            guard playback.map({ $0.0 }) == samples.map(\.sampleIndex), let first = packing.first, let last = packing.last else {
+                throw ContractError.invalid("Concurrent playback or export missed an exact indexed source sample.")
+            }
+            overlaps = playback.filter { $0.1 >= first && $0.1 <= last }.count
+            guard overlaps > 0 else { throw ContractError.invalid("Playback and export did not overlap between packed frames.") }
+        }
+        let seconds = CMTimeGetSeconds(range.duration)
+        return ExportRun(mode: mode, snapshotSHA256: ContentDigest.sha256(proof.snapshot),
+            outputSHA256: output?.sha256, outputBytes: output?.byteLength, sourceFrameCount: samples.count,
+            sourceSeconds: seconds, freezeAndReserveMS: ms(start, reserved), workUntilJobSettledMS: ms(reserved, settled),
+            totalMS: ms(start, settled), realTimeFactor: output.map { _ in ms(start, settled) / 1_000 / seconds },
+            packedFrameCount: packing.count, playbackFrameCount: playback.count, playbackAssignmentsDuringFramePacking: overlaps,
+            cancelAfterPackedFrame: cancelFrame, cancelAcknowledgementMS: cancelAcknowledgementMS,
+            cancelToJobSettledMS: cancelToSettled, thermalStart: thermalStart, thermalEnd: thermalEnd)
+    }
+
+    private static func verifyLockReplay(_ root: URL, sample: Int) async throws -> (inside: Float, outside: Float) {
+        func rgb(_ name: String) async throws -> (inside: [Float], outside: [Float]) {
+            let output = try await VideoMedia.inspect(root.appendingPathComponent(name))
+            let pts = output.frameIndex.samples[sample].time
+            let decoder = try await VideoMedia.openFrameSource(output, startingAt: pts)
+            guard let frame = try decoder.frame(), frame.pts == pts else {
+                throw ContractError.invalid("The reopened master has no exact spatial sample.")
+            }
+            func channels(_ x: Int, _ y: Int) -> [Float] {
+                let offset = (y * output.orientedWidth + x) * 4
+                return Array(frame.rgba[offset..<(offset + 3)])
+            }
+            return (channels(400, 240), channels(800, 480))
+        }
+        let baseline = try await rgb("local-1.mov")
+        let locked = try await rgb("locked-1.mov")
+        let inside = zip(baseline.inside, locked.inside).map { abs($0 - $1) }.max() ?? 1
+        let outside = zip(baseline.outside, locked.outside).map { abs($0 - $1) }.max() ?? 0
+        guard inside < 0.018, outside > 0.02 else {
+            throw ContractError.invalid("The reopened master did not retain the pinned region and the surrounding exposure change.")
+        }
+        return (inside, outside)
+    }
+
+    private static func wait(_ action: String, video: VideoStudio, until completed: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(20)
+        while !completed() {
+            if let issue = video.issue { throw ContractError.invalid(issue) }
+            guard ContinuousClock.now < deadline else { throw ContractError.invalid("The benchmark timed out waiting to \(action).") }
+            try await Task.sleep(for: .milliseconds(1))
+        }
+    }
+
+    private static func ms(_ start: ContinuousClock.Instant, _ end: ContinuousClock.Instant) -> Double {
+        let elapsed = start.duration(to: end).components
+        return Double(elapsed.seconds) * 1_000 + Double(elapsed.attoseconds) / 1e15
+    }
+}
+
+private final class PackedFrameTrace: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [ContinuousClock.Instant] = []
+
+    var frames: [ContinuousClock.Instant] { lock.withLock { recorded } }
+
+    func record(_ count: Int) {
+        lock.withLock {
+            if count == recorded.count + 1 { recorded.append(.now) }
+        }
+    }
+}
