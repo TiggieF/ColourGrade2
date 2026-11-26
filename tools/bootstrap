@@ -8,6 +8,7 @@ uv python install 3.11.18 --install-dir .build/python --no-bin
 python=".build/python/$python_name/bin/python3.11"
 if [ ! -x .build/venv/bin/python ]; then uv venv --python "$python" .build/venv; fi
 uv pip sync --python .build/venv/bin/python --require-hashes tools/dev-requirements.lock
+"$python" tools/package-provenance.py fetch-cpython "$root"
 zip=".build/downloads/sqlite-amalgamation-3510300.zip"
 if [ ! -f "$zip" ]; then
   curl --fail --location --silent --show-error https://www.sqlite.org/2026/sqlite-amalgamation-3510300.zip -o "$zip"

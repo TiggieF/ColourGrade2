@@ -6,7 +6,6 @@ mkdir -p .build/evidence
 export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
 export MACOSX_DEPLOYMENT_TARGET=14.0
 python="$root/.build/venv/bin/python"
-runtime="$root/.build/python/cpython-3.11.18-macos-aarch64-none"
 cmake="$root/.build/venv/bin/cmake"
 configuration="${THEMEGRADE_BUILD_CONFIGURATION:-release}"
 bundle="${THEMEGRADE_APP_BUNDLE:-$root/dist/ThemeGrade.app}"
@@ -69,6 +68,8 @@ case "${1:-}" in
     install -m 755 "$binaries/AnalysisHost" "$helper/Contents/MacOS/AnalysisHost"
     install -m 644 apps/macos/AnalysisHost/Info.plist "$helper/Contents/Info.plist"
     install -m 644 tools/package-notices/SQLite.txt "$app/Contents/Resources/Notices/SQLite.txt"
+    "$python" "$provenance" stage-cpython "$root" "$package_staging/runtime"
+    runtime="$package_staging/runtime/python"
     ditto --norsrc --noextattr "$runtime" "$analysis/Python"
     ditto --norsrc --noextattr services/analysis/themegrade_worker "$analysis/Analysis/themegrade_worker"
     site="$root/.build/venv/lib/python3.11/site-packages"

@@ -13,6 +13,7 @@ import re
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import zipfile
 
@@ -119,6 +120,27 @@ def sqlite_inputs(root, pin):
         raise ValueError("SQLite version or source ID differs from the packaging pin")
     return {"url": pin["url"], "sha256": actual_digest, "status": "verified-retained-archive",
             "files": sources}
+
+
+def cpython_archive(root, pin, *, download=False):
+    path = root / ".build/downloads" / pin["archive"]
+    if not path.is_file() and download:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temporary:
+            pending = Path(temporary.name)
+        try:
+            subprocess.run(["curl", "--fail", "--location", "--silent", "--show-error",
+                            "--output", str(pending), pin["url"]], check=True)
+            if sha256(pending) != pin["sha256"]:
+                raise ValueError("Downloaded CPython archive differs from the pinned SHA-256")
+            pending.replace(path)
+        finally:
+            pending.unlink(missing_ok=True)
+    if not path.is_file():
+        raise ValueError("Pinned CPython archive is missing. Run tools/bootstrap.")
+    if sha256(path) != pin["sha256"]:
+        raise ValueError("Retained CPython archive differs from the pinned SHA-256")
+    return path
 
 
 def locked_distributions(lock):
@@ -267,8 +289,13 @@ def embedded_manifest(app, root, runtime, configuration, tracking):
 
     python_pin = pins["cpython"]
     runtime_bin = runtime / "bin/python3.11"
-    if sha256(runtime_bin) != python_pin["bootstrapExecutableSHA256"]:
-        raise ValueError("Local CPython executable differs from the recorded bootstrap runtime")
+    runtime_library = "lib/libpython3.11.dylib"
+    if sha256(runtime_bin) != python_pin["archiveExecutableSHA256"]:
+        raise ValueError("Staged CPython executable differs from the pinned archive member")
+    library_digest = sha256(runtime / runtime_library)
+    if (library_digest != python_pin["archiveLibrarySHA256"]
+            or files[f"{python}/{runtime_library}"]["sha256"] != library_digest):
+        raise ValueError("Staged or bundled CPython library differs from the pinned archive member")
     runtime_probe = tool_output(str(runtime_bin), "-I", "-B", "-c",
                                 "import json, platform, pyexpat, sqlite3, ssl, sys, zlib; "
                                 "print(json.dumps(dict(version=platform.python_version(), build=sys.version, "
@@ -279,15 +306,17 @@ def embedded_manifest(app, root, runtime, configuration, tracking):
     if observed["version"] != python_pin["version"] or observed["machine"] != "arm64":
         raise ValueError("Local CPython version or architecture differs from the packaging pin")
     parts["cpython"] = component(
-        "python", "Relocatable runtime copied from the local uv bootstrap", "Python Software Foundation / Astral",
+        "python", "Relocatable runtime staged from the verified upstream archive", "Python Software Foundation / Astral",
         "https://github.com/astral-sh/python-build-standalone", python_pin["version"], [python],
         "PSF-2.0 with additional component terms", license_paths(files, python),
-        {"revision": python_pin["revision"], "archive": {"url": python_pin["url"], "sha256": None,
-          "status": "pending-original-archive-bytes"}, "bootstrapExecutableSHA256": sha256(runtime_bin),
+        {"revision": python_pin["revision"],
+         "archive": {"url": python_pin["url"], "sha256": sha256(cpython_archive(root, python_pin)),
+                     "status": "verified-retained-archive"},
+         "archiveExecutableSHA256": sha256(runtime_bin), "archiveLibrarySHA256": library_digest,
          "packagedExecutableSHA256": files[python_executable]["sha256"], "localRuntime": observed,
          "sourceURL": f"https://github.com/python/cpython/tree/v{python_pin['version']}"},
-        "Original archive bytes and full runtime component terms are pending.",
-        ["uv installation relocation", "ad-hoc signing of python3.11 with inherited sandbox entitlements"])
+        "Full runtime component terms are pending.",
+        ["bytecode cache removal", "ad-hoc signing of python3.11 with inherited sandbox entitlements"])
     std_site = app / python / "lib/python3.11/site-packages"
     for dist in sorted(std_site.glob("*.dist-info")):
         metadata = email.message_from_bytes((dist / "METADATA").read_bytes())
@@ -414,6 +443,10 @@ def main():
         subcommand.add_argument("catalog", type=Path)
     commands.add_parser("prune-wheel-bytecode").add_argument("dependencies", type=Path)
     commands.add_parser("verify-inputs").add_argument("root", type=Path)
+    commands.add_parser("fetch-cpython").add_argument("root", type=Path)
+    stage_python = commands.add_parser("stage-cpython")
+    stage_python.add_argument("root", type=Path)
+    stage_python.add_argument("destination", type=Path)
     commands.add_parser("verify-manifest").add_argument("app", type=Path)
     manifest = commands.add_parser("manifest")
     manifest.add_argument("app", type=Path)
@@ -436,9 +469,15 @@ def main():
         verify_manifest(args.app)
     elif args.command == "prune-wheel-bytecode":
         remove_local_bytecode(args.dependencies)
-    elif args.command == "verify-inputs":
+    elif args.command in ("verify-inputs", "fetch-cpython", "stage-cpython"):
         pins = json.loads((args.root / "tools/package-dependencies.json").read_bytes())
-        sqlite_inputs(args.root, pins["sqlite"])
+        archive = cpython_archive(args.root, pins["cpython"], download=args.command == "fetch-cpython")
+        if args.command == "verify-inputs":
+            sqlite_inputs(args.root, pins["sqlite"])
+        elif args.command == "stage-cpython":
+            args.destination.mkdir()
+            with tarfile.open(archive, "r:gz") as pinned:
+                pinned.extractall(args.destination, filter="data")
     elif args.command == "manifest":
         manifest = embedded_manifest(args.app, args.root, args.runtime, args.configuration, args.tracking == "1")
         write_bytes(args.app / MANIFEST_PATH, json_bytes(manifest))
@@ -449,5 +488,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError, tarfile.TarError) as error:
         sys.exit(str(error))

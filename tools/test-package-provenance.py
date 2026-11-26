@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 
@@ -53,6 +54,35 @@ class PackageProvenanceTests(unittest.TestCase):
             unexpected.touch()
             self.assertIn("added: Contents/Resources/unrecorded.dat",
                           self.run_tool("verify-bytes", app, checksums).stderr)
+
+
+    def test_cpython_staging_checks_archive_before_extraction(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            downloads = root / ".build/downloads"
+            downloads.mkdir(parents=True)
+            tools = root / "tools"
+            tools.mkdir()
+            fixture = root / "fixture"
+            fixture.write_bytes(b"upstream interpreter")
+            archive = downloads / "runtime.tar.gz"
+            with tarfile.open(archive, "w:gz") as tar:
+                tar.add(fixture, arcname="python/bin/python3.11")
+            (tools / "package-dependencies.json").write_text(json.dumps({
+                "cpython": {"archive": archive.name, "sha256": hashlib.sha256(archive.read_bytes()).hexdigest()}
+            }))
+
+            accepted = root / "accepted"
+            result = self.run_tool("stage-cpython", root, accepted)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((accepted / "python/bin/python3.11").read_bytes(), fixture.read_bytes())
+
+            archive.write_bytes(archive.read_bytes() + b"tampered")
+            rejected = root / "rejected"
+            result = self.run_tool("stage-cpython", root, rejected)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("pinned SHA-256", result.stderr)
+            self.assertFalse(rejected.exists())
 
 
     def test_pruning_keeps_bytecode_shipped_in_wheel_record(self):

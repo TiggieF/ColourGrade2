@@ -9,8 +9,11 @@
   "cpython": {
     "version": "3.11.18",
     "revision": "python-build-standalone 20261026",
-    "url": "https://releases.astral.sh/github/python-build-standalone/releases/download/20261026/cpython-3.11.18%2B20261026-aarch64-apple-darwin-install_only_stripped.tar.gz",
-    "bootstrapExecutableSHA256": "2dbdd6e2fd14df61c675551e8409243fbfbf3910d48cc5c1617a697c81ff6b9a"
+    "archive": "cpython-3.11.18+20261026-aarch64-apple-darwin-install_only_stripped.tar.gz",
+    "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.11.18%2B20261026-aarch64-apple-darwin-install_only_stripped.tar.gz",
+    "sha256": "f3e1cd83a7f1d70e58b0d69102c18bd6867d2f973068dc5cbfd5822e445c66df",
+    "archiveExecutableSHA256": "2dbdd6e2fd14df61c675551e8409243fbfbf3910d48cc5c1617a697c81ff6b9a",
+    "archiveLibrarySHA256": "08414956e56ffe0c593b2b67fa6b002c282e49ce67ca191d83b0748e29937d5b"
   },
   "wheels": {
     "numpy": {
