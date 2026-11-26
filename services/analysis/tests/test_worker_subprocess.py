@@ -253,16 +253,24 @@ class WorkerIntegrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor(max_workers=1) as reader:
             worker = [sys.executable, "-m", "themegrade_worker", "--staging-root", directory]
             with subprocess.Popen(worker, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
-                def exchange(message):
+                def exchange(message, expects_progress=False):
                     process.stdin.write(pack(message))
                     process.stdin.flush()
                     reply = reader.submit(read_frame, process.stdout).result(timeout=5)
+                    if expects_progress:
+                        self.assertEqual(reply["method"], "worker.progress")
+                        self.assertEqual(reply["params"]["job_id"], scope["job_id"])
+                        self.assertEqual(reply["params"]["attempt_id"], scope["attempt_id"])
+                        self.assertEqual(reply["params"]["stage"], "compute")
+                        self.assertEqual(reply["params"]["event_sequence"], "1")
+                        reply = reader.submit(read_frame, process.stdout).result(timeout=5)
                     self.assertEqual(reply["id"], message["id"])
                     return reply["result"]
 
                 try:
                     exchange(request("worker.hello", HELLO))
-                    completed = exchange(request("planner.propose", wrap(scope, payload), uid(1702)))
+                    completed = exchange(request("planner.propose", wrap(scope, payload), uid(1702)),
+                                         expects_progress=True)
                     self.assertEqual(completed["proposal_id"], payload["proposal_id"])
                     status = exchange(request("worker.cancel", cancel, uid(1703)))
                     self.assertIs(status["already_terminal"], True)
