@@ -2,6 +2,7 @@ import AVFoundation
 import AudioToolbox
 import CoreVideo
 import CryptoKit
+import Darwin
 import Foundation
 import ThemeGradeContracts
 
@@ -84,6 +85,12 @@ public struct VideoSource: Sendable {
     public let nominalRate: Double
     public let frameIndex: VideoFrameIndex
     public let audio: VideoAudioInfo?
+    fileprivate let inspectedFileVersion: VideoFileVersion?
+
+    public var hasUnchangedFileVersion: Bool {
+        guard let inspectedFileVersion else { return false }
+        return inspectedFileVersion == VideoFileVersion(url)
+    }
 
     public var decoderPixelFormat: OSType {
         if bitDepth == 10 {
@@ -93,6 +100,32 @@ public struct VideoSource: Sendable {
     }
     public var orientedWidth: Int { orientation >= 5 ? height : width }
     public var orientedHeight: Int { orientation >= 5 ? width : height }
+}
+
+fileprivate struct VideoFileVersion: Equatable, Sendable {
+    private let device: dev_t
+    private let inode: ino_t
+    private let byteLength: off_t
+    private let modifiedSeconds: Int
+    private let modifiedNanoseconds: Int
+    private let changedSeconds: Int
+    private let changedNanoseconds: Int
+
+    init?(_ url: URL) {
+        var info = stat()
+        let status = url.withUnsafeFileSystemRepresentation { path in
+            guard let path else { return Int32(-1) }
+            return fstatat(AT_FDCWD, path, &info, 0)
+        }
+        guard status == 0 else { return nil }
+        device = info.st_dev
+        inode = info.st_ino
+        byteLength = info.st_size
+        modifiedSeconds = info.st_mtimespec.tv_sec
+        modifiedNanoseconds = info.st_mtimespec.tv_nsec
+        changedSeconds = info.st_ctimespec.tv_sec
+        changedNanoseconds = info.st_ctimespec.tv_nsec
+    }
 }
 
 public extension RationalTime {
@@ -126,6 +159,7 @@ public enum VideoMedia {
         guard ["mov", "mp4", "m4v"].contains(fileExtension) || isManagedOriginal else {
             throw VideoMediaError.unsupported("Use a MOV or MP4 SDR video.")
         }
+        let fileVersion = VideoFileVersion(url)
         let managedIdentity = try isManagedOriginal ? sourceIdentity(url) : nil
         if let managedIdentity, managedIdentity.digest != expectedManagedDigest {
             throw VideoMediaError.read("The managed video does not match its saved source digest.")
@@ -185,7 +219,9 @@ public enum VideoMedia {
             throw VideoMediaError.read("The managed video changed during native inspection.")
         }
         return VideoSource(url: url, sha256: identity.digest, byteLength: identity.length, width: w, height: h,
-                           orientation: orientation, codec: codec, bitDepth: depth, fullRange: fullRange, nominalRate: rate, frameIndex: index, audio: audio)
+                           orientation: orientation, codec: codec, bitDepth: depth, fullRange: fullRange, nominalRate: rate,
+                           frameIndex: index, audio: audio,
+                           inspectedFileVersion: fileVersion == VideoFileVersion(url) ? fileVersion : nil)
     }
 
     private static func validateProfile(_ format: CMFormatDescription) throws {

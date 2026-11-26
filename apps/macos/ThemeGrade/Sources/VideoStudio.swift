@@ -209,7 +209,7 @@ final class VideoStudio {
     }
 
     func seek(_ target: Int, restoreSavedControls: Bool = true) {
-        guard selectionMatches, let source, let recipe, let renderer = studio.renderer,
+        guard selectionMatches, let source, let sourceFrameIndexDigest, let recipe, let renderer = studio.renderer,
               source.frameIndex.samples.indices.contains(target) else { return }
         let previousPlayback = playTask
         stop()
@@ -224,7 +224,8 @@ final class VideoStudio {
         draft.globalOps.saturation = saturation
         hasDraftControls = draft.globalOps != saved.globalOps
         do {
-            pendingPreview = try PreviewRequest(generation: generation, source: source, frame: frame,
+            pendingPreview = try PreviewRequest(generation: generation, source: source,
+                frameIndexDigest: sourceFrameIndexDigest, frame: frame,
                 recipe: draft, renderer: renderer, lut: studio.lut(for: recipe),
                 localGrade: previewLocalGrade(for: recipe), sourcePixels: inspectSourcePixels,
                 measure: observePreview != nil)
@@ -660,6 +661,7 @@ struct PreviewRenderTiming: Sendable {
 private struct PreviewRequest: Sendable {
     let generation: UUID
     let source: VideoSource
+    let frameIndexDigest: String
     let frame: VideoFrameSample
     let recipe: RecipeV1
     let renderer: ColorRenderer
@@ -670,6 +672,41 @@ private struct PreviewRequest: Sendable {
 }
 
 private actor VideoViewportDecoder {
+    private struct LockedInput {
+        struct Key: Equatable {
+            let clipID: UUID
+            let sourceID: UUID
+            let sourceURL: URL
+            let sourceDigest: String
+            let frameIndexDigest: String
+            let frame: VideoFrameSample
+            let width: Int
+            let height: Int
+            let orientation: Int
+            let decoderPixelFormat: OSType
+
+            init(_ request: PreviewRequest) {
+                clipID = request.recipe.clipInstanceID
+                sourceID = request.recipe.sourceAssetID
+                sourceURL = request.source.url
+                sourceDigest = request.source.sha256
+                frameIndexDigest = request.frameIndexDigest
+                frame = request.frame
+                width = request.source.width
+                height = request.source.height
+                orientation = request.source.orientation
+                decoderPixelFormat = request.source.decoderPixelFormat
+            }
+        }
+
+        // Count the two Float32 buffers conservatively even if a small proxy shares backing storage.
+        static let maxFloatCount = 64 * 1024 * 1024 / MemoryLayout<Float>.stride
+        let key: Key
+        let sourceRGBA: [Float]
+        let proxy: StillImage
+    }
+
+    private var lockedInput: LockedInput?
     private var playback: (generation: UUID, reader: VideoFrameSource)?
     private var recentProxy: (sourceDigest: String, pts: RationalTime, image: StillImage)?
 
@@ -683,6 +720,17 @@ private actor VideoViewportDecoder {
         }
 
         try Task.checkCancellation()
+        let lockedKey = !request.sourcePixels && !request.recipe.appearanceLocks.isEmpty
+            && request.source.hasUnchangedFileVersion ? LockedInput.Key(request) : nil
+        if let lockedKey, let lockedInput, lockedKey == lockedInput.key {
+            return try run(reusedProxy: true) {
+                try VideoStudio.renderPreview(proxy: lockedInput.proxy, recipe: request.recipe,
+                    renderer: request.renderer, lut: request.lut, frame: request.frame, localGrade: request.localGrade,
+                    lockedSource: (lockedInput.sourceRGBA, request.source))
+            }
+        }
+        lockedInput = nil
+
         if !request.sourcePixels, request.recipe.appearanceLocks.isEmpty,
            let recentProxy, recentProxy.sourceDigest == request.source.sha256,
            recentProxy.pts == request.frame.pts {
@@ -703,13 +751,20 @@ private actor VideoViewportDecoder {
                     renderer: request.renderer, lut: request.lut, sourcePixels: request.sourcePixels,
                     frame: request.frame, localGrade: request.localGrade)
             }
-            recentProxy = (request.source.sha256, request.frame.pts, result.0.proxy)
+            if let lockedKey, frame.rgba.count + result.0.proxy.rgba.count <= LockedInput.maxFloatCount,
+               request.source.hasUnchangedFileVersion {
+                try Task.checkCancellation()
+                lockedInput = LockedInput(key: lockedKey, sourceRGBA: frame.rgba, proxy: result.0.proxy)
+            } else if request.recipe.appearanceLocks.isEmpty {
+                recentProxy = (request.source.sha256, request.frame.pts, result.0.proxy)
+            }
             return result
         }
         throw VideoMediaError.read("The selected presentation sample is missing.")
     }
 
     func startPlayback(_ generation: UUID, source: VideoSource, at time: CMTime) async throws {
+        lockedInput = nil
         let reader = try await VideoMedia.openFrameSource(source, startingAt: time)
         try Task.checkCancellation()
         playback = (generation, reader)

@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreGraphics
 import Foundation
 import ThemeGradeContracts
 import ThemeGradeCore
@@ -25,6 +26,9 @@ enum SpatialVideoBenchmark {
         let firstActiveRequest: PreviewSample
         let warmupCount: Int
         let warmed: [PreviewSample]
+        let originalSHA256: String
+        let brighterGradeSHA256: String
+        let darkerGradeSHA256: String
     }
 
     private struct ExportRun: Encodable {
@@ -75,10 +79,18 @@ enum SpatialVideoBenchmark {
                 guard try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty else {
                     throw ContractError.invalid("The benchmark output folder must be empty.")
                 }
-                let report = try await exercise(URL(fileURLWithPath: args[2]), root: root)
+                let input = URL(fileURLWithPath: args[2])
+                let fixtureDirectory = root.appendingPathComponent("Fixture", isDirectory: true)
+                try FileManager.default.createDirectory(at: fixtureDirectory, withIntermediateDirectories: false)
+                let fixture = fixtureDirectory.appendingPathComponent(input.lastPathComponent)
+                try FileManager.default.copyItem(at: input, to: fixture)
+                let report = try await exercise(fixture, root: root)
                 let encoder = JSONEncoder()
                 encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
                 try encoder.encode(report).write(to: root.appendingPathComponent("report.json"), options: .atomic)
+                guard report.failureCount == 0 else {
+                    throw ContractError.invalid("Repeated locked drafts must reuse the exact sample after an initial miss.")
+                }
                 print("Verified spatial viewport completion and frozen ProRes jobs; report \(root.appendingPathComponent("report.json").path)")
                 exit(EXIT_SUCCESS)
             } catch {
@@ -133,7 +145,7 @@ enum SpatialVideoBenchmark {
             clipID: inputs.clipID, baseGradeID: originalGrade, recipe: localRecipe, label: "Four approved benchmark layers")
         try app.refreshProject(choose: inputs.clipID)
         let localFirst = try await measurePreview(video, sample: target) { video.synchronizeGrade() }
-        let local = try await measureDrafts(video, first: localFirst, sample: target, shouldReuseProxy: true)
+        let local = try await measureDrafts(video, first: localFirst, sample: target)
         let localExports = try await repeatedExports(video, source: source, root: root, name: "local")
         guard let baseline = app.clip?.workingGradeID else {
             throw ContractError.invalid("The spatial benchmark baseline is missing.")
@@ -150,15 +162,17 @@ enum SpatialVideoBenchmark {
             label: "Darken the frame around the pinned region")
         try app.refreshProject(choose: inputs.clipID)
         let lockedFirst = try await measurePreview(video, sample: target) { video.synchronizeGrade() }
-        let locked = try await measureDrafts(video, first: lockedFirst, sample: target, shouldReuseProxy: false)
+        let locked = try await measureDrafts(video, first: lockedFirst, sample: target)
         var lockedExports = try await repeatedExports(video, source: source, root: root, name: "locked")
         lockedExports.append(try await export(video, source: source, root: root, name: "locked-playback", mode: "concurrent_playback"))
         lockedExports.append(try await export(video, source: source, root: root, name: "locked-cancel", mode: "cancel_after_progress"))
         let (inside, outside) = try await verifyLockReplay(root, sample: target)
+        let lockedReuse = !lockedFirst.reusedProxy && locked.warmed.allSatisfy(\.reusedProxy)
+        if lockedReuse { try await verifyLockedPreviewIsolation(video, sample: target, fixture: url) }
         return Report(sourceSHA256: source.sha256, frameIndexSHA256: ContentDigest.sha256(index),
             sourceWidth: source.orientedWidth, sourceHeight: source.orientedHeight, sourceFrames: samples.count,
             spatialSampleIndex: target, spatialSamplesPerExport: 1, backend: "metal", displayPresentationMeasured: false,
-            failureCount: 0, exportedLockRegionMaxChannelDelta: inside, exportedOutsideRegionMaxChannelDelta: outside,
+            failureCount: lockedReuse ? 0 : 1, exportedLockRegionMaxChannelDelta: inside, exportedOutsideRegionMaxChannelDelta: outside,
             previews: ["local": local, "locked": locked], exports: ["local": localExports, "locked": lockedExports])
     }
 
@@ -218,10 +232,11 @@ enum SpatialVideoBenchmark {
     }
 
     private static func measureDrafts(
-        _ video: VideoStudio, first: PreviewSample, sample: Int, shouldReuseProxy: Bool
+        _ video: VideoStudio, first: PreviewSample, sample: Int
     ) async throws -> PreviewSeries {
         guard let recipe = video.recipe else { throw ContractError.invalid("The measured recipe is missing.") }
         let gradeID = video.clip?.workingGradeID
+        let expectedOriginal = try imageDigest(video.sourceFrameImage)
         var expectedPixels: [Bool: String] = [:]
         var warm: [PreviewSample] = []
         for request in 0..<120 {
@@ -229,13 +244,15 @@ enum SpatialVideoBenchmark {
             let timing = try await measurePreview(video, sample: sample) {
                 video.previewDraft(exposure: bright ? 0.5 : -0.5)
             }
-            guard timing.reusedProxy == shouldReuseProxy, let image = video.image,
+            guard (!recipe.appearanceLocks.isEmpty || timing.reusedProxy), let image = video.image,
                   image.width == 1280, image.height == 768 else {
                 throw ContractError.invalid("The requested spatial workload used the wrong preview route or dimensions.")
             }
             if request < 2 || request == 118 || request == 119 {
-                guard let data = image.dataProvider?.data else { throw ContractError.invalid("The preview has no image pixels.") }
-                let digest = ContentDigest.sha256(data as Data)
+                guard try imageDigest(video.sourceFrameImage) == expectedOriginal else {
+                    throw ContractError.invalid("A draft changed the original viewport pixels.")
+                }
+                let digest = try imageDigest(image)
                 if let expected = expectedPixels[bright], digest != expected {
                     throw ContractError.invalid("Repeating a draft returned different pixels.")
                 }
@@ -243,13 +260,56 @@ enum SpatialVideoBenchmark {
             }
             if request >= 20 { warm.append(timing) }
         }
-        guard expectedPixels[true] != expectedPixels[false], video.clip?.workingGradeID == gradeID else {
+        guard let bright = expectedPixels[true], let dark = expectedPixels[false],
+              bright != dark, video.clip?.workingGradeID == gradeID else {
             throw ContractError.invalid("The measured drafts have identical pixels or changed the saved grade.")
         }
         _ = try await measurePreview(video, sample: sample) { video.seek(sample) }
         return PreviewSeries(recipeSHA256: ContentDigest.sha256(try CanonicalJSON.encode(recipe)),
             maskManifestSHA256: recipe.localLayers.map(\.maskRevisionDigest), proxyWidth: 1280, proxyHeight: 768,
-            firstActiveRequest: first, warmupCount: 20, warmed: warm)
+            firstActiveRequest: first, warmupCount: 20, warmed: warm, originalSHA256: expectedOriginal,
+            brighterGradeSHA256: bright, darkerGradeSHA256: dark)
+    }
+
+    private static func verifyLockedPreviewIsolation(_ video: VideoStudio, sample: Int, fixture: URL) async throws {
+        _ = try await measurePreview(video, sample: sample) { video.seek(sample) }
+        let expected = try imageDigest(video.image)
+        let adjacent = try await measurePreview(video, sample: sample + 1) { video.seek(sample + 1) }
+        let returned = try await measurePreview(video, sample: sample) { video.seek(sample) }
+        guard !adjacent.reusedProxy, !returned.reusedProxy, try imageDigest(video.image) == expected else {
+            throw ContractError.invalid("A locked preview reused input across exact samples or changed on replay.")
+        }
+
+        let inspection = try await measurePreview(video, sample: sample) { video.setSourceInspection(true) }
+        guard !inspection.reusedProxy, video.displayedSourcePixels,
+              video.image?.width == video.source?.orientedWidth, video.image?.height == video.source?.orientedHeight else {
+            throw ContractError.invalid("Locked source inspection reused proxy pixels or dimensions.")
+        }
+        let proxy = try await measurePreview(video, sample: sample) { video.setSourceInspection(false) }
+        guard !proxy.reusedProxy, !video.displayedSourcePixels, try imageDigest(video.image) == expected else {
+            throw ContractError.invalid("Leaving source inspection restored the wrong locked preview.")
+        }
+
+        video.play()
+        try await wait("finish isolated playback", video: video) { !video.playing }
+        let afterPlayback = try await measurePreview(video, sample: sample) { video.seek(sample) }
+        guard !afterPlayback.reusedProxy, try imageDigest(video.image) == expected else {
+            throw ContractError.invalid("Playback retained the paused locked input or changed replay pixels.")
+        }
+
+        // The benchmark uses a disposable copy. Change its metadata while leaving its pixels intact.
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000_000)],
+                                              ofItemAtPath: fixture.path)
+        let changedFile = try await measurePreview(video, sample: sample) { video.seek(sample) }
+        let repeatedChangedFile = try await measurePreview(video, sample: sample) { video.seek(sample) }
+        guard !changedFile.reusedProxy, !repeatedChangedFile.reusedProxy, try imageDigest(video.image) == expected else {
+            throw ContractError.invalid("A locked preview reused input after its inspected file version changed.")
+        }
+    }
+
+    private static func imageDigest(_ image: CGImage?) throws -> String {
+        guard let data = image?.dataProvider?.data else { throw ContractError.invalid("The preview has no image pixels.") }
+        return ContentDigest.sha256(data as Data)
     }
 
     private static func repeatedExports(
