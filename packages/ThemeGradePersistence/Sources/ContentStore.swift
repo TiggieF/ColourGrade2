@@ -6,10 +6,12 @@ import ThemeGradeContracts
 struct ContentStore: Sendable {
     let root: URL
 
-    init(root: URL) throws {
+    init(root: URL, create: Bool = true) throws {
         self.root = root.appending(path: "objects/sha256", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: self.root, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        if create {
+            try FileManager.default.createDirectory(at: self.root, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+        }
     }
 
     static func isDigest(_ value: String) -> Bool {
@@ -221,23 +223,47 @@ struct ContentStore: Sendable {
         guard count == length, actual == digest else { throw PersistenceError.corrupt("Copied artifact SHA-256 mismatch") }
     }
 
+    static func openAuthorizedDirectory(_ root: URL) throws -> Int32 {
+        let directory = open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard directory >= 0 else { throw fileError("Open authorized file directory") }
+        return directory
+    }
+
     static func readAuthorizedJobFile(root: URL, relativePath: String, limit: Int64) throws -> Data {
+        let directory = try openAuthorizedDirectory(root)
+        defer { close(directory) }
+        return try readAuthorizedFile(directory: directory, relativePath: relativePath, limit: limit)
+    }
+
+    static func readAuthorizedFile(directory: Int32, relativePath: String, limit: Int64) throws -> Data {
+        try withAuthorizedFile(directory: directory, relativePath: relativePath) { fd in
+            try readRegular(fd, limit: limit)
+        }
+    }
+
+    func copyAuthorizedFile(directory: Int32, relativePath: String, digest: String, length: Int64) throws {
+        try Self.withAuthorizedFile(directory: directory, relativePath: relativePath) { fd in
+            try putDescriptor(fd, digest: digest, length: length)
+        }
+    }
+
+    private static func withAuthorizedFile<T>(directory: Int32, relativePath: String,
+                                               _ use: (Int32) throws -> T) throws -> T {
         let pieces = relativePath.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         guard !pieces.isEmpty, !relativePath.contains("\u{0}"), !relativePath.contains("\\"),
               !relativePath.contains(":"), pieces.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else {
-            throw PersistenceError.invalid("Invalid relative job file path")
+            throw PersistenceError.invalid("Invalid authorized relative file path")
         }
-        let directory = open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard directory >= 0 else { throw fileError("Open authorized job directory") }
-        var descriptors = [directory]
+        var descriptors: [Int32] = []
         defer { descriptors.reversed().forEach { _ = close($0) } }
         for (index, piece) in pieces.enumerated() {
             let flags = index == pieces.count - 1 ? O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC
                 : O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
             let fd = openat(descriptors.last ?? directory, piece, flags)
-            guard fd >= 0 else { throw fileError("Open authorized job artifact") }
+            guard fd >= 0 else { throw fileError("Open authorized artifact") }
             descriptors.append(fd)
         }
-        return try readRegular(descriptors.last ?? directory, limit: limit)
+        guard let file = descriptors.last else { throw PersistenceError.invalid("Missing authorized file path") }
+        return try use(file)
     }
 }

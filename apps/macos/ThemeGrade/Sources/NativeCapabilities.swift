@@ -9,6 +9,7 @@ import ImageIO
 import ThemeGradeContracts
 import ThemeGradeCore
 import ThemeGradeMedia
+import ThemeGradePersistence
 import UniformTypeIdentifiers
 import VideoToolbox
 
@@ -56,6 +57,7 @@ struct CapabilityManifest: Codable, Sendable {
     let verifiedAt: String
     let engineVersions: [String]
     let schemaVersions: [String]
+    let databaseSchemaVersion: Int64
     let enabledCodecs: [String]
     let enabledProfiles: [String]
     let supportedExportPresets: [String]
@@ -289,6 +291,7 @@ enum NativeCapabilities {
             osVersion: ProcessInfo.processInfo.operatingSystemVersionString, osBuild: host.osBuild,
             machineModel: host.machine, verifiedAt: ISO8601DateFormatter().string(from: Date()),
             engineVersions: [RecipeV1.engineVersion], schemaVersions: [RecipeV1.schemaVersion],
+            databaseSchemaVersion: ProjectCoordinator.databaseSchemaVersion,
             enabledCodecs: codecs.compactMap { permitted.contains($0.0) ? $0.1 : nil },
             enabledProfiles: profiles, supportedExportPresets: outputs.filter(permitted.contains),
             workerVersions: ["protocol": "1.0.0", "implementation_sha256": host.information.workerVersion],

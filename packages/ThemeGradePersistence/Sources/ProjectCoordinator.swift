@@ -5,6 +5,7 @@ import ThemeGradeContracts
 public enum PersistenceCheckpoint: Sendable, Equatable {
     case installedBlob
     case beforeCommandCommit
+    case beforeMigrationCommit
     case afterThemeStep(Int)
     case afterVideoPublication
     case afterEditorPublication
@@ -22,44 +23,25 @@ public final class ProjectCoordinator {
     let db: SQLiteConnection
     let store: ContentStore
     let root: URL
+    let detachedExportAttempts: Set<UUID>
     let faultInjector: ((PersistenceCheckpoint) throws -> Void)?
     private let lock = NSRecursiveLock()
 
+    public static var databaseSchemaVersion: Int64 { PersistenceSchema.version }
     public static var sqliteVersion: String { String(cString: sqlite3_libversion()) }
     public static func newID() -> UUID { UUIDv7.make() }
 
     public init(root: URL, faultInjector: ((PersistenceCheckpoint) throws -> Void)? = nil) throws {
         guard root.isFileURL else { throw PersistenceError.invalid("Library must be a local directory") }
-        self.root = root.standardizedFileURL
+        self.root = root.standardizedFileURL.resolvingSymlinksInPath()
         self.faultInjector = faultInjector
         try FileManager.default.createDirectory(at: self.root, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
-        let databaseURL = self.root.appending(path: "themegrade.sqlite3")
-        let connection = try SQLiteConnection(url: databaseURL)
-        let version = try connection.query("PRAGMA user_version").first?["user_version"].integer ?? -1
-        guard version == 0 || version == PersistenceSchema.version else {
-            throw PersistenceError.version(version)
-        }
-        try connection.script("PRAGMA foreign_keys=ON; PRAGMA busy_timeout=2500; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL")
-        guard try connection.query("PRAGMA journal_mode").first?["journal_mode"].string == "wal" else {
-            throw PersistenceError.database("SQLite WAL mode is required")
-        }
-        if version == 0 {
-            try connection.transaction {
-                let liveVersion = try connection.query("PRAGMA user_version").first?["user_version"].integer
-                if liveVersion == 0 {
-                    try connection.script(PersistenceSchema.migration1)
-                    try connection.verify()
-                } else if liveVersion != PersistenceSchema.version {
-                    throw PersistenceError.version(liveVersion ?? -1)
-                }
-            }
-        }
-        try connection.verify()
-        db = connection
+        db = try LibraryMigration.open(root: self.root, faultInjector: faultInjector)
         store = try ContentStore(root: self.root)
-        try initializeVideoExportRecovery()
-        try initializeFCPXMLReturnRecovery()
+        detachedExportAttempts = try LibraryBackup.detachedExportAttempts(at: self.root)
+        try recoverVideoExports()
+        try recoverFCPXMLReturns()
         try recoverInterruptedJobs()
     }
 
@@ -356,22 +338,7 @@ public final class ProjectCoordinator {
 
     public func makeBackup(to destination: URL) throws {
         try locked {
-            guard destination.isFileURL, !FileManager.default.fileExists(atPath: destination.path) else {
-                throw PersistenceError.invalid("Choose an unused local backup directory")
-            }
-            let parent = destination.deletingLastPathComponent()
-            let staging = parent.appending(path: ".themegrade-backup-\(UUID().uuidString)", directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false,
-                                                    attributes: [.posixPermissions: 0o700])
-            defer { try? FileManager.default.removeItem(at: staging) }
-            let snapshot = try SQLiteConnection(url: staging.appending(path: "themegrade.sqlite3"))
-            try db.backup(to: snapshot)
-            let destinationStore = try ContentStore(root: staging)
-            for row in try snapshot.query("SELECT sha256,byte_length FROM blob_records ORDER BY sha256") {
-                let digest = try row.text("sha256")
-                try store.copyObject(digest, length: row.int("byte_length"), to: destinationStore)
-            }
-            try FileManager.default.moveItem(at: staging, to: destination)
+            try LibraryBackup.publish(from: db, store: store, to: destination)
         }
     }
 }

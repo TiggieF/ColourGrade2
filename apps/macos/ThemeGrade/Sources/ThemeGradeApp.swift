@@ -10,6 +10,7 @@ struct ThemeGradeApp: App {
     @State private var studio: Studio
     @State private var video: VideoStudio
     @State private var showingSettings = false
+    @State private var showingGuide = false
     @State private var capabilities: CapabilityManifest?
     @State private var capabilityStatus = "Checking local media capabilities…"
     #if THEMEGRADE_PROVIDER_UI
@@ -89,6 +90,12 @@ struct ThemeGradeApp: App {
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") { showingSettings = true }.keyboardShortcut(",")
             }
+            CommandGroup(replacing: .help) {
+                Button("ThemeGrade Guide") {
+                    showingGuide = true
+                    showingSettings = true
+                }
+            }
             CommandGroup(replacing: .undoRedo) {
                 Button("Undo Grade") { studio.history(redo: false) }.keyboardShortcut("z")
                     .disabled(showingSettings || studio.clip == nil)
@@ -109,10 +116,10 @@ struct ThemeGradeApp: App {
 
     private var workspace: some View {
         #if THEMEGRADE_PROVIDER_UI
-        Workspace(studio: studio, video: video, showingSettings: $showingSettings,
+        Workspace(studio: studio, video: video, showingSettings: $showingSettings, showingGuide: $showingGuide,
                   capabilities: capabilities, capabilityStatus: capabilityStatus, cloud: cloud)
         #else
-        Workspace(studio: studio, video: video, showingSettings: $showingSettings,
+        Workspace(studio: studio, video: video, showingSettings: $showingSettings, showingGuide: $showingGuide,
                   capabilities: capabilities, capabilityStatus: capabilityStatus)
         #endif
     }
@@ -122,6 +129,7 @@ struct Workspace: View {
     @Bindable var studio: Studio
     let video: VideoStudio
     @Binding var showingSettings: Bool
+    @Binding var showingGuide: Bool
     let capabilities: CapabilityManifest?
     let capabilityStatus: String
     #if THEMEGRADE_PROVIDER_UI
@@ -253,6 +261,7 @@ struct Workspace: View {
                 }.padding()
                 Divider()
                 Form {
+                    WorkspaceGuide(isExpanded: $showingGuide, capabilities: capabilities)
                     Text("ThemeGrade development build")
                     LabeledContent("Renderer", value: studio.renderBackend == .metal ? "Metal" : "CPU")
                     LabeledContent("Working space", value: "Linear Rec.709 D65")
