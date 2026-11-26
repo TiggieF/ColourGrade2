@@ -439,6 +439,11 @@ enum SpatialVideoBenchmark {
                 throw ContractError.invalid("A metadata-only source change did not cold-decode the original pixels.")
             }
         }
+        video.reopenSelected()
+        try await wait("reinspect the source after the metadata-only change", video: video) {
+            video.operation == nil && !video.preparingPreview && !video.showingPreviousPreview
+        }
+        _ = try await measurePreview(video, sample: sample) { video.seek(sample) }
     }
 
     private static func verifyUnavailableControls(_ video: VideoStudio, sample: Int, expectedPixels: String) throws {
