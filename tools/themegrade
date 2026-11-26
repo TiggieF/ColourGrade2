@@ -177,10 +177,31 @@ PY
     trial="$(mktemp -d "$root/.build/benchmark-video-preview.XXXXXX")"
     "$bundle/Contents/MacOS/ThemeGrade" --benchmark-video-preview "$trial" "$2"
     ;;
+  benchmark-video-spatial)
+    [[ "$#" == 2 && -f "$2" ]] || { printf '%s\n' 'Usage: tools/themegrade benchmark-video-spatial SOURCE' >&2; exit 64; }
+    trial="$(mktemp -d "$root/.build/benchmark-video-spatial.XXXXXX")"
+    printf 'Spatial video evidence in %s\n' "$trial"
+    cp "$bundle/Contents/Resources/BuildInfo.json" "$trial/build.json"
+    {
+      sw_vers
+      sysctl machdep.cpu.brand_string hw.model hw.memsize hw.physicalcpu \
+        hw.perflevel0.physicalcpu hw.perflevel1.physicalcpu
+      pmset -g batt
+      xcrun swift --version
+      xcrun clang++ --version
+      xcrun --sdk macosx --show-sdk-version
+      system_profiler SPDisplaysDataType | awk '/Chipset Model|Total Number of Cores|Resolution/'
+      diskutil info "$(df "$trial" | awk 'NR == 2 {print $1}')" \
+        | awk '/File System Personality|Protocol:|Solid State:/'
+      shasum -a 256 Package.swift tools/dev-requirements.lock "$2"
+    } > "$trial/host.txt"
+    /usr/bin/time -l "$bundle/Contents/MacOS/ThemeGrade" --benchmark-video-spatial "$2" "$trial/workflow" \
+      2>&1 | tee "$trial/run.log"
+    ;;
   probe-capabilities)
     "$bundle/Contents/MacOS/ThemeGrade" --probe-capabilities \
       "$root/.build/evidence/native-capabilities.json"
     ;;
   check-spec-links) "$python" tools/check-spec.py ;;
-  *) printf '%s\n' 'Usage: tools/themegrade bootstrap|contracts|fixtures|test-core|test-worker|test-native|package|verify-package|smoke|smoke-video|benchmark|benchmark-evaluation|benchmark-evaluation-report|benchmark-video|benchmark-video-preview|probe-capabilities|check-spec-links' >&2; exit 64 ;;
+  *) printf '%s\n' 'Usage: tools/themegrade bootstrap|contracts|fixtures|test-core|test-worker|test-native|package|verify-package|smoke|smoke-video|benchmark|benchmark-evaluation|benchmark-evaluation-report|benchmark-video|benchmark-video-preview|benchmark-video-spatial|probe-capabilities|check-spec-links' >&2; exit 64 ;;
 esac
