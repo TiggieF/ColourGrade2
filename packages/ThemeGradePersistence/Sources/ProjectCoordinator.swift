@@ -8,6 +8,7 @@ public enum PersistenceCheckpoint: Sendable, Equatable {
     case beforeMigrationCommit
     case afterThemeStep(Int)
     case afterVideoPublication
+    case beforeStillPublication
     case afterEditorPublication
     case afterTrackingCapture
     case afterManagedCopyRetirementIntent
@@ -51,7 +52,7 @@ public final class ProjectCoordinator {
         }
         try locked {
             try recoverManagedCopyRetirements()
-            try recoverVideoExports()
+            try recoverNativeFileExports()
             try recoverFCPXMLReturns()
             try recoverInterruptedJobs()
         }
