@@ -321,20 +321,21 @@ extension Studio {
                 encodedWidth: source.width, encodedHeight: source.height, alphaPolicy: preset == .png ? "preserve" : "opaque",
                 background: background, imageQuality: preset == .jpeg ? 0.95 : nil, video: .null, audio: .null, frameRate: .null,
                 platform: .object(["bit_depth": .number(preset == .png ? 16 : 8)]))
+            let token = UUIDv7.make()
             let frozen = try NativeExportSnapshot.freeze(state: state, project: project, clip: clip, asset: asset,
-                                                          recipe: recipe, output: outputBinding)
-            let job = try state.beginJob(projectID: project.id, expectedRevision: project.revision, method: "export", input: frozen)
-            launchNativeStillExport(state: state, ticket: job, target: target, beforePublication: beforePublication) { staged in
+                                                          recipe: recipe, output: outputBinding, destinationToken: token)
+            let job = try state.beginStillExport(projectID: project.id, expectedRevision: project.revision,
+                                                  snapshot: frozen, destination: target, destinationToken: token)
+            try launchNativeStillExport(state: state, ticket: job, target: target, beforePublication: beforePublication) { staged in
                 let output = try renderer.render(source.rgba, width: source.width, height: source.height,
                                                  recipe: recipe, lut: lookup, viewProfile: .sRGB)
                 try Task.checkCancellation()
                 let bytes = try StillMedia.encode(output.rgba, width: source.width, height: source.height,
                                                   preset: preset, background: background)
                 try Task.checkCancellation()
-                try StillMedia.publish(bytes, to: staged)
-                return try CanonicalJSON.encode(JSONValue.object([
-                    "output_sha256": .string(ContentDigest.sha256(bytes)), "preset_id": .string(preset.rawValue)
-                ]))
+                // The staging lease owns this private file. The coordinator verifies and flushes it before rename.
+                try bytes.write(to: staged, options: .withoutOverwriting)
+                return ContentDigest.sha256(bytes)
             }
         }
     }
@@ -363,7 +364,7 @@ extension Studio {
                                                                recipe: recipe, output: binding)
                 let job = try state.beginJob(projectID: project.id, expectedRevision: project.revision, method: "export", input: snapshot)
                 let lookup = try lut(for: recipe)
-                launchNativeStillExport(state: state, ticket: job, target: url) { staged in
+                launchNativeLUTExport(state: state, ticket: job, target: url) { staged in
                     let output = try renderer.exportCube(recipe: recipe, lut: lookup)
                     try Task.checkCancellation()
                     try StillMedia.publishBundle(["grade.cube": output.cube, "manifest.json": output.manifest], to: staged)
@@ -387,6 +388,25 @@ extension Studio {
     private func launchNativeStillExport(
         state: ProjectCoordinator, ticket: JobTicket, target: URL,
         beforePublication: (@MainActor (URL) throws -> Void)? = nil,
+        prepare: @escaping @Sendable (URL) throws -> String
+    ) throws {
+        let staged: URL
+        do {
+            staged = try state.reserveStillStage(ticket)
+        } catch {
+            _ = try? state.failStillExport(ticket, reason: error.localizedDescription)
+            throw error
+        }
+        runNativeExport(ticket: ticket, target: target, staged: staged, beforePublication: beforePublication,
+                        prepare: prepare, publish: { digest in
+            try state.completeStillExport(ticket, outputSHA256: digest)
+        }, fail: { issue in
+            try state.failStillExport(ticket, reason: issue.localizedDescription)
+        })
+    }
+
+    private func launchNativeLUTExport(
+        state: ProjectCoordinator, ticket: JobTicket, target: URL,
         prepare: @escaping @Sendable (URL) throws -> Data
     ) {
         let staging = target.deletingLastPathComponent().appendingPathComponent(".themegrade-" + ticket.jobID.uuidString.lowercased())
@@ -396,15 +416,33 @@ extension Studio {
             error = message
             return
         }
-        cancelAnalysis()
         let staged = staging.appendingPathComponent("output")
+        runNativeExport(ticket: ticket, target: target, staged: staged, prepare: prepare, publish: { receipt in
+            guard try state.jobState(ticket) == .running else { throw CancellationError() }
+            guard Darwin.renamex_np(staged.path, target.path, UInt32(RENAME_EXCL)) == 0 else {
+                throw StillMediaError.exportFailed("Choose an unused export filename.")
+            }
+            _ = try state.finishJob(ticket, output: receipt)
+        }, fail: { issue in
+            try state.finishJob(ticket, error: issue.localizedDescription)
+        }, cleanup: {
+            try? FileManager.default.removeItem(at: staging)
+        })
+    }
+
+    private func runNativeExport<Prepared: Sendable>(
+        ticket: JobTicket, target: URL, staged: URL, beforePublication: (@MainActor (URL) throws -> Void)? = nil,
+        prepare: @escaping @Sendable (URL) throws -> Prepared, publish: @escaping (Prepared) throws -> Void,
+        fail: @escaping (Error) throws -> JobState, cleanup: (() -> Void)? = nil
+    ) {
+        cancelAnalysis()
         operationID = ticket.jobID
         activeJob = ticket
         status = "Exporting…"
         let work = Task.detached(priority: .userInitiated) { try prepare(staged) }
         currentOperation = Task { [weak self] in
             defer {
-                try? FileManager.default.removeItem(at: staging)
+                cleanup?()
                 if self?.operationID == ticket.jobID {
                     self?.currentOperation = nil
                     self?.operationID = nil
@@ -412,19 +450,18 @@ extension Studio {
                 }
             }
             do {
-                let receipt = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+                let prepared = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
                 try Task.checkCancellation()
                 try beforePublication?(staged)
                 try Task.checkCancellation()
-                guard try state.jobState(ticket) == .running else { throw CancellationError() }
-                guard Darwin.renamex_np(staged.path, target.path, UInt32(RENAME_EXCL)) == 0 else {
-                    throw StillMediaError.exportFailed("Choose an unused export filename.")
-                }
-                _ = try state.finishJob(ticket, output: receipt)
+                try publish(prepared)
                 self?.status = "Exported " + target.lastPathComponent
             } catch {
-                _ = try? state.finishJob(ticket, error: error.localizedDescription)
-                if !(error is CancellationError) { self?.error = error.localizedDescription }
+                if (try? fail(error)) == .succeeded {
+                    self?.status = "Exported " + target.lastPathComponent
+                } else if !(error is CancellationError) {
+                    self?.error = error.localizedDescription
+                }
             }
         }
     }

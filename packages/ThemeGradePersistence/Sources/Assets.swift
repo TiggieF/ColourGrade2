@@ -113,6 +113,10 @@ extension ProjectCoordinator {
         let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { throw PersistenceError.missing("Source file \(url.lastPathComponent)") }
         defer { close(fd) }
+        return try fingerprintOpenFile(fd)
+    }
+
+    func fingerprintOpenFile(_ fd: Int32) throws -> (digest: String, length: Int64) {
         var before = stat()
         guard fstat(fd, &before) == 0, (before.st_mode & S_IFMT) == S_IFREG else {
             throw PersistenceError.invalid("Expected a regular source file")

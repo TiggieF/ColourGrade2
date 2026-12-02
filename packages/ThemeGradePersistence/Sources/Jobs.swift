@@ -125,6 +125,13 @@ extension ProjectCoordinator {
         }
     }
 
+    public func jobOutput(_ ticket: JobTicket) throws -> Data? {
+        try locked {
+            guard let digest = try job(ticket)["attempt_output_sha256"].string else { return nil }
+            return try artifact(digest: digest)
+        }
+    }
+
     private func validateJobRevision(projectID: UUID?, revision: Int64?) throws {
         if let projectID {
             let live = try project(id: projectID).revision
@@ -137,8 +144,8 @@ extension ProjectCoordinator {
 
     private func job(_ ticket: JobTicket) throws -> SQLRow {
         let row = try required("""
-            SELECT j.*,a.state AS attempt_state,a.attempt_number FROM jobs j JOIN job_attempts a ON a.job_id=j.id
-            WHERE j.id=? AND a.id=?
+            SELECT j.*,a.state AS attempt_state,a.attempt_number,a.output_sha256 AS attempt_output_sha256
+            FROM jobs j JOIN job_attempts a ON a.job_id=j.id WHERE j.id=? AND a.id=?
             """, [.uuid(ticket.jobID), .uuid(ticket.attemptID)], label: "Job attempt")
         let context = try jsonArtifact(row.text("input_sha256")).objectValue
         guard row["project_id"].id == ticket.projectID, row["method"].string == ticket.method,

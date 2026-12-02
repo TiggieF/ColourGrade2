@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import ThemeGradeContracts
+import ThemeGradeMedia
 
 public struct RecoverableVideoExport: Identifiable, Sendable {
     public var id: UUID { ticket.jobID }
@@ -15,8 +16,35 @@ public struct ReservedVideoStage: Sendable {
     public let filename: String
 }
 
+private enum NativeFileExportKind {
+    case video, still
+
+    init?(preset: String) {
+        switch preset {
+        case "master_prores422hq_709", "review_h264_709": self = .video
+        default:
+            guard StillExportPreset(rawValue: preset) != nil else { return nil }
+            self = .still
+        }
+    }
+
+    func acceptsExtension(_ suffix: String, preset: String) -> Bool {
+        switch self {
+        case .video:
+            suffix == (preset == "master_prores422hq_709" ? "mov" : "mp4")
+        case .still:
+            suffix == StillExportPreset(rawValue: preset)?.fileExtension || (preset == StillExportPreset.jpeg.rawValue && suffix == "jpeg")
+        }
+    }
+
+    func stageName(_ ticket: JobTicket) -> String {
+        let prefix = self == .video ? ".themegrade-video-stage-" : ".themegrade-still-stage-"
+        return prefix + ticket.attemptID.uuidString.lowercased()
+    }
+}
+
 extension ProjectCoordinator {
-    func recoverVideoExports() throws {
+    func recoverNativeFileExports() throws {
         let rows = try db.query("""
             SELECT j.id,j.latest_attempt_id,j.project_id,j.input_sha256,j.state FROM jobs j
             JOIN native_export_reservations r ON r.job_id=j.id
@@ -25,8 +53,10 @@ extension ProjectCoordinator {
             """)
         for row in rows {
             // An unavailable input or destination does not prevent opening the project.
-            guard let ticket = try? exportTicket(row) else { continue }
-            do { _ = try reconcilePublishedVideo(ticket) }
+            guard let ticket = try? exportTicket(row),
+                  let preset = try? reservedExportPreset(ticket),
+                  let kind = NativeFileExportKind(preset: preset) else { continue }
+            do { _ = try reconcilePublishedExport(ticket, kind: kind) }
             catch { continue }
             let attempts = try db.query("""
                 SELECT a.id FROM job_attempts a JOIN native_export_stages s ON s.attempt_id=a.id
@@ -35,23 +65,35 @@ extension ProjectCoordinator {
             for attempt in attempts {
                 let previous = try JobTicket(jobID: ticket.jobID, attemptID: attempt.id("id"), projectID: ticket.projectID,
                                              projectRevision: ticket.projectRevision, method: ticket.method)
-                try? discardVideoStage(previous)
+                try? discardExportStage(previous, kind: kind)
             }
         }
     }
 
     public func beginVideoExport(projectID: UUID, expectedRevision: Int64, snapshot: Data,
                                  destination: URL, destinationToken: UUID) throws -> JobTicket {
+        try beginNativeFileExport(projectID: projectID, expectedRevision: expectedRevision, snapshot: snapshot,
+                                  destination: destination, destinationToken: destinationToken, kind: .video)
+    }
+
+    public func beginStillExport(projectID: UUID, expectedRevision: Int64, snapshot: Data,
+                                 destination: URL, destinationToken: UUID) throws -> JobTicket {
+        try beginNativeFileExport(projectID: projectID, expectedRevision: expectedRevision, snapshot: snapshot,
+                                  destination: destination, destinationToken: destinationToken, kind: .still)
+    }
+
+    private func beginNativeFileExport(projectID: UUID, expectedRevision: Int64, snapshot: Data, destination: URL,
+                                      destinationToken: UUID, kind: NativeFileExportKind) throws -> JobTicket {
         try Self.validateID(destinationToken)
         let wire = try CanonicalJSON.decode([String: JSONValue].self, from: snapshot)
         guard wire["schema_version"]?.stringValue == "1.0.0",
               wire["destination_token"]?.stringValue == destinationToken.uuidString.lowercased(),
               wire["project_id"]?.stringValue == projectID.uuidString.lowercased(),
               wire["project_revision"]?.stringValue == String(expectedRevision),
-              let preset = wire["output_preset_id"]?.stringValue else {
-            throw PersistenceError.invalid("Video export snapshot and destination reservation do not agree")
+              let preset = wire["output_preset_id"]?.stringValue, NativeFileExportKind(preset: preset) == kind else {
+            throw PersistenceError.invalid("Export snapshot and destination reservation do not agree")
         }
-        guard destination.isFileURL, destination.pathExtension.lowercased() == Self.videoExtension(preset) else {
+        guard destination.isFileURL, kind.acceptsExtension(destination.pathExtension.lowercased(), preset: preset) else {
             throw PersistenceError.invalid("Choose a local output with the extension required by the frozen preset")
         }
         let name = destination.lastPathComponent
@@ -64,7 +106,7 @@ extension ProjectCoordinator {
         let parentFD = try Self.openExportDirectory(parent)
         defer { close(parentFD) }
         let identity = try Self.fileIdentity(parentFD)
-        try Self.requireUnusedExportName(name, parentFD: parentFD)
+        try Self.requireUnusedExportName(name, parentFD: parentFD, kind: kind)
 
         let bookmark = try (try? parent.bookmarkData(options: .withSecurityScope))
             ?? parent.bookmarkData(options: .minimalBookmark)
@@ -86,6 +128,7 @@ extension ProjectCoordinator {
                 FROM jobs j JOIN native_export_reservations r ON r.job_id=j.id
                 JOIN projects p ON p.id=j.project_id
                 WHERE p.id=? AND p.deleted_at IS NULL AND j.state IN ('interrupted','failed','cancelled')
+                    AND (lower(r.filename) LIKE '%.mov' OR lower(r.filename) LIKE '%.mp4')
                 ORDER BY j.updated_at DESC,j.id DESC
                 """, [.uuid(projectID)]).map { row in
                 guard let state = JobState(rawValue: try row.text("state")) else {
@@ -99,27 +142,37 @@ extension ProjectCoordinator {
     public func retryVideoExport(_ previous: JobTicket) throws -> JobTicket {
         try locked {
             if let owner = previous.projectID { _ = try project(id: owner) }
-            if try reconcilePublishedVideo(previous) {
+            if try reconcilePublishedExport(previous, kind: .video) {
                 throw PersistenceError.conflict("The previous export was already published and has been recovered")
             }
-            try withReservedExportParent(previous) { _, fd, name in
-                try Self.requireUnusedExportName(name, parentFD: fd)
+            try withReservedExportParent(previous, kind: .video) { _, fd, name in
+                try Self.requireUnusedExportName(name, parentFD: fd, kind: .video)
             }
             return try retryJob(previous)
         }
     }
 
     public func reserveVideoStage(_ ticket: JobTicket) throws -> ReservedVideoStage {
+        let stage = try reserveExportStage(ticket, kind: .video)
+        return ReservedVideoStage(parent: stage.parent, output: stage.output, filename: stage.filename)
+    }
+
+    public func reserveStillStage(_ ticket: JobTicket) throws -> URL {
+        try reserveExportStage(ticket, kind: .still).output
+    }
+
+    private func reserveExportStage(_ ticket: JobTicket, kind: NativeFileExportKind) throws
+        -> (parent: URL, output: URL, filename: String) {
         try locked {
             guard try jobState(ticket) == .running else { throw CancellationError() }
-            return try withReservedExportParent(ticket) { parent, parentFD, name in
-                try Self.requireUnusedExportName(name, parentFD: parentFD)
-                let localName = Self.videoStageName(ticket)
+            return try withReservedExportParent(ticket, kind: kind) { parent, parentFD, name in
+                try Self.requireUnusedExportName(name, parentFD: parentFD, kind: kind)
+                let localName = kind.stageName(ticket)
                 guard mkdirat(parentFD, localName, 0o700) == 0 else {
                     throw Self.exportFileError("The reserved export workspace could not be created")
                 }
                 do {
-                    let stageFD = try Self.openVideoStage(parentFD, name: localName)
+                    let stageFD = try Self.openExportStage(parentFD, name: localName)
                     defer { close(stageFD) }
                     let identity = try Self.fileIdentity(stageFD)
                     try db.execute("""
@@ -127,7 +180,7 @@ extension ProjectCoordinator {
                         """, [.uuid(ticket.attemptID), .int(identity.device), .text(identity.inode)])
                     let output = parent.appendingPathComponent(localName, isDirectory: true)
                         .appendingPathComponent(name)
-                    return ReservedVideoStage(parent: parent, output: output, filename: name)
+                    return (parent, output, name)
                 } catch {
                     _ = unlinkat(parentFD, localName, AT_REMOVEDIR)
                     throw error
@@ -137,21 +190,42 @@ extension ProjectCoordinator {
     }
 
     public func completeVideoExport(_ ticket: JobTicket, outputSHA256: String, receipt: Data) throws {
+        try completeNativeFileExport(ticket, kind: .video, outputSHA256: outputSHA256, receipt: receipt)
+    }
+
+    public func completeStillExport(_ ticket: JobTicket, outputSHA256: String) throws {
+        let preset = try reservedStillPreset(ticket)
+        let receipt = try CanonicalJSON.encode(JSONValue.object([
+            "output_sha256": .string(outputSHA256), "preset_id": .string(preset)
+        ]))
+        try completeNativeFileExport(ticket, kind: .still, outputSHA256: outputSHA256, receipt: receipt)
+        try? discardExportStage(ticket, kind: .still)
+    }
+
+    private func completeNativeFileExport(_ ticket: JobTicket, kind: NativeFileExportKind,
+                                          outputSHA256: String, receipt: Data) throws {
         try locked {
             guard try jobState(ticket) == .running else { throw CancellationError() }
             guard ContentStore.isDigest(outputSHA256), receipt.count <= 1024 * 1024 else {
-                throw PersistenceError.invalid("Invalid video output completion record")
+                throw PersistenceError.invalid("Invalid native file output completion record")
             }
-            try withReservedExportParent(ticket) { _, parentFD, name in
-                try Self.requireUnusedExportName(name, parentFD: parentFD)
+            try withReservedExportParent(ticket, kind: kind) { _, parentFD, name in
+                try Self.requireUnusedExportName(name, parentFD: parentFD, kind: kind)
                 let row = try exportStage(ticket)
-                let stageFD = try verifiedVideoStage(ticket, parentFD: parentFD, row: row)
+                let stageFD = try verifiedExportStage(ticket, kind: kind, parentFD: parentFD, row: row)
                 defer { close(stageFD) }
                 let outputFD = openat(stageFD, name, O_NOFOLLOW | O_CLOEXEC | O_RDONLY | O_NONBLOCK)
-                guard outputFD >= 0 else { throw Self.exportFileError("The staged video output is unavailable") }
+                guard outputFD >= 0 else { throw Self.exportFileError("The staged export output is unavailable") }
                 defer { close(outputFD) }
                 let identity = try Self.fileIdentity(outputFD, regular: true)
-                guard fsync(outputFD) == 0 else { throw Self.exportFileError("Could not flush the staged video") }
+                if kind == .still {
+                    var file = stat()
+                    guard fstat(outputFD, &file) == 0, file.st_nlink == 1,
+                          try fingerprintOpenFile(outputFD).digest == outputSHA256 else {
+                        throw PersistenceError.conflict("The staged still image does not match the encoded bytes")
+                    }
+                }
+                guard fsync(outputFD) == 0 else { throw Self.exportFileError("Could not flush the staged export") }
 
                 // Record the file identity before the final rename. A crash after publication can
                 // then finish the original attempt without overwriting or re-rendering the output.
@@ -160,11 +234,23 @@ extension ProjectCoordinator {
                     WHERE attempt_id=?
                     """, [.int(identity.device), .text(identity.inode), .text(outputSHA256), .blob(receipt),
                           .uuid(ticket.attemptID)])
+                if kind == .still {
+                    try faultInjector?(.beforeStillPublication)
+                    var current = stat()
+                    guard fstatat(stageFD, name, &current, AT_SYMLINK_NOFOLLOW) == 0,
+                          Int64(current.st_dev) == identity.device, String(current.st_ino) == identity.inode,
+                          current.st_nlink == 1 else {
+                        throw PersistenceError.conflict("The staged still changed before publication")
+                    }
+                }
                 guard renameatx_np(stageFD, name, parentFD, name, UInt32(RENAME_EXCL)) == 0 else {
+                    if errno == EEXIST && kind == .still {
+                        throw StillMediaError.exportFailed("Choose an unused export filename.")
+                    }
                     throw Self.exportFileError("The reserved destination could not be published")
                 }
                 _ = fsync(parentFD)
-                try faultInjector?(.afterVideoPublication)
+                if kind == .video { try faultInjector?(.afterVideoPublication) }
                 guard try finishJob(ticket, output: receipt) == .succeeded else { throw CancellationError() }
             }
         }
@@ -172,27 +258,42 @@ extension ProjectCoordinator {
 
     public func failVideoExport(_ ticket: JobTicket, reason: String) throws {
         try locked {
-            if try reconcilePublishedVideo(ticket) { return }
+            if try reconcilePublishedExport(ticket, kind: .video) { return }
             _ = try finishJob(ticket, error: reason)
             try discardVideoStage(ticket)
         }
     }
 
+    public func failStillExport(_ ticket: JobTicket, reason: String) throws -> JobState {
+        try locked {
+            _ = try reservedStillPreset(ticket)
+            let state = try reconcilePublishedExport(ticket, kind: .still)
+                ? .succeeded : finishJob(ticket, error: reason)
+            try? discardExportStage(ticket, kind: .still)
+            return state
+        }
+    }
+
     public func discardVideoStage(_ ticket: JobTicket) throws {
+        try discardExportStage(ticket, kind: .video)
+    }
+
+    private func discardExportStage(_ ticket: JobTicket, kind: NativeFileExportKind) throws {
         try locked {
             guard !detachedExportAttempts.contains(ticket.attemptID),
                   let row = try db.query("SELECT * FROM native_export_stages WHERE attempt_id=?",
                                          [.uuid(ticket.attemptID)]).first else { return }
-            try withReservedExportParent(ticket) { parent, parentFD, name in
-                let stageName = Self.videoStageName(ticket)
+            try withReservedExportParent(ticket, kind: kind) { parent, parentFD, name in
+                let stageName = kind.stageName(ticket)
                 var directory = stat()
                 if fstatat(parentFD, stageName, &directory, AT_SYMLINK_NOFOLLOW) == 0 {
-                    let stageFD = try verifiedVideoStage(ticket, parentFD: parentFD, row: row)
+                    let stageFD = try verifiedExportStage(ticket, kind: kind, parentFD: parentFD, row: row)
                     defer { close(stageFD) }
                     let workspace = parent.appendingPathComponent(stageName, isDirectory: true)
-                    // The encoder uses one private file and the reserved output basename.
-                    // Ignore unknown entries so cleanup cannot recursively remove an unrelated tree.
-                    for entry in try FileManager.default.contentsOfDirectory(atPath: workspace.path) {
+                    // The video encoder may leave its temporary file alongside the reserved output.
+                    // Leave unknown entries in place instead of recursively removing the directory.
+                    let entries = kind == .still ? [name] : try FileManager.default.contentsOfDirectory(atPath: workspace.path)
+                    for entry in entries {
                         guard entry == name || Self.encoderTemporaryName(entry, extension: (name as NSString).pathExtension) else {
                             continue
                         }
@@ -213,21 +314,43 @@ extension ProjectCoordinator {
         }
     }
 
-    private func reconcilePublishedVideo(_ ticket: JobTicket) throws -> Bool {
+    private func reconcilePublishedExport(_ ticket: JobTicket, kind: NativeFileExportKind) throws -> Bool {
         guard !detachedExportAttempts.contains(ticket.attemptID) else { return false }
         let state = try jobState(ticket)
-        guard state == .running || state == .interrupted,
+        // A cancellation requested after a still was renamed cannot undo its publication.
+        guard state == .running || state == .interrupted || (kind == .still && state == .cancelRequested),
               let row = try db.query("SELECT * FROM native_export_stages WHERE attempt_id=?",
                                      [.uuid(ticket.attemptID)]).first,
               let outputDevice = row["output_device"].integer, let outputInode = row["output_inode"].string,
               let expected = row["output_sha256"].string, let receipt = row["receipt"].data else { return false }
-        return try withReservedExportParent(ticket) { parent, parentFD, name in
+        return try withReservedExportParent(ticket, kind: kind) { _, parentFD, name in
+            let fd = openat(parentFD, name, O_NOFOLLOW | O_CLOEXEC | O_RDONLY | O_NONBLOCK)
+            guard fd >= 0 else {
+                if errno == ENOENT || errno == ELOOP { return false }
+                throw Self.exportFileError("The published export could not be inspected")
+            }
+            defer { close(fd) }
             var file = stat()
-            guard fstatat(parentFD, name, &file, AT_SYMLINK_NOFOLLOW) == 0,
-                  file.st_mode & S_IFMT == S_IFREG, Int64(file.st_dev) == outputDevice,
-                  String(file.st_ino) == outputInode else { return false }
-            let url = parent.appendingPathComponent(name)
-            guard try fingerprintFile(url).digest == expected else { return false }
+            guard fstat(fd, &file) == 0, file.st_mode & S_IFMT == S_IFREG,
+                  Int64(file.st_dev) == outputDevice, String(file.st_ino) == outputInode,
+                  try fingerprintOpenFile(fd).digest == expected else { return false }
+            if kind == .still {
+                // A link to the staged inode at the destination cannot stand in for an exclusive rename.
+                let stageName = kind.stageName(ticket)
+                var directory = stat()
+                if fstatat(parentFD, stageName, &directory, AT_SYMLINK_NOFOLLOW) == 0 {
+                    let stageFD = try verifiedExportStage(ticket, kind: kind, parentFD: parentFD, row: row)
+                    defer { close(stageFD) }
+                    var stillStaged = stat()
+                    if fstatat(stageFD, name, &stillStaged, AT_SYMLINK_NOFOLLOW) == 0 { return false }
+                    guard errno == ENOENT else { throw Self.exportFileError("The staged still could not be inspected") }
+                } else if errno != ENOENT {
+                    throw Self.exportFileError("The reserved export workspace could not be inspected")
+                }
+            }
+            var confirmed = stat()
+            guard fstatat(parentFD, name, &confirmed, AT_SYMLINK_NOFOLLOW) == 0,
+                  confirmed.st_dev == file.st_dev, confirmed.st_ino == file.st_ino else { return false }
             if state == .running {
                 return try finishJob(ticket, output: receipt) == .succeeded
             }
@@ -251,15 +374,34 @@ extension ProjectCoordinator {
                      label: "Reserved export staging workspace")
     }
 
-    private func withReservedExportParent<T>(_ ticket: JobTicket,
-        _ work: (URL, Int32, String) throws -> T) throws -> T {
-        guard ticket.method == "export" else { throw PersistenceError.invalid("Expected a native video export") }
+    private func reservedExportPreset(_ ticket: JobTicket) throws -> String {
         let snapshot = try CanonicalJSON.decode([String: JSONValue].self, from: jobInput(ticket))
+        guard let preset = snapshot["output_preset_id"]?.stringValue else {
+            throw PersistenceError.corrupt("The frozen export preset is missing")
+        }
+        return preset
+    }
+
+    private func reservedStillPreset(_ ticket: JobTicket) throws -> String {
+        let preset = try reservedExportPreset(ticket)
+        guard NativeFileExportKind(preset: preset) == .still else {
+            throw PersistenceError.invalid("Expected a reserved still export")
+        }
+        return preset
+    }
+
+    private func withReservedExportParent<T>(_ ticket: JobTicket, kind: NativeFileExportKind,
+        _ work: (URL, Int32, String) throws -> T) throws -> T {
+        guard ticket.method == "export" else { throw PersistenceError.invalid("Expected a native file export") }
+        let snapshot = try CanonicalJSON.decode([String: JSONValue].self, from: jobInput(ticket))
+        guard let preset = snapshot["output_preset_id"]?.stringValue, NativeFileExportKind(preset: preset) == kind else {
+            throw PersistenceError.invalid("The frozen preset does not match the native export kind")
+        }
         let row = try required("SELECT * FROM native_export_reservations WHERE job_id=?",
                                [.uuid(ticket.jobID)], label: "Native export destination")
         guard let bookmark = row["bookmark"].data,
               snapshot["destination_token"]?.stringValue == row["destination_token"].string else {
-            throw PersistenceError.corrupt("Video export destination binding does not match the frozen export")
+            throw PersistenceError.corrupt("Destination binding does not match the frozen export")
         }
         var stale = false
         let parent: URL
@@ -285,8 +427,9 @@ extension ProjectCoordinator {
         return try work(parent, fd, filename)
     }
 
-    private func verifiedVideoStage(_ ticket: JobTicket, parentFD: Int32, row: SQLRow) throws -> Int32 {
-        let stageFD = try Self.openVideoStage(parentFD, name: Self.videoStageName(ticket))
+    private func verifiedExportStage(_ ticket: JobTicket, kind: NativeFileExportKind, parentFD: Int32,
+                                     row: SQLRow) throws -> Int32 {
+        let stageFD = try Self.openExportStage(parentFD, name: kind.stageName(ticket))
         do {
             let identity = try Self.fileIdentity(stageFD)
             guard identity.device == row["stage_device"].integer, identity.inode == row["stage_inode"].string else {
@@ -299,21 +442,9 @@ extension ProjectCoordinator {
         }
     }
 
-    private static func videoExtension(_ preset: String) -> String? {
-        switch preset {
-        case "master_prores422hq_709": "mov"
-        case "review_h264_709": "mp4"
-        default: nil
-        }
-    }
-
     private static func validExportFilename(_ value: String) -> Bool {
         !value.isEmpty && !value.hasPrefix(".themegrade-") && value != "." && value != ".."
             && !value.contains("/") && !value.contains("\u{0}")
-    }
-
-    private static func videoStageName(_ ticket: JobTicket) -> String {
-        ".themegrade-video-stage-" + ticket.attemptID.uuidString.lowercased()
     }
 
     private static func encoderTemporaryName(_ value: String, extension suffix: String) -> Bool {
@@ -329,7 +460,7 @@ extension ProjectCoordinator {
         return fd
     }
 
-    private static func openVideoStage(_ parentFD: Int32, name: String) throws -> Int32 {
+    private static func openExportStage(_ parentFD: Int32, name: String) throws -> Int32 {
         let fd = openat(parentFD, name, O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_RDONLY)
         guard fd >= 0 else { throw exportFileError("The reserved workspace is unavailable") }
         return fd
@@ -343,9 +474,10 @@ extension ProjectCoordinator {
         return (Int64(file.st_dev), String(file.st_ino))
     }
 
-    private static func requireUnusedExportName(_ name: String, parentFD: Int32) throws {
+    private static func requireUnusedExportName(_ name: String, parentFD: Int32, kind: NativeFileExportKind) throws {
         var file = stat()
         if fstatat(parentFD, name, &file, AT_SYMLINK_NOFOLLOW) == 0 {
+            if kind == .still { throw StillMediaError.exportFailed("Choose an unused export filename.") }
             throw PersistenceError.conflict("The reserved export destination already exists. Choose an unused filename.")
         }
         guard errno == ENOENT else { throw exportFileError("The reserved export destination cannot be checked") }

@@ -76,17 +76,22 @@ final class Studio {
         var label: String
     }
 
-    init(
+    convenience init(
         root: URL? = nil,
         acquireMetalRenderer: () throws -> ColorRenderer = { try ColorRenderer(backend: .metal) }
     ) {
+        self.init(root: root, persistenceFault: nil, acquireMetalRenderer: acquireMetalRenderer)
+    }
+
+    init(root: URL?, persistenceFault: ((PersistenceCheckpoint) throws -> Void)?,
+         acquireMetalRenderer: () throws -> ColorRenderer) {
         let base = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("ThemeGrade", isDirectory: true)
         self.root = base
         synchronousVerification = root != nil
         renderer = (try? acquireMetalRenderer()) ?? (try? ColorRenderer(backend: .cpu))
         worker = WorkerClient(root: base.appendingPathComponent("AnalysisStaging", isDirectory: true), appBundle: .main)
-        do { coordinator = try ProjectCoordinator(root: base) }
+        do { coordinator = try ProjectCoordinator(root: base, faultInjector: persistenceFault) }
         catch { coordinator = nil; self.error = error.localizedDescription }
         refreshLibrary()
         if let active = projects.first { selectProject(active.id) }
