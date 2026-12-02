@@ -77,33 +77,40 @@ struct WorkspaceMediaCapabilities: View {
         Section("Media Capabilities") {
             Text(status).font(.caption)
             if let manifest {
-                LabeledContent("Still import · SDR sRGB", value: supported(stills, by: manifest))
+                row("Still import · SDR sRGB", value: supported(stills, by: manifest))
                 Text("Use tagged PNG or single-image TIFF (uncompressed or LZW). For an untagged RGB JPEG, explicitly declare sRGB.")
                     .font(.caption)
-                LabeledContent("Video import · SDR Rec.709", value: supported(videos, by: manifest))
+                row("Video import · SDR Rec.709", value: supported(videos, by: manifest))
                 Text("Use progressive MOV or MP4. Log and HDR are unavailable. Supported audio is mono or stereo AAC or PCM at 44.1 or 48 kHz.")
                     .font(.caption)
                 let unavailable = (stills + videos).filter { !manifest.supports(codec: $0.codec) }.map(\.title)
                 if !unavailable.isEmpty {
-                    LabeledContent("Unavailable formats", value: unavailable.joined(separator: ", "))
+                    row("Unavailable formats", value: unavailable.joined(separator: ", "))
                 }
                 if let pixels = manifest.resourceLimits["maximumStillPixels"],
                    let edge = manifest.resourceLimits["maximumStillEdge"] {
-                    LabeledContent("Still limits", value: "\(pixels.formatted()) pixels and \(edge.formatted()) per edge")
+                    row("Still limits", value: "\(pixels.formatted()) pixels and \(edge.formatted()) per edge")
                 }
                 if let wide = manifest.resourceLimits["maximumVideoLongEdge"],
                    let narrow = manifest.resourceLimits["maximumVideoShortEdge"],
                    let rate = manifest.resourceLimits["maximumVideoFPS"],
                    let seconds = manifest.resourceLimits["maximumVideoSeconds"] {
                     let duration = Duration.seconds(seconds).formatted(.units(allowed: [.minutes]))
-                    LabeledContent("Video limits", value: "\(wide) × \(narrow), landscape or portrait, \(rate) fps, \(duration)")
+                    row("Video limits", value: "\(wide) × \(narrow), landscape or portrait, \(rate) fps, \(duration)")
                 }
-                LabeledContent("Export presets", value: exportPresets(manifest))
+                row("Export presets", value: exportPresets(manifest))
             }
-            LabeledContent("Final Cut Pro", value: "Live compatibility unverified")
-            LabeledContent("DaVinci Resolve", value: "Live compatibility unverified")
-            LabeledContent("Live cloud model", value: "Off by default. Setup and a separate model check are required.")
+            row("Final Cut Pro", value: "Live compatibility unverified")
+            row("DaVinci Resolve", value: "Live compatibility unverified")
+            row("Live cloud model", value: "Off by default. Setup and a separate model check are required.")
         }
+    }
+
+    private func row(_ title: String, value: String) -> some View {
+        LabeledContent(title, value: value)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(title)
+            .accessibilityValue(value)
     }
 
     private func supported(_ formats: [(codec: String, title: String)], by manifest: CapabilityManifest) -> String {
