@@ -89,3 +89,24 @@ The tracking-enabled `8535b95` package ran the archived 1080 × 1920 Rec.709 24 
 Preview processing p95 was 284.190 ms and the concurrent interval was 284.522 seconds. Maximum resident size was 851,345,408 bytes and peak memory footprint was 1,100,187,208 bytes. No system thermal, performance or CPU power warning was recorded before or after the workload. Independent FFprobe confirmed all 1,440 exact intervals, 10-bit 4:2:2 ProRes HQ and the BT.709 tags. The concurrent diagnostic uses video only. The earlier standalone portrait tests cover PCM sync. A separate in-flight cancel published no file.
 
 This run used AC power on the development Mac with ordinary development activity. Raw process, host and independent output evidence is in integration `.build/evidence/p4-sustained-portrait/run.uNOesN/`. Regional workloads at this duration, simultaneous analysis, pressure handling under an OS notification and presented latency remain open.
+
+### Global preview retest on the capability-aligned Mac build
+
+The `cb496fc` package replayed the archived 1920 × 1080 and 3840 × 2160
+12-frame H.264 fixtures on the M2 Pro with 16 GiB on AC power. No macOS
+thermal or performance warning was recorded before or after. Twenty
+warm-up requests preceded 100 measured draft changes and 100 measured seek
+requests for each fixture. All requests settled at the requested frame.
+The benchmark also confirmed that draft changes did not write a grade and
+that the explicit save persisted the final +0.75 EV draft.
+
+| Source dimensions | Warm draft p95 | Repeated seek p95 |
+|---|---:|---:|
+| 1920 × 1080 | 30.924 ms | 192.063 ms |
+| 3840 × 2160 | 31.920 ms | 399.016 ms |
+
+Timing stops when the matching image is ready in the viewport model.
+The seek workload cycles through twelve frames and does not establish
+a cold OS-cache result. These runs do not measure physical presentation,
+sustained spatial load or memory pressure. Logs and source digests are in
+integration `.build/evidence/p4-capability-integrated/perf-preview.TKPXm1/`.
