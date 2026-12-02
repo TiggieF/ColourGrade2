@@ -284,6 +284,12 @@ extension Studio {
 
     func exportStill(_ preset: StillExportPreset, background: [Double]? = nil) {
         guard let recipe, let asset, renderer != nil, coordinator != nil else { return }
+        do {
+            try NativeCapabilities.requireExport(preset: preset.rawValue)
+        } catch {
+            self.error = error.localizedDescription
+            return
+        }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [preset == .png ? .png : .jpeg]
         panel.nameFieldStringValue = URL(fileURLWithPath: asset.name).deletingPathExtension().lastPathComponent
@@ -335,6 +341,12 @@ extension Studio {
 
     func exportLUT() {
         guard let recipe, let renderer else { return }
+        do {
+            try NativeCapabilities.requireExport(preset: "lut_cube_global")
+        } catch {
+            self.error = error.localizedDescription
+            return
+        }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "ThemeGrade LUT"
         panel.message = "Export a 3D .cube and colour profile manifest in a new folder."

@@ -211,7 +211,8 @@ public enum VideoMedia {
         return AVURLAsset(url: url, options: options)
     }
 
-    public static func inspect(_ url: URL, expectedManagedDigest: String? = nil) async throws -> VideoSource {
+    public static func inspect(_ url: URL, expectedManagedDigest: String? = nil,
+                               checkingCodec: (@Sendable (String) throws -> Void)? = nil) async throws -> VideoSource {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let fileExtension = url.pathExtension.lowercased()
@@ -243,6 +244,7 @@ public enum VideoMedia {
         default: throw VideoMediaError.unsupported("Use SDR H.264, ProRes 422 or ProRes 422 HQ.")
         }
         try validateProfile(format)
+        try checkingCodec?(codec)
         let dimensions = CMVideoFormatDescriptionGetDimensions(format)
         let w = Int(dimensions.width), h = Int(dimensions.height)
         let rate = Double(try await track.load(.nominalFrameRate))

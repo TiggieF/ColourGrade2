@@ -141,7 +141,7 @@ private struct VideoReferencePicker: View {
             outFrame = nil
             primary = nil
             run({
-                let source = try await VideoMedia.inspect(url)
+                let source = try await NativeCapabilities.inspectVideoForImport(url)
                 let image = try await VideoReferenceCapture.preview(source: source, index: 0, renderer: renderer)
                 return (source, image)
             }) { selected, image in

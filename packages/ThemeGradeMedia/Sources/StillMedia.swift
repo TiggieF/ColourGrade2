@@ -94,13 +94,16 @@ public enum StillExportPreset: String, CaseIterable, Identifiable, Sendable {
 }
 
 public enum StillMedia {
-    public static func open(_ url: URL, declareSRGB: Bool = false) throws -> StillImage {
+    public static func open(_ url: URL, declareSRGB: Bool = false,
+                            checkingCodec: ((String) throws -> Void)? = nil) throws -> StillImage {
         let accessible = url.startAccessingSecurityScopedResource()
         defer { if accessible { url.stopAccessingSecurityScopedResource() } }
-        return try open(Data(contentsOf: url, options: .mappedIfSafe), declareSRGB: declareSRGB)
+        return try open(Data(contentsOf: url, options: .mappedIfSafe), declareSRGB: declareSRGB,
+                        checkingCodec: checkingCodec)
     }
 
-    public static func open(_ bytes: Data, declareSRGB: Bool = false) throws -> StillImage {
+    public static func open(_ bytes: Data, declareSRGB: Bool = false,
+                            checkingCodec: ((String) throws -> Void)? = nil) throws -> StillImage {
         guard let source = CGImageSourceCreateWithData(bytes as CFData, nil), CGImageSourceGetCount(source) == 1,
               let identifier = CGImageSourceGetType(source) as String?,
               [UTType.png.identifier, UTType.jpeg.identifier, UTType.tiff.identifier].contains(identifier),
@@ -121,6 +124,9 @@ public enum StillMedia {
            ![1, 5].contains(compression) {
             throw StillMediaError.unsupported("Use an uncompressed or LZW TIFF.")
         }
+        let codec = identifier == UTType.png.identifier ? "png\(depth)"
+            : (identifier == UTType.jpeg.identifier ? "jpeg" : "tiff")
+        try checkingCodec?(codec)
         guard let image = CGImageSourceCreateImageAtIndex(
             source, 0, [kCGImageSourceShouldCache: false] as CFDictionary
         ), image.colorSpace?.model == .rgb, image.bitsPerComponent == depth else {

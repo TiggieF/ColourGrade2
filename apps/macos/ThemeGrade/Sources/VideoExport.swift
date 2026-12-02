@@ -12,9 +12,10 @@ extension VideoStudio {
     func exportVideo(_ preset: VideoEncodePreset) {
         guard canExportVideo, let source, let clip, let project, let recipe, let record = studio.asset, let state = studio.coordinator,
               let renderer = studio.renderer else { return }
-        stop()
         let audioTrack = preserveAudio ? source.audio : nil
         do {
+            try NativeCapabilities.requireExport(preset: preset.rawValue)
+            stop()
             let geometry = try VideoOutputGeometry(sourceWidth: source.orientedWidth, sourceHeight: source.orientedHeight,
                                                    review: preset == .reviewH264)
             let panel = NSSavePanel()
