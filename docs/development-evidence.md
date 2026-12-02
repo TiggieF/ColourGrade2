@@ -440,7 +440,7 @@ detached catalogue SHA-256 is
 The complete selected non-Final Cut Swift run passed 145 XCTest cases
 and 14 Swift Testing methods. The exact package passed PNG16 cancellation
 and alias rejection in both file modes, separate-process offline still
-replay, worker cancellation and recovery, and portrait VFR export.
+replay, worker cancellation and recovery, and portrait VFR export. It also passed the bundled rotated-VFR tracking, exact partial review, two-anchor correction, approved chunk assembly, portable reopen and ProRes render. The real-still CPU oracle and allowlisted diagnostics replay passed on this bundle.
 Independent FFprobe verified 16 exact VFR master intervals and 24
 explicit CFR review intervals. SQLite integrity and foreign keys passed
 in all five fixture libraries. See integration
