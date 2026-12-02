@@ -85,7 +85,7 @@ struct ThemeGradeApp: App {
                 .task {
                     do {
                         capabilities = try await NativeCapabilities.current()
-                        capabilityStatus = "Local media capabilities verified."
+                        capabilityStatus = "Availability reflects this Mac’s experimental media checks."
                     } catch {
                         capabilityStatus = "Some features need a local media capability check."
                     }
@@ -288,11 +288,7 @@ struct Workspace: View {
                     LabeledContent("Renderer", value: studio.renderBackendLabel)
                     LabeledContent("Working space", value: "Linear Rec.709 D65")
                     LabeledContent("Still format", value: "SDR sRGB")
-                    Text(capabilityStatus).font(.caption)
-                    if let capabilities {
-                        LabeledContent("Validated codecs", value: capabilities.enabledCodecs.joined(separator: ", "))
-                        LabeledContent("Export presets", value: capabilities.supportedExportPresets.joined(separator: ", "))
-                    }
+                    WorkspaceMediaCapabilities(manifest: capabilities, status: capabilityStatus)
                     LabeledContent("FCPXML 1.10 schema",
                                    value: (try? FCPWorkspace.reviewedDTD()) == nil ? "Reviewed local schema required" : "Reviewed local schema verified")
                     LabeledContent("Projects", value: studio.root.path).textSelection(.enabled)
@@ -361,7 +357,9 @@ struct Workspace: View {
             if showsVideo {
                 Menu {
                     Button("ProRes 422 HQ Master…") { video.exportVideo(.masterProRes422HQ) }
+                        .disabled(!supportsExport(VideoEncodePreset.masterProRes422HQ.rawValue))
                     Button("H.264 Review Copy…") { video.exportVideo(.reviewH264) }
+                        .disabled(!supportsExport(VideoEncodePreset.reviewH264.rawValue))
                     if studio.finalCutTimeline != nil {
                         Divider()
                         Button("Return Graded Timeline to Final Cut…") { video.exportFinalCutTimeline() }
@@ -372,11 +370,16 @@ struct Workspace: View {
             } else if !showingSettings {
                 Menu {
                     Button("16-bit sRGB PNG…") { studio.exportStill(.png) }
+                        .disabled(!supportsExport(StillExportPreset.png.rawValue))
                     Button("sRGB JPEG…") { studio.exportStill(.jpeg) }
+                        .disabled(!supportsExport(StillExportPreset.jpeg.rawValue))
                     Button("sRGB JPEG on Black…") { studio.exportStill(.jpeg, background: [0, 0, 0]) }
+                        .disabled(!supportsExport(StillExportPreset.jpeg.rawValue))
                     Button("sRGB JPEG on White…") { studio.exportStill(.jpeg, background: [1, 1, 1]) }
+                        .disabled(!supportsExport(StillExportPreset.jpeg.rawValue))
                     Divider()
                     Button("3D LUT and Manifest…") { studio.exportLUT() }
+                        .disabled(!supportsExport("lut_cube_global"))
                 } label: {
                     Label("Export", systemImage: "square.and.arrow.up")
                 }.disabled(studio.recipe == nil || studio.photo == nil)
@@ -385,6 +388,10 @@ struct Workspace: View {
                 .help("Settings").accessibilityLabel("Settings")
         }
         .padding(.horizontal, 18).padding(.vertical, 13)
+    }
+
+    private func supportsExport(_ preset: String) -> Bool {
+        capabilities?.supports(preset: preset) == true
     }
 
     private var sidebar: some View {

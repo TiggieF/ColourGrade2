@@ -242,7 +242,7 @@ final class Studio {
     func importStill(_ url: URL, asReference: Bool = false, declareSRGB: Bool = false) {
         guard let coordinator else { return }
         do {
-            let imported = try StillMedia.open(url, declareSRGB: declareSRGB)
+            let imported = try NativeCapabilities.openStillForImport(url, declareSRGB: declareSRGB)
             if project == nil { createProject(url.deletingPathExtension().lastPathComponent) }
             guard let project else { return }
             let input = StillAssetInput(url: url, width: imported.width, height: imported.height,

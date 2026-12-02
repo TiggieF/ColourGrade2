@@ -123,7 +123,7 @@ final class VideoStudio {
         let selectedProject = studio.project
         stop()
         launchOperation(status: "Reading video samples…") { scoped, id in
-            let work = Task.detached(priority: .userInitiated) { try await VideoMedia.inspect(url) }
+            let work = Task.detached(priority: .userInitiated) { try await NativeCapabilities.inspectVideoForImport(url) }
             let imported = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
             try scoped.checkOperation(id)
             guard scoped.studio.project?.id == selectedProject?.id else {

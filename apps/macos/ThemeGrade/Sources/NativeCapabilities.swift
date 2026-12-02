@@ -6,6 +6,7 @@ import CoreVideo
 import Darwin
 import Foundation
 import ImageIO
+import os
 import ThemeGradeContracts
 import ThemeGradeCore
 import ThemeGradeMedia
@@ -41,6 +42,13 @@ struct CapabilityProbe: Codable, Identifiable, Sendable {
 }
 
 struct CapabilityManifest: Codable, Sendable {
+    static let codecProbes: [(codec: String, probe: String)] = [
+        ("png16", StillExportPreset.png.rawValue), ("png8", "png8_still_import"),
+        ("jpeg", StillExportPreset.jpeg.rawValue), ("tiff", "tiff_still_import"),
+        ("prores422", "prores422_video_import"), ("prores422hq", VideoEncodePreset.masterProRes422HQ.rawValue),
+        ("h264", VideoEncodePreset.reviewH264.rawValue), ("hevc", "hevc_main_main10")
+    ]
+
     let schemaVersion: String
     let probeVersion: String
     let capabilityID: UUID
@@ -69,7 +77,28 @@ struct CapabilityManifest: Codable, Sendable {
     let testReportDigests: [String: String]
     let probes: [CapabilityProbe]
 
-    func supports(preset: String) -> Bool { supportedExportPresets.contains(preset) }
+    func supports(preset: String) -> Bool {
+        supportedExportPresets.contains(preset) && probes.contains { $0.id == preset && $0.passed }
+    }
+
+    func supports(codec: String) -> Bool {
+        guard enabledCodecs.contains(codec), let probe = Self.codecProbes.first(where: { $0.codec == codec }) else {
+            return false
+        }
+        return probes.contains { $0.id == probe.probe && $0.passed }
+    }
+
+    func unavailableExplanation(for probeID: String) -> String? {
+        probes.first { $0.id == probeID && !$0.passed }?.explanation
+    }
+
+    func requireImport(codec: String) throws {
+        guard supports(codec: codec) else {
+            let probeID = Self.codecProbes.first { $0.codec == codec }?.probe ?? codec
+            throw ContractError.unsupported(unavailableExplanation(for: probeID)
+                ?? "This source format needs a successful local media self-test.")
+        }
+    }
 }
 
 enum NativeCapabilities {
@@ -94,6 +123,7 @@ enum NativeCapabilities {
 
     private static let probeVersion = "tg-native-media-probe-1"
     private static let registry = CapabilityCache()
+    private static let liveRecord = OSAllocatedUnfairLock<CapabilityManifest?>(initialState: nil)
 
     static func current() async throws -> CapabilityManifest {
         try await registry.current()
@@ -102,6 +132,30 @@ enum NativeCapabilities {
     static func localRecord() -> CapabilityManifest? {
         guard let environment = try? environment() else { return nil }
         return localRecord(for: environment)
+    }
+
+    static func openStillForImport(_ url: URL, declareSRGB: Bool, manifest: CapabilityManifest? = localRecord()) throws -> StillImage {
+        try StillMedia.open(url, declareSRGB: declareSRGB) { codec in
+            guard let manifest else {
+                throw ContractError.unsupported("Wait for the local media capability check before importing.")
+            }
+            try manifest.requireImport(codec: codec)
+        }
+    }
+
+    static func inspectVideoForImport(_ url: URL) async throws -> VideoSource {
+        let manifest = try await current()
+        return try await VideoMedia.inspect(url, checkingCodec: manifest.requireImport(codec:))
+    }
+
+    @discardableResult
+    static func requireExport(preset: String) throws -> CapabilityManifest {
+        let record = localRecord()
+        guard let record, record.supports(preset: preset) else {
+            throw ContractError.unsupported(record?.unavailableExplanation(for: preset)
+                ?? "This export preset needs a successful local media self-test.")
+        }
+        return record
     }
 
     @MainActor
@@ -129,13 +183,10 @@ enum NativeCapabilities {
 
     private actor CapabilityCache {
         private var inFlight: Task<CapabilityManifest, Error>?
-        private var record: CapabilityManifest?
-
         func current() async throws -> CapabilityManifest {
             let host = try environment()
-            if let record, host.matches(record) { return record }
             if let local = localRecord(for: host) {
-                record = local
+                liveRecord.withLock { $0 = local }
                 return local
             }
             if let inFlight { return try await inFlight.value }
@@ -143,7 +194,7 @@ enum NativeCapabilities {
             inFlight = task
             defer { inFlight = nil }
             let fresh = try await task.value
-            record = fresh
+            liveRecord.withLock { $0 = fresh }
             if let url = cacheURL() {
                 try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                          withIntermediateDirectories: true,
@@ -160,6 +211,7 @@ enum NativeCapabilities {
     }
 
     private static func localRecord(for environment: BuildEnvironment) -> CapabilityManifest? {
+        if let cached = liveRecord.withLock({ $0 }), environment.matches(cached) { return cached }
         let bundled = Bundle.main.url(forResource: "NativeCapabilities", withExtension: "json")
         for path in [bundled, cacheURL()].compactMap({ $0 }) {
             guard let bytes = try? Data(contentsOf: path), bytes.count <= 256 * 1024,
@@ -274,12 +326,6 @@ enum NativeCapabilities {
         let info = Bundle.main.infoDictionary
         let tests = try probeDigests(results)
         let permitted = Set(results.filter(\.passed).map(\.id))
-        let codecs: [(String, String)] = [
-            (StillExportPreset.png.rawValue, "png16"), ("png8_still_import", "png8"), (StillExportPreset.jpeg.rawValue, "jpeg"),
-            ("tiff_still_import", "tiff"), ("prores422_video_import", "prores422"),
-            (VideoEncodePreset.masterProRes422HQ.rawValue, "prores422hq"),
-            (VideoEncodePreset.reviewH264.rawValue, "h264")
-        ]
         let outputs = StillExportPreset.allCases.map(\.rawValue) + VideoEncodePreset.allCases.map(\.rawValue) + ["lut_cube_global"]
         let profiles = Set(results.filter(\.passed).compactMap(\.colorProfile)).sorted()
         return CapabilityManifest(
@@ -292,7 +338,7 @@ enum NativeCapabilities {
             machineModel: host.machine, verifiedAt: ISO8601DateFormatter().string(from: Date()),
             engineVersions: [RecipeV1.engineVersion], schemaVersions: [RecipeV1.schemaVersion],
             databaseSchemaVersion: ProjectCoordinator.databaseSchemaVersion,
-            enabledCodecs: codecs.compactMap { permitted.contains($0.0) ? $0.1 : nil },
+            enabledCodecs: CapabilityManifest.codecProbes.filter { permitted.contains($0.probe) }.map(\.codec),
             enabledProfiles: profiles, supportedExportPresets: outputs.filter(permitted.contains),
             workerVersions: ["protocol": "1.0.0", "implementation_sha256": host.information.workerVersion],
             adapterVersions: ["anthropic_messages_v1": "1", "recorded_mock_v1": "1"],

@@ -38,9 +38,7 @@ enum NativeExportSnapshot {
         output: OutputBinding, destinationToken: UUID
     ) throws -> (snapshot: Data, localGrade: FrozenLocalGrade?) {
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "developer"
-        guard let manifest = NativeCapabilities.localRecord(), manifest.supports(preset: output.preset) else {
-            throw ContractError.unsupported("This export preset needs a successful local media self-test.")
-        }
+        let manifest = try NativeCapabilities.requireExport(preset: output.preset)
         let capabilityID = manifest.capabilityID
         let capability = try store(state, .object([
             "schema_version": .string("1.0.0"), "capability_id": .uuid(capabilityID),
