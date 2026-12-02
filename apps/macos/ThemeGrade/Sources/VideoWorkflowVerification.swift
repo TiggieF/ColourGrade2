@@ -64,6 +64,10 @@ enum VideoWorkflowVerification {
               record.mediaKind == .video, let digest = record.frameIndexDigest, let time = record.sourceRange else {
             throw ContractError.invalid("Persisted video source metadata are incomplete.")
         }
+        if ProcessInfo.processInfo.environment["THEMEGRADE_VERIFY_INGENUITY_REGION"] == "1" {
+            try await verifyIngenuityRegion(app: app, state: state, source: source, record: record, clip: clip, output: output)
+            return
+        }
         if ProcessInfo.processInfo.environment["THEMEGRADE_VERIFY_LOCAL_GRADES"] == "1" {
             try await verifyLocalGrade(app: app, state: state, source: source, record: record, clip: clip, output: output)
             return
@@ -418,7 +422,7 @@ enum VideoWorkflowVerification {
         print("Verified scene match: selected flat shot adjusted −0.75 EV, reference animation and excluded shot preserved, animated target rejected.")
     }
 
-    private static func waitForPreview(_ video: VideoStudio) async throws {
+    static func waitForPreview(_ video: VideoStudio) async throws {
         let limit = ContinuousClock.now + .seconds(10)
         while video.image == nil || video.preparingPreview || video.showingPreviousPreview {
             if let issue = video.issue { throw ContractError.invalid(issue) }
@@ -427,7 +431,7 @@ enum VideoWorkflowVerification {
         }
     }
 
-    private static func previewDigest(_ image: CGImage?) throws -> String {
+    static func previewDigest(_ image: CGImage?) throws -> String {
         guard let data = image?.dataProvider?.data else { throw ContractError.invalid("The viewer image has no pixels.") }
         return ContentDigest.sha256(data as Data)
     }
