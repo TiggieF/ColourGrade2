@@ -63,7 +63,11 @@ struct ThemeGradeApp: App {
         if ProcessInfo.processInfo.arguments.contains("--verify-reopen") {
             StillWorkflowVerification.reopen()
         }
-        let studio = Studio()
+        let studio = if ProcessInfo.processInfo.arguments.dropFirst().first == "--diagnostic-simulate-metal-unavailable" {
+            Studio(acquireMetalRenderer: StillCPUFallbackVerification.unavailableMetal)
+        } else {
+            Studio()
+        }
         _studio = State(initialValue: studio)
         _video = State(initialValue: VideoStudio(studio: studio))
         #if THEMEGRADE_PROVIDER_UI
