@@ -75,6 +75,16 @@ For n-bit limited-range integer samples, multiply the code offsets and divisors 
 
 The adapter must honor declared chroma siting and subsampling. A platform converter is permitted, but its colour-bar and ramp tests must meet the conformance envelope. If chroma siting is unreported and the selected decoder cannot resolve it, accept only a separately tested codec-specific convention recorded in its capability profile.
 
+For the M03 paired 8-bit bars, quantize each range independently to the nearest code from the same in-gamut BT.709 RGB′ target. Compare the interior of each constant-colour patch before creative grading or re-encoding. For the red, green and blue channels, use absolute chroma coefficient sums `k = [1.5748, 0.1873242729306488 + 0.4681242729306488, 1.8556]`. A single-range sample must agree with the target within half a Y′ code step plus `k` times half a chroma code step, with one float32 ULP at 1.0 for output rounding. For the full/limited pair the channel bound is:
+
+~~~text
+full_bound    = 0.5/255 + k*0.5/255 + 2^-23
+limited_bound = 0.5/219 + k*0.5/224 + 2^-23
+paired_bound  = full_bound + limited_bound
+~~~
+
+The paired bounds are approximately 0.01084715 for red, 0.00699238 for green and 0.01202452 for blue. The interior-patch tolerance covers source code quantization and float output rounding. Codec re-encoding, patch edges with chroma interpolation and perceptual review have their own checks.
+
 Limited-range superwhites/undershoots may generate out-of-range RGB. The bounded SDR import clamp in 05 records them; it must not quietly present them as recovered HDR headroom. Missing matrix/range metadata requires either an explicit verified interpretation or E_COLOR_PROFILE_UNKNOWN.
 
 ### 4.3 Proxy construction
@@ -226,7 +236,7 @@ A crash before publication produces an interrupted job. Resume only when a codec
 |---|---|
 | M01 tagged sRGB PNG identity | Decoded/re-encoded PNG16 differs by at most one output code value per channel |
 | M02 limited-range neutral | 8-bit Y=16/Cb=Cr=128 maps to black; Y=235 maps to white before encoding |
-| M03 range metadata | Full-range and limited-range versions of the same bars match within the documented converter tolerance |
+| M03 range metadata | Independently quantized full/limited BT.709 bars meet the single-range and paired interior-patch bounds in §4.2 before encoding |
 | M04 10-bit pipeline | Inspect pre-encoder working buffers for the 1024-step synthetic neutral ramp; no 8-bit intermediate is introduced. Lossy codec output need not retain 1024 distinct values |
 | M05 orientation | Asymmetric numbered-corner fixture is upright and unmirrored in preview/export |
 | M06 CFR duration | Frame count and PTS match the frozen timeline exactly |
