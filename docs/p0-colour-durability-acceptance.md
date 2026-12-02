@@ -15,7 +15,7 @@ On 26 November 2026 the clean test commit `c47829947c3829dd4e472821c528d07e21191
 | T-DATA-04 | `ContractTests` and worker `test_canonical_json.py` canonicalized one shared byte-level fixture and matched its prescribed SHA-256. It covers UTF-16 ordering, composed and decomposed Unicode content, negative zero and fixed/exponent formatting. Swift rejects duplicate decoded keys and overflow. Python rejects nonfinite numbers. Swift checked a semantic exposure change produces a different recipe digest and a nonmonotone recipe fails validation. TG-F001/002 supplied invalid IDs, digests and time bindings. | Fixture parity passed for Swift and Python. The fixture checks specific vectors and semantic sensitivity. |
 | T-DATA-06 | `LibraryMigrationTests` passed five cases covering synthetic schema-1 and schema-2 backups and forward migration, checked rollback after DDL, missing backup artifact, and byte-preserving rejection of unknown schema 99. | Exact-build coordinator coverage passed. The archived cross-binary upgrade and rollback in [TG-067](tg-067-migration-recovery.md) ran on earlier builds. Its schema-2 to schema-3 report is independently bound below. |
 
-The selected runs produced one CTest pass, 25 XCTest passes and two Python unittest passes. TG-F001–006 passed all six cases and 53 assertions with zero skips in a separate catalogue replay. The prior exact-build [IPC report](p0-ipc-acceptance.md) and [native replay and media evidence](development-evidence.md) retain their own build identities. The integrated G-P0 verdict remains open, including packaged timing and the outstanding cases above.
+The selected runs produced one CTest pass, 25 XCTest passes and two Python unittest passes. TG-F001–006 passed all six cases and 53 assertions with zero skips in a separate catalogue replay. The prior exact-build [IPC report](p0-ipc-acceptance.md) and [native replay and media evidence](development-evidence.md) retain their own build identities. The integrated Mac checkpoint below records later closure of the phase-applicable G-P0 cases.
 
 ## Replay
 
@@ -49,3 +49,45 @@ Original logs and `catalogue-c478299/report.json` are in `.build/evidence/` in t
 | `core-tests.log` | `7250662ae7d25b08affa5ffedbcb0d07a9cb7b118639bf6a19e17ac70577cec1` |
 | `swift-tests.log` | `b20082d36802a7e515735d7e20a3ce9c734b428c3b252b56efe8b27dbe7d821c` |
 | `worker-canonical.log` | `ce1df382a611a075a3fb1043ccfb2918f9da3e0cef4566342f53f7ea06fcbd7d` |
+
+## Integrated Mac checkpoint on 2 December 2026
+
+The clean `a912bef672aa554bbe9cdc2a6b27d14430dd81aa` build passed the
+phase-applicable G-P0 checks on the Apple Silicon development Mac. The
+release CTest suite, 145 selected non-Final Cut XCTest cases, nine Swift
+Testing methods and 45 Python worker tests passed. The executable
+TG-F001–006 catalogue passed all six cases and 53 assertions. The native
+bundle independently imported and graded its tagged still, verified the
+recorded comparison boundary, and reproduced its saved recipe and render
+digests offline in a separate process. The packaged IPC replay acknowledged
+cooperative cancellation in 0.180 ms, contained a hung worker in 10.018 s
+and completed a fresh job after a crash.
+
+| Spec case | Additional result on the integration branch |
+|---|---|
+| T-DATA-01 | The packaged native still export path refused the original path, hard link and symlink before rendering for each of modes `0444` and `0644`. A symlink introduced after staging was preserved, and final publication was refused. Cancellation after encoding left no export or receipt. A successful PNG16 round trip in each mode had independent peak channel error of `6.7949295e-06`. Exact relink and reopen preserved source SHA-256, inode, file mode and grade. |
+| T-DATA-02 | The coordinator reopened the library after 28 public fault checkpoint injections: four manual-grade, three shot approval and 21 explicit Remember cases. Failed transactions preserved the previous pointers, receipts and artifact reachability. Remember retained its completed durable steps and resumed without duplicating approval, examples or version changes. This exercises the public checkpoints. Raw SQLite statement faults, actual process termination and uninstrumented bookkeeping remain outside the injected set. |
+| T-DATA-04 / 06 and T-COLOR-01 / 02 / 05 | The refreshed catalogue, release core, Swift and Python tests reran canonical JSON, recipe and media profile rules, alpha/transfer/operation fixtures, immutable versions and migration. The separate packaged admission evidence below the historical media inventory covers a Display P3 still and actual PQ, HLG and Log inputs. |
+
+The app diagnostic enters the production dispatch path after file selection.
+It exercises cancellation and the final publication boundary. The desktop
+CPU walkthrough independently covers the ordinary chooser and save sheet.
+For verification from the bootstrapped integration checkout:
+
+```sh
+evidence_dir="$(mktemp -d)"
+isolated_home="$(mktemp -d)"
+env -i CFFIXED_USER_HOME="$isolated_home" \
+  .build/p0-still-export-verified/ThemeGrade.app/Contents/MacOS/ThemeGrade \
+  --verify-still-export-safety "$evidence_dir"
+xcrun swift test --jobs 2 --filter 'CoordinatorTests|LibraryMigrationTests'
+```
+
+The package passed detached verification and static distribution checks.
+The catalogue checksum is
+`0d01329113c50fd4d6f0b9cab04d0f0ff28b5f89965c84bdd90033a066a6a497`.
+Integration evidence is under `.build/evidence/p0-still-export-integrated/`,
+including `run.hKiCt3/independent-still-export.json` SHA-256
+`1528295e1bcc04b9f790a8b97e7138fc537d026a83a163acd694d7a44d3bd347`
+and `catalogue-a912bef/report.json` SHA-256
+`321cce860c44c0549b5dbe2c7a4ffac82bfa091d72a8cafee531a80772f39aa3`.
