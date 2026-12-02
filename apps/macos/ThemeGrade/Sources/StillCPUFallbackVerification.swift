@@ -8,6 +8,10 @@ import ThemeGradeMedia
 enum StillCPUFallbackVerification {
     private enum SimulatedMetalFailure: Error { case unavailable }
 
+    static func unavailableMetal() throws -> ColorRenderer {
+        throw SimulatedMetalFailure.unavailable
+    }
+
     static func run() -> Never {
         let arguments = ProcessInfo.processInfo.arguments
         do {
@@ -91,7 +95,7 @@ enum StillCPUFallbackVerification {
         var attemptedMetal = false
         let app = Studio(root: root) {
             attemptedMetal = true
-            throw SimulatedMetalFailure.unavailable
+            return try unavailableMetal()
         }
         guard attemptedMetal, app.renderBackend == .cpu, app.renderer?.backend == .cpu,
               app.coordinator != nil else {
