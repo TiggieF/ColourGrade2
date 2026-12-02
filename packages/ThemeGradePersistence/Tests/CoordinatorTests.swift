@@ -559,42 +559,61 @@ final class CoordinatorTests: XCTestCase {
 
     func testExactRetryAndWriteFaultLeaveOneGradeAndOriginalUntouched() throws {
         try withTemporaryLibrary { root in
-            var injectFailure = false
-            let state = try ProjectCoordinator(root: root) { checkpoint in
-                if injectFailure, checkpoint == .beforeCommandCommit { throw PersistenceError.diskFull }
-            }
-            let fixture = try importFixture(state, root: root)
-            let baseline = fixture.clip.workingGradeID
-            var adjusted = fixture.recipe
+            let (sourceURL, originalPNG, before) = try approvedBaseline(in: root)
+            let baseline = before.clip.workingGradeID
+            let baselineRecipe = try XCTUnwrap(before.recipes.first)
+            var adjusted = baselineRecipe
             adjusted.globalOps.exposureEV = 1
+            let adjustedBytes = try CanonicalJSON.encode(adjusted)
+            let adjustedDigest = ContentDigest.sha256(adjustedBytes)
             let command = UUIDv7.make()
-            func commit(_ recipe: RecipeV1) throws -> CommandReceipt {
-                try state.commitManualGrade(projectID: fixture.project.id, expectedRevision: 2,
-                                             clipID: fixture.clip.id, baseGradeID: baseline, recipe: recipe, commandID: command)
+            func commit(_ state: ProjectCoordinator, recipe: RecipeV1) throws -> CommandReceipt {
+                try state.commitManualGrade(projectID: before.project.id, expectedRevision: before.project.revision,
+                    clipID: before.clip.id, baseGradeID: baseline, recipe: recipe, commandID: command)
             }
-            injectFailure = true
-            XCTAssertThrowsError(try commit(adjusted)) { XCTAssertEqual($0 as? PersistenceError, .diskFull) }
-            XCTAssertEqual(try state.project(id: fixture.project.id).revision, 2)
-            XCTAssertEqual(try state.clips(projectID: fixture.project.id).first?.workingGradeID, baseline)
-            XCTAssertEqual(try state.grades(clipID: fixture.clip.id).count, 1)
-            injectFailure = false
 
-            let saved = try commit(adjusted)
-            XCTAssertEqual(saved.afterRevision, 3)
+            // Recipe, provenance and receipt are installed before the command transaction commits.
+            let writes: [PersistenceCheckpoint] = [.installedBlob, .installedBlob, .installedBlob, .beforeCommandCommit]
+            for boundary in writes.indices {
+                try interruptWrite(at: boundary, expecting: writes, root: root) { state in
+                    _ = try commit(state, recipe: adjusted)
+                }
+                let reopened = try ProjectCoordinator(root: root)
+                XCTAssertEqual(try gradingState(reopened, projectID: before.project.id, clipID: before.clip.id), before)
+                assertArtifactMissing(reopened, digest: adjustedDigest)
+                try reopened.verifyIntegrity()
+            }
+
+            let saved = try commit(ProjectCoordinator(root: root), recipe: adjusted)
+            XCTAssertEqual(saved.commandID, command)
+            XCTAssertEqual(saved.beforeRevision, before.project.revision)
+            XCTAssertEqual(saved.afterRevision, before.project.revision + 1)
             let wire = try CanonicalJSON.encode(saved)
             let receipt = try XCTUnwrap(JSONSerialization.jsonObject(with: wire) as? [String: Any])
-            XCTAssertEqual(receipt["before_revision"] as? String, "2")
+            XCTAssertEqual(receipt["before_revision"] as? String, String(before.project.revision))
             XCTAssertEqual(receipt["command_id"] as? String, command.uuidString.lowercased())
-            XCTAssertEqual(try commit(adjusted), saved)
-            XCTAssertThrowsError(try commit(fixture.recipe)) {
+            let reopened = try ProjectCoordinator(root: root)
+            XCTAssertEqual(try commit(reopened, recipe: adjusted), saved)
+            XCTAssertThrowsError(try commit(reopened, recipe: baselineRecipe)) {
                 XCTAssertEqual($0 as? PersistenceError, .conflict("IDEMPOTENCY_MISMATCH"))
             }
-            let reopened = try ProjectCoordinator(root: root)
             let gradeID = try XCTUnwrap(saved.gradeID)
+            XCTAssertEqual(Set(saved.affectedIDs), [before.clip.id, baseline, gradeID])
+            let after = try gradingState(reopened, projectID: before.project.id, clipID: before.clip.id)
+            XCTAssertEqual(after.project.revision, before.project.revision + 1)
+            XCTAssertEqual(after.clip.workingGradeID, gradeID)
+            XCTAssertEqual(after.clip.acceptedGradeID, before.clip.acceptedGradeID)
+            XCTAssertEqual(after.clip.acceptedFeedbackID, before.clip.acceptedFeedbackID)
+            XCTAssertEqual(after.feedback, before.feedback)
+            XCTAssertEqual(after.examples, before.examples)
+            XCTAssertEqual(Set(after.grades.map(\.id)), [baseline, gradeID])
+            XCTAssertEqual(try reopened.grade(id: baseline), before.grades.first)
+            XCTAssertEqual(try reopened.grade(id: gradeID).parentID, baseline)
+            XCTAssertEqual(try reopened.grade(id: gradeID).recipeDigest, adjustedDigest)
+            XCTAssertEqual(try reopened.artifact(digest: adjustedDigest), adjustedBytes)
             XCTAssertEqual(try reopened.recipe(gradeID: gradeID), adjusted)
-            XCTAssertEqual(try reopened.grades(clipID: fixture.clip.id).count, 2)
-            XCTAssertEqual(try reopened.sourceData(assetID: fixture.clip.sourceAssetID), fixture.png)
-            XCTAssertEqual(try Data(contentsOf: fixture.sourceURL), fixture.png)
+            XCTAssertEqual(try reopened.sourceData(assetID: before.clip.sourceAssetID), originalPNG)
+            XCTAssertEqual(try Data(contentsOf: sourceURL), originalPNG)
             try reopened.verifyIntegrity()
         }
     }
@@ -646,6 +665,61 @@ final class CoordinatorTests: XCTestCase {
             XCTAssertEqual(try reopened.recipe(gradeID: gradeID), winner.recipe)
             XCTAssertEqual(try reopened.commitManualGrade(projectID: projectID, expectedRevision: 2,
                 clipID: clipID, baseGradeID: baseline, recipe: winner.recipe, commandID: winner.id), receipt)
+            try reopened.verifyIntegrity()
+        }
+    }
+
+    func testShotApprovalAndReceiptAreAtomicAcrossWriteFailures() throws {
+        try withTemporaryLibrary { root in
+            let before = try approvalFixture(in: root)
+            let projectID = before.project.id
+            let clipID = before.clip.id
+            let gradeID = before.clip.workingGradeID
+            let commandID = UUIDv7.make()
+            func approve(_ state: ProjectCoordinator, label: String) throws -> CommandReceipt {
+                try state.approveGrade(projectID: projectID, expectedRevision: before.project.revision,
+                    clipID: clipID, gradeID: gradeID, label: label, commandID: commandID)
+            }
+
+            // The feedback payload and receipt are installed before the approval transaction commits.
+            let writes: [PersistenceCheckpoint] = [.installedBlob, .installedBlob, .beforeCommandCommit]
+            for boundary in writes.indices {
+                try interruptWrite(at: boundary, expecting: writes, root: root) { state in
+                    _ = try approve(state, label: "Approved after review")
+                }
+                let reopened = try ProjectCoordinator(root: root)
+                XCTAssertEqual(try gradingState(reopened, projectID: projectID, clipID: clipID), before)
+                try reopened.verifyIntegrity()
+            }
+
+            let saved = try approve(ProjectCoordinator(root: root), label: "Approved after review")
+            let feedbackID = try XCTUnwrap(saved.feedbackID)
+            XCTAssertEqual(saved.commandID, commandID)
+            XCTAssertEqual(saved.beforeRevision, before.project.revision)
+            XCTAssertEqual(saved.afterRevision, before.project.revision + 1)
+            XCTAssertEqual(Set(saved.affectedIDs), [clipID, gradeID, feedbackID])
+
+            let reopened = try ProjectCoordinator(root: root)
+            XCTAssertEqual(try approve(reopened, label: "Approved after review"), saved)
+            XCTAssertThrowsError(try approve(reopened, label: "Changed review")) {
+                XCTAssertEqual($0 as? PersistenceError, .conflict("IDEMPOTENCY_MISMATCH"))
+            }
+            let after = try gradingState(reopened, projectID: projectID, clipID: clipID)
+            XCTAssertEqual(after.project.revision, before.project.revision + 1)
+            XCTAssertEqual(after.project.themeVersionID, before.project.themeVersionID)
+            XCTAssertEqual(after.clip.workingGradeID, gradeID)
+            XCTAssertEqual(after.clip.acceptedGradeID, gradeID)
+            XCTAssertEqual(after.clip.acceptedFeedbackID, feedbackID)
+            XCTAssertEqual(after.grades, before.grades)
+            XCTAssertEqual(after.recipes, before.recipes)
+            XCTAssertEqual(after.examples, before.examples)
+            XCTAssertEqual(after.feedback.filter { $0.id != feedbackID }, before.feedback)
+            let feedback = try XCTUnwrap(after.feedback.first { $0.id == feedbackID })
+            XCTAssertEqual(feedback.scope, .shot)
+            XCTAssertEqual(feedback.gradeID, gradeID)
+            let payload = try JSONDecoder().decode([String: String].self, from: reopened.artifact(digest: feedback.payloadDigest))
+            XCTAssertEqual(payload, ["schema_version": "1.0.0", "kind": "grade_approved",
+                "grade_version_id": gradeID.uuidString.lowercased(), "label": "Approved after review"])
             try reopened.verifyIntegrity()
         }
     }
@@ -784,6 +858,123 @@ final class CoordinatorTests: XCTestCase {
             let foreign = try state.createProject(name: "Unrelated", themeID: foreignTheme.id)
             XCTAssertTrue(try state.approvedExamples(projectID: foreign.id).isEmpty)
             try state.verifyIntegrity()
+        }
+    }
+
+    func testRememberPreservesCompletedStepsAcrossWriteFailures() throws {
+        // The paired previews, descriptor and workflow manifest install before any step runs.
+        let setupWrites = Array(repeating: PersistenceCheckpoint.installedBlob, count: 4)
+        var writes = setupWrites
+        // Approval and draft each install two blobs. Validation, activation and pin each install a receipt.
+        for (offset, count) in [2, 2, 1, 1, 1].enumerated() {
+            writes += Array(repeating: .installedBlob, count: count)
+            writes += [.beforeCommandCommit, .afterThemeStep(offset + 1)]
+        }
+        let source = try fixturePNG(red: 0.2)
+        let result = try fixturePNG(red: 0.6)
+        let descriptor = Data(#"{"schema_version":"1.0.0","fixture":"durability"}"#.utf8)
+        let canonicalDescriptor = Data(#"{"fixture":"durability","schema_version":"1.0.0"}"#.utf8)
+        let sourceDigest = ContentDigest.sha256(source)
+        let resultDigest = ContentDigest.sha256(result)
+        let descriptorDigest = ContentDigest.sha256(canonicalDescriptor)
+
+        for boundary in writes.indices {
+            try withTemporaryLibrary { root in
+                let before = try approvalFixture(in: root)
+                let projectID = before.project.id
+                let themeID = before.project.themeID
+                let originalVersionID = before.project.themeVersionID
+                let clipID = before.clip.id
+                let gradeID = before.clip.workingGradeID
+                let macroID = UUIDv7.make()
+                func remember(_ state: ProjectCoordinator, input: Data) throws -> RememberResult {
+                    try state.rememberGrade(projectID: projectID, expectedRevision: before.project.revision, clipID: clipID,
+                        gradeID: gradeID, sourcePreview: source, resultPreview: result, descriptor: input, macroID: macroID)
+                }
+
+                func assertDurableState(_ state: ProjectCoordinator, setupCommitted: Bool, steps: Int) throws {
+                    let snapshot = try gradingState(state, projectID: projectID, clipID: clipID)
+                    let themeFeedback = snapshot.feedback.filter { $0.scope == .theme }
+                    let approved = steps >= 1
+                    let activated = steps >= 4
+                    let adopted = steps == 5
+                    XCTAssertEqual(snapshot.project.revision, before.project.revision + (approved ? 1 : 0) + (adopted ? 1 : 0))
+                    XCTAssertEqual(snapshot.clip.workingGradeID, gradeID)
+                    XCTAssertEqual(snapshot.clip.acceptedGradeID, approved ? gradeID : before.clip.acceptedGradeID)
+                    XCTAssertEqual(snapshot.clip.acceptedFeedbackID, approved ? themeFeedback.first?.id : before.clip.acceptedFeedbackID)
+                    XCTAssertEqual(snapshot.grades, before.grades)
+                    XCTAssertEqual(snapshot.recipes, before.recipes)
+                    XCTAssertEqual(snapshot.feedback.filter { $0.scope != .theme }, before.feedback)
+                    XCTAssertEqual(themeFeedback.map(\.gradeID), approved ? [gradeID] : [])
+                    XCTAssertEqual(themeFeedback.map(\.kind), approved ? ["grade_approved"] : [])
+
+                    let versions = try state.themeVersions(themeID: themeID)
+                    XCTAssertEqual(versions.count, steps >= 2 ? 2 : 1)
+                    XCTAssertEqual(versions.last?.id, originalVersionID)
+                    XCTAssertEqual(try state.approvedExamples(themeID: themeID, versionID: originalVersionID), before.examples)
+                    XCTAssertTrue(try state.themeEvidence(themeID: themeID, versionID: originalVersionID).isEmpty)
+                    let draft = steps >= 2 ? versions.first : nil
+                    XCTAssertEqual(try state.theme(id: themeID).currentVersionID, activated ? draft?.id : originalVersionID)
+                    XCTAssertEqual(snapshot.project.themeVersionID, adopted ? draft?.id : originalVersionID)
+                    if let draft {
+                        XCTAssertEqual(draft.parentID, originalVersionID)
+                        XCTAssertEqual(try state.themeEvidence(themeID: themeID, versionID: draft.id), themeFeedback)
+                        let examples = try state.approvedExamples(themeID: themeID, versionID: draft.id)
+                        XCTAssertEqual(examples.count, 1)
+                        let example = try XCTUnwrap(examples.first)
+                        XCTAssertEqual(example.themeID, themeID)
+                        XCTAssertEqual(example.gradeID, gradeID)
+                        XCTAssertEqual(example.sourceAssetID, before.clip.sourceAssetID)
+                        XCTAssertEqual(example.sourcePreviewDigest, sourceDigest)
+                        XCTAssertEqual(example.resultPreviewDigest, resultDigest)
+                        XCTAssertEqual(example.descriptorDigest, descriptorDigest)
+                        XCTAssertEqual(snapshot.examples, adopted ? examples : before.examples)
+                    } else {
+                        XCTAssertEqual(snapshot.examples, before.examples)
+                    }
+
+                    if setupCommitted {
+                        let status = try state.rememberStatus(macroID: macroID)
+                        XCTAssertEqual(status.state, adopted ? .succeeded : .running)
+                        XCTAssertEqual(status.nextStep, steps + 1)
+                        XCTAssertEqual(status.themeVersionID, draft?.id)
+                        XCTAssertEqual(status.projectRevision, snapshot.project.revision)
+                        XCTAssertEqual(try state.pendingRemember(projectID: projectID), adopted ? [] : [status])
+                        XCTAssertEqual(try state.artifact(digest: sourceDigest), source)
+                        XCTAssertEqual(try state.artifact(digest: resultDigest), result)
+                        XCTAssertEqual(try state.artifact(digest: descriptorDigest), canonicalDescriptor)
+                    } else {
+                        XCTAssertThrowsError(try state.rememberStatus(macroID: macroID)) { error in
+                            guard case .missing = error as? PersistenceError else {
+                                return XCTFail("Expected no Remember workflow, got \(error)")
+                            }
+                        }
+                        XCTAssertTrue(try state.pendingRemember(projectID: projectID).isEmpty)
+                        for digest in [sourceDigest, resultDigest, descriptorDigest] { assertArtifactMissing(state, digest: digest) }
+                    }
+                    try state.verifyIntegrity()
+                }
+
+                try interruptWrite(at: boundary, expecting: writes, root: root) { state in
+                    _ = try remember(state, input: descriptor)
+                }
+                let committedSteps = writes.prefix(boundary + 1).count { checkpoint in
+                    if case .afterThemeStep = checkpoint { return true }
+                    return false
+                }
+                let reopened = try ProjectCoordinator(root: root)
+                try assertDurableState(reopened, setupCommitted: boundary >= setupWrites.count, steps: committedSteps)
+                let saved = try remember(reopened, input: descriptor)
+                XCTAssertEqual(saved.state, .succeeded)
+                XCTAssertEqual(saved.macroID, macroID)
+                let replayed = try ProjectCoordinator(root: root)
+                XCTAssertEqual(try remember(replayed, input: descriptor), saved)
+                XCTAssertEqual(try replayed.resumeRemember(macroID: macroID), saved)
+                XCTAssertThrowsError(try remember(replayed, input: Data("{}".utf8))) {
+                    XCTAssertEqual($0 as? PersistenceError, .conflict("IDEMPOTENCY_MISMATCH"))
+                }
+                try assertDurableState(replayed, setupCommitted: true, steps: 5)
+            }
         }
     }
 
@@ -1252,6 +1443,63 @@ final class CoordinatorTests: XCTestCase {
         return try XCTUnwrap(state.managedCopiesForRetirement(projectID: projectID).first)
     }
 
+    private struct GradingState: Equatable {
+        let project: ProjectRecord
+        let clip: ClipRecord
+        let grades: [GradeRecord]
+        let recipes: [RecipeV1]
+        let feedback: [FeedbackRecord]
+        let examples: [ApprovedExampleRecord]
+    }
+
+    private func gradingState(_ state: ProjectCoordinator, projectID: UUID, clipID: UUID) throws -> GradingState {
+        let grades = try state.grades(clipID: clipID)
+        return try GradingState(project: state.project(id: projectID), clip: state.clip(id: clipID), grades: grades,
+            recipes: grades.map { try state.recipe(gradeID: $0.id) },
+            feedback: state.feedback(projectID: projectID), examples: state.approvedExamples(projectID: projectID))
+    }
+
+    private func approvedBaseline(in root: URL) throws -> (sourceURL: URL, png: Data, state: GradingState) {
+        let state = try ProjectCoordinator(root: root)
+        let fixture = try importFixture(state, root: root)
+        let project = try state.project(id: fixture.project.id)
+        _ = try state.approveGrade(projectID: project.id, expectedRevision: project.revision,
+            clipID: fixture.clip.id, gradeID: fixture.clip.workingGradeID)
+        return (fixture.sourceURL, fixture.png, try gradingState(state, projectID: project.id, clipID: fixture.clip.id))
+    }
+
+    private func approvalFixture(in root: URL) throws -> GradingState {
+        let (_, _, baseline) = try approvedBaseline(in: root)
+        let state = try ProjectCoordinator(root: root)
+        var recipe = try XCTUnwrap(baseline.recipes.first)
+        recipe.globalOps.exposureEV = 0.5
+        _ = try state.commitManualGrade(projectID: baseline.project.id, expectedRevision: baseline.project.revision,
+            clipID: baseline.clip.id, baseGradeID: baseline.clip.workingGradeID, recipe: recipe)
+        return try gradingState(state, projectID: baseline.project.id, clipID: baseline.clip.id)
+    }
+
+    private func interruptWrite(at boundary: Int, expecting writes: [PersistenceCheckpoint], root: URL,
+                                perform: (ProjectCoordinator) throws -> Void) throws {
+        var seen: [PersistenceCheckpoint] = []
+        let state = try ProjectCoordinator(root: root) { checkpoint in
+            seen.append(checkpoint)
+            if seen.count == boundary + 1 { throw PersistenceError.diskFull }
+        }
+        let label = "Checkpoint \(boundary + 1): \(writes[boundary])"
+        XCTAssertThrowsError(try perform(state), label) {
+            XCTAssertEqual($0 as? PersistenceError, .diskFull, label)
+        }
+        XCTAssertEqual(seen, Array(writes.prefix(boundary + 1)), label)
+    }
+
+    private func assertArtifactMissing(_ state: ProjectCoordinator, digest: String) {
+        XCTAssertThrowsError(try state.artifact(digest: digest)) { error in
+            guard case .missing = error as? PersistenceError else {
+                return XCTFail("Expected unavailable artifact \(digest), got \(error)")
+            }
+        }
+    }
+
     private func withTemporaryLibrary(_ test: (URL) throws -> Void) throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
@@ -1276,11 +1524,11 @@ final class CoordinatorTests: XCTestCase {
         return (project, try state.clip(id: input.clipID), recipe, png, url)
     }
 
-    private func fixturePNG() throws -> Data {
+    private func fixturePNG(red: CGFloat = 0.3) throws -> Data {
         let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
         let context = try XCTUnwrap(CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8,
                                              space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        context.setFillColor(red: 0.3, green: 0.45, blue: 0.7, alpha: 1)
+        context.setFillColor(red: red, green: 0.45, blue: 0.7, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
         let image = try XCTUnwrap(context.makeImage())
         let data = NSMutableData()
