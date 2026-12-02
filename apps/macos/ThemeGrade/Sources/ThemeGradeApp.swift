@@ -30,6 +30,9 @@ struct ThemeGradeApp: App {
         if ProcessInfo.processInfo.arguments.contains("--verify-still-workflow") {
             StillWorkflowVerification.run()
         }
+        if ProcessInfo.processInfo.arguments.dropFirst().first == "--verify-still-export-safety" {
+            StillExportSafetyVerification.run()
+        }
         if ProcessInfo.processInfo.arguments.contains("--verify-concurrent-video") {
             ConcurrentVideoVerification.run()
         }
