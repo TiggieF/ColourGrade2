@@ -422,3 +422,33 @@ The native Settings panel listed the formats and limits from that record. It sho
 ### Desktop refusal and explicit omission of six-channel audio
 
 The `cb496fc` app imported a generated H.264 MOV with six distinct 48 kHz PCM24 channels. With **Preserve source audio** selected, master export refused the unsupported programme and directed the user to choose video-only export. After the checkbox was explicitly cleared, the save sheet labelled the export **Video only**. It produced a ProRes HQ master containing one video stream and zero audio streams. The independent FFprobe check preserved all 24 exact source presentation intervals. A read-only SQLite check found one succeeded export with a content-addressed receipt that matched the published file. The original SHA-256 was unchanged and SQLite integrity and foreign keys passed. See integration `.build/evidence/p2-multichannel-desktop/desktop.1DlhYY/independent-multichannel.json`.
+
+
+### Recoverable native still export publication
+
+The prior Studio regression reproduced a PNG already at its final path without a job receipt. Reopening treated the job as interrupted. The native PNG/JPEG export now reserves the destination using the same identity-bound staging infrastructure as video. It records the staged file identity, output SHA-256 and receipt before an exclusive rename. On reopen, recovery commits that attempt's receipt only when the staged name is gone and the destination matches both identity and bytes. It refuses partial stages, hard-link impostors, equal bytes at a replacement inode and changed bytes at the original inode. A late cancel after completed publication retains the original receipt.
+
+Six injected native Studio scenarios exercised the rename and receipt boundaries. The focused suite also passed 51 XCTest cases, including the existing video export recovery, coordinator and migration checks. The still safety diagnostic retained its alias, cancellation and successful PNG16 controls for writable and read-only originals. See integration `.build/evidence/p0-still-export-recovery/` for the prior failing run and the corrected suite. The stage recovery covers regular raster files. A crash before the staging lease is recorded can leave an empty directory, with no published output or receipt. LUT directory recovery and physical power loss remain open.
+
+
+### Integrated Mac development package checkpoint
+
+The clean `4aed82ab70541d11a57862c202f323891445feb2` build passed package
+integrity, detached catalogue and static distribution verification. The
+detached catalogue SHA-256 is
+`d4daf8b729efbfa5ed7db3984cf9b2587bde79cf7f62144310cc08490b577a1c`.
+The complete selected non-Final Cut Swift run passed 145 XCTest cases
+and 14 Swift Testing methods. The exact package passed PNG16 cancellation
+and alias rejection in both file modes, separate-process offline still
+replay, worker cancellation and recovery, and portrait VFR export.
+Independent FFprobe verified 16 exact VFR master intervals and 24
+explicit CFR review intervals. SQLite integrity and foreign keys passed
+in all five fixture libraries. See integration
+`.build/evidence/p4-mac-development-verified/native.0HJQxG/independent-final-package.json`.
+
+The preceding `e7de3ff` build verified the Settings accessibility change
+included here. The macOS accessibility tree exposed each capability as
+its own labelled element, including Still import, Video import,
+Unavailable formats and Export presets. Before the change the section
+combined the rows and omitted their labels in the accessibility tree.
+VoiceOver speech and system Reduce Motion remain open.
