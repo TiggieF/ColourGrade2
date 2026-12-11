@@ -156,6 +156,26 @@ PY
     trial="$(mktemp -d "$root/.build/reference-workflow.XXXXXX")"
     "$app" --verify-reference-match "$trial" "$@"
     ;;
+  smoke-portable)
+    shift
+    if [[ "$#" != 1 ]]; then
+      printf '%s\n' 'Usage: tools/themegrade smoke-portable <tagged-sdr-reference-video>' >&2
+      exit 64
+    fi
+    trial="$(mktemp -d "$root/.build/portable-transfer.XXXXXX")"
+    sender="$trial/Authoring Setup"
+    receiver="$trial/Relocated Setup"
+    mkdir "$sender" "$receiver"
+    env -i "$bundle/Contents/MacOS/ThemeGrade" --verify-portable-bundle prepare "$sender" "$1"
+    mv "$sender"/{Included.themegrade,Linked.themegrade,Originals,expectation.json} "$receiver/"
+    relocated="$receiver/ThemeGrade.app"
+    ditto --norsrc --noextattr "$bundle" "$relocated"
+    codesign --verify --deep --strict "$relocated"
+    env -i "$relocated/Contents/MacOS/ThemeGrade" --verify-portable-bundle replay "$receiver"
+    cmp "$sender/Author.png" "$receiver/Included Replay.png"
+    cmp "$sender/Author.png" "$receiver/Linked Replay.png"
+    printf '%s\n' "Portable transfer evidence: $trial"
+    ;;
   smoke-still-regions)
     [[ "$#" == 1 ]] || { printf '%s\n' 'Usage: tools/themegrade smoke-still-regions' >&2; exit 64; }
     trial="$(mktemp -d "$root/.build/still-region-workflow.XXXXXX")"
@@ -224,5 +244,5 @@ PY
       "$root/.build/evidence/native-capabilities.json"
     ;;
   check-spec-links) "$python" tools/check-spec.py ;;
-  *) printf '%s\n' 'Usage: tools/themegrade bootstrap|contracts|fixtures|test-core|test-worker|test-native|package|verify-package|audit-distribution|smoke|smoke-video|smoke-reference|smoke-still-regions|benchmark|benchmark-evaluation|benchmark-evaluation-report|benchmark-video|benchmark-video-preview|benchmark-video-spatial|probe-capabilities|check-spec-links' >&2; exit 64 ;;
+  *) printf '%s\n' 'Usage: tools/themegrade bootstrap|contracts|fixtures|test-core|test-worker|test-native|package|verify-package|audit-distribution|smoke|smoke-video|smoke-reference|smoke-portable|smoke-still-regions|benchmark|benchmark-evaluation|benchmark-evaluation-report|benchmark-video|benchmark-video-preview|benchmark-video-spatial|probe-capabilities|check-spec-links' >&2; exit 64 ;;
 esac

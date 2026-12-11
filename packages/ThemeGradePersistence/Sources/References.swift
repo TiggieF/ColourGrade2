@@ -143,4 +143,65 @@ extension ProjectCoordinator {
             }
         }
     }
+
+    func verifyStoredReferenceSelection(versionID: UUID, projectID: UUID) throws {
+        let row = try required("""
+            SELECT manifest_sha256,parent_id,created_at FROM reference_selection_versions WHERE id=? AND project_id=?
+            """, [.uuid(versionID), .uuid(projectID)], label: "Reference selection version")
+        let digest = try row.text("manifest_sha256")
+        let manifest = try jsonArtifact(digest).objectValue
+        let selections = try referenceSelection(projectID: projectID, versionID: versionID)
+        let members = try db.query("""
+            SELECT reference_id FROM reference_selection_members WHERE selection_version_id=? AND project_id=?
+            """, [.uuid(versionID), .uuid(projectID)])
+        guard manifest?["schema_version"]?.stringValue == "1.0.0", manifest?["id"]?.uuidValue == versionID,
+              manifest?["project_id"]?.uuidValue == projectID, manifest?["parent_id"]?.uuidValue == row["parent_id"].id,
+              manifest?["created_at"]?.stringValue == (try row.text("created_at")),
+              selections.count <= 3, Set(selections.map(\.id)).count == selections.count,
+              try Set(members.map { try $0.id("reference_id") }) == Set(selections.map(\.id)),
+              let items = manifest?["selected_references"]?.arrayValue else {
+            throw PersistenceError.corrupt("Reference selection manifest does not bind its stored membership")
+        }
+        var verifiedVideoTimes: [UUID: [RationalTime]] = [:]
+        for (item, selection) in zip(items, selections) {
+            let asset = try asset(id: selection.sourceAssetID)
+            let dimensions = try Self.pngDimensions(artifact(digest: selection.imageDigest))
+            let facts = item.objectValue
+            guard facts?["origin"]?.stringValue == "manual_reference",
+                  facts?["source_sha256"]?.stringValue == asset.sha256, selection.mediaKind == asset.mediaKind,
+                  facts?["interpretation_digest"]?.stringValue == asset.probeDigest,
+                  facts?["source_profile_id"]?.stringValue == asset.profile.rawValue,
+                  facts?["analysis_profile_id"]?.stringValue == ColorProfile.sRGB.rawValue,
+                  selection.width == dimensions.width, selection.height == dimensions.height,
+                  !selection.facets.isEmpty, Set(selection.facets).count == selection.facets.count,
+                  facts?["options"]?.objectValue?["allowed_facets"]?.arrayValue?.count == selection.facets.count,
+                  selection.facets.allSatisfy({ ReferenceFacet(rawValue: $0) != nil }), (0...1).contains(selection.strength) else {
+                throw PersistenceError.corrupt("Reference selection does not bind its source, image or options")
+            }
+            try requireGradeEdge(digest, selection.imageDigest, role: "reference_input")
+            try requireGradeEdge(digest, asset.probeDigest, role: "reference_input")
+            if asset.mediaKind == .video {
+                guard let index = asset.frameIndexDigest, let range = asset.sourceRange,
+                      index == selection.frameIndexDigest, let sample = selection.sampleIndex else {
+                    throw PersistenceError.corrupt("Portable video reference is missing its exact source sample")
+                }
+                let times: [RationalTime]
+                if let cached = verifiedVideoTimes[asset.id] {
+                    times = cached
+                } else {
+                    times = try Self.verifyFrameIndex(artifact(digest: index), sourceRange: range)
+                    verifiedVideoTimes[asset.id] = times
+                }
+                guard times.indices.contains(sample), times[sample] == selection.sourceTime else {
+                    throw PersistenceError.corrupt("Portable video reference does not bind its presentation timestamp")
+                }
+                try requireGradeEdge(digest, index, role: "reference_input")
+            } else {
+                guard case .null? = facts?["frame_index_digest"], case .null? = facts?["sample_index"],
+                      case .null? = facts?["source_time"] else {
+                    throw PersistenceError.corrupt("Still reference selection has a video sample identity")
+                }
+            }
+        }
+    }
 }

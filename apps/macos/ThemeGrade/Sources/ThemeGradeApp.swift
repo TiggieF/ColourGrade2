@@ -18,6 +18,9 @@ struct ThemeGradeApp: App {
     #endif
 
     init() {
+        if ProcessInfo.processInfo.arguments.dropFirst().first == "--verify-portable-bundle" {
+            PortableBundleVerification.run()
+        }
         if ProcessInfo.processInfo.arguments.dropFirst().first == "--verify-still-regions" {
             StillRegionVerification.run()
         }

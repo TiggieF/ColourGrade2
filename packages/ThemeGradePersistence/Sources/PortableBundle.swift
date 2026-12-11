@@ -336,6 +336,12 @@ extension ProjectCoordinator {
                     guard let id = grade["id"]?.uuidValue else { throw PersistenceError.invalid("Invalid grade UUID") }
                     try verifyStoredAppearanceGrade(id)
                 }
+                for selection in records["reference_selection_versions", default: []] {
+                    guard let id = selection["id"]?.uuidValue, let owner = selection["project_id"]?.uuidValue else {
+                        throw PersistenceError.invalid("Invalid reference selection identity")
+                    }
+                    try verifyStoredReferenceSelection(versionID: id, projectID: owner)
+                }
                 try db.verify()
                 try verifyAcceptedGrades()
                 try verifyExampleEvidence()

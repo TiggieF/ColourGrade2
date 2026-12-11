@@ -146,7 +146,11 @@ enum StillWorkflowVerification {
             guard peak <= 1.1 / 65535 else {
                 throw ContractError.invalid("PNG16 coded pixels exceeded one integer code step: \(peak)")
             }
-            let lut = try cpu.exportCube(recipe: original)
+            let lut = try cpu.exportCube(recipe: updated)
+            let lutManifest = try CanonicalJSON.decode(JSONValue.self, from: lut.manifest)
+            guard lutManifest["sampled_recipe_sha256"] == .string(ContentDigest.sha256(recipeBytes)) else {
+                throw ContractError.invalid("The LUT and rendered still do not share the same frozen grade.")
+            }
             try StillMedia.publishBundle(["grade.cube": lut.cube, "manifest.json": lut.manifest],
                                          to: root.appendingPathComponent("LUT"))
             let hashAfter = ContentDigest.sha256(try Data(contentsOf: sourceURL))

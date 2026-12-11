@@ -12,11 +12,12 @@ enum FCPEditorExportVerification {
         let arguments = ProcessInfo.processInfo.arguments
         Task {
             do {
-                guard arguments.count == 5 else {
-                    throw ContractError.invalid("Supply a scratch directory, timecoded Rec.709/PCM fixture and reviewed Apple DTD.")
+                guard (5...6).contains(arguments.count) else {
+                    throw ContractError.invalid("Supply a scratch directory, timecoded Rec.709/PCM fixture, reviewed Apple DTD and optional one-second mono 48 kHz audio fixture.")
                 }
                 try await verify(root: URL(filePath: arguments[2]), fixture: URL(filePath: arguments[3]),
-                                 dtdURL: URL(filePath: arguments[4]))
+                                 dtdURL: URL(filePath: arguments[4]),
+                                 connectedAudio: arguments.count == 6 ? URL(filePath: arguments[5]) : nil)
                 exit(EXIT_SUCCESS)
             } catch {
                 FileHandle.standardError.write(Data(("Final Cut return verification failed: " + error.localizedDescription + "\n").utf8))
@@ -27,7 +28,7 @@ enum FCPEditorExportVerification {
         fatalError("Final Cut verification run loop exited.")
     }
 
-    private static func verify(root: URL, fixture: URL, dtdURL: URL) async throws {
+    private static func verify(root: URL, fixture: URL, dtdURL: URL, connectedAudio: URL?) async throws {
         let folder = root.resolvingSymlinksInPath().standardizedFileURL
         let library = folder.appendingPathComponent("Library")
         let source = try await VideoMedia.inspect(fixture.resolvingSymlinksInPath().standardizedFileURL)
@@ -37,21 +38,57 @@ enum FCPEditorExportVerification {
               source.audio?.sampleRate == 48_000, source.audio?.channels == 1 else {
             throw ContractError.invalid("Use a 12-frame, 24 fps fixture with 48 kHz mono audio and one-hour timecode.")
         }
-        let sourceParent = source.url.deletingLastPathComponent()
+        let originalBundle: URL?
+        let audioURL: URL?
+        if let connectedAudio {
+            let bundle = folder.appendingPathComponent("Verification input.fcpxmld", isDirectory: true)
+            let media = bundle.appendingPathComponent("Media", isDirectory: true)
+            try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+            let local = media.appendingPathComponent(connectedAudio.lastPathComponent)
+            try FileManager.default.copyItem(at: connectedAudio, to: local)
+            originalBundle = bundle
+            audioURL = local.resolvingSymlinksInPath().standardizedFileURL
+        } else {
+            originalBundle = nil
+            audioURL = nil
+        }
+        let mediaRoots = [source.url, audioURL].compactMap { $0 }.map { $0.deletingLastPathComponent() }
+        func sourceAttribute(_ url: URL) -> String {
+            url.absoluteString.replacingOccurrences(of: "&", with: "&amp;")
+                .replacingOccurrences(of: "\"", with: "&quot;")
+        }
+        let connectedAsset = audioURL.map { url in
+            """
+            <asset id="r3" duration="1s" hasAudio="1" audioChannels="1" audioRate="48000">
+              <media-rep kind="original-media" src="\(sourceAttribute(url))"/>
+            </asset>
+            """
+        } ?? ""
+        let connectedClip = audioURL == nil ? "" : """
+        <asset-clip ref="r3" lane="-1" offset="172803/48s" start="1/48000s" duration="1/12s" audioRole="music"/>
+        """
         let originalXML = Data("""
         <!DOCTYPE fcpxml>
         <fcpxml version="1.10"><resources>
           <format id="r1" frameDuration="1/24s" width="\(source.orientedWidth)" height="\(source.orientedHeight)" colorSpace="1-1-1"/>
           <asset id="r2" start="3600s" duration="1/2s" hasVideo="1" format="r1" hasAudio="1" audioSources="1" audioChannels="1" audioRate="48000">
-            <media-rep kind="original-media" src="\(source.url.absoluteString)"/>
+            <media-rep kind="original-media" src="\(sourceAttribute(source.url))"/>
           </asset>
-        </resources><project name="Repeated cuts"><sequence format="r1" duration="1/3s"><spine>
-          <asset-clip ref="r2" start="86401/24s" duration="1/8s" name="Shadows"/>
+          \(connectedAsset)
+        </resources><project name="Repeated cuts" id="fixture-project" uid="fixture-uid">
+        <sequence format="r1" duration="1/3s" tcStart="0s" tcFormat="NDF" audioRate="48k"><spine>
+          <asset-clip ref="r2" start="86401/24s" duration="1/8s" name="Shadows">
+            \(connectedClip)
+            <marker start="86401/24s" value="A &lt; B &amp; café"/>
+            <keyword start="43201/12s" duration="1/24s" value="High &amp; low"/>
+          </asset-clip>
           <gap offset="1/8s" duration="1/24s"/>
           <asset-clip ref="r2" offset="1/6s" start="10801/3s" duration="1/6s" name="Highlights"/>
         </spine></sequence></project></fcpxml>
         """.utf8)
-        let document = try FCPXMLPreflight.read(originalXML, authorizedMediaRoots: [sourceParent], validatingWith: dtd)
+        let input = originalBundle?.appendingPathComponent("Info.fcpxml") ?? folder.appendingPathComponent("Verification input.fcpxml")
+        try originalXML.write(to: input, options: .withoutOverwriting)
+        let document = try FCPXMLPreflight.read(originalXML, authorizedMediaRoots: mediaRoots, validatingWith: dtd)
         let timeline = try await FCPXMLTimelineMapper.map(document)
         enum SimulatedCrash: Error { case afterRename }
         let state = try ProjectCoordinator(root: library) { checkpoint in
@@ -71,7 +108,14 @@ enum FCPEditorExportVerification {
         guard let first = pictures.first else { throw ContractError.invalid("The first cut is missing.") }
         let approvedMask = try applyFixtureMask(in: state, clipID: first.clipInstanceID, source: source)
         let current = try state.project(id: project.id)
-        let restored = try await state.rehydrateFCPXMLTimeline(projectID: project.id, validatingWith: dtd)
+        if audioURL != nil {
+            let reopened = try await state.rehydrateFCPXMLTimeline(projectID: project.id, validatingWith: dtd)
+            guard case .requiresRelink = reopened.document.assets["r3"]?.originalMedia else {
+                throw ContractError.invalid("Archived XML unexpectedly reauthorized original connected audio.")
+            }
+        }
+        let restored = try await state.rehydrateFCPXMLTimeline(projectID: project.id, validatingWith: dtd,
+                                                              authorizingOriginalBundle: originalBundle)
         let frozen = try FrozenEditorExport(timeline: restored, project: current, state: state,
                                             requestedHandles: RationalTime(ticks: 1, timescale: 12)) { _ in nil }
         guard frozen.dependencyDigests.contains(approvedMask) else {
@@ -95,7 +139,7 @@ enum FCPEditorExportVerification {
         guard try reopened.jobState(job) == .succeeded else {
             throw ContractError.invalid("The verified published bundle did not reconcile on reopen.")
         }
-        let returned = try FCPXMLPreflight.read(contentsOf: target, authorizedMediaRoots: [sourceParent], validatingWith: dtd)
+        let returned = try FCPXMLPreflight.read(contentsOf: target, authorizedMediaRoots: mediaRoots, validatingWith: dtd)
         let mapped = try await FCPXMLTimelineMapper.map(returned)
         let manifest = try CanonicalJSON.decode(FCPXMLReturnManifest.self, from: file.manifest)
         let cuts = manifest.occurrences
@@ -104,8 +148,22 @@ enum FCPEditorExportVerification {
               cuts.allSatisfy({ $0.frameCount == 6 && $0.linkedAudio?.samples == 12_000 }),
               cuts[0].replacementSHA256 != cuts[1].replacementSHA256,
               cuts[0].binding.gradeID != cuts[1].binding.gradeID,
+              returned.projectAttributes["uid"] != document.projectAttributes["uid"],
+              returned.projectAttributes["id"] != document.projectAttributes["id"],
+              returned.sequence.spine.first?.metadata.map(\.value) == ["A < B & café", "High & low"],
+              returned.sequence.spine.first?.metadata.map(\.start) == [
+                try RationalTime(ticks: 1, timescale: 24), try RationalTime(ticks: 1, timescale: 12)
+              ],
               try VideoMedia.sourceIdentity(source.url).digest == source.sha256 else {
             throw ContractError.invalid("The published return did not preserve the independent cuts, handle limits or linked audio.")
+        }
+        if audioURL != nil {
+            guard let old = timeline.spine.first?.connectedAudio.first, let new = mapped.spine.first?.connectedAudio.first,
+                  old.timelineRange == new.timelineRange, old.xmlSourceRange == new.xmlSourceRange,
+                  returned.assets["r3"]?.originalMedia == document.assets["r3"]?.originalMedia,
+                  manifest.connectedAudio.count == 1, manifest.connectedAudio.first?.needsRelink == false else {
+                throw ContractError.invalid("The connected audio's link, anchor or source trim changed in the returned timeline.")
+            }
         }
         let dark = try await firstFrameMean(target.appendingPathComponent(cuts[0].replacementMediaURL.relativePath))
         let bright = try await firstFrameMean(target.appendingPathComponent(cuts[1].replacementMediaURL.relativePath))
@@ -126,6 +184,8 @@ enum FCPEditorExportVerification {
             throw ContractError.invalid("The Final Cut replacement did not keep the exact local edit inside its approved mask.")
         }
         print("Final Cut return passed: two independent ProRes cuts, six frames and 12,000 PCM samples each, exact cuts and clipped handles.")
+        print("Verified a new project identity and escaped marker/keyword positions." +
+              (audioURL == nil ? "" : " Verified the original connected-audio link and timing."))
         print("Decoded encoded-RGB means: dark \(dark), bright \(bright).")
         print("Approved local frame: inside \(insideMean), outside \(outsideMean).")
         print("Recovered a published bundle after interruption between the directory rename and SQLite completion.")
