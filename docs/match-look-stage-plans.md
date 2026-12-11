@@ -2,7 +2,7 @@
 
 Planning revision 11 December 2026. See the [product stage plans](spec/27_STAGE_PLANS.md) and [release gates](spec/23_RELEASE_GATES.md) for release dependencies.
 
-The [11 December automated checkpoint](development-evidence.md#automated-match-look-and-lut-recovery-on-11-december-2026) covers all four pairings through real exports, an experimental fitter, reviewed video protection, and selected-shot export on both CFR and VFR fixtures. The [regional checkpoint](development-evidence.md#static-still-protection-and-paired-regions) records static still protection and paired reference matching. The customer evaluation protocol and comparison sheet validator are ready for compatible inputs. Customer quality remains unmeasured.
+Stages 1–5 are implemented. Automated checks have covered all four source/reference pairings, both fitters, still and video region protection, and selected-shot export on CFR and VFR fixtures. Stage 6 remains open for customer briefs and full-clip quality evaluation. The broader release checklist also requires distribution and host compatibility evidence. [Automated release checkpoint](development-evidence.md#clean-package-automated-release-checkpoint) · [Regional checkpoint](development-evidence.md#static-still-protection-and-paired-regions) · [Release audit](tg-071-release-readiness.md)
 
 ## Customer outcome
 
