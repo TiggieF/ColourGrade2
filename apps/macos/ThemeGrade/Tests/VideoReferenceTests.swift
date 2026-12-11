@@ -165,6 +165,63 @@ struct VideoReferenceTests {
         #expect(try reopened.referenceSelection(projectID: current.id) == frozen)
     }
 
+    @Test func anUnsavedVideoAdjustmentCancelsThePendingReferenceFit() async throws {
+        _ = try await NativeCapabilities.current()
+        let (root, sourceURL) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let studio = Studio(root: root.appending(path: "Library"), acquireMetalRenderer: { try ColorRenderer(backend: .cpu) })
+        let state = try #require(studio.coordinator)
+        studio.createProject("Video match while editing")
+        let project = try #require(studio.project)
+        let source = try await VideoMedia.inspect(sourceURL)
+        let asset = try VideoAssetInput(url: sourceURL, width: source.orientedWidth, height: source.orientedHeight,
+            sourceStart: RationalTime(source.frameIndex.coverage.start), sourceEnd: RationalTime(source.frameIndex.coverage.end),
+            frameIndex: CanonicalJSON.encode(source.frameIndex), codec: source.codec, bitDepth: source.bitDepth,
+            orientation: source.orientation, expectedSourceDigest: source.sha256, expectedByteLength: source.byteLength)
+        let recipe = RecipeV1(sourceAssetID: asset.id, clipInstanceID: asset.clipID, inputProfileID: .rec709)
+        _ = try state.importVideo(projectID: project.id, expectedRevision: project.revision, asset: asset, recipe: recipe)
+        try studio.refreshProject(choose: asset.clipID)
+        let capture = try await VideoReferenceCapture.prepare(source: source, indices: [3], renderer: ColorRenderer(backend: .cpu))
+        _ = try capture.publish(in: state, project: #require(studio.project), primary: 3, facets: ["exposure"], strength: 1)
+        try studio.refreshSavedReference()
+        let current = try #require(studio.project)
+        let clip = try #require(studio.clip)
+        let reference = try #require(studio.reference)
+        let referenceID = try #require(studio.primaryReference?.id)
+
+        let video = VideoStudio(studio: studio)
+        defer { video.close() }
+        video.reopenSelected()
+        await video.operation?.value
+        await video.frameTask?.value
+        try #require(video.canFitCurrentFrame)
+        video.seek(2)
+        #expect(!video.canFitCurrentFrame)
+        await video.frameTask?.value
+        try #require(video.canFitCurrentFrame)
+
+        var pending: VideoReferenceMatch?
+        try video.fitOfflineReference(reference, referenceID: referenceID, label: "Match while editing") { pending = $0 }
+        let fit = try #require(video.operation)
+        let job = try #require(video.operationJob)
+        // Queue the adjustment before the fit can resume on the main actor.
+        video.previewDraft(exposure: 0.25)
+        await fit.value
+        await video.frameTask?.value
+        #expect(video.hasDraftControls && video.exposure == 0.25)
+        #expect(!video.canFitCurrentFrame)
+        #expect(try state.jobState(job) == .cancelled)
+        #expect(pending == nil)
+        #expect(try state.project(id: project.id).revision == current.revision)
+        #expect(try state.grades(clipID: clip.id).map(\.id) == [clip.workingGradeID])
+
+        #expect(throws: ContractError.self) {
+            try video.fitOfflineReference(reference, referenceID: referenceID, label: "Match over draft") { pending = $0 }
+        }
+        #expect(video.operation == nil)
+        try state.verifyIntegrity()
+    }
+
     private func fixture() throws -> (URL, URL) {
         // Generated SDR H.264, 32×16, with a 90-degree display matrix.
         // FFprobe independently gives PTS 0, 1, 4, 5 and 9 in units of 1/30 second.

@@ -32,13 +32,13 @@ struct VideoOfflineControls: View {
                         if let reference = video.studio.reference, let primary = video.studio.primaryReference {
                             fit(reference, referenceID: primary.id, label: "Video reference match")
                         }
-                    }.disabled(!video.canUseSource || video.studio.reference == nil || video.sourcePreview == nil || video.operation != nil)
+                    }.disabled(!video.canFitCurrentFrame || video.studio.reference == nil)
                     if !usesEnhancedFit {
                         Button("Match Look (Experimental)") {
                             if let reference = video.studio.reference, let primary = video.studio.primaryReference {
                                 fit(reference, referenceID: primary.id, label: "Video reference match", version: .enhanced)
                             }
-                        }.disabled(!video.canUseSource || video.studio.reference == nil || video.sourcePreview == nil || video.operation != nil)
+                        }.disabled(!video.canFitCurrentFrame || video.studio.reference == nil)
                     }
                     if !video.cuts.isEmpty {
                         Button("Match Look Across Shots (Experimental)…") {
@@ -58,7 +58,7 @@ struct VideoOfflineControls: View {
                                         draft = $0
                                     }
                                 } catch { self.error = error.localizedDescription }
-                            }.disabled(!video.canUseSource || video.operation != nil)
+                            }.disabled(!video.canFitCurrentFrame)
                         }
                     }
                 }
@@ -76,7 +76,7 @@ struct VideoOfflineControls: View {
                             emptyMessage: "No approved examples in the pinned theme.") { item, resultAvailable in
                         Button("Adapt Approved Example") {
                             adapt(item.example)
-                        }.disabled(!video.canUseSource || !resultAvailable || video.sourcePreview == nil || video.operation != nil)
+                        }.disabled(!video.canFitCurrentFrame || !resultAvailable)
                     }
                 }
                 Button("Approve Grade") { approve() }
@@ -193,10 +193,13 @@ struct VideoReferenceMatch: Identifiable, Sendable {
 }
 
 extension VideoStudio {
-    var canRememberWorkingFrame: Bool {
-        canUseSource && operation == nil && !hasDraftControls && sourcePreview != nil &&
-            !preparingPreview && !showingPreviousPreview
+    var canFitCurrentFrame: Bool {
+        guard canUseSource, operation == nil, !hasDraftControls, let source,
+              let sourcePreview, sourcePreview.sourceDigest == source.sha256 else { return false }
+        return currentFrame(source) != nil
     }
+
+    var canRememberWorkingFrame: Bool { canFitCurrentFrame }
 
     func rememberWorkingFrame(
         describe: @escaping @Sendable (WorkerScope, JSONValue, [WorkerInput]) throws -> JSONValue
@@ -274,9 +277,11 @@ extension VideoStudio {
         version requested: ReferenceFitVersion = .baseline,
         onReady: @escaping @MainActor (VideoReferenceMatch) -> Void
     ) throws {
-        guard let source, let recipe, let clip, let project, let sample = sourcePreview,
-              let worker = studio.worker, let state = studio.coordinator, let frame = currentFrame(source),
-              canUseSource, operation == nil else {
+        guard !hasDraftControls else {
+            throw ContractError.invalid("Save or discard the video adjustments before matching a reference.")
+        }
+        guard canFitCurrentFrame, let source, let recipe, let clip, let project, let sample = sourcePreview,
+              let worker = studio.worker, let state = studio.coordinator, let frame = currentFrame(source) else {
             throw ContractError.invalid("Wait for the current source frame before matching a reference.")
         }
         let range = try currentShot(source)

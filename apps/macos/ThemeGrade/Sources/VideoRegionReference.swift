@@ -10,11 +10,10 @@ extension VideoStudio {
         _ selected: VideoLocalGradeMask, referenceRegion: StillReferenceRectangle,
         onReady: @escaping @MainActor (VideoReferenceMatch) -> Void
     ) throws {
-        guard let source, let recipe, let clip, let project, let sample = sourcePreview,
+        guard canFitCurrentFrame, let source, let recipe, let clip, let project, let sample = sourcePreview,
               let frame = currentFrame(source), let target = studio.reference, let reference = studio.primaryReference,
               let state = studio.coordinator, let renderer = studio.renderer, let worker = studio.worker,
-              selected.sourceRange.start <= frame.pts, frame.pts < selected.sourceRange.end, canUseSource,
-              !hasDraftControls, operation == nil, sample.sourceDigest == source.sha256 else {
+              selected.sourceRange.start <= frame.pts, frame.pts < selected.sourceRange.end else {
             throw ContractError.invalid("Choose a frame within the reviewed region and a current reference area.")
         }
         let regionalScope = try state.regionPlanningScope(projectID: project.id, expectedRevision: project.revision,

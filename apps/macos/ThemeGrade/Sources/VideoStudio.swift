@@ -322,6 +322,11 @@ final class VideoStudio {
             let saved = recipe.resolved(at: source.frameIndex.samples[sample].pts).globalOps
             hasDraftControls = self.exposure != saved.exposureEV || self.saturation != saved.saturation
         }
+        if hasDraftControls, let job = operationJob, job.method == "reference.fit" {
+            _ = try? studio.coordinator?.cancelJob(job)
+            operation?.cancel()
+            status = "Reference match cancelled after a manual adjustment"
+        }
     }
 
     func setSourceInspection(_ enabled: Bool) {
