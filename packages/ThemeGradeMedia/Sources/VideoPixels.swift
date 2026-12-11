@@ -1,4 +1,5 @@
 import CoreVideo
+import Dispatch
 import Foundation
 
 public struct VideoOutputGeometry: Sendable {
@@ -81,11 +82,7 @@ public enum VideoOutputPixels {
                     }
                 }
             }
-            let red = pow(max(0, min(1, r)), 1 / 2.4)
-            let green = pow(max(0, min(1, g)), 1 / 2.4)
-            let blue = pow(max(0, min(1, b)), 1 / 2.4)
-            let l = 0.2126 * red + 0.7152 * green + 0.0722 * blue
-            return (l, (blue - l) / 1.8556, (red - l) / 1.5748)
+            return encodedChannels(r, g, b)
         }
 
         func write(_ plane: UnsafeMutableRawPointer, _ stride: Int, _ x: Int, _ y: Int, _ code: Double) {
@@ -96,26 +93,96 @@ public enum VideoOutputPixels {
                 plane.storeBytes(of: UInt8(clamping: Int(code.rounded())), toByteOffset: y * stride + x, as: UInt8.self)
             }
         }
-        for row in stride(from: 0, to: h, by: vertical) {
-            try Task.checkCancellation()
-            for col in stride(from: 0, to: w, by: 2) {
-                var cb = 0.0, cr = 0.0
-                for yy in row..<min(row + vertical, h) {
-                    for xx in col..<min(col + 2, w) {
-                        let encoded = channels(xx, yy)
-                        write(luma, lumaStride, xx, yy, (16 + 219 * encoded.0) * factor)
-                        cb += encoded.1
-                        cr += encoded.2
+        if high, w == sourceWidth, h == sourceHeight, xScale == 1, yScale == 1, w.isMultiple(of: 2) {
+            try linear.withUnsafeBufferPointer { pixels in
+                guard let source = pixels.baseAddress else { throw VideoMediaError.read("The rendered video frame is empty.") }
+                try ProResRows(source: source, luma: luma, chroma: chroma, width: w,
+                              lumaStride: lumaStride, chromaStride: chromaStride).pack(height: h)
+            }
+        } else {
+            for row in stride(from: 0, to: h, by: vertical) {
+                try Task.checkCancellation()
+                for col in stride(from: 0, to: w, by: 2) {
+                    var cb = 0.0, cr = 0.0
+                    for yy in row..<min(row + vertical, h) {
+                        for xx in col..<min(col + 2, w) {
+                            let encoded = channels(xx, yy)
+                            write(luma, lumaStride, xx, yy, (16 + 219 * encoded.0) * factor)
+                            cb += encoded.1
+                            cr += encoded.2
+                        }
                     }
+                    let samples = Double(min(h - row, vertical) * min(w - col, 2))
+                    write(chroma, chromaStride, col, row / vertical, (128 + 224 * cb / samples) * factor)
+                    write(chroma, chromaStride, col + 1, row / vertical, (128 + 224 * cr / samples) * factor)
                 }
-                let samples = Double(min(h - row, vertical) * min(w - col, 2))
-                write(chroma, chromaStride, col, row / vertical, (128 + 224 * cb / samples) * factor)
-                write(chroma, chromaStride, col + 1, row / vertical, (128 + 224 * cr / samples) * factor)
             }
         }
         CVBufferSetAttachment(buffer, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, .shouldPropagate)
         CVBufferSetAttachment(buffer, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2, .shouldPropagate)
         CVBufferSetAttachment(buffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
         return buffer
+    }
+
+    @inline(__always)
+    private static func encodedChannels(_ r: Double, _ g: Double, _ b: Double) -> (Double, Double, Double) {
+        let red = pow(max(0, min(1, r)), 1 / 2.4)
+        let green = pow(max(0, min(1, g)), 1 / 2.4)
+        let blue = pow(max(0, min(1, b)), 1 / 2.4)
+        let luma = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+        return (luma, (blue - luma) / 1.8556, (red - luma) / 1.5748)
+    }
+
+    // The source is read-only. Each worker writes disjoint complete rows into
+    // the two locked planes. Synchronous dispatch joins before either pointer expires.
+    private struct ProResRows: @unchecked Sendable {
+        let source: UnsafePointer<Float>
+        let luma: UnsafeMutableRawPointer
+        let chroma: UnsafeMutableRawPointer
+        let width: Int
+        let lumaStride: Int
+        let chromaStride: Int
+
+        func pack(height: Int) throws {
+            let rowsPerWorker = 32
+            let workers = min(8, ProcessInfo.processInfo.activeProcessorCount, (height + rowsPerWorker - 1) / rowsPerWorker)
+            let rowsPerBatch = rowsPerWorker * workers
+            for first in stride(from: 0, to: height, by: rowsPerBatch) {
+                try Task.checkCancellation()
+                let remaining = min(rowsPerBatch, height - first)
+                let chunks = (remaining + rowsPerWorker - 1) / rowsPerWorker
+                if chunks == 1 {
+                    pack(first..<first + remaining)
+                } else {
+                    DispatchQueue.concurrentPerform(iterations: chunks) { chunk in
+                        let start = first + chunk * rowsPerWorker
+                        pack(start..<min(start + rowsPerWorker, first + remaining))
+                    }
+                }
+            }
+            try Task.checkCancellation()
+        }
+
+        private func pack(_ rows: Range<Int>) {
+            for row in rows {
+                let input = source.advanced(by: row * width * 4)
+                let yPlane = luma.advanced(by: row * lumaStride).assumingMemoryBound(to: UInt16.self)
+                let uvPlane = chroma.advanced(by: row * chromaStride).assumingMemoryBound(to: UInt16.self)
+                for column in stride(from: 0, to: width, by: 2) {
+                    let i = column * 4
+                    let left = encodedChannels(Double(input[i]), Double(input[i + 1]), Double(input[i + 2]))
+                    let right = encodedChannels(Double(input[i + 4]), Double(input[i + 5]), Double(input[i + 6]))
+                    yPlane[column] = Self.code((16 + 219 * left.0) * 4)
+                    yPlane[column + 1] = Self.code((16 + 219 * right.0) * 4)
+                    uvPlane[column] = Self.code((128 + 224 * (left.1 + right.1) / 2) * 4)
+                    uvPlane[column + 1] = Self.code((128 + 224 * (left.2 + right.2) / 2) * 4)
+                }
+            }
+        }
+
+        @inline(__always)
+        private static func code(_ value: Double) -> UInt16 {
+            UInt16(clamping: Int(value.rounded())) << 6
+        }
     }
 }
