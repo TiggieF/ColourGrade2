@@ -65,6 +65,8 @@ The `7199511` package ran both fitters on all four combinations below. Each rece
 
 The package capability audit enabled PNG8, PNG16, JPEG and TIFF still input, and SDR H.264, ProRes 422 and ProRes 422 HQ video input. The locally enabled outputs include sRGB PNG16 or JPEG and Rec.709 ProRes HQ or H.264 review. The HEVC probe was unavailable on this build. Product coverage still depends on the release host and customer evaluation. [Capability release checks](tg-071-release-readiness.md#gate-status-and-remaining-acceptance)
 
+The later high-depth check uses a 16-bit LZW TIFF with EXIF rotation and four distinct alpha values, a 16-bit PNG, and oppositely rotated 10-bit Rec.709 ProRes 422 and 422 HQ clips. Both fitters retain the TIFF's oriented geometry and alpha in every still output. Video outputs reproduce the 24 source pictures in order with exact intervals and source stereo PCM. The saved video reference is independently identified by its time and the picture code on the selected frame. The app refuses an otherwise supported ProRes reference with an unknown colour profile. [High-depth media verification](development-evidence.md#approved-still-replay-and-high-depth-match-look)
+
 ## First implementation slice
 
 Use the packaged `tools/themegrade smoke-reference SOURCE_PHOTO REFERENCE_PHOTO SOURCE_VIDEO REFERENCE_VIDEO` command for the baseline. Add `--enhanced` to export the improved candidates and an additional selected-shot ProRes master. The command applies the candidate through the native grade path, exports through the normal publication path and verifies the saved recipe after reopening the library. Run `tools/themegrade smoke-still-regions` for a protected and paired still fit with byte-identical PNG16 replay.

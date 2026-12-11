@@ -4,7 +4,9 @@ Planning revision 1.1.0. This is the canonical handoff for the specification and
 
 ## Current checkpoint
 
-The current verified development package from clean `ca8e45c` is at `.build/evidence/customer-release-checkpoint/accessibility/ThemeGrade.app`. Core workspace activity indicators use static status graphics under the Reduce Motion environment. Package integrity and protected still replay passed. [Reduced-motion workspace status](../docs/development-evidence.md#reduced-motion-workspace-status)
+The current verified development package from clean `04d0504` is at `.build/evidence/versioned-release-coverage/clean/ThemeGrade.app`. The native gallery verifies cross-project replay for approved global and locked stills. Packaged Match Look preserves RGBA16 transparency, upright geometry, exact VFR picture order and stereo PCM. The development CycloneDX inventory is tied to the ad hoc package catalogue. [Approved still replay and high-depth Match Look](../docs/development-evidence.md#approved-still-replay-and-high-depth-match-look)
+
+The `ca8e45c` package is at `.build/evidence/customer-release-checkpoint/accessibility/ThemeGrade.app`. Core workspace activity indicators use static status graphics under the Reduce Motion environment. Package integrity and protected still replay passed. [Reduced-motion workspace status](../docs/development-evidence.md#reduced-motion-workspace-status)
 
 The `7199511` package is at `.build/evidence/customer-release-checkpoint/clean/ThemeGrade.app`. The native Remember regression records saved spatial video results, and the packaged Final Cut XML test returns upright stereo media from a trim that starts between samples. The blinded Match Look workflow commits to the private method mapping and study plan before scoring. Both fitters emit the clean package identity with each export. The six-second UHD fixture preserved four moving grades through two tracking handoffs. [Saved video examples and Match Look study analysis](../docs/development-evidence.md#saved-video-examples-and-match-look-study-analysis)
 
