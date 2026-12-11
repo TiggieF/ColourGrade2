@@ -125,7 +125,9 @@ extension VideoStudio {
             let lut = try studio.lut(for: recipe)
             let localGrade = try frozen.localPlan(state: state, recipe: recipe)
             let stageInput = try state.sourceURL(assetID: frozen.asset.id)
-            let inspect = Task.detached(priority: .userInitiated) { try await VideoMedia.inspect(stageInput) }
+            let inspect = Task.detached(priority: .userInitiated) { [sourceDigest = frozen.asset.sha256] in
+                try await VideoMedia.inspect(stageInput, expectedManagedDigest: sourceDigest)
+            }
             status = "Verifying the original source for export retry…"
             operation = Task { [weak self] in
                 guard let self else { return }
