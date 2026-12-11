@@ -142,6 +142,12 @@ PY
     "$python" tools/package-provenance.py audit-distribution "$bundle" "$2" "$3"
     printf '%s\n' "Verified static package audit: $3"
     ;;
+  verify-stapled-release)
+    [[ "$#" == 3 || "$#" == 4 ]] || { printf '%s\n' 'Usage: tools/themegrade verify-stapled-release SIGNED_CATALOGUE NEW_EVIDENCE_DIR [--validate-ticket]' >&2; exit 64; }
+    shift
+    "$python" tools/package-provenance.py verify-stapled-release "$bundle" "$@"
+    printf '%s\n' "Wrote stapled-release evidence: $2"
+    ;;
   verify-migration)
     [[ "$#" == 4 ]] || { printf '%s\n' 'Usage: tools/themegrade verify-migration ARCHIVED_APP ARCHIVED_CHECKSUMS CANDIDATE_CHECKSUMS' >&2; exit 64; }
     trial="$(mktemp -d "$root/.build/evidence/package-migration.XXXXXX")"
@@ -258,5 +264,5 @@ PY
       "$root/.build/evidence/native-capabilities.json"
     ;;
   check-spec-links) "$python" tools/check-spec.py ;;
-  *) printf '%s\n' 'Usage: tools/themegrade bootstrap|contracts|fixtures|test-core|test-worker|test-native|package|package-release|verify-package|audit-distribution|verify-migration|smoke|smoke-video|smoke-reference|smoke-portable|smoke-still-regions|benchmark|benchmark-evaluation|benchmark-evaluation-report|benchmark-video|benchmark-video-preview|benchmark-video-spatial|probe-capabilities|check-spec-links' >&2; exit 64 ;;
+  *) printf '%s\n' 'Usage: tools/themegrade bootstrap|contracts|fixtures|test-core|test-worker|test-native|package|package-release|verify-package|audit-distribution|verify-stapled-release|verify-migration|smoke|smoke-video|smoke-reference|smoke-portable|smoke-still-regions|benchmark|benchmark-evaluation|benchmark-evaluation-report|benchmark-video|benchmark-video-preview|benchmark-video-spatial|probe-capabilities|check-spec-links' >&2; exit 64 ;;
 esac

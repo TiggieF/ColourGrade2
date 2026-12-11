@@ -46,6 +46,17 @@ The preflight checks the explicit identity before staging. The packager validate
 
 The current host has no Developer ID Application identity. Automated checks verified refusal before staging with the existing destination intact, the signing order on both native dependency layouts, and continued ad hoc packaging. Actual Developer ID signing, notarization and runtime acceptance remain due.
 
+## Verify the stapled candidate
+
+Keep the detached checksum catalogue from the signed candidate. After an authorized operator staples the app, verify it against that catalogue and write a fresh evidence directory. The verifier requires a Developer ID release and allows exactly one added file at `Contents/CodeResources`. It checks that the signed package contents still match, then includes the ticket in the final detached checksum, audit and software inventory.
+
+```sh
+THEMEGRADE_APP_BUNDLE=/path/to/stapled/ThemeGrade.app \
+  tools/themegrade verify-stapled-release "$SIGNED_CATALOGUE" "$NEW_EVIDENCE_DIRECTORY"
+```
+
+The command records whether Apple ticket validation ran. Add `--validate-ticket` to invoke Apple's validator explicitly. That operation can contact Apple. For ZIP distribution, staple the app and then recreate the ZIP containing it. [Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
+
 ## Distribution acceptance sequence
 
 1. Freeze the release build, capability manifest, dependencies and notices. Inventory each dynamic library and executable. Use the same Developer ID Application team for the shipping code. Sign nested code before its enclosing helper and app, with secure timestamps and Hardened Runtime where required. Apply only the reviewed entitlements. Rebuild any sealed inventory that covers nested bytes after those nested signatures are applied. [Apple distribution signing guide](https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac/)

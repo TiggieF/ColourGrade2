@@ -27,6 +27,7 @@ import zipfile
 MANIFEST_PATH = "Contents/Resources/third_party_manifest.json"
 MAIN_EXECUTABLE = "Contents/MacOS/ThemeGrade"
 CAPABILITY_PATH = "Contents/Resources/NativeCapabilities.json"
+STAPLED_TICKET_PATH = "Contents/CodeResources"
 ANALYSIS_HOST = "Contents/XPCServices/AnalysisHost.xpc"
 ANALYSIS_RESOURCES = f"{ANALYSIS_HOST}/Contents/Resources"
 ANALYSIS_EXECUTABLE = f"{ANALYSIS_HOST}/Contents/MacOS/AnalysisHost"
@@ -140,13 +141,18 @@ def write_checksums(app, destination):
                                          "files": inventory(app)}))
 
 
-def verify_checksums(app, catalog):
+def read_checksum_catalogue(catalog):
     document = catalog.read_bytes()
     expected = json.loads(document)
     if expected["format"] != "themegrade-package-checksums-1":
         raise ValueError("Unsupported package checksum format")
-    compare_files(inventory(app), expected["files"])
     return expected["files"], hashlib.sha256(document).hexdigest()
+
+
+def verify_checksums(app, catalog):
+    expected, digest = read_checksum_catalogue(catalog)
+    compare_files(inventory(app), expected)
+    return expected, digest
 
 
 def tool_output(*arguments):
@@ -559,12 +565,15 @@ def embedded_manifest(app, root, runtime, configuration, tracking, identity=None
     }
 
 
-def verify_manifest(app):
+def verify_manifest(app, *, stapled=False):
     manifest = json.loads((app / MANIFEST_PATH).read_bytes())
     if manifest["format"] not in {"themegrade-development-package-1", "themegrade-release-package-1"}:
         raise ValueError("Unsupported package manifest format")
-    manifest_developer_id(manifest)
-    compare_files(inventory(app, MANIFEST_EXCLUSIONS), manifest["bundleFiles"])
+    identity = manifest_developer_id(manifest)
+    if stapled and identity is None:
+        raise ValueError("A stapled release requires a Developer ID release manifest")
+    exclusions = MANIFEST_EXCLUSIONS | {STAPLED_TICKET_PATH} if stapled else MANIFEST_EXCLUSIONS
+    compare_files(inventory(app, exclusions), manifest["bundleFiles"])
     return manifest
 
 
@@ -808,8 +817,8 @@ def verify_developer_code(path, identity, required_entitlements, *, executable):
     return architectures
 
 
-def distribution_audit(app, catalog):
-    manifest = verify_manifest(app)
+def distribution_audit(app, catalog, *, stapled=False):
+    manifest = verify_manifest(app, stapled=stapled)
     identity = manifest_developer_id(manifest)
     files, catalogue_digest = verify_checksums(app, catalog)
     subprocess.run([CODESIGN, "--verify", "--deep", "--strict", str(app)], check=True)
@@ -892,6 +901,46 @@ def distribution_audit(app, catalog):
         audit["developerIDSigning"] = {"teamID": identity.team_id, "certificateSHA1": identity.certificate_sha1,
                                         "verifiedMachOArchitectures": {path: arches for path, _, _, arches in inspected}}
     return manifest, files, audit
+
+
+def verify_stapling_delta(before, after):
+    if STAPLED_TICKET_PATH in before:
+        raise ValueError("The signed source catalogue already contains a stapled ticket")
+    ticket = after.get(STAPLED_TICKET_PATH)
+    if ticket is None or ticket["kind"] != "file" or ticket["bytes"] == 0:
+        raise ValueError("Expected a nonempty regular stapled ticket at Contents/CodeResources")
+    compare_files({path: entry for path, entry in after.items() if path != STAPLED_TICKET_PATH}, before)
+    return ticket
+
+
+def verify_stapled_release(app, signed_catalogue, destination, *, validate_ticket=False):
+    if destination.exists() or destination.is_symlink() or destination.resolve().is_relative_to(app.resolve()):
+        raise ValueError("Choose a new evidence directory outside the app")
+    verify_manifest(app, stapled=True)
+    before, before_digest = read_checksum_catalogue(signed_catalogue)
+    after = inventory(app)
+    ticket = verify_stapling_delta(before, after)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=destination.parent) as temporary:
+        staged = Path(temporary) / "evidence"
+        staged.mkdir()
+        final_catalogue = staged / "checksums.json"
+        write_bytes(final_catalogue, json_bytes({"format": "themegrade-package-checksums-1", "files": after}))
+        manifest, files, audit = distribution_audit(app, final_catalogue, stapled=True)
+        if validate_ticket:
+            subprocess.run(["/usr/bin/xcrun", "stapler", "validate", str(app)], check=True)
+        verify_checksums(app, final_catalogue)
+        audit["stapling"] = {"signedCatalogueSHA256": before_digest, "ticketPath": STAPLED_TICKET_PATH,
+                             "ticketSHA256": ticket["sha256"], "ticketBytes": ticket["bytes"],
+                             "ticketValidation": "validated-by-stapler" if validate_ticket else "not-run"}
+        write_bytes(staged / "distribution-audit.json", json_bytes(audit))
+        write_bytes(staged / "ThemeGrade.cdx.json", json_bytes(cyclonedx_sbom(manifest, files, audit)))
+        destination.mkdir()
+        try:
+            staged.rename(destination)
+        except OSError:
+            destination.rmdir()
+            raise
 
 
 def audit_distribution(app, catalog, report):
@@ -983,7 +1032,7 @@ def cyclonedx_sbom(manifest, files, audit):
         dependencies.append({"ref": package_refs[name], "dependsOn": sorted(package_refs[used] for used in uses)})
 
     catalogue = audit["catalogueSHA256"]
-    return {"$schema": "https://cyclonedx.org/schema/bom-1.6.schema.json", "bomFormat": "CycloneDX",
+    document = {"$schema": "https://cyclonedx.org/schema/bom-1.6.schema.json", "bomFormat": "CycloneDX",
             "specVersion": "1.6", "serialNumber": uuid5(NAMESPACE_URL, f"urn:themegrade:checksums:{catalogue}").urn,
             "version": 1, "metadata": {"component": root, "properties": [
                 sbom_property("package-profile", manifest["profile"]),
@@ -997,6 +1046,14 @@ def cyclonedx_sbom(manifest, files, audit):
             ]}, "components": [*package_components.values(), *artefacts],
             "dependencies": sorted(dependencies, key=lambda dependency: dependency["ref"]),
             "compositions": [{"aggregate": "incomplete", "assemblies": [root["bom-ref"]]}]}
+    if stapling := audit.get("stapling"):
+        document["metadata"]["properties"].extend([
+            sbom_property("signed-catalogue-sha256", stapling["signedCatalogueSHA256"]),
+            sbom_property("stapled-ticket-path", stapling["ticketPath"]),
+            sbom_property("stapled-ticket-sha256", stapling["ticketSHA256"]),
+            sbom_property("stapler-validation", stapling["ticketValidation"]),
+        ])
+    return document
 
 
 def sbom_document(app, catalog):
@@ -1080,6 +1137,12 @@ def main():
         subcommand.add_argument("app", type=Path)
         subcommand.add_argument("catalog", type=Path)
         subcommand.add_argument("document", type=Path)
+    stapled = commands.add_parser("verify-stapled-release")
+    stapled.add_argument("app", type=Path)
+    stapled.add_argument("signed_catalogue", type=Path)
+    stapled.add_argument("destination", type=Path)
+    stapled.add_argument("--validate-ticket", action="store_true",
+                         help="Run Apple stapler validation, which may contact Apple")
     manifest = commands.add_parser("manifest")
     manifest.add_argument("app", type=Path)
     manifest.add_argument("root", type=Path)
@@ -1121,6 +1184,8 @@ def main():
         write_sbom(args.app, args.catalog, args.document)
     elif args.command == "verify-sbom":
         verify_sbom(args.app, args.catalog, args.document)
+    elif args.command == "verify-stapled-release":
+        verify_stapled_release(args.app, args.signed_catalogue, args.destination, validate_ticket=args.validate_ticket)
     elif args.command == "prune-wheel-bytecode":
         remove_local_bytecode(args.dependencies)
     elif args.command in ("verify-inputs", "fetch-cpython", "stage-cpython"):

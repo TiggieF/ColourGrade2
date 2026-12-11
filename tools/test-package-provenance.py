@@ -268,6 +268,90 @@ class PackageProvenanceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "clean Developer ID release"):
             PROVENANCE.manifest_developer_id(manifest)
 
+    def test_stapling_only_allows_one_new_nonempty_ticket_file(self):
+        path = PROVENANCE.STAPLED_TICKET_PATH
+        source = {"Contents/Resources/Data": {"kind": "file", "sha256": "original", "bytes": 7}}
+        ticket = {"kind": "file", "sha256": "ticket", "bytes": 4}
+        self.assertEqual(PROVENANCE.verify_stapling_delta(source, {**source, path: ticket}), ticket)
+        for supplied in ({}, {path: {"kind": "symlink", "target": "Resources/Data"}},
+                         {path: {**ticket, "bytes": 0}}):
+            with self.subTest(supplied=supplied), self.assertRaisesRegex(ValueError, "nonempty regular stapled ticket"):
+                PROVENANCE.verify_stapling_delta(source, {**source, **supplied})
+        with self.assertRaisesRegex(ValueError, "already contains a stapled ticket"):
+            PROVENANCE.verify_stapling_delta({**source, path: ticket}, {**source, path: ticket})
+        with self.assertRaisesRegex(ValueError, "changed: Contents/Resources/Data"):
+            PROVENANCE.verify_stapling_delta(source, {path: ticket, "Contents/Resources/Data": {**ticket, "bytes": 7}})
+        with self.assertRaisesRegex(ValueError, "added: Contents/CodeResources.extra"):
+            PROVENANCE.verify_stapling_delta(source, {**source, path: ticket, path + ".extra": ticket})
+
+    def test_stapled_evidence_requires_release_and_keeps_apple_validation_explicit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            app = root / "ThemeGrade.app"
+            manifest_path = app / PROVENANCE.MANIFEST_PATH
+            manifest_path.parent.mkdir(parents=True)
+            (manifest_path.parent / "fixture.txt").write_text("Example fixture payload\n")
+            manifest = {
+                "format": "themegrade-release-package-1", "toolchain": {"configuration": "release"},
+                "build": {"sourceTreeDirty": False},
+                "signing": {"type": PROVENANCE.DEVELOPER_ID_PROFILE, "certificateSHA1": "A" * 40, "teamID": "THEME12345"},
+                "bundleFiles": PROVENANCE.inventory(app, PROVENANCE.MANIFEST_EXCLUSIONS),
+            }
+            manifest_path.write_bytes(PROVENANCE.json_bytes(manifest))
+            before = root / "before.json"
+            PROVENANCE.write_checksums(app, before)
+            ticket_path = app / PROVENANCE.STAPLED_TICKET_PATH
+            ticket_path.write_bytes(b"Unsigned structural test fixture")
+            with self.assertRaisesRegex(ValueError, "added: Contents/CodeResources"):
+                PROVENANCE.verify_manifest(app)
+            self.assertEqual(PROVENANCE.verify_manifest(app, stapled=True), manifest)
+            self.assertNotEqual(PROVENANCE.inventory(app), PROVENANCE.read_checksum_catalogue(before)[0])
+
+            def signature_audit(package, catalogue, *, stapled):
+                self.assertEqual(package, app)
+                self.assertTrue(stapled)
+                files, exact_digest = PROVENANCE.verify_checksums(package, catalogue)
+                return manifest, files, {"catalogueSHA256": exact_digest, "recordedReleaseChecks": {"notarization": "pending"}}
+
+            with patch.object(PROVENANCE, "distribution_audit", side_effect=signature_audit), \
+                    patch.object(PROVENANCE, "cyclonedx_sbom", return_value={"fixture": "structural only"}), \
+                    patch.object(PROVENANCE.subprocess, "run") as system:
+                evidence = root / "structural"
+                PROVENANCE.verify_stapled_release(app, before, evidence)
+                system.assert_not_called()
+                audit = json.loads((evidence / "distribution-audit.json").read_text())
+                self.assertEqual(audit["stapling"]["ticketValidation"], "not-run")
+                self.assertEqual(audit["recordedReleaseChecks"]["notarization"], "pending")
+                self.assertEqual(audit["stapling"]["ticketSHA256"], PROVENANCE.sha256(ticket_path))
+                self.assertEqual(audit["stapling"]["signedCatalogueSHA256"], PROVENANCE.sha256(before))
+                self.assertEqual(audit["catalogueSHA256"], PROVENANCE.sha256(evidence / "checksums.json"))
+                final_files, _ = PROVENANCE.verify_checksums(app, evidence / "checksums.json")
+                self.assertEqual(final_files[PROVENANCE.STAPLED_TICKET_PATH]["sha256"], audit["stapling"]["ticketSHA256"])
+                self.assertTrue((evidence / "ThemeGrade.cdx.json").is_file())
+                with self.assertRaisesRegex(ValueError, "new evidence directory"):
+                    PROVENANCE.verify_stapled_release(app, before, evidence)
+                system.side_effect = subprocess.CalledProcessError(1, "stapler")
+                refused = root / "refused"
+                with self.assertRaises(subprocess.CalledProcessError):
+                    PROVENANCE.verify_stapled_release(app, before, refused, validate_ticket=True)
+                system.assert_called_once_with(["/usr/bin/xcrun", "stapler", "validate", str(app)], check=True)
+                self.assertFalse(refused.exists())
+                system.side_effect = None
+                accepted = root / "stub-validator-pass"
+                PROVENANCE.verify_stapled_release(app, before, accepted, validate_ticket=True)
+                accepted_audit = json.loads((accepted / "distribution-audit.json").read_text())
+                self.assertEqual(accepted_audit["stapling"]["ticketValidation"], "validated-by-stapler")
+                changed = root / "changed-during-validation"
+                system.side_effect = lambda *args, **kwargs: ticket_path.write_bytes(b"Replaced ticket fixture")
+                with self.assertRaisesRegex(ValueError, "changed: Contents/CodeResources"):
+                    PROVENANCE.verify_stapled_release(app, before, changed, validate_ticket=True)
+                self.assertFalse(changed.exists())
+
+            manifest.update(format="themegrade-development-package-1", signing={"type": "ad-hoc-development"})
+            manifest_path.write_bytes(PROVENANCE.json_bytes(manifest))
+            with self.assertRaisesRegex(ValueError, "requires a Developer ID release manifest"):
+                PROVENANCE.verify_stapled_release(app, before, root / "development")
+
     def test_sbom_verifies_catalogue_bound_components_and_native_files(self):
         main = PROVENANCE.MAIN_EXECUTABLE
         numpy = "Contents/Resources/numpy"
@@ -313,6 +397,16 @@ class PackageProvenanceTests(unittest.TestCase):
                 for target in (app / "Contents/Resources/package.cdx.json", catalogue):
                     with self.assertRaisesRegex(ValueError, "Write the SBOM outside"):
                         PROVENANCE.write_sbom(app, catalogue, target)
+                signed_manifest = {**manifest, "profile": "release-core",
+                                   "signing": {"type": PROVENANCE.DEVELOPER_ID_PROFILE}}
+                stapled_audit = {**audit, "strictEveryNativeSignatureVerified": True,
+                                 "developerIDSigning": {"teamID": "THEME12345"},
+                                 "stapling": {"signedCatalogueSHA256": "b" * 64, "ticketSHA256": "c" * 64,
+                                              "ticketPath": PROVENANCE.STAPLED_TICKET_PATH, "ticketValidation": "not-run"}}
+                stapled_sbom = PROVENANCE.cyclonedx_sbom(signed_manifest, files, stapled_audit)
+                properties = {item["name"]: item["value"] for item in stapled_sbom["metadata"]["properties"]}
+                self.assertEqual(properties["themegrade:stapled-ticket-sha256"], "c" * 64)
+                self.assertEqual(properties["themegrade:stapler-validation"], "not-run")
                 packages["numpy"]["bundlePaths"] = ["Contents/Missing"]
                 with self.assertRaisesRegex(ValueError, "declares a missing bundle path"):
                     PROVENANCE.write_sbom(app, catalogue, path)
