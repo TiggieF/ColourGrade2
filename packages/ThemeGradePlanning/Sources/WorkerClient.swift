@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Dispatch
 import Foundation
@@ -152,6 +153,28 @@ public struct WorkerClient: Sendable {
             && files.isReadableFile(atPath: dependenciesDirectory.appending(path: "cv2/__init__.py").path)
             && files.isReadableFile(atPath: dependenciesDirectory
                 .appending(path: "opencv_python_headless-4.10.0.84.dist-info/METADATA").path)
+    }
+
+    package func sourceImplementationDigest() throws -> String {
+        let source = moduleDirectory.appending(path: "themegrade_worker").resolvingSymlinksInPath()
+        guard let enumerator = FileManager.default.enumerator(atPath: source.path) else {
+            throw WorkerError.unavailable
+        }
+        let files = enumerator.compactMap { $0 as? String }.filter { $0.hasSuffix(".py") }
+            .sorted { lhs, rhs in
+                lhs.split(separator: "/").lexicographicallyPrecedes(rhs.split(separator: "/")) {
+                    $0.utf8.lexicographicallyPrecedes($1.utf8)
+                }
+            }
+        guard !files.isEmpty else { throw WorkerError.unavailable }
+        // Match the worker's digest of repository-relative paths and raw file digests.
+        var hasher = SHA256()
+        for relative in files {
+            try Task.checkCancellation()
+            hasher.update(data: Data("services/analysis/themegrade_worker/\(relative)\u{0}".utf8))
+            hasher.update(data: Data(SHA256.hash(data: try Data(contentsOf: source.appending(path: relative)))))
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     private var runtimePresent: Bool {

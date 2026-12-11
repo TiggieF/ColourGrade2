@@ -87,13 +87,21 @@ extension ProjectCoordinator {
             return (project, clip, primary.size, schedule)
         }
 
-        let sequenceID = if schedule.count > 1 {
-            try locked {
+        let sequenceID: UUID
+        let workerBuildDigest: String?
+        if schedule.count > 1 {
+            let digest = try worker.sourceImplementationDigest()
+            workerBuildDigest = digest
+            sequenceID = try locked {
                 try trackingSequenceCheckpoint(project: project, clip: clip, regionID: regionID,
                     approvedAnchorDigest: approvedAnchorDigest, additionalAnchorDigests: additional,
-                    firstRange: schedule[0].sourceRange, fullRange: sourceRange)
+                    firstRange: schedule[0].sourceRange, fullRange: sourceRange,
+                    workerBuildDigest: digest)
             } ?? revisionID
-        } else { revisionID }
+        } else {
+            sequenceID = revisionID
+            workerBuildDigest = nil
+        }
 
         var saved: [SavedTrackedMask] = []
         for (index, chunk) in schedule.enumerated() {
@@ -115,7 +123,8 @@ extension ProjectCoordinator {
                 clipID: clipID, regionID: regionID, priorManifestDigest: prior, revisionID: chunkID,
                 sourceRange: chunk.sourceRange, workingLinearProxies: proxies, additionalAnchorManifestDigests: extras,
                 cachedBoundarySampleIndex: chunk.boundary,
-                sequenceRange: schedule.count > 1 ? sourceRange : nil, sequenceID: schedule.count > 1 ? sequenceID : nil)
+                sequenceRange: schedule.count > 1 ? sourceRange : nil, sequenceID: schedule.count > 1 ? sequenceID : nil,
+                expectedWorkerBuildDigest: workerBuildDigest)
             saved.append(result)
         }
         return saved.sorted { $0.sourceRange.start < $1.sourceRange.start }

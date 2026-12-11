@@ -193,6 +193,66 @@ extension TrackedMaskCaptureTests {
         }
     }
 
+    func testWorkerUpgradeStartsANewTrackingSequenceAndCanResumeIt() async throws {
+        let (root, state, worker, projectID, clipID, regionID, prior, range, proxies) = try trackingProject(frameCount: 5)
+        let files = FileManager.default
+        defer { try? files.removeItem(at: root) }
+        func interruptAfterFirstChunk(worker: WorkerClient) async throws -> SavedTrackedMask {
+            let revisionID = UUIDv7.make()
+            do {
+                _ = try await state.trackMaskRange(worker: worker, projectID: projectID, expectedRevision: 3,
+                    clipID: clipID, regionID: regionID, approvedAnchorDigest: prior, revisionID: revisionID,
+                    sourceRange: range, chunkFrameLimit: 3) { frames, _, _ in
+                        if frames.lowerBound != 0 { throw CancellationError() }
+                        return Array(proxies[frames])
+                    }
+                XCTFail("Expected cancellation after the first tracking chunk")
+            } catch is CancellationError {
+                // The first chunk has already been published.
+            }
+            return try XCTUnwrap(state.trackedMaskChunk(projectID: projectID, clipID: clipID, regionID: regionID,
+                                                          revisionID: revisionID))
+        }
+        let original = try await interruptAfterFirstChunk(worker: worker)
+
+        let resources = root.appending(path: "UpdatedWorker")
+        let modules = resources.appending(path: "Analysis")
+        try files.createDirectory(at: modules, withIntermediateDirectories: true)
+        try files.createSymbolicLink(at: resources.appending(path: "Python"),
+            withDestinationURL: worker.python.deletingLastPathComponent().deletingLastPathComponent())
+        try files.createSymbolicLink(at: resources.appending(path: "AnalysisDependencies"),
+            withDestinationURL: worker.dependenciesDirectory)
+        let updatedModule = modules.appending(path: "themegrade_worker")
+        try files.copyItem(at: worker.moduleDirectory.appending(path: "themegrade_worker"), to: updatedModule)
+        let initializer = updatedModule.appending(path: "__init__.py")
+        let updated = try Data(contentsOf: initializer) + Data("\n# Simulated worker upgrade\n".utf8)
+        try updated.write(to: initializer)
+        let updatedWorker = WorkerClient(root: root.appending(path: "UpdatedStaging"), resources: resources)
+
+        let upgraded = try await interruptAfterFirstChunk(worker: updatedWorker)
+        let originalBundle = try MaskBundle.decode(state.artifact(digest: original.manifestDigest))
+        let upgradedBundle = try MaskBundle.decode(state.artifact(digest: upgraded.manifestDigest))
+        XCTAssertEqual(original.sourceRange, upgraded.sourceRange)
+        XCTAssertNotEqual(original.revisionID, upgraded.revisionID)
+        XCTAssertNotEqual(originalBundle.workerBuildDigest, upgradedBundle.workerBuildDigest)
+        let finished = try await state.trackMaskRange(worker: updatedWorker, projectID: projectID, expectedRevision: 3,
+            clipID: clipID, regionID: regionID, approvedAnchorDigest: prior, revisionID: UUIDv7.make(),
+            sourceRange: range, chunkFrameLimit: 3) { frames, _, _ in Array(proxies[frames]) }
+        XCTAssertEqual(finished.count, 2)
+        XCTAssertEqual(finished.first, upgraded)
+        let reused = try await state.trackMaskRange(worker: updatedWorker, projectID: projectID, expectedRevision: 3,
+            clipID: clipID, regionID: regionID, approvedAnchorDigest: prior, revisionID: UUIDv7.make(),
+            sourceRange: range, chunkFrameLimit: 3) { frames, _, _ in Array(proxies[frames]) }
+        XCTAssertEqual(finished.map(\.manifestDigest), reused.map(\.manifestDigest))
+        let clip = try state.clip(id: clipID)
+        let asset = try state.asset(id: clip.sourceAssetID)
+        let frame = try ManualMaskFrame(clipID: clipID, mappingID: clip.mappingID, sourceAssetID: asset.id,
+            sourceMediaDigest: asset.sha256, frameIndexDigest: XCTUnwrap(asset.frameIndexDigest), orientation: 1,
+            orientedWidth: asset.width, orientedHeight: asset.height, sampleIndex: 0, pts: range.start)
+        XCTAssertTrue(try state.trackedMasks(projectID: projectID, frame: frame).contains { $0.id == original.revisionID })
+        try state.verifyIntegrity()
+    }
+
     func testApprovedTrackingChunksAssembleOneExactExportMaskAcrossReopenAndBundleImport() async throws {
         let fixture = try trackingProject(frameCount: 5)
         let (root, state, worker, projectID, clipID, regionID, priorDigest, range, proxies) = fixture
@@ -381,6 +441,31 @@ extension TrackedMaskCaptureTests {
             changed[1][0] ^= 1
             XCTAssertThrowsError(try track(revisionID, changed))
             XCTAssertThrowsError(try track(UUIDv7.make(), proxies))
+        }
+    }
+
+    func testTrackingCanUseTheSameIntervalAfterTheSavedGradeChanges() throws {
+        try withTrackingProject { _, state, worker, projectID, clipID, regionID, prior, range, proxies in
+            func track(at revision: Int64) throws -> SavedTrackedMask {
+                try state.trackMaskChunk(worker: worker, projectID: projectID, expectedRevision: revision, clipID: clipID,
+                    regionID: regionID, priorManifestDigest: prior, revisionID: UUIDv7.make(),
+                    sourceRange: range, workingLinearProxies: proxies)
+            }
+            let original = try track(at: 3)
+            let base = try state.clip(id: clipID).workingGradeID
+            var recipe = try state.recipe(gradeID: base)
+            recipe.globalOps.exposureEV = 0.25
+            let edited = try state.commitManualGrade(projectID: projectID, expectedRevision: 3, clipID: clipID,
+                                                      baseGradeID: base, recipe: recipe)
+            let currentRevision = try XCTUnwrap(edited.afterRevision)
+            let updated = try track(at: currentRevision)
+            XCTAssertEqual(updated.sourceRange, original.sourceRange)
+            XCTAssertNotEqual(updated.manifestDigest, original.manifestDigest)
+            XCTAssertEqual(updated.job.projectRevision, currentRevision)
+            XCTAssertThrowsError(try track(at: currentRevision))
+            XCTAssertEqual(try state.trackedMaskChunk(projectID: projectID, clipID: clipID, regionID: regionID,
+                                                      revisionID: original.revisionID), original)
+            try state.verifyIntegrity()
         }
     }
 

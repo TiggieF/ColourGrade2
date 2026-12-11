@@ -178,7 +178,7 @@ A user can mark an interval invisible, providing zero masks with explicit proven
 
 Between two approved anchors, run propagation independently forward from the first and backward from the second. At each intermediate frame choose the direction with greater frame_confidence; ties choose the nearer anchor in source time, then the earlier anchor. A direction change receives needs_review if mask IoU between the two candidates is below 0.85. Store the chosen planes; rendering performs no dynamic selection.
 
-A tracking job covers at most 120 source seconds and 7200 presentation frames. Longer ranges use sequential analysis jobs with approved/cached boundary anchors; this is an analysis scheduling limit, not a media export duration limit. The coordinator owns chaining and state transitions.
+A tracking job covers at most 120 source seconds and 7200 presentation frames. Longer ranges use sequential analysis jobs with approved/cached boundary anchors; this is an analysis scheduling limit, not a media export duration limit. The coordinator owns chaining and state transitions. Resume a saved sequence only with the same worker implementation and frozen project context. A changed implementation or context starts a new sequence from the approved anchor. Earlier saved chunks remain available for review.
 
 ### 5.3 Optional segmentation model
 
