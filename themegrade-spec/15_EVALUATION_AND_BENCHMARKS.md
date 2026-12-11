@@ -133,7 +133,20 @@ Use study-specific targets and rules in place of the example. Paths are relative
 .build/venv/bin/python -m unittest discover -s tools/evaluation -p test_match_look.py
 ```
 
-The verifier hashes original media, recipes and exports. It checks shared reference sample identity, recorded recipe profiles and the native output shapes for each pair. It does not decode media a second time. The private audit includes candidate methods, paths and hashes. Use it to resolve the opaque IDs in `comparison-sheet.json` while presenting media, and keep the key out of participant view. The sheet seeds an initial presentation order. Counterbalance across participants and record the order each actually sees. The outputs record preparation with zero judgments. Keep the build, exclusion log, observed judgments and acceptance analysis with the eventual study record.
+The verifier hashes original media, recipes and exports. It checks shared reference sample identity, recorded recipe profiles and the native output shapes for each pair. The private audit includes candidate methods, paths and hashes. Keep the build, exclusion log, observed judgments and acceptance analysis with the eventual study record.
+
+Keep each candidate's `Library` next to its `evidence.json` so the packer can retrieve the exact saved PNG reference frame. Prepare the held-out pack and score the returned response files with the following commands. Use `--partition development` for a rehearsal.
+
+```sh
+.build/venv/bin/python tools/evaluation/match_look_review.py pack study.json \
+  --partition held_out --out .build/match-look-review
+.build/venv/bin/python tools/evaluation/match_look_review.py score .build/match-look-review \
+  responses/participant-01.json responses/participant-02.json --out .build/match-look-scores.json
+```
+
+Share only `review/`. It contains the signed-off brief, original source, exact reference frame, both anonymous full exports and a response template. The presentation order in `review.json` is the starting order. Counterbalance it across participants and record the candidate ID each participant actually sees on each side. Use a pseudonym per participant. Record the preference, active comparison time and usability of both outputs. Leave the choice and associated fields blank for an unrated pair. Optional `follow_up` records the chosen `candidate_id`, `status` (`approved`, `abandoned`, `timeout` or `crash`), `elapsed_seconds` and `revisions` within the declared edit budget.
+
+The scorer verifies the hashes of the review manifest and every packaged asset before reading the observations. It summarizes preference, usability, participation and edit follow-up separately for photos and clips. Synthetic and human responses go into separate score files. Apply the predeclared uncertainty rule and coverage requirements to the actual held-out judgments before making a customer acceptance claim.
 
 ## 6. Workflow and preference metrics
 
