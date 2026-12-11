@@ -55,3 +55,18 @@ Review each chunk in the video mask inspector. Select a tracked revision for the
 Assembly requires one shared indexed frame between neighbors and identical mask and confidence planes, confidence values and visibility at that frame. Visible seams also preserve matching propagation lineage. Two authenticated invisible approvals may name different interval endpoints. Each constituent must match the same source, occurrence mapping, track, raster and tracker configuration. A gap, larger overlap, conflicting seam or unreviewed input prevents publication. The transaction records the ordered constituent manifest digests, the assembled manifest digest and exact interval in a native `MaskRevisionReviewed` event. Reopen and final export reconstruct the assembly from its constituent approvals. Portable bundles retain both the new event and its constituent provenance.
 
 The headless native check independently approves two overlapping chunks of the rotated VFR fixture, assembles one five-frame mask, saves a local grade against it, and renders a five-frame ProRes master from the portable-imported grade. It checks the exact presentation durations and original source SHA-256. Desktop acceptance remains open.
+
+## Replay tracked video after portable relocation
+
+Use a tracking-enabled development package and the generated tracking fixture. The runner needs FFmpeg and FFprobe on `PATH`.
+
+```sh
+tools/make-video-fixtures --tracking
+trial="$(mktemp -d .build/portable-video.XXXXXX)"
+.build/venv/bin/python tools/verify-portable-video-transfer.py \
+  "$THEMEGRADE_APP_BUNDLE" .build/video-fixtures/rotated-vfr.mp4 "$trial/transfer"
+```
+
+The check adds a one-second mono PCM programme to the rotated VFR fixture. The author pins the appearance of an approved tracked region, applies a global exposure change, approves the resulting grade and exports both linked and included-original bundles. A copy of the same strictly verified development app imports each bundle into a fresh library with private temporary directories. The linked import requires exact relink from the relocated path and rejects a same-length file with a different SHA-256. The included import resolves its original from the new library's object store.
+
+The runner records all exact frame intervals and decoded picture digests for the sender and both recipient ProRes 422 HQ masters. It also compares all 48,000 decoded 24-bit PCM samples to the source. The report covers the same-host T-DATA-07 subcase. T-REPRO-02 requires a second supported setup.

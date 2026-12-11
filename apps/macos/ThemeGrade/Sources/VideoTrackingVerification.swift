@@ -13,9 +13,14 @@ enum VideoTrackingVerification {
         let arguments = ProcessInfo.processInfo.arguments
         Task {
             do {
+                if arguments.count == 4, arguments[3] == "--replay-portable-video-transfer" {
+                    try await VideoPortableTransferVerification.replay(in: URL(filePath: arguments[2]))
+                    exit(EXIT_SUCCESS)
+                }
                 let archivedIngenuity = arguments.count == 6 && arguments[5] == "--archived-ingenuity"
-                guard arguments.count == 5 || archivedIngenuity else {
-                    throw ContractError.invalid("Supply a new library directory, a rotated VFR fixture and either --bundled or pinned worker resources. For the tagged Ingenuity fixture add --archived-ingenuity.")
+                let portableTransfer = arguments.count == 6 && arguments[5] == "--prepare-portable-video-transfer"
+                guard arguments.count == 5 || archivedIngenuity || portableTransfer else {
+                    throw ContractError.invalid("Supply a new library directory, a rotated VFR fixture and either --bundled or pinned worker resources.")
                 }
                 let resources: URL?
                 if arguments[4] == "--bundled" {
@@ -27,7 +32,7 @@ enum VideoTrackingVerification {
                     resources = URL(filePath: arguments[4])
                 }
                 try await verify(root: URL(filePath: arguments[2]), fixture: URL(filePath: arguments[3]),
-                                 resources: resources, archivedIngenuity: archivedIngenuity)
+                                 resources: resources, archivedIngenuity: archivedIngenuity, portableTransfer: portableTransfer)
                 exit(EXIT_SUCCESS)
             } catch {
                 FileHandle.standardError.write(Data(("Video tracking verification failed: " + error.localizedDescription + "\n").utf8))
@@ -38,7 +43,8 @@ enum VideoTrackingVerification {
         fatalError("Video tracking verification run loop exited.")
     }
 
-    private static func verify(root: URL, fixture: URL, resources: URL?, archivedIngenuity: Bool) async throws {
+    private static func verify(root: URL, fixture: URL, resources: URL?, archivedIngenuity: Bool,
+                               portableTransfer: Bool) async throws {
         let state = try ProjectCoordinator(root: root)
         let staging = root.appending(path: "WorkerStaging")
         let worker = resources.map { WorkerClient(root: staging, resources: $0) }
@@ -171,6 +177,10 @@ enum VideoTrackingVerification {
         print("approved chunks assembled one exact five-frame VFR mask, reopened through portable import, and rendered a local ProRes master")
         print("sequential tracking preserved exact forward and backward VFR boundaries across reopen and portable import")
         print("a cancelled continuation preserved its earlier proposal for resume, and an uncertain boundary stopped further jobs")
+        if portableTransfer {
+            try await VideoPortableTransferVerification.prepare(in: root, state: reopened, projectID: project.id,
+                                                               clipID: clip.id, source: source)
+        }
     }
 
     private static func verifyArchivedVisibility(root: URL, state: ProjectCoordinator, source: VideoSource,
