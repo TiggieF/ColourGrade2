@@ -199,3 +199,19 @@ intervals and luma in the first, midpoint and last timed masters. The run
 retains approximately 3 GB of output media locally and uses the six-second
 source throughout. The 60-second spatial export and companion editor scenario
 remain separate workloads.
+
+The clean `04d0504` build completed 900.061 timed seconds on the Apple M2 Pro
+development Mac and published 95 masters containing 13,680 graded frames
+across repetitions. The median export took 9.509 seconds in the first third
+and 9.341 seconds in the last third, a 1.77% decrease during ordinary
+development activity. The native export intervals accounted for 897.54 seconds
+of the timed loop. The Mac reported AC power before and after the run, and
+every timed export started and finished at nominal thermal state. Maximum
+resident size was 610,975,744 bytes and peak memory footprint was
+511,067,360 bytes across the complete process.
+
+All 95 timed master digests matched their native export records. Independent
+decodes of masters 1, 47 and 95 verified 144 exact frame intervals each.
+The maximum moving-center and exterior errors were 0.074 and 0.25 of an
+8-bit luma code. The raw native and independent reports and retained masters
+are in integration `.build/evidence/versioned-release-coverage/thermal-soak/`.
