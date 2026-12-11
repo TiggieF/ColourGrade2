@@ -34,6 +34,18 @@ The CycloneDX 1.6 document binds the detached catalogue and sealed manifest and 
 
 Verification regenerates the document and compares the exact JSON bytes. Keep it alongside the catalogue for the exact package that produced it. The development SBOM covers both package profiles, including the presence of OpenCV only when tracking is staged.
 
+## Build a Developer ID candidate locally
+
+On a clean checkout with an installed Developer ID Application identity, pass its certificate SHA-1 and Team ID to the release packager. It uses the release configuration and writes to `dist/release/ThemeGrade.app` by default. Set `THEMEGRADE_PACKAGE_TRACKING=1` when preparing the tracking profile.
+
+```sh
+tools/themegrade package-release "$DEVELOPER_ID_CERTIFICATE_SHA1" "$APPLE_TEAM_ID"
+```
+
+The preflight checks the explicit identity before staging. The packager validates pinned inputs, signs native code from its dependencies to the enclosing app, and requests secure timestamps. It uses Hardened Runtime for the app, XPC helper and interpreter. Before replacing the destination it verifies the sealed inventory, certificate and Team ID, sandbox entitlements and each native signature. It emits a detached checksum catalogue, signing audit and CycloneDX inventory for that candidate. [Apple distribution signing guide](https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac/)
+
+The current host has no Developer ID Application identity. Automated checks verified refusal before staging with the existing destination intact, the signing order on both native dependency layouts, and continued ad hoc packaging. Actual Developer ID signing, notarization and runtime acceptance remain due.
+
 ## Distribution acceptance sequence
 
 1. Freeze the release build, capability manifest, dependencies and notices. Inventory each dynamic library and executable. Use the same Developer ID Application team for the shipping code. Sign nested code before its enclosing helper and app, with secure timestamps and Hardened Runtime where required. Apply only the reviewed entitlements. Rebuild any sealed inventory that covers nested bytes after those nested signatures are applied. [Apple distribution signing guide](https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac/)
