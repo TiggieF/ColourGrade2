@@ -176,6 +176,9 @@ def verify(bundle, root):
     level = 12_000 + np.arange(72) * 230 + np.arange(46)[:, None] * 120
     expected_rgb = np.rot90(np.stack((level, level + 4_000, level + 11_000), axis=-1), -1)
     visible = expected_alpha > 0
+    warm_reference = png_pixels(reference_still, (92, 54)).astype(np.int32)
+    target_tone = float(np.median(warm_reference[:, :, 0] - warm_reference[:, :, 2]))
+    source_tone = float(np.median((expected_rgb[:, :, 0] - expected_rgb[:, :, 2])[visible]))
     rows = []
     for method, routes in (("baseline", PAIRINGS), ("enhanced", (*PAIRINGS, "video-selected-shots"))):
         for route in routes:
@@ -203,6 +206,12 @@ def verify(bundle, root):
                 changed = np.count_nonzero(delta > 655)
                 require(changed > delta.size / 4, f"The still export lacks the fitted colour change in {directory}.")
                 row.update(max_alpha_error_codes=error, visible_pixels_changed_by_more_than_one_percent=changed)
+                if route == "photo-with-photo":
+                    colours = pixels[visible].astype(np.int32)
+                    result_tone = float(np.median(colours[:, 0] - colours[:, 2]))
+                    require(abs(result_tone - target_tone) < abs(source_tone - target_tone),
+                            f"The still fit moves away from its warm reference in {directory}.")
+                    row["median_red_minus_blue"] = {"source": source_tone, "reference": target_tone, "result": result_tone}
             else:
                 output = directory / "matched.mov"
                 stream, timing = probe_video(output)
