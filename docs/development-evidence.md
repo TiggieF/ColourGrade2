@@ -657,3 +657,11 @@ The integrated tracking package at `.build/evidence/automated-acceptance/clean/T
 - Both Match Look fitters repeated all nine high-depth exports on the exact package. The check preserved still alpha, upright video geometry, exact VFR ordering and 62,000 stereo PCM pairs. It refused the unknown-profile reference and reproduced the warmer still result. See `exact-match-media/independent.json`.
 
 The integrated suite passed 152 XCTest, 55 Swift Testing, 53 worker, 13 evaluation and eight package provenance tests. The C++ core suite and eight contract schemas also passed. All of these checks were automated.
+
+### Minute-long UHD exports and tracked-mask drift
+
+The clean `3affbd8` tracking app assembled four reviewed tracks over one contiguous 60-second UHD/24 source, then exported the frozen grade three times. Tracking and review took 436.022 seconds. Export times were 96.318, 98.682 and 105.313 seconds, or 1.605×, 1.645× and 1.755× the source duration. All were within the 3× development target for this four-layer workload. Independent inspection verified all 1,440 exact presentation intervals and the output digest of each master.
+
+The intended-geometry check failed on each master. Among 93 sampled frames, 26 of 372 moving-core probes and 377 of 837 intended exterior probes exceeded the unchanged tolerances. The worst exterior difference was 4.50 luma codes. The first failure, at sample 300, had 12.08% coverage from the approved track at a point intended to remain unchanged. The stored mask predicted an increase of 1.221 codes, and the decoded master increased by 1.25 codes. Across all sampled probes, the renderer agreed with the stored-mask prediction to within 0.124 code. The 187 exterior probes with zero saved mask coverage stayed exactly unchanged in every master.
+
+The run establishes contiguous export timing and fidelity to the saved mask planes for this fixture. Long-duration tracking quality remains open. See `exact-minute-uhd/{independent.json,independent-timing.json,workflow/continuous-uhd.json,run.log}` and `exact-minute-uhd.log` for the original independent failure. [Contiguous benchmark protocol](tg-057-spatial-workflow.md#contiguous-60-second-uhd-export)
