@@ -147,11 +147,40 @@ public enum VideoOutputPixels {
 
     @inline(__always)
     private static func encodedChannels(_ r: Double, _ g: Double, _ b: Double) -> (Double, Double, Double) {
-        let red = pow(max(0, min(1, r)), 1 / 2.4)
-        let green = pow(max(0, min(1, g)), 1 / 2.4)
-        let blue = pow(max(0, min(1, b)), 1 / 2.4)
+        yCbCr(red: transfer(r), green: transfer(g), blue: transfer(b))
+    }
+
+    @inline(__always)
+    private static func transfer(_ linear: Double) -> Double {
+        pow(max(0, min(1, linear)), 1 / 2.4)
+    }
+
+    @inline(__always)
+    private static func yCbCr(red: Double, green: Double, blue: Double) -> (Double, Double, Double) {
         let luma = 0.2126 * red + 0.7152 * green + 0.0722 * blue
         return (luma, (blue - luma) / 1.8556, (red - luma) / 1.5748)
+    }
+
+    // Repeated rendered channel values share the exact scalar transfer. The
+    // full Float bit pattern is checked on every hit, so collisions only cost a miss.
+    private struct TransferEntry {
+        let key: UInt64
+        let value: Double
+        static let bucketBits = 8
+        static let count = 1 << bucketBits
+        static let empty = TransferEntry(key: .max, value: 0)
+
+        @inline(__always)
+        static func encode(_ channel: Float, in cache: UnsafeMutablePointer<Self>) -> Double {
+            let bits = channel.bitPattern
+            let index = Int((bits &* 0x9e3779b9) >> (UInt32.bitWidth - bucketBits))
+            let key = UInt64(bits)
+            let entry = cache[index]
+            if entry.key == key { return entry.value }
+            let value = transfer(Double(channel))
+            cache[index] = Self(key: key, value: value)
+            return value
+        }
     }
 
     // The source is read-only. Each worker writes disjoint complete rows into
@@ -165,20 +194,32 @@ public enum VideoOutputPixels {
         let chromaStride: Int
 
         func pack(_ rows: Range<Int>) {
-            for row in rows {
-                let input = source.advanced(by: row * width * 4)
-                let yPlane = luma.advanced(by: row * lumaStride).assumingMemoryBound(to: UInt16.self)
-                let uvPlane = chroma.advanced(by: row * chromaStride).assumingMemoryBound(to: UInt16.self)
-                for column in stride(from: 0, to: width, by: 2) {
-                    let i = column * 4
-                    let left = encodedChannels(Double(input[i]), Double(input[i + 1]), Double(input[i + 2]))
-                    let right = encodedChannels(Double(input[i + 4]), Double(input[i + 5]), Double(input[i + 6]))
-                    yPlane[column] = Self.code((16 + 219 * left.0) * 4)
-                    yPlane[column + 1] = Self.code((16 + 219 * right.0) * 4)
-                    uvPlane[column] = Self.code((128 + 224 * (left.1 + right.1) / 2) * 4)
-                    uvPlane[column + 1] = Self.code((128 + 224 * (left.2 + right.2) / 2) * 4)
+            withUnsafeTemporaryAllocation(of: TransferEntry.self, capacity: TransferEntry.count) { storage in
+                guard let cache = storage.baseAddress else { return }
+                cache.initialize(repeating: .empty, count: storage.count)
+                defer { cache.deinitialize(count: storage.count) }
+                for row in rows {
+                    let input = source.advanced(by: row * width * 4)
+                    let yPlane = luma.advanced(by: row * lumaStride).assumingMemoryBound(to: UInt16.self)
+                    let uvPlane = chroma.advanced(by: row * chromaStride).assumingMemoryBound(to: UInt16.self)
+                    for column in stride(from: 0, to: width, by: 2) {
+                        let i = column * 4
+                        let left = Self.channels(input + i, cache: cache)
+                        let right = Self.channels(input + i + 4, cache: cache)
+                        yPlane[column] = Self.code((16 + 219 * left.0) * 4)
+                        yPlane[column + 1] = Self.code((16 + 219 * right.0) * 4)
+                        uvPlane[column] = Self.code((128 + 224 * (left.1 + right.1) / 2) * 4)
+                        uvPlane[column + 1] = Self.code((128 + 224 * (left.2 + right.2) / 2) * 4)
+                    }
                 }
             }
+        }
+
+        @inline(__always)
+        private static func channels(_ pixel: UnsafePointer<Float>, cache: UnsafeMutablePointer<TransferEntry>)
+            -> (Double, Double, Double) {
+            yCbCr(red: TransferEntry.encode(pixel[0], in: cache), green: TransferEntry.encode(pixel[1], in: cache),
+                  blue: TransferEntry.encode(pixel[2], in: cache))
         }
 
         @inline(__always)

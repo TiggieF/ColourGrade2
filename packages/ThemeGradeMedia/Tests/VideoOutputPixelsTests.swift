@@ -17,6 +17,18 @@ final class VideoOutputPixelsTests: XCTestCase {
         for _ in 0..<(width * height) {
             pixels.append(contentsOf: [component(), component(), component(), 1])
         }
+        // Exercise repeat hits and collisions with different output codes
+        // alongside high-entropy pixels in the remaining rows.
+        let collidingGray: [Float] = [Float(bitPattern: 0x3f000000), Float(bitPattern: 0x3e8000b5)]
+        for row in 0..<35 {
+            for column in 0..<width {
+                let index = (row * width + column) * 4
+                let gray = collidingGray[(column / 6 + row) % 2]
+                pixels[index] = gray
+                pixels[index + 1] = gray
+                pixels[index + 2] = gray
+            }
+        }
         pixels.replaceSubrange(0..<8, with: [0, 0, 0, 1, 1, 1, 1, 1])
         let geometry = try VideoOutputGeometry(sourceWidth: width, sourceHeight: height, review: false)
         let packed = try VideoOutputPixels.pack(pixels, sourceWidth: width, sourceHeight: height, geometry: geometry,
