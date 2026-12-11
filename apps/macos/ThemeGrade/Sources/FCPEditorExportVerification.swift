@@ -13,11 +13,12 @@ enum FCPEditorExportVerification {
         Task {
             do {
                 guard (5...6).contains(arguments.count) else {
-                    throw ContractError.invalid("Supply a scratch directory, timecoded Rec.709/PCM fixture, reviewed Apple DTD and optional one-second mono 48 kHz audio fixture.")
+                    throw ContractError.invalid("Supply a scratch directory, a timecoded Rec.709/PCM fixture, and the reviewed Apple DTD. Optionally add a connected-audio fixture or --rotated-stereo.")
                 }
+                let rotatedStereo = arguments.last == "--rotated-stereo"
+                let connectedAudio = arguments.count == 6 && !rotatedStereo ? URL(filePath: arguments[5]) : nil
                 try await verify(root: URL(filePath: arguments[2]), fixture: URL(filePath: arguments[3]),
-                                 dtdURL: URL(filePath: arguments[4]),
-                                 connectedAudio: arguments.count == 6 ? URL(filePath: arguments[5]) : nil)
+                                 dtdURL: URL(filePath: arguments[4]), connectedAudio: connectedAudio, rotatedStereo: rotatedStereo)
                 exit(EXIT_SUCCESS)
             } catch {
                 FileHandle.standardError.write(Data(("Final Cut return verification failed: " + error.localizedDescription + "\n").utf8))
@@ -28,15 +29,18 @@ enum FCPEditorExportVerification {
         fatalError("Final Cut verification run loop exited.")
     }
 
-    private static func verify(root: URL, fixture: URL, dtdURL: URL, connectedAudio: URL?) async throws {
+    private static func verify(root: URL, fixture: URL, dtdURL: URL, connectedAudio: URL?, rotatedStereo: Bool) async throws {
         let folder = root.resolvingSymlinksInPath().standardizedFileURL
         let library = folder.appendingPathComponent("Library")
         let source = try await VideoMedia.inspect(fixture.resolvingSymlinksInPath().standardizedFileURL)
         let dtd = try FCPXMLDTD(bytes: Data(contentsOf: dtdURL))
+        let sampleRate = rotatedStereo ? 44_100 : 48_000
+        let channels = rotatedStereo ? 2 : 1
         guard source.frameIndex.samples.count == 12, !source.frameIndex.isVariableFrameRate,
               source.frameIndex.samples.first?.duration == (try RationalTime(ticks: 1, timescale: 24)),
-              source.audio?.sampleRate == 48_000, source.audio?.channels == 1 else {
-            throw ContractError.invalid("Use a 12-frame, 24 fps fixture with 48 kHz mono audio and one-hour timecode.")
+              source.audio?.sampleRate == sampleRate, source.audio?.channels == channels,
+              !rotatedStereo || source.orientation >= 5 else {
+            throw ContractError.invalid("Use a 12-frame, 24 fps fixture with one-hour timecode and the requested orientation and PCM layout.")
         }
         let originalBundle: URL?
         let audioURL: URL?
@@ -67,23 +71,28 @@ enum FCPEditorExportVerification {
         let connectedClip = audioURL == nil ? "" : """
         <asset-clip ref="r3" lane="-1" offset="172803/48s" start="1/48000s" duration="1/12s" audioRole="music"/>
         """
+        let sequenceAudioRate = rotatedStereo ? "44.1k" : "48k"
+        let sequenceDuration = rotatedStereo ? "3/8s" : "1/3s"
+        let pictureOnly = rotatedStereo ? " srcEnable=\"video\"" : ""
+        let secondSourceStart = rotatedStereo ? "86407/24s" : "10801/3s"
+        let secondDuration = rotatedStereo ? "5/24s" : "1/6s"
         let originalXML = Data("""
         <!DOCTYPE fcpxml>
         <fcpxml version="1.10"><resources>
           <format id="r1" frameDuration="1/24s" width="\(source.orientedWidth)" height="\(source.orientedHeight)" colorSpace="1-1-1"/>
-          <asset id="r2" start="3600s" duration="1/2s" hasVideo="1" format="r1" hasAudio="1" audioSources="1" audioChannels="1" audioRate="48000">
+          <asset id="r2" start="3600s" duration="1/2s" hasVideo="1" format="r1" hasAudio="1" audioSources="1" audioChannels="\(channels)" audioRate="\(sampleRate)">
             <media-rep kind="original-media" src="\(sourceAttribute(source.url))"/>
           </asset>
           \(connectedAsset)
         </resources><project name="Repeated cuts" id="fixture-project" uid="fixture-uid">
-        <sequence format="r1" duration="1/3s" tcStart="0s" tcFormat="NDF" audioRate="48k"><spine>
-          <asset-clip ref="r2" start="86401/24s" duration="1/8s" name="Shadows">
+        <sequence format="r1" duration="\(sequenceDuration)" tcStart="0s" tcFormat="NDF" audioRate="\(sequenceAudioRate)"><spine>
+          <asset-clip ref="r2" start="86401/24s" duration="1/8s" name="Shadows"\(pictureOnly)>
             \(connectedClip)
             <marker start="86401/24s" value="A &lt; B &amp; café"/>
             <keyword start="43201/12s" duration="1/24s" value="High &amp; low"/>
           </asset-clip>
           <gap offset="1/8s" duration="1/24s"/>
-          <asset-clip ref="r2" offset="1/6s" start="10801/3s" duration="1/6s" name="Highlights"/>
+          <asset-clip ref="r2" offset="1/6s" start="\(secondSourceStart)" duration="\(secondDuration)" name="Highlights"/>
         </spine></sequence></project></fcpxml>
         """.utf8)
         let input = originalBundle?.appendingPathComponent("Info.fcpxml") ?? folder.appendingPathComponent("Verification input.fcpxml")
@@ -143,9 +152,20 @@ enum FCPEditorExportVerification {
         let mapped = try await FCPXMLTimelineMapper.map(returned)
         let manifest = try CanonicalJSON.decode(FCPXMLReturnManifest.self, from: file.manifest)
         let cuts = manifest.occurrences
-        guard mapped.spine.map(\.timelineRange) == timeline.spine.map(\.timelineRange), cuts.count == 2,
+        guard cuts.count == 2 else { throw ContractError.invalid("The published return needs two independent cuts.") }
+        if rotatedStereo {
+            let halfSample = try RationalTime(ticks: 1, timescale: 88_200)
+            guard cuts[0].frameCount == 6, cuts[0].linkedAudio == nil, cuts[1].frameCount == 7,
+                  let audio = cuts[1].linkedAudio, audio.sampleRate == 44_100, audio.channels == 2,
+                  audio.samples == 12_862, audio.startRoundingDisplacement == halfSample,
+                  audio.endRoundingDisplacement.ticks == 0 else {
+                throw ContractError.invalid("The returned picture-only cut or rounded stereo programme changed.")
+            }
+        } else if !cuts.allSatisfy({ $0.frameCount == 6 && $0.linkedAudio?.samples == 12_000 }) {
+            throw ContractError.invalid("The returned mono cuts did not retain six frames and 12,000 audio samples each.")
+        }
+        guard mapped.spine.map(\.timelineRange) == timeline.spine.map(\.timelineRange),
               cuts[0].binding.handles.beforeSourceLimited, cuts[1].binding.handles.afterSourceLimited,
-              cuts.allSatisfy({ $0.frameCount == 6 && $0.linkedAudio?.samples == 12_000 }),
               cuts[0].replacementSHA256 != cuts[1].replacementSHA256,
               cuts[0].binding.gradeID != cuts[1].binding.gradeID,
               returned.projectAttributes["uid"] != document.projectAttributes["uid"],
@@ -183,7 +203,11 @@ enum FCPEditorExportVerification {
         guard insideMean > outsideMean + 0.08, abs(Double(outsideMean) - dark) < 0.02 else {
             throw ContractError.invalid("The Final Cut replacement did not keep the exact local edit inside its approved mask.")
         }
-        print("Final Cut return passed: two independent ProRes cuts, six frames and 12,000 PCM samples each, exact cuts and clipped handles.")
+        if rotatedStereo {
+            print("Final Cut return passed: six silent ProRes frames and seven ProRes frames with 12,862 stereo PCM samples.")
+        } else {
+            print("Final Cut return passed: two independent ProRes cuts, six frames and 12,000 PCM samples each, exact cuts and clipped handles.")
+        }
         print("Verified a new project identity and escaped marker/keyword positions." +
               (audioURL == nil ? "" : " Verified the original connected-audio link and timing."))
         print("Decoded encoded-RGB means: dark \(dark), bright \(bright).")

@@ -102,13 +102,22 @@ struct FrozenEditorExport: Sendable {
                 destination: target, options: input.options, geometry: input.geometry, localGrade: input.localGrade)
             let audio = try output.audio.map { programme in
                 try FCPXMLReplacementAudio(sampleRate: Int(programme.sampleRate), channels: Int(programme.channels),
-                    samples: programme.samplesAppended, startRoundingDisplacement: RationalTime(programme.startRoundingDisplacement),
-                    endRoundingDisplacement: RationalTime(programme.endRoundingDisplacement))
+                    samples: programme.samplesAppended, startRoundingDisplacement: Self.sampleDisplacement(programme.startRoundingDisplacement),
+                    endRoundingDisplacement: Self.sampleDisplacement(programme.endRoundingDisplacement))
             }
             replacements.append(try FCPXMLRenderedReplacement(binding: input.binding, mediaURL: target,
                 mediaSHA256: output.outputSHA256, presentationRange: RationalRange(start: zero, end: RationalTime(output.duration)),
                 audio: audio))
         }
         return try await stage.prepare(plan, replacements: replacements, authorizedMediaRoots: authorizedMediaRoots, validatingWith: dtd)
+    }
+
+    private static func sampleDisplacement(_ time: CMTime) throws -> RationalTime {
+        // CoreMedia carries forward the sample-boundary rounding flag when subtracting the requested time.
+        // The return validator independently checks this displacement against the frozen picture and sample clocks.
+        guard time.isNumeric, time.epoch == 0 else {
+            throw VideoMediaError.read("The linked audio trim has an invalid sample-boundary displacement.")
+        }
+        return try RationalTime(ticks: time.value, timescale: time.timescale)
     }
 }

@@ -181,8 +181,9 @@ def verify_fcpxml(original, bundle, dtd):
     occurrences = iter(manifest["occurrences"])
     report = []
     for (old, start, end), (new, _, _) in zip(old_spans, new_spans):
-        expect(old.get("name") == new.get("name") and old.get("enabled", "1") == new.get("enabled", "1"),
-               "Cut name or enabled state changed.")
+        expect(old.get("name") == new.get("name") and old.get("enabled", "1") == new.get("enabled", "1")
+               and old.get("srcEnable", "all") == new.get("srcEnable", "all"),
+               "Cut name, enabled state or source components changed.")
         if old.tag == "gap":
             continue
         record = next(occurrences)
@@ -216,10 +217,35 @@ def verify_fcpxml(original, bundle, dtd):
                "Replacement timecode or source trim does not describe the actual rebased media.")
         expect(time_span(record["timelineRange"]) == (start, end), "Receipt timeline range disagrees with the XML.")
         original_video = stream(source, "video")
-        check_prores(replacement, original_video["width"], original_video["height"])
-        start_sample, end_sample, digest = check_pcm_slice(source, replacement, render_start - first, render_end - first)
-        report.append({"clip": new.get("name"), "frames": len(output_frames), "pcm_source_samples": [start_sample, end_sample],
-                       "pcm_sha256": digest, "timecode_rebased": retained is None})
+        orientation = rotation(original_video)
+        dimensions = (original_video["width"], original_video["height"])
+        check_prores(replacement, *(dimensions[::-1] if orientation in (90, 270) else dimensions))
+        cut_report = {"clip": new.get("name"), "frames": len(output_frames), "source_rotation": orientation,
+                      "timecode_rebased": retained is None}
+        audio = record.get("linkedAudio")
+        if old.get("srcEnable", "all") != "video" and old_asset.get("hasAudio", "0") == "1":
+            expect(audio is not None and new_asset.get("hasAudio") == "1"
+                   and int(new_asset.attrib["audioChannels"]) == audio["channels"] == int(old_asset.attrib["audioChannels"])
+                   and int(new_asset.attrib["audioRate"]) == audio["sampleRate"] == int(old_asset.attrib["audioRate"]),
+                   "The replacement lost the original linked audio declarations.")
+            start_sample, end_sample, digest = check_pcm_slice(source, replacement, render_start - first,
+                                                               render_end - first, allow_rounding=True)
+            rate = audio["sampleRate"]
+            start_rounding = Fraction(start_sample, rate) - render_start + first
+            end_rounding = Fraction(end_sample, rate) - render_end + first
+            expect(audio["samples"] == end_sample - start_sample
+                   and recorded_time(audio["startRoundingDisplacement"]) == start_rounding
+                   and recorded_time(audio["endRoundingDisplacement"]) == end_rounding,
+                   "Receipt PCM rounding and sample count differ from the independent slice.")
+            cut_report.update(pcm_source_samples=[start_sample, end_sample], pcm_sha256=digest,
+                              pcm_rate=rate, pcm_channels=audio["channels"],
+                              pcm_start_rounding=str(start_rounding), pcm_end_rounding=str(end_rounding))
+        else:
+            expect(audio is None and new_asset.get("hasAudio", "0") == "0"
+                   and not any(key in new_asset.attrib for key in ("audioSources", "audioChannels", "audioRate"))
+                   and stream(replacement, "audio") is None, "A picture-only replacement introduced audio.")
+            cut_report["pcm_source_samples"] = None
+        report.append(cut_report)
     expect(next(occurrences, None) is None, "Unexpected replacement in the receipt.")
     return {
         "local_dtd": REVIEWED_DTD, "cuts": report,
@@ -229,7 +255,7 @@ def verify_fcpxml(original, bundle, dtd):
     }
 
 
-def check_pcm_slice(source, output, start, end):
+def check_pcm_slice(source, output, start, end, *, allow_rounding=False):
     original, rendered = (stream(path, "audio") for path in (source, output))
     expect(original is not None and rendered is not None, "A required linked audio stream is missing.")
     rate, channels = int(original["sample_rate"]), original["channels"]
@@ -239,7 +265,11 @@ def check_pcm_slice(source, output, start, end):
         audio_start = int(audio.get("start_pts", 0)) * Fraction(audio["time_base"])
         expect(audio_start == video_intervals(path)[0][0], "The fixture requires coincident picture and PCM starts.")
     first, after = start * rate, end * rate
-    expect(first.denominator == after.denominator == 1, "The expected PCM endpoints are not sample-aligned.")
+    expect(0 <= first < after, "Expected a positive source PCM slice.")
+    if allow_rounding:
+        first, after = (math.floor(value + Fraction(1, 2)) for value in (first, after))
+    else:
+        expect(first.denominator == after.denominator == 1, "The expected PCM endpoints are not sample-aligned.")
     step = channels * 3
     expected = pcm(source)[int(first) * step:int(after) * step]
     actual = pcm(output)
