@@ -684,3 +684,9 @@ The same `65050bb` package tracked the byte-identical 60-second UHD/24 fixture. 
 Independent decoding verified all 1,440 exact intervals in every master. The same 93 stratified samples provided 372 moving-center probes and 837 exterior probes per master. All passed the original tolerances of 2.5 and 1.0 luma codes respectively. The maximum errors were 0.074 at the moving centers and zero outside. All 837 exterior probes had zero saved coverage and unchanged decoded luma. Maximum difference from the independent reconstruction of the approved mask blend was 0.074 code. See `exact-minute/{independent.json,workflow/continuous-uhd.json,run.log}` under `.build/evidence/anchor-coordinate-tracking/`. [Contiguous benchmark protocol](tg-057-spatial-workflow.md#recheck-after-correcting-mask-transport)
 
 The passing check applies to the repeated synthetic fixture. Representative motion and customer judgments remain open.
+
+### Video reference draft protection and portable source names
+
+A native rotated VFR regression opened a saved frame and queued a reference fit. Starting a manual exposure adjustment cancelled the fitting job and retained the +0.25 EV draft. The pending fit produced no grade revision and a second fit was refused while the adjustment remained unsaved. The fit action waits for the current frame when seeking. The same run passed the reference capture, remembered spatial grade and portable ProRes retry tests. See `.build/evidence/reference-draft-and-release/{video-draft-before,video-draft-after}.log`.
+
+The portable import regression opened an embedded original stored by digest. The video workspace heading and composed accessibility announcement now use `Original.mov`, the original asset's name. The announcement retained frame 3 at 0.133 s, the saved grade and the current shot scope. The portable ProRes retry still passed. See `.build/evidence/portable-video-workspace-name/{before-fix,after-fix}.log`.
