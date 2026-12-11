@@ -128,6 +128,69 @@ def verify_unknown_profile_refusal(root, executable, source_still, reference_sti
     return hash_file(unknown)
 
 
+def verify_single_case_pairs(root, executable, photo, source_video, reference_video, source_times, reference_times,
+                             manifest, build):
+    specs = [
+        ("identity-photo", {"kind": "photo", "path": photo.name}, {"kind": "photo", "path": photo.name},
+         ["exposure"], "kept_base"),
+        ("selected-video-frames", {"kind": "video", "path": source_video.name, "sample_index": 11},
+         {"kind": "video", "path": reference_video.name, "sample_index": 4}, ["exposure", "contrast"], "applied"),
+    ]
+    cases, results = [], []
+    for name, source, reference, facets, outcome in specs:
+        request_path = root / f"{name}.json"
+        request_path.write_text(json.dumps({"version": 1, "source": source, "reference": reference,
+                                            "allowed_facets": facets, "strength": 1}) + "\n")
+        output = root / name
+        output.mkdir()
+        with (root / f"{name}.log").open("wb") as log:
+            subprocess.run([executable, "--verify-reference-match", output, "--study-case", request_path],
+                           check=True, timeout=180, stdout=log, stderr=subprocess.STDOUT)
+        require(hash_file(output / "case-request.json") == hash_file(request_path),
+                f"{name}: completed pair did not retain the exact request.")
+        exports = {}
+        for method in ("baseline", "enhanced"):
+            evidence = json.loads((output / method / "evidence.json").read_bytes())
+            receipt = evidence["study_fit"]
+            require(evidence["build_info"] == build and receipt["outcome"] == outcome
+                    and receipt["options"] == {"allowed_facets": sorted(facets), "strength": 1},
+                    f"{name}: unexpected study receipt for {method}.")
+            exports[method] = evidence["export_sha256"]
+            if source["kind"] == "video":
+                for spec, field, timing in ((source, receipt["source_time"], source_times),
+                                            (reference, evidence["reference_time"], reference_times)):
+                    require(Fraction(int(field["ticks"]), field["timescale"]) == timing[spec["sample_index"]][0],
+                            f"{name}: the requested video presentation sample changed.")
+                _, actual = probe_video(output / method / "matched.mov")
+                require(actual == source_times, f"{name}: changed video output timing.")
+        if outcome == "kept_base":
+            require(exports["baseline"] == exports["enhanced"], "Unchanged photo exports are not identical.")
+        cases.append({"task_id": name, "source_group": name, "creator_id": "single-case-fixtures", "session_id": name,
+                      "partition": "development", "source_kind": source["kind"], "reference_kind": reference["kind"],
+                      "brief": {"match": "Use the chosen fixture exposure", "preserve": "Source geometry and timing"},
+                      "source": source["path"], "reference": reference["path"], "baseline": f"{name}/baseline",
+                      "enhanced": f"{name}/enhanced"})
+        results.append({"case": name, "outcome": outcome, "reference_sample": reference.get("sample_index"),
+                        "source_sample": source.get("sample_index"), "export_sha256": exports})
+    study = root / "single-case-study.json"
+    study.write_text(json.dumps(manifest | {"study_id": "match-look-single-case", "cases": cases}) + "\n")
+    prepare(study, root / "single-case-audit")
+
+    # A rejected sample must not publish the final case request, even after an output folder was opened.
+    invalid = root / "invalid-study-sample"
+    invalid.mkdir()
+    request_path = root / "invalid-study-sample.json"
+    request = json.loads((root / "selected-video-frames.json").read_bytes())
+    request["reference"]["sample_index"] = len(reference_times)
+    request_path.write_text(json.dumps(request) + "\n")
+    result = subprocess.run([executable, "--verify-reference-match", invalid, "--study-case", request_path],
+                            timeout=60, capture_output=True)
+    (root / "invalid-study-sample.log").write_bytes(result.stdout + result.stderr)
+    require(result.returncode != 0 and b"outside the video index" in result.stderr
+            and not (invalid / "case-request.json").exists(), "An invalid sample appeared to complete a study pair.")
+    return results
+
+
 def verify(bundle, root):
     root.mkdir()
     command(["xcrun", "swift", Path(__file__).resolve().parents[1] / "reference-media-fixtures.swift", root])
@@ -230,9 +293,11 @@ def verify(bundle, root):
             require(hash_file(output) == row["export_sha256"], f"Export receipt changed in {directory}.")
             rows.append(row)
     refusal_digest = verify_unknown_profile_refusal(root, executable, source_still, reference_still, source_video, reference_video)
+    study = verify_single_case_pairs(root, executable, reference_still, source_video, reference_video,
+                                     source_timing, reference_timing, request, build)
     report = {"build": build, "fixture_sha256": {path.name: hash_file(path) for path in
                (source_still, reference_still, source_video, reference_video)}, "results": rows,
-              "unknown_profile_reference_refused_sha256": refusal_digest}
+              "unknown_profile_reference_refused_sha256": refusal_digest, "single_case_study_exports": study}
     (root / "independent.json").write_text(json.dumps(report, indent=2) + "\n")
     print(f"Independently verified {len(rows)} typed-media Match Look exports.")
 

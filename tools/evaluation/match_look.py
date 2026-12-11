@@ -15,6 +15,7 @@ from match_look_statistics import METHOD
 VERSIONS = {"baseline": "deterministic_reference_fit_v1", "enhanced": "deterministic_reference_fit_v2"}
 MEDIA = {"photo": ("matched.png", "full_resolution_still"), "video": ("matched.mov", "full_at_source_cadence")}
 PROFILE_FIELDS = ("engine_version", "input_profile_id", "working_space_id", "output_profile_id")
+COMMON_FACETS = {"exposure", "palette", "contrast", "shadow_depth", "highlight_softness", "saturation"}
 
 
 def require(condition, message):
@@ -104,11 +105,15 @@ def reference_time(value, kind):
     if kind == "photo":
         require(value is None, "A photo reference must have a null reference time.")
         return None
+    return presentation_time(value, "Video reference")
+
+
+def presentation_time(value, label):
     require(isinstance(value, dict) and value.keys() == {"ticks", "timescale"},
-            "A video reference needs a rational presentation time.")
+            f"{label} needs a rational presentation time.")
     ticks, timescale = value["ticks"], value["timescale"]
     require(isinstance(ticks, str) and re.fullmatch(r"0|-?[1-9][0-9]*", ticks)
-            and type(timescale) is int and timescale > 0, "Invalid reference presentation time.")
+            and type(timescale) is int and timescale > 0, f"Invalid {label.lower()} presentation time.")
     rational = Fraction(int(ticks), timescale)
     return {"ticks": str(rational.numerator), "timescale": rational.denominator}
 
@@ -129,6 +134,56 @@ def output_shape(evidence, source_kind, export_digest):
     require(samples is None or (isinstance(samples, str) and re.fullmatch(r"0|[1-9][0-9]*", samples)),
             "Invalid video audio sample count.")
     return {"frame_count": frames, "audio_samples": samples}
+
+
+def verify_study_fit(directory, evidence, version, source_kind, reference_kind, source_digest):
+    study = evidence["study_fit"]
+    require(isinstance(study, dict), f"{directory}: invalid native study evidence.")
+    case_path = directory.parent / "case-request.json"
+    case, case_digest = read_json(case_path)
+    require(type(case.get("version")) is int and case["version"] == 1
+            and case_digest == digest_field(study, "case_sha256"), f"{directory}: study request digest mismatch.")
+    samples = {}
+    for role, kind in (("source", source_kind), ("reference", reference_kind)):
+        media = case.get(role)
+        key = role + "_sample_index"
+        require(isinstance(media, dict) and media.get("kind") == kind and key in study,
+                f"{directory}: study {role} kind or sample metadata mismatch.")
+        sample = study[key]
+        require((sample is None if kind == "photo" else type(sample) is int and sample >= 0)
+                and sample == media.get("sample_index"), f"{directory}: study {role} sample index mismatch.")
+        samples[key] = sample
+    facets = case.get("allowed_facets")
+    strength = case.get("strength")
+    require(isinstance(facets, list) and facets and all(isinstance(facet, str) for facet in facets)
+            and len(set(facets)) == len(facets) and set(facets) <= COMMON_FACETS
+            and type(strength) in (int, float) and 0 <= strength <= 1,
+            f"{directory}: invalid common fitter options.")
+    options = {"allowed_facets": sorted(facets), "strength": strength}
+    source_time = presentation_time(study.get("source_time"), "Study source")
+    result_path = directory / "fit-result.json"
+    result, result_digest = read_json(result_path)
+    require(result_digest == digest_field(study, "worker_result_sha256"),
+            f"{directory}: fit result digest mismatch.")
+    require(result.get("source_sha256") == source_digest and result.get("options") == study.get("options") == options
+            and presentation_time(result.get("source_time"), "Fit result") == source_time,
+            f"{directory}: fit result differs from the study media or options.")
+    status = result.get("fit_status")
+    require("worker_fit_status" in study and study["worker_fit_status"] == status
+            and result.get("fit_version") == (None if version == VERSIONS["baseline"] else version),
+            f"{directory}: fit result version or status mismatch.")
+    outcome = study.get("outcome")
+    changes = result.get("changed_parameter_paths")
+    require(isinstance(changes, list) and outcome == ("applied" if changes else "kept_base")
+            and (version == VERSIONS["baseline"] and status is None or version == VERSIONS["enhanced"]
+                 and status in ({"matched"} if changes else {"kept_base_zero_strength", "kept_base_weak_evidence",
+                                                            "kept_base_no_improvement"})),
+            f"{directory}: fit result does not support the recorded outcome.")
+    return (
+        {"case_sha256": case_digest, "options": options, "source_time": source_time, **samples},
+        {"case_path": str(case_path), "result_path": str(result_path), "result_sha256": result_digest,
+         "outcome": outcome, "status": status},
+    )
 
 
 def verify_candidate(directory, version, source_kind, reference_kind, source_digest, reference_digest):
@@ -157,6 +212,10 @@ def verify_candidate(directory, version, source_kind, reference_kind, source_dig
                 "evidence_path": str(directory / "evidence.json"), "evidence_sha256": evidence_digest,
                 "recipe_path": str(directory / "recipe.json"), "recipe_sha256": recipe_digest,
                 "export_path": str(export_path), "export_sha256": export_digest}
+    if "study_fit" in evidence:
+        study, study_artifact = verify_study_fit(directory, evidence, version, source_kind, reference_kind, source_digest)
+        conditions["study_fit"] = study
+        artifact["study_fit"] = study_artifact
     return fixed_reference, conditions, artifact
 
 
@@ -210,7 +269,8 @@ def prepare(manifest, destination):
             for method, version in VERSIONS.items()
         ]
         require(pair[0][0] == pair[1][0], f"{task}: candidates use different reference frames or times.")
-        require(pair[0][1] == pair[1][1], f"{task}: candidates have different recorded build, profiles or output conditions.")
+        require(pair[0][1] == pair[1][1],
+                f"{task}: candidates have different recorded build, profiles, fit options or output conditions.")
         if partition == "held_out" and "preference_analysis" in conditions[source_kind]:
             build = pair[0][1]["build_info"]
             require(build and not build["sourceTreeDirty"], f"{task}: held-out preference analysis requires a clean packaged build.")

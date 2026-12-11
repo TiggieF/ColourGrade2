@@ -115,6 +115,62 @@ class MatchLookPreparationTests(unittest.TestCase):
             prepare(self.manifest, self.output)
         self.assertFalse(self.output.exists())
 
+    def test_native_study_retains_no_change_and_checks_frozen_options_and_results(self):
+        case = self.study["cases"][0]
+        self.study["cases"] = [case]
+        request = {"version": 1, "allowed_facets": ["exposure"], "strength": 1,
+                   "source": {"kind": "photo", "path": case["source"]},
+                   "reference": {"kind": "video", "path": case["reference"], "sample_index": 7}}
+        published = self.root / "case-request.json"
+        case_digest = write_json(published, request)
+        write_json(self.manifest, self.study)
+        for method, version in VERSIONS.items():
+            directory = self.root / case[method]
+            evidence_path = directory / "evidence.json"
+            evidence = json.loads(evidence_path.read_bytes())
+            time = {"ticks": "0", "timescale": 1}
+            options = {"allowed_facets": ["exposure"], "strength": 1}
+            status = None if method == "baseline" else "kept_base_no_improvement"
+            result = {"source_sha256": evidence["source_sha256"], "source_time": time,
+                      "options": options, "changed_parameter_paths": []}
+            if status:
+                result.update(fit_version=version, fit_status=status)
+            result_digest = write_json(directory / "fit-result.json", result)
+            output = b"same exported saved grade"
+            (directory / "matched.png").write_bytes(output)
+            evidence.update(study_fit={"case_sha256": case_digest, "source_time": time, "options": options,
+                                       "source_sample_index": None, "reference_sample_index": 7,
+                                       "outcome": "kept_base", "worker_fit_status": status,
+                                       "worker_result_sha256": result_digest},
+                            export_sha256=sha256(output).hexdigest())
+            write_json(evidence_path, evidence)
+        prepare(self.manifest, self.output)
+        pair, = json.loads((self.output / "private-audit.json").read_bytes())["pairs"]
+        self.assertTrue(pair["identical_exports"])
+        self.assertEqual(pair["candidate_conditions"]["study_fit"]["reference_sample_index"], 7)
+        self.assertTrue(all(item["study_fit"]["outcome"] == "kept_base" for item in pair["candidate_key"].values()))
+
+        alternative = self.root / "unprepared"
+        published.unlink()
+        with self.assertRaises(FileNotFoundError):
+            prepare(self.manifest, alternative)
+        self.assertFalse(alternative.exists())
+        self.assertEqual(write_json(published, request), case_digest)
+        candidate = self.root / case["enhanced"]
+        result_path = candidate / "fit-result.json"
+        result = json.loads(result_path.read_bytes())
+        result["options"]["strength"] = 0.5
+        tampered = write_json(result_path, result)
+        with self.assertRaisesRegex(ValueError, "fit result digest mismatch"):
+            prepare(self.manifest, alternative)
+        evidence_path = candidate / "evidence.json"
+        evidence = json.loads(evidence_path.read_bytes())
+        evidence["study_fit"]["worker_result_sha256"] = tampered
+        write_json(evidence_path, evidence)
+        with self.assertRaisesRegex(ValueError, "differs from the study media or options"):
+            prepare(self.manifest, alternative)
+        self.assertFalse(alternative.exists())
+
     def test_rejects_cross_partition_creators_and_missing_media_conditions(self):
         photo, video = self.study["cases"]
         video.update(creator_id=photo["creator_id"], session_id="session-2", partition="held_out", rights_cleared=True)

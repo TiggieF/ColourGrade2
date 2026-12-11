@@ -9,21 +9,98 @@ import ThemeGradePersistence
 
 @MainActor
 enum ReferenceMatchVerification {
+    private struct StudyCase: Decodable {
+        struct Media: Decodable {
+            enum Kind: String, Decodable { case photo, video }
+            let kind: Kind
+            let path: String
+            let sampleIndex: Int?
+
+            enum CodingKeys: String, CodingKey {
+                case kind, path
+                case sampleIndex = "sample_index"
+            }
+
+            func url(relativeTo directory: URL) throws -> URL {
+                guard !path.isEmpty, (kind == .video) == (sampleIndex != nil),
+                      sampleIndex.map({ $0 >= 0 }) ?? true else {
+                    throw ContractError.invalid("A study media path needs a zero-based sample_index for video only.")
+                }
+                return URL(fileURLWithPath: path, relativeTo: directory).standardizedFileURL
+            }
+        }
+
+        let version: Int
+        let source: Media
+        let reference: Media
+        let allowedFacets: [String]
+        let strength: Double
+
+        enum CodingKeys: String, CodingKey {
+            case version, source, reference, strength
+            case allowedFacets = "allowed_facets"
+        }
+
+        func validate() throws {
+            guard version == 1, !allowedFacets.isEmpty, Set(allowedFacets).count == allowedFacets.count,
+                  Set(allowedFacets).isSubset(of: Set(ReferenceInput.allFacets)),
+                  strength.isFinite, (0...1).contains(strength) else {
+                throw ContractError.invalid("Study cases require version 1, common fitter facets and a strength from 0 to 1.")
+            }
+        }
+
+        var options: JSONValue {
+            .object(["allowed_facets": .array(allowedFacets.sorted().map(JSONValue.string)),
+                     "strength": .number(strength)])
+        }
+    }
+
+    private struct StudyFit {
+        let bytes: Data
+        let result: JSONValue
+        let candidate: OpsV1
+        let sourceTime: RationalTime
+
+        init(state: ProjectCoordinator, ticket: JobTicket?, request: StudyCase, version: ReferenceFitVersion,
+             sourceTime: RationalTime, sourceDigest: String, referenceID: UUID) throws {
+            guard let ticket, ticket.method == "reference.fit", try state.jobState(ticket) == .succeeded,
+                  let bytes = try state.jobOutput(ticket) else {
+                throw ContractError.invalid("The native study fit did not finish successfully.")
+            }
+            let result = try CanonicalJSON.decode(JSONValue.self, from: bytes)
+            guard result["options"] == request.options, result["source_sha256"] == .string(sourceDigest),
+                  result["reference_id"] == .uuid(referenceID),
+                  result["source_time"] == (try CanonicalJSON.value(sourceTime)) else {
+                throw ContractError.invalid("The native study fit differs from the requested options or media.")
+            }
+            self.bytes = bytes
+            self.result = result
+            self.candidate = try version.candidate(from: result)
+            self.sourceTime = sourceTime
+        }
+    }
+
     static func run() -> Never {
         Task {
             do {
                 let args = ProcessInfo.processInfo.arguments
-                guard args.count == 7 || (args.count == 8 && args[7] == "--enhanced") else {
-                    throw ContractError.invalid("Supply an empty output folder, a source photo, a reference photo, a source video and a reference video.")
+                let isStudy = args.count == 5 && args[3] == "--study-case"
+                guard isStudy || args.count == 7 || (args.count == 8 && args[7] == "--enhanced") else {
+                    throw ContractError.invalid("Supply an empty output folder and four smoke media paths or --study-case CASE.json.")
                 }
                 let root = URL(fileURLWithPath: args[2], isDirectory: true)
                 guard try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty else {
                     throw ContractError.invalid("Use an empty output folder.")
                 }
-                let version: ReferenceFitVersion = args.count == 8 ? .enhanced : .baseline
                 let buildInfo = try Bundle.main.url(forResource: "BuildInfo", withExtension: "json").map {
                     try CanonicalJSON.decode(JSONValue.self, from: Data(contentsOf: $0))
                 } ?? .null
+                if isStudy {
+                    try await exportStudyCase(URL(fileURLWithPath: args[4]), into: root, buildInfo: buildInfo)
+                    print("Exported the baseline and enhanced native study pair at \(root.path)")
+                    exit(EXIT_SUCCESS)
+                }
+                let version: ReferenceFitVersion = args.count == 8 ? .enhanced : .baseline
                 let sources = [("photo", URL(fileURLWithPath: args[3])), ("video", URL(fileURLWithPath: args[5]))]
                 let references = [("photo", URL(fileURLWithPath: args[4])), ("video", URL(fileURLWithPath: args[6]))]
                 for (sourceKind, source) in sources {
@@ -52,9 +129,35 @@ enum ReferenceMatchVerification {
         fatalError("Reference match verification run loop exited.")
     }
 
+    private static func exportStudyCase(_ path: URL, into root: URL, buildInfo: JSONValue) async throws {
+        let bytes = try Data(contentsOf: path)
+        let study = try CanonicalJSON.decode(StudyCase.self, from: bytes)
+        try study.validate()
+        let directory = path.deletingLastPathComponent()
+        let source = try study.source.url(relativeTo: directory)
+        let reference = try study.reference.url(relativeTo: directory)
+        let requestDigest = ContentDigest.sha256(bytes)
+        var receipts: [[String: JSONValue]] = []
+        for (name, version) in [("baseline", ReferenceFitVersion.baseline), ("enhanced", .enhanced)] {
+            let folder = root.appending(path: name)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            let receipt = try await verify(root: folder, source: source, isVideo: study.source.kind == .video,
+                                           reference: reference, videoReference: study.reference.kind == .video,
+                                           version: version, buildInfo: buildInfo, study: study, studyDigest: requestDigest)
+            receipts.append(receipt)
+        }
+        let sharedFields = ["source_sha256", "reference_sha256", "reference_frame_sha256", "reference_time"]
+        guard sharedFields.allSatisfy({ receipts[0][$0] == receipts[1][$0] }) else {
+            throw ContractError.invalid("The source or reference changed between the two study fits.")
+        }
+        try bytes.write(to: root.appending(path: "case-request.json"), options: .withoutOverwriting)
+    }
+
+    @discardableResult
     private static func verify(root: URL, source: URL, isVideo: Bool, reference: URL,
                                videoReference: Bool, version: ReferenceFitVersion, buildInfo: JSONValue,
-                               multipleShots: Bool = false) async throws {
+                               multipleShots: Bool = false, study: StudyCase? = nil,
+                               studyDigest: String? = nil) async throws -> [String: JSONValue] {
         let sourceDigest = try VideoMedia.sourceIdentity(source).digest
         let referenceDigest = try VideoMedia.sourceIdentity(reference).digest
         let library = root.appending(path: "Library")
@@ -83,17 +186,26 @@ enum ReferenceMatchVerification {
         let referenceTime: RationalTime?
         if videoReference {
             let video = try await NativeCapabilities.inspectVideoForImport(reference)
-            let index = min(7, video.frameIndex.samples.count - 1)
+            let index = study?.reference.sampleIndex ?? min(7, video.frameIndex.samples.count - 1)
+            guard video.frameIndex.samples.indices.contains(index) else {
+                throw ContractError.invalid("The requested reference sample is outside the video index.")
+            }
             referenceTime = video.frameIndex.samples[index].pts
             let prepared = try await VideoReferenceCapture.prepare(source: video, indices: [index], renderer: renderer)
             _ = try prepared.publish(in: state, project: project, primary: index,
-                                     facets: ReferenceInput.allFacets, strength: 1)
+                                     facets: study?.allowedFacets.sorted() ?? ReferenceInput.allFacets,
+                                     strength: study?.strength ?? 1)
             try studio.refreshSavedReference()
             guard studio.primaryReference?.sampleIndex == index else {
                 throw ContractError.invalid("The selected reference frame changed.")
             }
         } else {
             studio.importStill(reference, asReference: true)
+            if let study {
+                studio.facets = Set(study.allowedFacets.compactMap(ReferenceFacet.init(rawValue:)))
+                studio.strength = study.strength
+                try studio.saveReferenceOptions()
+            }
             referenceTime = nil
         }
         guard studio.error == nil, let selected = studio.primaryReference, let target = studio.reference,
@@ -104,6 +216,7 @@ enum ReferenceMatchVerification {
         let destination: URL
         let details: JSONValue
         let gradeID: UUID
+        let studyFit: StudyFit?
         if let movie {
             var animatedShotStart: Int?
             if multipleShots {
@@ -150,6 +263,12 @@ enum ReferenceMatchVerification {
                 }
                 video.seek(0)
             }
+            if let index = study?.source.sampleIndex {
+                guard movie.frameIndex.samples.indices.contains(index) else {
+                    throw ContractError.invalid("The requested source sample is outside the video index.")
+                }
+                video.seek(index)
+            }
             try await waitForVideoPreview(video)
             var pending: VideoReferenceMatch?
             var shotSelection: VideoShotReferenceSelection?
@@ -165,30 +284,33 @@ enum ReferenceMatchVerification {
                     pending = $0
                 }
             }
+            let fitTicket = video.operationJob
             await video.operation?.value
-            guard let pending, try state.clip(id: clip.id).workingGradeID == baseGrade else {
-                throw ContractError.invalid(video.issue ?? "The fit did not propose an unapplied video grade. \(video.status)")
+            guard video.issue == nil, try state.clip(id: clip.id).workingGradeID == baseGrade else {
+                throw ContractError.invalid(video.issue ?? "Fitting changed the saved video grade before apply.")
             }
-            video.seek(pending.reviewSample)
-            try await waitForVideoPreview(video)
-            let savedPreview = try previewDigest(video.image)
-            let reviewStart = ContinuousClock.now
-            let review = try await video.reviewOfflineReference(pending)
-            let reviewTime = reviewStart.duration(to: .now)
-            let candidatePreview = try previewDigest(review.after)
-            guard try previewDigest(review.before) == savedPreview,
-                  candidatePreview != savedPreview, try previewDigest(video.image) == savedPreview,
-                  max(review.after.width, review.after.height) <= video.previewMaxEdge,
-                  try state.clip(id: clip.id).workingGradeID == baseGrade else {
-                throw ContractError.invalid("The reference review did not show a bounded candidate over the exact saved frame.")
+            if let study, let index = study.source.sampleIndex {
+                let time = movie.frameIndex.samples[index].pts
+                let fit = try StudyFit(state: state, ticket: fitTicket, request: study, version: version,
+                                       sourceTime: time, sourceDigest: sourceDigest, referenceID: selected.id)
+                let base = try state.recipe(gradeID: baseGrade).resolved(at: time).globalOps
+                guard (pending == nil) == (fit.candidate == base),
+                      pending.map({ $0.reviewSample == index }) ?? true else {
+                    throw ContractError.invalid("The study result does not match the candidate or requested source sample.")
+                }
+                studyFit = fit
+            } else {
+                studyFit = nil
             }
-            try video.applyOfflineReference(pending, reviewed: review)
-            try await waitForVideoPreview(video)
-            guard try previewDigest(video.image) == candidatePreview, !video.referenceMatchIsCurrent(pending) else {
-                throw ContractError.invalid("The applied video grade did not reproduce its review or invalidate the old candidate.")
+            if let pending {
+                try await verifyVideoReview(video, state: state, clipID: clip.id, baseGrade: baseGrade,
+                                            pending: pending, requireChangedPixels: study == nil)
+                gradeID = pending.gradeID
+            } else if studyFit != nil {
+                gradeID = baseGrade
+            } else {
+                throw ContractError.invalid("The fit did not propose an unapplied video grade. \(video.status)")
             }
-            print("Verified before/apply review on frame \(pending.reviewSample + 1), \(review.after.width) × \(review.after.height), \(reviewTime).")
-            gradeID = pending.gradeID
             if let shotSelection {
                 let recipe = try state.recipe(gradeID: gradeID)
                 let base = try state.recipe(gradeID: baseGrade)
@@ -221,13 +343,32 @@ enum ReferenceMatchVerification {
             details = try CanonicalJSON.decode(JSONValue.self, from: receipt)
         } else {
             studio.fitSelectedReference(version: version)
+            let fitTicket = studio.activeJob
             await studio.currentOperation?.value
-            guard let pending = studio.candidates.first(where: { $0.label == "Reference match" }),
-                  try state.clip(id: clip.id).workingGradeID == clip.workingGradeID else {
-                throw ContractError.invalid(studio.error ?? "The fit did not propose an unapplied still grade. \(studio.status)")
+            guard studio.error == nil, try state.clip(id: clip.id).workingGradeID == clip.workingGradeID else {
+                throw ContractError.invalid(studio.error ?? "Fitting changed the saved still grade before apply.")
             }
-            gradeID = pending.gradeID
-            studio.applyCandidate(pending)
+            let pending = studio.candidates.first(where: { $0.label == "Reference match" })
+            if let study {
+                let time = try state.clipSourceRange(clipID: clip.id).start
+                let fit = try StudyFit(state: state, ticket: fitTicket, request: study, version: version,
+                                       sourceTime: time, sourceDigest: sourceDigest, referenceID: selected.id)
+                let base = try state.recipe(gradeID: clip.workingGradeID).globalOps
+                guard (pending == nil) == (fit.candidate == base) else {
+                    throw ContractError.invalid("The study result does not match the proposed still candidate.")
+                }
+                studyFit = fit
+            } else {
+                studyFit = nil
+            }
+            if let pending {
+                gradeID = pending.gradeID
+                studio.applyCandidate(pending)
+            } else if studyFit != nil {
+                gradeID = clip.workingGradeID
+            } else {
+                throw ContractError.invalid("The fit did not propose an unapplied still grade. \(studio.status)")
+            }
             destination = root.appending(path: "matched.png")
             studio.exportStill(.png, to: destination)
             await studio.currentOperation?.value
@@ -238,7 +379,8 @@ enum ReferenceMatchVerification {
             details = .object(["width": .number(Double(image.width)), "height": .number(Double(image.height))])
         }
         let reopened = try ProjectCoordinator(root: library)
-        let recipeData = try CanonicalJSON.encode(reopened.recipe(gradeID: gradeID))
+        let savedRecipe = try reopened.recipe(gradeID: gradeID)
+        let recipeData = try CanonicalJSON.encode(savedRecipe)
         guard try reopened.clip(id: clip.id).workingGradeID == gradeID,
               try reopened.referenceSelection(projectID: project.id).first == selected,
               try reopened.approvedExamples(projectID: project.id).isEmpty,
@@ -247,15 +389,57 @@ enum ReferenceMatchVerification {
             throw ContractError.invalid("Grade replay, reference identity or approval boundaries changed.")
         }
         try recipeData.write(to: root.appending(path: "recipe.json"))
-        let evidence = try CanonicalJSON.encode(JSONValue.object([
+        var evidence: [String: JSONValue] = [
             "build_info": buildInfo, "fit_version": .string(version.rawValue), "source_sha256": .string(sourceDigest),
             "reference_sha256": .string(referenceDigest), "reference_frame_sha256": .string(selected.imageDigest),
             "reference_time": try CanonicalJSON.value(referenceTime),
             "grade": .uuid(gradeID), "recipe_sha256": .string(ContentDigest.sha256(recipeData)),
             "export_sha256": .string(try VideoMedia.sourceIdentity(destination).digest), "output": details
-        ]))
-        try evidence.write(to: root.appending(path: "evidence.json"))
+        ]
+        if let study {
+            guard let studyFit, let studyDigest,
+                  savedRecipe.resolved(at: studyFit.sourceTime).globalOps == studyFit.candidate else {
+                throw ContractError.invalid("The reopened study grade differs from the completed fit.")
+            }
+            let keptBase = gradeID == clip.workingGradeID
+            evidence["study_fit"] = .object([
+                "case_sha256": .string(studyDigest), "options": study.options,
+                "source_sample_index": try CanonicalJSON.value(study.source.sampleIndex),
+                "source_time": try CanonicalJSON.value(studyFit.sourceTime),
+                "reference_sample_index": try CanonicalJSON.value(study.reference.sampleIndex),
+                "outcome": .string(keptBase ? "kept_base" : "applied"),
+                "worker_fit_status": studyFit.result["fit_status"] ?? .null,
+                "worker_result_sha256": .string(ContentDigest.sha256(studyFit.bytes))
+            ])
+            try studyFit.bytes.write(to: root.appending(path: "fit-result.json"))
+        }
+        try CanonicalJSON.encode(JSONValue.object(evidence)).write(to: root.appending(path: "evidence.json"))
         print("Verified \(root.lastPathComponent) with \(version.rawValue)")
+        return evidence
+    }
+
+    private static func verifyVideoReview(_ video: VideoStudio, state: ProjectCoordinator, clipID: UUID,
+                                          baseGrade: UUID, pending: VideoReferenceMatch,
+                                          requireChangedPixels: Bool) async throws {
+        video.seek(pending.reviewSample)
+        try await waitForVideoPreview(video)
+        let savedPreview = try previewDigest(video.image)
+        let reviewStart = ContinuousClock.now
+        let review = try await video.reviewOfflineReference(pending)
+        let reviewTime = reviewStart.duration(to: .now)
+        let candidatePreview = try previewDigest(review.after)
+        guard try previewDigest(review.before) == savedPreview,
+              (!requireChangedPixels || candidatePreview != savedPreview), try previewDigest(video.image) == savedPreview,
+              max(review.after.width, review.after.height) <= video.previewMaxEdge,
+              try state.clip(id: clipID).workingGradeID == baseGrade else {
+            throw ContractError.invalid("The reference review did not show a bounded candidate over the exact saved frame.")
+        }
+        try video.applyOfflineReference(pending, reviewed: review)
+        try await waitForVideoPreview(video)
+        guard try previewDigest(video.image) == candidatePreview, !video.referenceMatchIsCurrent(pending) else {
+            throw ContractError.invalid("The applied video grade did not reproduce its review or invalidate the old candidate.")
+        }
+        print("Verified before/apply review on frame \(pending.reviewSample + 1), \(review.after.width) × \(review.after.height), \(reviewTime).")
     }
 
     private static func waitForVideoPreview(_ video: VideoStudio) async throws {
