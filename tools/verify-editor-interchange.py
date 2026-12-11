@@ -69,10 +69,14 @@ def file_reference(asset, parent):
 
 
 def timeline_spans(sequence):
-    cursor = xml_time(sequence, "tcStart", "0s")
+    origin = xml_time(sequence, "tcStart", "0s")
+    spine = sequence.find("spine")
+    spine_offset = xml_time(spine, "offset", "0s")
+    cursor = Fraction(0)
     spans = []
-    for item in sequence.find("spine"):
-        start = xml_time(item, "offset", f"{cursor}s")
+    for item in spine:
+        start = xml_time(item, "offset", "0s") + spine_offset - origin
+        expect(start == cursor, "Primary storyline must account for every interval with an edit or explicit gap.")
         cursor = start + xml_time(item, "duration")
         spans.append((item, start, cursor))
     return spans
@@ -129,9 +133,21 @@ def tagged_timecode(path, frame_duration):
     value = next((item["timecode"] for item in tags if "timecode" in item), None)
     if value is None:
         return None
-    expect(";" not in value, "The independent fixture oracle expects non-drop-frame timecode.")
-    hour, minute, second, frame = map(int, value.split(":"))
-    return Fraction(hour * 3600 + minute * 60 + second) + frame * frame_duration
+    match = re.fullmatch(r"(\d+):(\d\d):(\d\d)([:;])(\d\d)", value)
+    expect(match is not None, "Expected an HH:MM:SS:FF or HH:MM:SS;FF timecode.")
+    hour, minute, second, frame = map(int, (match[1], match[2], match[3], match[5]))
+    nominal_rate = round(1 / frame_duration)
+    expect(minute < 60 and second < 60 and frame < nominal_rate, "Timecode components exceed the source rate.")
+    minutes = hour * 60 + minute
+    frame_number = (minutes * 60 + second) * nominal_rate + frame
+    drop = match[4] == ";"
+    if drop:
+        expect(nominal_rate in (30, 60) and frame_duration == Fraction(1001, nominal_rate * 1000),
+               "Drop-frame timecode needs a 30000/1001 or 60000/1001 picture rate.")
+        dropped = nominal_rate // 15
+        expect(minute % 10 == 0 or second != 0 or frame >= dropped, "Timecode names a skipped frame label.")
+        frame_number -= dropped * (minutes - minutes // 10)
+    return frame_number * frame_duration, drop
 
 
 def check_story_metadata(before, after, input_origin, output_origin, old_assets, new_assets, original_dir, bundle):
@@ -173,6 +189,8 @@ def verify_fcpxml(original, bundle, dtd):
     old_sequence, new_sequence = (item.find("sequence") for item in (old_project, new_project))
     expect(all(old_sequence.get(key) == new_sequence.get(key) for key in ("tcStart", "tcFormat", "audioRate")),
            "The returned sequence timecode or audio declarations changed.")
+    expect(xml_time(old_sequence.find("spine"), "offset", "0s") == xml_time(new_sequence.find("spine"), "offset", "0s"),
+           "The returned sequence spine offset changed.")
     old_spans, new_spans = map(timeline_spans, (old_sequence, new_sequence))
     expect([(item.tag, start, end) for item, start, end in old_spans]
            == [(item.tag, start, end) for item, start, end in new_spans], "Cut/gap timeline intervals changed.")
@@ -199,20 +217,44 @@ def verify_fcpxml(original, bundle, dtd):
         first, grid = source_frames[0]
         source_end = sum(source_frames[-1])
         data_start = xml_time(old_asset, "start", "0s")
-        expect(tagged_timecode(source, grid) == data_start, "Original XML and QuickTime timecode disagree.")
+        timecode = tagged_timecode(source, grid)
+        original_timecode = record.get("originalTimecode")
+        if timecode is None:
+            expect(data_start == 0 and original_timecode is None, "A source with no timecode must use a zero asset origin.")
+        else:
+            expected_origin, drop = timecode
+            expect(expected_origin == data_start and original_timecode is not None
+                   and recorded_time(original_timecode["first"]) == data_start
+                   and recorded_time(original_timecode["last"]) == data_start + source_frames[-1][0] - first
+                   and original_timecode["dropFrame"] == drop, "Original XML, QuickTime and receipt timecode disagree.")
         edited_start = first + old_start - data_start
         edited_end = edited_start + end - start
-        requested = recorded_time(record["binding"]["handles"]["requested"])
-        render_start, render_end = max(first, edited_start - requested), min(source_end, edited_end + requested)
-        expect(time_span(record["binding"]["handles"]["export_range"]) == (render_start, render_end),
-               "The render span does not give exactly the available requested handles.")
+        handles = record["binding"]["handles"]
+        requested = recorded_time(handles["requested"])
+        requested_start, requested_end = edited_start - requested, edited_end + requested
+        bounded_start, bounded_end = max(first, requested_start), min(source_end, requested_end)
+        boundaries = [position for position, _ in source_frames] + [source_end]
+        expect(edited_start in boundaries and edited_end in boundaries, "Original trims are off the decoded frame grid.")
+        render_start = next(position for position in boundaries if position >= bounded_start)
+        render_end = next(position for position in reversed(boundaries) if position <= bounded_end)
+        before_aligned, after_aligned = render_start != bounded_start, render_end != bounded_end
+        expect(time_span(handles["edited_range"]) == (edited_start, edited_end)
+               and time_span(handles["export_range"]) == (render_start, render_end)
+               and recorded_time(handles["supplied_before"]) == edited_start - render_start
+               and recorded_time(handles["supplied_after"]) == render_end - edited_end
+               and handles["before_source_limited"] == (requested_start < first)
+               and handles["after_source_limited"] == (requested_end > source_end)
+               and handles["before_frame_aligned"] == before_aligned and handles["after_frame_aligned"] == after_aligned,
+               "The receipt must describe exact available whole-frame handles and any clipping or rounding.")
         expected_frames = [(position - render_start, length) for position, length in source_frames
                            if render_start <= position < render_end]
         expect(output_frames == expected_frames, "The replacement does not preserve every source presentation interval.")
         replacement_origin = xml_time(new_asset, "start", "0s")
         retained = tagged_timecode(replacement, grid)
-        expect(replacement_origin == (retained or Fraction(0))
+        retained_origin, retained_drop = retained or (Fraction(0), False)
+        expect(replacement_origin == retained_origin
                and record["preservesSourceTimecode"] == (retained is not None)
+               and new.get("tcFormat", "NDF") == ("DF" if retained_drop else "NDF")
                and new_start - replacement_origin == edited_start - render_start,
                "Replacement timecode or source trim does not describe the actual rebased media.")
         expect(time_span(record["timelineRange"]) == (start, end), "Receipt timeline range disagrees with the XML.")
@@ -221,7 +263,12 @@ def verify_fcpxml(original, bundle, dtd):
         dimensions = (original_video["width"], original_video["height"])
         check_prores(replacement, *(dimensions[::-1] if orientation in (90, 270) else dimensions))
         cut_report = {"clip": new.get("name"), "frames": len(output_frames), "source_rotation": orientation,
-                      "timecode_rebased": retained is None}
+                      "timecode_rebased": timecode is not None and retained is None,
+                      "source_timecode_format": ("DF" if timecode[1] else "NDF") if timecode else None,
+                      "timeline_frames": [str(start / grid), str(end / grid)],
+                      "edited_source_frames": [boundaries.index(edited_start), boundaries.index(edited_end)],
+                      "export_source_frames": [boundaries.index(render_start), boundaries.index(render_end)],
+                      "requested_handle_seconds": str(requested), "frame_aligned_handles": [before_aligned, after_aligned]}
         audio = record.get("linkedAudio")
         if old.get("srcEnable", "all") != "video" and old_asset.get("hasAudio", "0") == "1":
             expect(audio is not None and new_asset.get("hasAudio") == "1"
@@ -249,6 +296,8 @@ def verify_fcpxml(original, bundle, dtd):
     expect(next(occurrences, None) is None, "Unexpected replacement in the receipt.")
     return {
         "local_dtd": REVIEWED_DTD, "cuts": report,
+        "sequence_timecode_format": old_sequence.get("tcFormat"),
+        "sequence_timecode_origin": str(xml_time(old_sequence, "tcStart", "0s")),
         "markers_verified": len(old_sequence.findall("spine/asset-clip/marker")),
         "keywords_verified": len(old_sequence.findall("spine/asset-clip/keyword")),
         "connected_audio_anchors_verified": len(old_sequence.findall("spine/asset-clip/asset-clip")),

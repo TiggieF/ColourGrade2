@@ -81,9 +81,45 @@ enum FCPXMLReplacementMedia {
         let segments = try await track.load(.segments).filter { !$0.isEmpty }
         guard segments.count == 1, let mapping = segments.first?.timeMapping,
               mapping.source.duration == mapping.target.duration,
-              try RationalTime(mapping.target.start) == outputStart,
-              try RationalTime(mapping.target.duration) == audioDuration else {
+              try RationalTime(mapping.target.start) == outputStart else {
             throw VideoMediaError.read("Replacement linked audio must cover the exact trimmed interval on the picture clock.")
+        }
+        let presentedDuration = try RationalTime(mapping.target.duration)
+        if presentedDuration != audioDuration {
+            // A movie session ends on the picture clock. Its edit list can present only part
+            // of the last PCM sample when sample-boundary rounding extends past the last picture.
+            let pictureDuration = try export.end.subtracting(export.start)
+            guard presentedDuration == pictureDuration, presentedDuration < audioDuration else {
+                throw VideoMediaError.read("Replacement linked audio must cover the exact trimmed interval on the picture clock.")
+            }
+            try verifyClippedPCM(asset: asset, track: track, rate: rate, start: mapping.target.start, samples: evidence.samples)
+        }
+    }
+
+    private static func verifyClippedPCM(asset: AVAsset, track: AVAssetTrack, rate: Int32,
+                                         start: CMTime, samples: Int64) throws {
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+        output.alwaysCopiesSampleData = false
+        guard reader.canAdd(output) else {
+            throw VideoMediaError.read("Replacement linked audio could not reopen as PCM.")
+        }
+        reader.add(output)
+        guard reader.startReading() else { throw reader.error ?? VideoMediaError.read("Replacement PCM could not reopen.") }
+        defer { if reader.status == .reading { reader.cancelReading() } }
+        var count: Int64 = 0
+        while let packet = output.copyNextSampleBuffer() {
+            try Task.checkCancellation()
+            let length = Int64(CMSampleBufferGetNumSamples(packet))
+            if length == 0 { continue }
+            let expected = CMTimeAdd(start, CMTime(value: count, timescale: rate))
+            guard count <= samples - length, CMSampleBufferGetPresentationTimeStamp(packet) == expected else {
+                throw VideoMediaError.read("Replacement linked audio does not contain the exact contiguous trimmed samples.")
+            }
+            count += length
+        }
+        guard reader.status == .completed, count == samples else {
+            throw reader.error ?? VideoMediaError.read("Replacement linked audio does not contain the exact trimmed sample count.")
         }
     }
 

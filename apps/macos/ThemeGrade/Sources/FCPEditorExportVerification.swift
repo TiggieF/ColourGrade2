@@ -13,12 +13,18 @@ enum FCPEditorExportVerification {
         Task {
             do {
                 guard (5...6).contains(arguments.count) else {
-                    throw ContractError.invalid("Supply a scratch directory, a timecoded Rec.709/PCM fixture, and the reviewed Apple DTD. Optionally add a connected-audio fixture or --rotated-stereo.")
+                    throw ContractError.invalid("Supply a scratch directory, a timecoded Rec.709/PCM fixture, and the reviewed Apple DTD. Optionally add a connected-audio fixture, --rotated-stereo or --drop-frame.")
+                }
+                let root = URL(filePath: arguments[2])
+                let fixture = URL(filePath: arguments[3])
+                let dtdURL = URL(filePath: arguments[4])
+                if arguments.count == 6, arguments[5] == "--drop-frame" {
+                    try await verifyDropFrame(root: root, fixture: fixture, dtdURL: dtdURL)
+                    exit(EXIT_SUCCESS)
                 }
                 let rotatedStereo = arguments.last == "--rotated-stereo"
                 let connectedAudio = arguments.count == 6 && !rotatedStereo ? URL(filePath: arguments[5]) : nil
-                try await verify(root: URL(filePath: arguments[2]), fixture: URL(filePath: arguments[3]),
-                                 dtdURL: URL(filePath: arguments[4]), connectedAudio: connectedAudio, rotatedStereo: rotatedStereo)
+                try await verify(root: root, fixture: fixture, dtdURL: dtdURL, connectedAudio: connectedAudio, rotatedStereo: rotatedStereo)
                 exit(EXIT_SUCCESS)
             } catch {
                 FileHandle.standardError.write(Data(("Final Cut return verification failed: " + error.localizedDescription + "\n").utf8))
@@ -213,6 +219,97 @@ enum FCPEditorExportVerification {
         print("Decoded encoded-RGB means: dark \(dark), bright \(bright).")
         print("Approved local frame: inside \(insideMean), outside \(outsideMean).")
         print("Recovered a published bundle after interruption between the directory rename and SQLite completion.")
+        print(target.path)
+    }
+
+    private static func verifyDropFrame(root: URL, fixture: URL, dtdURL: URL) async throws {
+        let folder = root.resolvingSymlinksInPath().standardizedFileURL
+        let source = try await VideoMedia.inspect(fixture.resolvingSymlinksInPath().standardizedFileURL)
+        let dtd = try FCPXMLDTD(bytes: Data(contentsOf: dtdURL))
+        func pictureTime(_ frame: Int64) throws -> RationalTime {
+            try RationalTime(ticks: frame * 1_001, timescale: 30_000)
+        }
+        func xmlTime(_ frame: Int64) -> String { "\(frame * 1_001)/30000s" }
+        let timecodeStart: Int64 = 3_596 // 00:01:59;28
+        let sequenceStart: Int64 = 17_982 // 00:10:00;00
+        guard source.frameIndex.samples.count == 70, !source.frameIndex.isVariableFrameRate,
+              source.frameIndex.samples.first?.duration == (try pictureTime(1)),
+              source.audio?.sampleRate == 48_000, source.audio?.channels == 1 else {
+            throw ContractError.invalid("Use the 70-frame 29.97 drop-frame fixture with 48 kHz mono PCM.")
+        }
+        let media = source.url.absoluteString.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+        let original = Data("""
+        <!DOCTYPE fcpxml>
+        <fcpxml version="1.10"><resources>
+            <format id="r1" frameDuration="1001/30000s" width="\(source.orientedWidth)" height="\(source.orientedHeight)" colorSpace="1-1-1"/>
+            <asset id="r2" start="\(xmlTime(timecodeStart))" duration="\(xmlTime(70))" hasVideo="1" format="r1" hasAudio="1" audioChannels="1" audioRate="48000">
+                <media-rep kind="original-media" src="\(media)"/>
+            </asset>
+        </resources><project id="fixture-project" uid="fixture-uid" name="Drop-frame cuts">
+        <sequence format="r1" duration="\(xmlTime(12))" tcStart="\(xmlTime(sequenceStart))" tcFormat="DF" audioRate="48k">
+          <spine offset="\(xmlTime(1))">
+            <asset-clip ref="r2" offset="\(xmlTime(sequenceStart - 1))" start="\(xmlTime(timecodeStart + 1))" duration="\(xmlTime(5))" name="Frozen shadows" tcStart="\(xmlTime(timecodeStart))" tcFormat="DF">
+                <marker start="\(xmlTime(timecodeStart + 2))" value="After the minute boundary &amp; label skip"/>
+                <keyword start="\(xmlTime(timecodeStart + 3))" duration="\(xmlTime(1))" value="Repeat"/>
+            </asset-clip>
+            <gap offset="\(xmlTime(sequenceStart + 4))" duration="\(xmlTime(2))"/>
+            <asset-clip ref="r2" offset="\(xmlTime(sequenceStart + 6))" start="\(xmlTime(timecodeStart + 36))" duration="\(xmlTime(5))" name="Frozen highlights" tcStart="\(xmlTime(timecodeStart))" tcFormat="DF"/>
+          </spine>
+        </sequence></project></fcpxml>
+        """.utf8)
+        let input = folder.appendingPathComponent("Verification input.fcpxml")
+        try original.write(to: input, options: .withoutOverwriting)
+        let roots = [source.url.deletingLastPathComponent()]
+        let document = try FCPXMLPreflight.read(original, authorizedMediaRoots: roots, validatingWith: dtd)
+        let timeline = try await FCPXMLTimelineMapper.map(document)
+        let pictures = timeline.spine.compactMap(\.picture)
+        guard pictures.count == 2, pictures[0].sourceFrames == 1..<6, pictures[1].sourceFrames == 36..<41,
+              timeline.pictureSources["r2"]?.sourceTimecode?.dropFrame == true else {
+            throw ContractError.invalid("The native drop-frame source did not map to the two requested trims.")
+        }
+        let state = try ProjectCoordinator(root: folder.appendingPathComponent("Library"))
+        let theme = try state.createTheme(name: "Drop-frame fixture")
+        let project = try state.createProject(name: "Drop-frame cuts", themeID: theme.id)
+        _ = try state.importFCPXMLTimeline(projectID: project.id, expectedRevision: project.revision, timeline: timeline)
+        func grade(_ picture: FCPXMLPictureClip, exposure: Double) throws {
+            let clip = try state.clip(id: picture.clipInstanceID)
+            var recipe = try state.recipe(gradeID: clip.workingGradeID)
+            recipe.globalOps.exposureEV = exposure
+            _ = try state.commitManualGrade(projectID: project.id, expectedRevision: state.project(id: project.id).revision,
+                clipID: clip.id, baseGradeID: clip.workingGradeID, recipe: recipe)
+        }
+        try grade(pictures[0], exposure: -1)
+        try grade(pictures[1], exposure: 1)
+        let restored = try await state.rehydrateFCPXMLTimeline(projectID: project.id, validatingWith: dtd)
+        let current = try state.project(id: project.id)
+        let frozen = try FrozenEditorExport(timeline: restored, project: current, state: state,
+                                            requestedHandles: RationalTime(ticks: 1, timescale: 1)) { _ in nil }
+        let target = folder.appendingPathComponent("Returned timeline.fcpxmld", isDirectory: true)
+        let stage = try FCPXMLReturnBundleStage(destination: target)
+        defer { try? stage.discard() }
+        let job = try state.beginFCPXMLReturnExport(projectID: current.id, expectedRevision: current.revision,
+                                                   plan: frozen.plan, stage: stage, dependencies: frozen.dependencyDigests)
+        try grade(pictures[0], exposure: 1)
+        let changed = try state.clip(id: pictures[0].clipInstanceID).workingGradeID
+        let output = try await frozen.render(in: stage, renderer: ColorRenderer(), validatingWith: dtd)
+        try state.completeFCPXMLReturnExport(job, bundle: output)
+        let cuts = try CanonicalJSON.decode(FCPXMLReturnManifest.self, from: output.manifest).occurrences
+        guard cuts.count == 2, cuts[0].binding.gradeID != changed, cuts.map(\.binding) == frozen.plan.bindings,
+              cuts[0].binding.handles.exportRange == (try RationalRange(start: pictureTime(0), end: pictureTime(35))),
+              cuts[1].binding.handles.exportRange == (try RationalRange(start: pictureTime(7), end: pictureTime(70))),
+              cuts.map(\.frameCount) == [35, 63], cuts.compactMap({ $0.linkedAudio?.samples }) == [56_056, 100_901],
+              try state.jobState(job) == .succeeded, try VideoMedia.sourceIdentity(source.url).digest == source.sha256 else {
+            throw ContractError.invalid("The returned drop-frame cuts changed the frozen grades, handles or PCM coverage.")
+        }
+        let dark = try await firstFrameMean(target.appendingPathComponent(cuts[0].replacementMediaURL.relativePath))
+        let bright = try await firstFrameMean(target.appendingPathComponent(cuts[1].replacementMediaURL.relativePath))
+        guard bright > dark + 0.1 else {
+            throw ContractError.invalid("The later working-grade edit changed the frozen replacement.")
+        }
+        try state.verifyIntegrity()
+        print("Final Cut drop-frame return passed: two frozen grades, exact one-second handles and whole-frame ranges, and distinct graded pictures.")
+        print("Decoded encoded-RGB means: frozen shadows \(dark), frozen highlights \(bright).")
         print(target.path)
     }
 
