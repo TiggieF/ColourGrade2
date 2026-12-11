@@ -1,4 +1,5 @@
 """Test the package byte-verification command with a small bundle."""
+from copy import deepcopy
 import hashlib
 import importlib.util
 import json
@@ -146,6 +147,89 @@ class PackageProvenanceTests(unittest.TestCase):
             ):
                 with self.subTest(dependency=dependency), self.assertRaisesRegex(ValueError, reason):
                     PROVENANCE.bundled_native_loads(app, {loader: [dependency]}, {})
+
+    def test_probe_digest_uses_native_canonical_json(self):
+        probe = {"id": "render_cpu", "status": "validated_experimental", "testedBitDepth": 16,
+                 "explanation": "One / two\n", "preservesAlpha": True, "evidence": {"\ue000": "x", "😀": "y"}}
+        canonical = ('{"evidence":{"😀":"y","":"x"},"explanation":"One / two\\n","id":"render_cpu",'
+                     '"preservesAlpha":true,"status":"validated_experimental","testedBitDepth":16}')
+        self.assertEqual(PROVENANCE.probe_digest(probe), hashlib.sha256(canonical.encode()).hexdigest())
+
+    def test_capability_snapshot_verifies_probes_declarations_and_worker(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app = Path(temporary)
+            snapshot_path = app / PROVENANCE.CAPABILITY_PATH
+            snapshot_path.parent.mkdir(parents=True)
+            source = b"worker implementation\n"
+            source_hash = hashlib.sha256(source)
+            worker_digest = hashlib.sha256(
+                b"services/analysis/themegrade_worker/__init__.py\0" + source_hash.digest()
+            ).hexdigest()
+            build = {"buildID": "a" * 64, "sourceTreeDirty": False, "commit": "b" * 40, "workerVersion": worker_digest}
+            (snapshot_path.parent / "BuildInfo.json").write_bytes(PROVENANCE.json_bytes(build))
+            info = {"CFBundleShortVersionString": "0.1.0", "CFBundleVersion": "1"}
+            schema = {"databaseSchemaVersion": 3, "engineVersions": ["tg-color-1"], "schemaVersions": ["1.0.0"]}
+            worker = {"protocol": "1.0.0", "implementation_sha256": worker_digest}
+            statuses = dict.fromkeys(("still_png16_srgb", "still_jpeg_srgb", "png8_still_import", "tiff_still_import",
+                                      "lut_cube_global", "render_cpu", "render_metal", "prores422_video_import",
+                                      "master_prores422hq_709", "review_h264_709", "hevc_main_main10",
+                                      "fcpxml_editor_replacements"), "unavailable")
+            statuses.update(still_png16_srgb="validated_experimental", anthropic_messages_v1="installed_unvalidated")
+            probes = [{"id": name, "status": status, "explanation": "Fixture", "evidence": {}}
+                      for name, status in statuses.items()]
+            scopes = ["srgb_display_v1"]
+            probes[0].update(colorProfile=scopes[0], evidence={"pixel_sha256": "f" * 64})
+
+            def digests(records):
+                return {probe["id"]: hashlib.sha256(
+                    json.dumps(probe, sort_keys=True, separators=(",", ":")).encode()
+                ).hexdigest() for probe in records}
+
+            snapshot = {
+                **{key: build[key] for key in ("buildID", "commit", "sourceTreeDirty")}, **schema,
+                "application": "ThemeGrade", "schemaVersion": "1.0.0", "probeVersion": "tg-native-media-probe-1",
+                "appVersion": "0.1.0", "build": "1", "deploymentTarget": "macOS 14.0 arm64",
+                "osVersion": "14.0", "osBuild": "fixture-os", "machineModel": "fixture-machine",
+                "hostProfiles": [], "optionalModels": [], "workerVersions": worker,
+                "supportedExportPresets": ["still_png16_srgb"], "enabledProfiles": scopes, "enabledCodecs": ["png16"],
+                "probes": probes, "testReportDigests": digests(probes),
+            }
+            worker_path = PROVENANCE.WORKER_PACKAGE_PATH
+            manifest = {"build": build, "target": {"minimumMacOS": "14.0", "architecture": "arm64"},
+                        "capabilities": {"path": PROVENANCE.CAPABILITY_PATH, **schema},
+                        "components": {"themegrade-worker": {"bundlePaths": [worker_path], "version": worker_digest}},
+                        "bundleFiles": {worker_path + "/__init__.py": {"kind": "file", "sha256": source_hash.hexdigest()}}}
+
+            def audit(candidate, inventory=manifest):
+                data = PROVENANCE.json_bytes(candidate)
+                snapshot_path.write_bytes(data)
+                inventory["bundleFiles"][PROVENANCE.CAPABILITY_PATH] = {"sha256": hashlib.sha256(data).hexdigest()}
+                return PROVENANCE.verify_native_capabilities(app, inventory, info)
+
+            observed = audit(snapshot)
+            self.assertEqual(observed["workerVersions"], worker)
+            self.assertEqual(observed["workerSourceFileCount"], 1)
+            self.assertEqual(observed["probeStatuses"], statuses)
+            self.assertEqual(observed["testReportDigests"], snapshot["testReportDigests"])
+
+            for key, value, reason in (
+                ("enabledCodecs", ["png16", "hevc"], "enabledCodecs"),
+                ("supportedExportPresets", ["review_h264_709"], "supportedExportPresets"),
+                ("hostProfiles", ["fcpxml_1_10_cuts_v1"], "unverified hosts"),
+                ("buildID", "c" * 64, "differs from the build"),
+                ("testReportDigests", {}, "probe identifiers or digests"),
+            ):
+                with self.subTest(key=key), self.assertRaisesRegex(ValueError, reason):
+                    audit({**snapshot, key: value})
+            bogus = deepcopy(snapshot)
+            bogus["probes"][0]["status"] = "release_supported"
+            bogus["testReportDigests"] = digests(bogus["probes"])
+            with self.assertRaisesRegex(ValueError, "Unsupported development capability status"):
+                audit(bogus)
+            replacement = deepcopy(manifest)
+            replacement["bundleFiles"][worker_path + "/__init__.py"]["sha256"] = "d" * 64
+            with self.assertRaisesRegex(ValueError, "worker facts"):
+                audit(snapshot, replacement)
 
 
 if __name__ == "__main__":

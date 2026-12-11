@@ -61,6 +61,14 @@ visible as supporting source. The linkage check covers static load commands
 and image-local runpaths. Runtime loading and licence clearance each require
 separate evidence.
 
+The `capabilitySnapshot` section binds the sealed native capability report to
+the build, deployment target, schema versions and inventoried Python worker.
+The audit hashes each probe in its canonical form and derives the codec,
+profile and export-preset declarations from the passing probes. It rejects
+claims of release support, verified editor hosts or verified optional models
+in the development snapshot. The report preserves the machine and OS recorded
+by the packaged probe.
+
 The package is ad-hoc signed for local development. Distribution identity,
 notarization, clean-machine installation, minimum-target runtime, release
 migration/rollback, and release redistribution decisions remain pending.

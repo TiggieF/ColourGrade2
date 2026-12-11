@@ -22,6 +22,9 @@ import zipfile
 
 MANIFEST_PATH = "Contents/Resources/third_party_manifest.json"
 MAIN_EXECUTABLE = "Contents/MacOS/ThemeGrade"
+CAPABILITY_PATH = "Contents/Resources/NativeCapabilities.json"
+WORKER_PACKAGE_PATH = "Contents/XPCServices/AnalysisHost.xpc/Contents/Resources/Analysis/themegrade_worker"
+WORKER_SOURCE_PATH = "services/analysis/themegrade_worker"
 MANIFEST_EXCLUSIONS = {MANIFEST_PATH, MAIN_EXECUTABLE, "Contents/_CodeSignature",
                        "Contents/_CodeSignature/CodeResources"}
 MACH_O_MAGIC = {bytes.fromhex(value) for value in (
@@ -489,6 +492,114 @@ def component_notice_evidence(components, files):
     return evidence
 
 
+def unique_json_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Repeated JSON field in a packaged capability record")
+    return fields
+
+
+def probe_digest(probe):
+    # CapabilityProbe fields are strings, a small integer, a boolean and a
+    # string map. CanonicalJSON orders object keys by UTF-16 code units.
+    text_fields = {"id", "status", "explanation", "encoder", "decoder", "hardwarePath", "colorProfile"}
+    optional = {"encoder", "decoder", "hardwarePath", "colorProfile", "testedBitDepth", "preservesAlpha"}
+    required = {"id", "status", "explanation", "evidence"}
+    if (not isinstance(probe, dict) or not required <= probe.keys() or probe.keys() - required - optional
+            or any(not isinstance(probe[key], str) for key in text_fields & probe.keys())
+            or ("testedBitDepth" in probe and
+                (type(probe["testedBitDepth"]) is not int or not 1 <= probe["testedBitDepth"] <= 64))
+            or ("preservesAlpha" in probe and type(probe["preservesAlpha"]) is not bool)
+            or not isinstance(probe["evidence"], dict)
+            or any(not isinstance(value, str) for value in probe["evidence"].values())):
+        raise ValueError("Invalid packaged capability probe")
+
+    def ordered(mapping):
+        return {key: mapping[key] for key in sorted(mapping, key=lambda key: key.encode("utf-16-be"))}
+
+    canonical = json.dumps(ordered({**probe, "evidence": ordered(probe["evidence"])}),
+                           ensure_ascii=False, separators=(",", ":")).encode()
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def verify_native_capabilities(app, manifest, info):
+    build = json.loads((app / "Contents/Resources/BuildInfo.json").read_bytes(), object_pairs_hook=unique_json_fields)
+    snapshot = json.loads((app / CAPABILITY_PATH).read_bytes(), object_pairs_hook=unique_json_fields)
+    recorded = manifest["capabilities"]
+    target = manifest["target"]
+    if (recorded["path"] != CAPABILITY_PATH or build != manifest["build"]
+            or any(build[key] != snapshot[key] for key in ("buildID", "commit", "sourceTreeDirty"))
+            or snapshot["schemaVersion"] != "1.0.0" or snapshot["probeVersion"] != "tg-native-media-probe-1"
+            or snapshot["application"] != "ThemeGrade" or snapshot["appVersion"] != info["CFBundleShortVersionString"]
+            or snapshot["build"] != info["CFBundleVersion"]
+            or snapshot["deploymentTarget"] != f"macOS {target['minimumMacOS']} {target['architecture']}"
+            or any(snapshot[key] != recorded[key]
+                   for key in ("schemaVersions", "engineVersions", "databaseSchemaVersion"))):
+        raise ValueError("Packaged capability snapshot differs from the build or manifest")
+
+    worker_paths = sorted(Path(path) for path in manifest["bundleFiles"]
+                          if path.startswith(WORKER_PACKAGE_PATH + "/") and path.endswith(".py"))
+    worker = hashlib.sha256()
+    for path in worker_paths:
+        file = manifest["bundleFiles"][path.as_posix()]
+        digest = file.get("sha256", "")
+        if file["kind"] != "file" or not re.fullmatch("[0-9a-f]{64}", digest):
+            raise ValueError(f"Invalid inventoried worker source: {path}")
+        relative = Path(WORKER_SOURCE_PATH) / path.relative_to(WORKER_PACKAGE_PATH)
+        worker.update(relative.as_posix().encode() + b"\0")
+        worker.update(bytes.fromhex(digest))
+    worker_record = manifest["components"]["themegrade-worker"]
+    worker_facts = {"protocol": "1.0.0", "implementation_sha256": worker.hexdigest()}
+    if (not worker_paths or worker_record["bundlePaths"] != [WORKER_PACKAGE_PATH]
+            or worker_record["version"] != build["workerVersion"]
+            or build["workerVersion"] != worker_facts["implementation_sha256"]
+            or snapshot["workerVersions"] != worker_facts):
+        raise ValueError("Packaged capability worker facts differ from the inventoried worker")
+
+    codecs = {"png16": "still_png16_srgb", "png8": "png8_still_import", "jpeg": "still_jpeg_srgb",
+              "tiff": "tiff_still_import", "prores422": "prores422_video_import",
+              "prores422hq": "master_prores422hq_709", "h264": "review_h264_709", "hevc": "hevc_main_main10"}
+    presets = ["still_png16_srgb", "still_jpeg_srgb", "master_prores422hq_709", "review_h264_709", "lut_cube_global"]
+    unverified = {"hevc_main_main10": "unavailable", "anthropic_messages_v1": "installed_unvalidated",
+                  "fcpxml_editor_replacements": "unavailable"}
+    probe_ids = set(codecs.values()) | set(presets) | set(unverified) | {"render_cpu", "render_metal"}
+    digests = {}
+    probes = {}
+    for probe in snapshot["probes"]:
+        digest = probe_digest(probe)
+        identifier = probe["id"]
+        if identifier in probes:
+            raise ValueError(f"Repeated packaged capability probe: {identifier}")
+        if (probe["status"] not in {"unavailable", "installed_unvalidated", "validated_experimental"}
+                or (identifier in unverified and probe["status"] != unverified[identifier])
+                or (probe["status"] == "validated_experimental" and not probe["evidence"])):
+            raise ValueError(f"Unsupported development capability status: {identifier}")
+        probes[identifier] = probe
+        digests[identifier] = digest
+    if probes.keys() != probe_ids or digests != snapshot["testReportDigests"]:
+        raise ValueError("Packaged capability probe identifiers or digests differ from the snapshot")
+    if snapshot["hostProfiles"] != [] or snapshot["optionalModels"] != []:
+        raise ValueError("The development capability snapshot declares unverified hosts or models")
+
+    passed = {name for name, probe in probes.items() if probe["status"] == "validated_experimental"}
+    declarations = {
+        "enabledCodecs": [name for name, probe in codecs.items() if probe in passed],
+        "enabledProfiles": sorted({probes[name]["colorProfile"] for name in passed if "colorProfile" in probes[name]}),
+        "supportedExportPresets": [preset for preset in presets if preset in passed],
+    }
+    for name, expected in declarations.items():
+        if snapshot[name] != expected:
+            raise ValueError(f"The packaged capability declaration {name} differs from the passing probes")
+    if set(declarations["enabledProfiles"]) - {"srgb_display_v1", "rec709_bt1886_zero_black_v1"}:
+        raise ValueError("The development capability snapshot declares an unknown colour profile")
+    return {"path": CAPABILITY_PATH, "sha256": manifest["bundleFiles"][CAPABILITY_PATH]["sha256"],
+            "probeVersion": snapshot["probeVersion"],
+            "probeHost": {key: snapshot[key] for key in ("osVersion", "osBuild", "machineModel")},
+            "probeStatuses": {name: probe["status"] for name, probe in probes.items()},
+            "testReportDigests": digests, "workerVersions": worker_facts, "workerSourceFileCount": len(worker_paths),
+            **declarations}
+
+
 def audit_distribution(app, catalog, report):
     manifest = verify_manifest(app)
     files, catalogue_digest = verify_checksums(app, catalog)
@@ -520,9 +631,11 @@ def audit_distribution(app, catalog, report):
             "secureTimestampListed": "Timestamp" in fields, "entitlementKeys": sorted(actual),
         }
 
-    declared = plistlib.loads((app / "Contents/Info.plist").read_bytes())["LSMinimumSystemVersion"]
+    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    declared = info["LSMinimumSystemVersion"]
     if declared != manifest["target"]["minimumMacOS"]:
         raise ValueError("The bundle and its manifest declare different macOS minimums")
+    capability_snapshot = verify_native_capabilities(app, manifest, info)
     vtool = tool_output("/usr/bin/xcrun", "--find", "vtool")
     native_linkage = manifest["linkedNativeLibraries"]
     compare_files(dict.fromkeys(mach_o_files(app, files)), dict.fromkeys(native_linkage))
@@ -554,6 +667,7 @@ def audit_distribution(app, catalog, report):
         "signatures": signatures, "declaredMinimumMacOS": declared, "arm64MachOTargets": targets,
         "bundledNativeLoads": bundled_native_loads(app, native_linkage, files),
         "componentNotices": component_notice_evidence(manifest["components"], files),
+        "capabilitySnapshot": capability_snapshot,
         "componentRedistributionReviewPending": pending, "recordedReleaseChecks": manifest["releaseChecks"],
     }))
 
