@@ -177,3 +177,25 @@ run, including tracking and review, took 367.02 seconds and reached
 915,439,616 bytes maximum resident size. Source and binary digests, the
 independent report and native traces are in integration
 `.build/evidence/customer-release-checkpoint/exact-spatial-extended/`.
+
+### Fifteen-minute spatial export workload
+
+Start from a completed six-second extended run. The verifier creates a new
+library copy, relinks the saved clip to a byte-identical fixture copy and
+retains the original reviewed mask and recipe digests.
+
+```sh
+python3 tools/verify-spatial-uhd.py /path/to/ThemeGrade.app .build/spatial-uhd-soak \
+  --soak-from .build/spatial-uhd-extended
+```
+
+After one warm-up master, the native app runs successive frozen ProRes HQ
+exports for at least 900 monotonic seconds. `run.log` records each export
+completion, timing and thermal endpoints. `workflow/thermal-soak.json`
+keeps the native trace. `independent.json` records power at the start and
+end, compares median export times in the first and last thirds and binds
+every timed master to its exported digest. It also checks exact frame
+intervals and luma in the first, midpoint and last timed masters. The run
+retains approximately 3 GB of output media locally and uses the six-second
+source throughout. The 60-second spatial export and companion editor scenario
+remain separate workloads.

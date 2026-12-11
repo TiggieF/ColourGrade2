@@ -99,13 +99,32 @@ enum SpatialVideoBenchmark {
         let exports: [ExportRun]
     }
 
+    private struct TimedExport: Encodable {
+        let name: String
+        let completedSeconds: Double
+        let export: ExportRun
+    }
+
+    private struct SoakReport: Encodable {
+        let sourceSHA256: String
+        let frameIndexSHA256: String
+        let recipeSHA256: String
+        let maskManifestSHA256: [String]
+        let activeLayerCountPerSourceFrame: [Int]
+        let minimumSeconds: Double
+        let elapsedSeconds: Double
+        let warmup: ExportRun
+        let exports: [TimedExport]
+    }
+
     static func run(mode: Mode = .timing) -> Never {
         let args = ProcessInfo.processInfo.arguments
         Task {
             do {
                 let workload = mode == .timing && args.count == 5 ? UHDWorkload(rawValue: args[4]) : nil
-                guard args.count == 4 || workload != nil else {
-                    throw ContractError.invalid("Supply a source and an empty output folder, with optional --continuous-uhd or --extended-uhd for the spatial benchmark.")
+                let soak = mode == .timing && args.count == 6 && args[4] == "--soak-uhd"
+                guard args.count == 4 || workload != nil || soak else {
+                    throw ContractError.invalid("Supply a source and an empty output folder. Spatial options are --continuous-uhd, --extended-uhd or --soak-uhd LIBRARY.")
                 }
                 let root = URL(fileURLWithPath: args[3], isDirectory: true)
                 try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -117,6 +136,11 @@ enum SpatialVideoBenchmark {
                 try FileManager.default.createDirectory(at: fixtureDirectory, withIntermediateDirectories: false)
                 let fixture = fixtureDirectory.appendingPathComponent(input.lastPathComponent)
                 try FileManager.default.copyItem(at: input, to: fixture)
+                if soak {
+                    let prepared = URL(fileURLWithPath: args[5], isDirectory: true)
+                    try await verifyThermalSoak(fixture, root: root, prepared: prepared)
+                    exit(EXIT_SUCCESS)
+                }
                 if mode == .cache {
                     // Seed a valid padding box so a replacement can retain the exact byte length and track.
                     let handle = try FileHandle(forWritingTo: fixture)
@@ -299,6 +323,63 @@ enum SpatialVideoBenchmark {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(report).write(to: root.appendingPathComponent("continuous-uhd.json"), options: .atomic)
         print("Verified four reviewed moving layers on all \(frames.count) UHD frames, viewport replay, frozen ProRes and cancellation.")
+    }
+
+    private static func verifyThermalSoak(_ url: URL, root: URL, prepared: URL) async throws {
+        let source = try await VideoMedia.inspect(url)
+        let frames = source.frameIndex.samples
+        let frameDuration = try RationalTime(ticks: 1, timescale: 24)
+        guard source.orientation == 1, source.orientedWidth == 3840, source.orientedHeight == 2160,
+              frames.count == UHDWorkload.extended.frameCount, frames.allSatisfy({ $0.duration == frameDuration }) else {
+            throw ContractError.invalid("Use the verified six-second UHD/24 moving-region fixture.")
+        }
+
+        let library = root.appendingPathComponent("Library", isDirectory: true)
+        try FileManager.default.copyItem(at: prepared, to: library)
+        let app = Studio(root: library)
+        guard let state = app.coordinator, app.renderBackend == .metal, app.projects.count == 1, app.clips.count == 1,
+              let project = app.project, let clip = app.clip, let asset = app.asset, let recipe = app.recipe,
+              asset.sha256 == source.sha256, recipe.localLayers.count == 4 else {
+            throw ContractError.invalid("Use the matching verified library with one saved four-layer grade and Metal available.")
+        }
+        let range = source.frameIndex.coverage
+        let sourceRange = try RationalRange(start: RationalTime(range.start), end: RationalTime(range.end))
+        let plan = try state.freezeLocalGrade(gradeID: clip.workingGradeID, sourceRange: sourceRange)
+        let counts = try frames.map { try plan.samples(at: $0.pts, sampleIndex: $0.sampleIndex).count }
+        guard counts.allSatisfy({ $0 == 4 }) else {
+            throw ContractError.invalid("The sustained run requires four active reviewed layers in each source frame.")
+        }
+        _ = try state.relinkAsset(projectID: project.id, expectedRevision: project.revision, assetID: asset.id, url: url)
+        try app.refreshProject(choose: clip.id)
+        let video = VideoStudio(studio: app)
+        defer { video.close() }
+        video.reopenSelected()
+        try await wait("open the reviewed spatial grade", video: video) {
+            video.operation == nil && video.image != nil && !video.preparingPreview && !video.showingPreviousPreview
+        }
+
+        let warmup = try await export(video, source: source, root: root, name: "soak-warmup", mode: "soak_warmup")
+        let minimumSeconds = 900.0
+        let start = ContinuousClock.now
+        var exports: [TimedExport] = []
+        repeat {
+            let name = "soak-\(exports.count + 1)"
+            let run = try await export(video, source: source, root: root, name: name, mode: "sustained_spatial")
+            let elapsed = ms(start, .now) / 1_000
+            exports.append(TimedExport(name: name + ".mov", completedSeconds: elapsed, export: run))
+            let line = "\(name) at \(elapsed) s, export \(run.totalMS) ms, thermal \(run.thermalStart) to \(run.thermalEnd)\n"
+            FileHandle.standardOutput.write(Data(line.utf8))
+        } while (exports.last?.completedSeconds ?? 0) < minimumSeconds || exports.count < 3
+        guard let elapsed = exports.last?.completedSeconds else { throw ContractError.invalid("No sustained exports completed.") }
+        try state.verifyIntegrity()
+        let report = try SoakReport(sourceSHA256: source.sha256,
+            frameIndexSHA256: ContentDigest.sha256(CanonicalJSON.encode(source.frameIndex)),
+            recipeSHA256: ContentDigest.sha256(CanonicalJSON.encode(recipe)),
+            maskManifestSHA256: recipe.localLayers.map(\.maskRevisionDigest), activeLayerCountPerSourceFrame: counts,
+            minimumSeconds: minimumSeconds, elapsedSeconds: elapsed, warmup: warmup, exports: exports)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(report).write(to: root.appendingPathComponent("thermal-soak.json"), options: .atomic)
     }
 
     private static func approveContinuousLayers(

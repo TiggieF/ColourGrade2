@@ -11,6 +11,7 @@ import sys
 from contextlib import contextmanager
 from fractions import Fraction
 from pathlib import Path
+from statistics import median
 
 
 WIDTH, HEIGHT, FPS = 3840, 2160, 24
@@ -20,6 +21,7 @@ MOTION = ((600, 500, 12, -4), (3240, 500, -12, 4), (620, 1660, 14, -4), (3220, 1
 TURN_FRAMES = (47, 43, 41, 45)
 EXPOSURES = (0.5, -0.5, 0.75, -0.75)
 OPACITY = 0.75
+SOAK_SECONDS = 900
 
 
 def require(condition, message):
@@ -184,18 +186,22 @@ def run(bundle, evidence, frame_count=SHORT_FRAMES):
     extended = frame_count == EXTENDED_FRAMES
     command = ["/usr/bin/time", "-l", str(executable), "--benchmark-video-spatial",
                str(source), str(workflow), "--extended-uhd" if extended else "--continuous-uhd"]
-    with (evidence / "run.log").open("wb") as log:
+    measured_run(command, evidence / "run.log", 900 if extended else 300)
+    verify_run(bundle, evidence, frame_count)
+
+
+def measured_run(command, log_path, timeout):
+    with log_path.open("wb") as log:
         with subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, start_new_session=True) as benchmark:
             try:
-                status = benchmark.wait(timeout=900 if extended else 300)
+                status = benchmark.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
                 try:
                     os.killpg(benchmark.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
                 raise
-        require(status == 0, f"Native benchmark exited with status {status}. See {evidence / 'run.log'}.")
-    verify_run(bundle, evidence, frame_count)
+        require(status == 0, f"Native benchmark exited with status {status}. See {log_path}.")
 
 
 def verify_run(bundle, evidence, frame_count=SHORT_FRAMES):
@@ -238,14 +244,87 @@ def verify_run(bundle, evidence, frame_count=SHORT_FRAMES):
     print(f"Independently verified exact UHD/24 intervals and four moving grades in {len(verified)} masters. Evidence: {evidence}")
 
 
+def power_status():
+    return subprocess.check_output(["/usr/bin/pmset", "-g", "ps"], text=True, timeout=10).strip()
+
+
+def verify_thermal_soak(bundle, evidence, checkpoint):
+    previous = json.loads((checkpoint / "independent.json").read_text())
+    prepared = json.loads((checkpoint / "workflow/continuous-uhd.json").read_text())
+    source = checkpoint / "MovingNeutralUHD.mp4"
+    require(prepared["trackingChunkStartsPerLayer"] == [[0, 63, 126]] * len(MOTION)
+            and prepared["sourceSHA256"] == previous["sourceSHA256"] == digest(source)
+            and len(previous["verifiedMasters"]) == 4, "The checkpoint must pass the extended UHD verifier.")
+    media_timing(source, master=False, frame_count=EXTENDED_FRAMES)
+    executable = bundle / "Contents/MacOS/ThemeGrade"
+    evidence.mkdir(parents=True)
+    workflow = evidence / "workflow"
+    command = ["/usr/bin/time", "-l", str(executable), "--benchmark-video-spatial", str(source), str(workflow),
+               "--soak-uhd", str(checkpoint / "workflow/Library")]
+    power_start = power_status()
+    measured_run(command, evidence / "run.log", 1800)
+    power_end = power_status()
+
+    report = json.loads((workflow / "thermal-soak.json").read_text())
+    bindings = ("sourceSHA256", "frameIndexSHA256", "recipeSHA256", "maskManifestSHA256", "activeLayerCountPerSourceFrame")
+    require(all(report[key] == prepared[key] for key in bindings), "The sustained run changed the verified spatial grade.")
+    require(report["minimumSeconds"] == SOAK_SECONDS and report["elapsedSeconds"] >= SOAK_SECONDS,
+            "The timed export workload did not run for 15 minutes.")
+    exports = report["exports"]
+    require(len(exports) >= 3 and exports[-1]["completedSeconds"] == report["elapsedSeconds"], "Incomplete thermal trace.")
+    previous_completion = 0
+    for index, entry in enumerate(exports, start=1):
+        name = f"soak-{index}.mov"
+        run = entry["export"]
+        require(entry["name"] == name and run["packedFrameCount"] == EXTENDED_FRAMES
+                and entry["completedSeconds"] > previous_completion and run["outputSHA256"] == digest(workflow / name),
+                f"Incomplete timed export or mismatched master: {name}")
+        previous_completion = entry["completedSeconds"]
+
+    midpoint = next(entry for entry in exports if entry["completedSeconds"] >= SOAK_SECONDS / 2)
+    selected = [entry["name"] for entry in (exports[0], midpoint, exports[-1])]
+    require(len(set(selected)) == 3, "Expected separate first, midpoint and last masters.")
+    copied_source = workflow / "Fixture" / source.name
+    require(digest(copied_source) == previous["sourceSHA256"], "The benchmark did not copy the verified source.")
+    verified = {name: verify_pixels(copied_source, workflow / name, EXTENDED_FRAMES) for name in selected}
+    third = len(exports) // 3
+    first_median = median(entry["export"]["totalMS"] for entry in exports[:third])
+    last_median = median(entry["export"]["totalMS"] for entry in exports[-third:])
+    result = {
+        "checkpointReportSHA256": digest(checkpoint / "workflow/continuous-uhd.json"),
+        "sourceSHA256": report["sourceSHA256"],
+        "executableSHA256": digest(executable),
+        "bundledBuildInfo": json.loads((bundle / "Contents/Resources/BuildInfo.json").read_text()),
+        "nativeReport": "workflow/thermal-soak.json",
+        "powerBefore": power_start,
+        "powerAfter": power_end,
+        "timedSeconds": report["elapsedSeconds"],
+        "publishedMasters": len(exports),
+        "firstThirdMedianExportMS": first_median,
+        "lastThirdMedianExportMS": last_median,
+        "lastThirdDriftPercent": 100 * (last_median / first_median - 1),
+        "verifiedMasters": verified,
+    }
+    (evidence / "independent.json").write_text(json.dumps(result, indent=2) + "\n")
+    print(f"Verified {report['elapsedSeconds']:.2f}s of continuous four-layer UHD export. Evidence: {evidence}")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
     parser.add_argument("evidence", type=Path)
-    parser.add_argument("--extended", action="store_true", help="Verify six seconds and assemble three tracked chunks per layer.")
+    workload = parser.add_mutually_exclusive_group()
+    workload.add_argument("--extended", action="store_true", help="Verify six seconds and assemble three tracked chunks per layer.")
+    workload.add_argument("--soak-from", type=Path, metavar="CHECKPOINT",
+                          help="Sustain UHD export for 15 minutes using a passed --extended evidence directory.")
     arguments = parser.parse_args()
     try:
-        frames = EXTENDED_FRAMES if arguments.extended else SHORT_FRAMES
-        run(arguments.bundle.resolve(strict=True), arguments.evidence.resolve(), frames)
+        bundle = arguments.bundle.resolve(strict=True)
+        evidence = arguments.evidence.resolve()
+        if arguments.soak_from:
+            verify_thermal_soak(bundle, evidence, arguments.soak_from.resolve(strict=True))
+        else:
+            frames = EXTENDED_FRAMES if arguments.extended else SHORT_FRAMES
+            run(bundle, evidence, frames)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         sys.exit(str(exc))
