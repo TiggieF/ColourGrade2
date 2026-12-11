@@ -4,6 +4,7 @@ import ThemeGradeContracts
 import SwiftUI
 import ThemeGradeMasks
 import ThemeGradePersistence
+import ThemeGradePlanning
 
 extension VideoStudio {
     var manualMaskFrame: ManualMaskFrame? { manualMaskFrame(at: sample) }
@@ -204,11 +205,13 @@ final class VideoMaskEditor {
         }
     }
 
-    func track(in video: VideoStudio, tracked: VideoTrackedMaskEditor) {
+    func track(in video: VideoStudio, tracked: VideoTrackedMaskEditor, worker suppliedWorker: WorkerClient? = nil,
+               chunkFrameLimit: Int = 7_200) {
         guard !hasDrawing, video.readyForMaskDrawing, let frame, video.manualMaskFrame == frame,
               let mask = selectedMask, mask.reviewState == .approved, mask.featherRadius == 0,
               let source = video.source, let project = video.project, let clip = video.studio.clip,
-              let state = video.studio.coordinator, let worker = video.studio.worker, worker.hasMaskTrackingRuntime else { return }
+              let state = video.studio.coordinator, let worker = suppliedWorker ?? video.studio.worker,
+              worker.hasMaskTrackingRuntime else { return }
         do {
             let index = source.frameIndex
             let range: RationalRange
@@ -244,12 +247,18 @@ final class VideoMaskEditor {
             video.launchOperation(status: "Tracking frames \(frames.lowerBound + 1)–\(frames.upperBound)…") { video, operation in
                 let chunks: [SavedTrackedMask]
                 do {
-                    chunks = try await VideoMaskTracking.run(request, state: state, worker: worker)
+                    chunks = try await VideoMaskTracking.run(request, state: state, worker: worker, chunkFrameLimit: chunkFrameLimit)
+                    try video.checkOperation(operation)
                 } catch {
-                    if (try? video.checkOperation(operation)) != nil { tracked.load(in: video, force: true) }
+                    if let current = video.manualMaskFrame, video.project?.id == project.id,
+                       current.clipID == frame.clipID, current.mappingID == frame.mappingID,
+                       current.sourceAssetID == frame.sourceAssetID, current.sourceMediaDigest == frame.sourceMediaDigest,
+                       current.frameIndexDigest == frame.frameIndexDigest {
+                        // Earlier chunks may have committed before a continuation stopped.
+                        tracked.load(in: video, force: true)
+                    }
                     throw error
                 }
-                try video.checkOperation(operation)
                 tracked.load(in: video, force: true)
                 tracked.select(chunks.first { $0.priorManifestDigest == request.priorManifestDigest }?.revisionID, in: video)
                 let spanCount = chunks.reduce(0) { $0 + $1.reviewSpans.count }

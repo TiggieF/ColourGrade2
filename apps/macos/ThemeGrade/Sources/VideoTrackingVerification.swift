@@ -176,7 +176,7 @@ enum VideoTrackingVerification {
                                        destination: root.appending(path: "assembled-mask-master.mov"))
         print("approved chunks assembled one exact five-frame VFR mask, reopened through portable import, and rendered a local ProRes master")
         print("sequential tracking preserved exact forward and backward VFR boundaries across reopen and portable import")
-        print("a cancelled continuation preserved its earlier proposal for resume, and an uncertain boundary stopped further jobs")
+        print("a cancelled continuation left its earlier proposal visible for review and resume, and an uncertain boundary stopped further jobs")
         if portableTransfer {
             try await VideoPortableTransferVerification.prepare(in: root, state: reopened, projectID: project.id,
                                                                clipID: clip.id, source: source)
@@ -404,28 +404,62 @@ enum VideoTrackingVerification {
     private static func verifyContinuationRecovery(_ request: VideoMaskTracking.Request, root: URL,
                                                    worker: WorkerClient) async throws {
         let cancellation = CancelSecondCapture()
-        let state = try ProjectCoordinator(root: root, faultInjector: cancellation.inject)
+        let studio = Studio(root: root, persistenceFault: cancellation.inject,
+                            acquireMetalRenderer: { try ColorRenderer(backend: .cpu) })
+        guard let state = studio.coordinator else { throw ContractError.invalid("Could not reopen the tracking library.") }
         let before = try state.trackedMasks(projectID: request.projectID, frame: request.anchor)
-        do {
-            _ = try await VideoMaskTracking.run(request, state: state, worker: worker, chunkFrameLimit: 2)
-            throw ContractError.invalid("The tracking continuation ignored cancellation.")
-        } catch is CancellationError {
-            let reopened = try ProjectCoordinator(root: root)
-            let prior = Set(before.map(\.id))
-            let after = try reopened.trackedMasks(projectID: request.projectID, frame: request.anchor).filter { !prior.contains($0.id) }
-            guard after.map(\.id) == [request.revisionID],
-                  let checkpoint = try reopened.trackedMaskChunk(projectID: request.projectID, clipID: request.clip.id,
-                                                                 regionID: request.regionID, revisionID: request.revisionID),
-                  try reopened.jobState(checkpoint.job) == .succeeded else {
-                throw ContractError.invalid("Cancellation did not keep exactly the previously committed chunk.")
-            }
-            let retry = VideoMaskTracking.Request(projectID: request.projectID, expectedRevision: request.expectedRevision,
-                clip: request.clip, anchor: request.anchor, regionID: request.regionID, priorManifestDigest: request.priorManifestDigest,
-                sourceRange: request.sourceRange, revisionID: UUIDv7.make())
-            let resumed = try await VideoMaskTracking.run(retry, state: reopened, worker: worker, chunkFrameLimit: 2)
-            try verifyBoundaries(resumed, expected: [[2, 3], [3, 4], [4, 5], [5, 6], [6, 7]], state: reopened)
-            guard resumed.first == checkpoint else { throw ContractError.invalid("Resume replaced its saved checkpoint.") }
+        studio.selectProject(request.projectID)
+        studio.selectClip(request.clip.id)
+        let video = VideoStudio(studio: studio)
+        video.reopenSelected()
+        await video.operation?.value
+        video.seek(request.anchor.sampleIndex)
+        await video.frameTask?.value
+        guard video.readyForMaskDrawing, video.manualMaskFrame == request.anchor, let source = video.source,
+              let start = source.frameIndex.samples.firstIndex(where: { $0.pts == request.sourceRange.start }),
+              let end = source.frameIndex.samples.firstIndex(where: { $0.pts == request.sourceRange.end }),
+              let selected = before.first(where: { $0.frameRange.contains(request.anchor.sampleIndex) }) else {
+            throw ContractError.invalid(video.issue ?? "Could not show the tracked range in the video workspace.")
         }
+        video.rangeStart = start
+        video.rangeStartWasSet = true
+        video.rangeEnd = end
+        let drawing = VideoMaskEditor()
+        drawing.load(request.anchor, from: video)
+        drawing.selectedID = request.regionID
+        guard drawing.selectedMask?.manifestDigest == request.priorManifestDigest else {
+            throw ContractError.invalid("The tracking editor did not reopen the approved anchor.")
+        }
+        let tracked = VideoTrackedMaskEditor()
+        tracked.load(in: video)
+        tracked.select(selected.id, in: video)
+        let selection = tracked.selection
+        let focus = video.focusGeneration
+        cancellation.watch(video)
+        drawing.track(in: video, tracked: tracked, worker: worker, chunkFrameLimit: 2)
+        guard let operation = video.operation else { throw ContractError.invalid("The tracking editor did not start.") }
+        await operation.value
+
+        let reopened = try ProjectCoordinator(root: root)
+        let prior = Set(before.map(\.id))
+        let after = try reopened.trackedMasks(projectID: request.projectID, frame: request.anchor).filter { !prior.contains($0.id) }
+        guard video.status == "Cancelled", after.count == 1, let first = after.first,
+              let checkpoint = try reopened.trackedMaskChunk(projectID: request.projectID, clipID: request.clip.id,
+                                                             regionID: request.regionID, revisionID: first.id),
+              try reopened.jobState(checkpoint.job) == .succeeded else {
+            throw ContractError.invalid(video.issue ?? "Cancellation did not keep exactly the previously committed chunk.")
+        }
+        guard tracked.revisions.filter({ !prior.contains($0.id) }).map(\.id) == [checkpoint.revisionID],
+              tracked.selectedID == selected.id, tracked.selection == selection, video.focusGeneration == focus,
+              video.manualMaskFrame == request.anchor else {
+            throw ContractError.invalid("The committed tracking chunk was unavailable to review after cancellation.")
+        }
+        let retry = VideoMaskTracking.Request(projectID: request.projectID, expectedRevision: request.expectedRevision,
+            clip: request.clip, anchor: request.anchor, regionID: request.regionID, priorManifestDigest: request.priorManifestDigest,
+            sourceRange: request.sourceRange, revisionID: UUIDv7.make())
+        let resumed = try await VideoMaskTracking.run(retry, state: reopened, worker: worker, chunkFrameLimit: 2)
+        try verifyBoundaries(resumed, expected: [[2, 3], [3, 4], [4, 5], [5, 6], [6, 7]], state: reopened)
+        guard resumed.first == checkpoint else { throw ContractError.invalid("Resume replaced its saved checkpoint.") }
     }
 
     private static func verifyUncertainBoundary(_ request: VideoMaskTracking.Request, state: ProjectCoordinator,
@@ -460,14 +494,23 @@ enum VideoTrackingVerification {
     private final class CancelSecondCapture: @unchecked Sendable {
         private let lock = NSLock()
         private var captures = 0
+        private var cancel: (@Sendable () -> Void)?
+
+        @MainActor func watch(_ video: VideoStudio) {
+            lock.withLock {
+                cancel = { [weak video] in
+                    DispatchQueue.main.sync { MainActor.assumeIsolated { video?.cancel() } }
+                }
+            }
+        }
 
         func inject(_ checkpoint: PersistenceCheckpoint) {
             guard checkpoint == .afterTrackingCapture else { return }
-            let isSecond = lock.withLock {
+            let action = lock.withLock {
                 captures += 1
-                return captures == 2
+                return captures == 2 ? cancel : nil
             }
-            if isSecond { withUnsafeCurrentTask { $0?.cancel() } }
+            action?()
         }
     }
 
