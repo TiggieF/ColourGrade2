@@ -6,10 +6,11 @@ import ThemeGradeCore
 import ThemeGradeMasks
 import ThemeGradeMedia
 import ThemeGradePersistence
+import ThemeGradePlanning
 
 @MainActor
 enum SpatialVideoBenchmark {
-    enum Mode { case timing, cache, pressure }
+    enum Mode { case timing, cache, pressure, continuousUHD }
 
     private struct PreviewSample: Encodable {
         let requestToSourceReadyMS: Double
@@ -71,11 +72,29 @@ enum SpatialVideoBenchmark {
         let exports: [String: [ExportRun]]
     }
 
+    private struct ContinuousReport: Encodable {
+        let sourceSHA256: String
+        let sourceWidth: Int
+        let sourceHeight: Int
+        let sourceFrames: Int
+        let frameIndexSHA256: String
+        let recipeSHA256: String
+        let maskManifestSHA256: [String]
+        let activeLayerCountPerSourceFrame: [Int]
+        let modelAssignmentSamples: [Int]
+        let modelAssignments: [PreviewSample]
+        let displayPresentationMeasured = false
+        let exports: [ExportRun]
+    }
+
     static func run(mode: Mode = .timing) -> Never {
         let args = ProcessInfo.processInfo.arguments
         Task {
             do {
-                guard args.count == 4 else { throw ContractError.invalid("Supply a source and an empty output folder.") }
+                let continuous = mode == .timing && args.count == 5 && args[4] == "--continuous-uhd"
+                guard args.count == 4 || continuous else {
+                    throw ContractError.invalid("Supply a source and an empty output folder, with optional --continuous-uhd for the spatial benchmark.")
+                }
                 let root = URL(fileURLWithPath: args[3], isDirectory: true)
                 try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
                 guard try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty else {
@@ -93,7 +112,7 @@ enum SpatialVideoBenchmark {
                     _ = try handle.seekToEnd()
                     try handle.write(contentsOf: Data([0, 0, 0, 9, 102, 114, 101, 101, 0]))
                 }
-                guard let report = try await exercise(fixture, root: root, mode: mode) else {
+                guard let report = try await exercise(fixture, root: root, mode: continuous ? .continuousUHD : mode) else {
                     if mode == .cache {
                         print("Verified preview cache isolation, linked source recovery controls, and exact saved spatial replay.")
                     }
@@ -119,7 +138,13 @@ enum SpatialVideoBenchmark {
     private static func exercise(_ url: URL, root: URL, mode: Mode) async throws -> Report? {
         let source = try await VideoMedia.inspect(url)
         let samples = source.frameIndex.samples
-        guard source.orientedWidth == 1600, source.orientedHeight == 960, samples.count == 6 else {
+        if mode == .continuousUHD {
+            let frameDuration = try RationalTime(ticks: 1, timescale: 24)
+            guard source.orientation == 1, source.orientedWidth == 3840, source.orientedHeight == 2160,
+                  samples.count == 48, samples.allSatisfy({ $0.duration == frameDuration }) else {
+                throw ContractError.invalid("Use the 48-frame UHD/24 moving-region fixture.")
+            }
+        } else if source.orientedWidth != 1600 || source.orientedHeight != 960 || samples.count != 6 {
             throw ContractError.invalid("Use the 1600 × 960 six-frame spatial verification fixture.")
         }
         let library = root.appendingPathComponent("Library", isDirectory: true)
@@ -143,6 +168,12 @@ enum SpatialVideoBenchmark {
         video.reopenSelected()
         try await wait("open a matching preview", video: video) {
             video.operation == nil && video.image != nil && !video.preparingPreview && !video.showingPreviousPreview
+        }
+        if mode == .continuousUHD {
+            try await verifyContinuousUHD(video, state: state, source: source, root: root,
+                                         index: index, original: original,
+                                         sourceRange: try RationalRange(start: RationalTime(range.start), end: RationalTime(range.end)))
+            return nil
         }
         let target = 1
         _ = try await measurePreview(video, sample: target) { video.seek(target) }
@@ -204,6 +235,105 @@ enum SpatialVideoBenchmark {
             spatialSampleIndex: target, spatialSamplesPerExport: 1, backend: "metal", displayPresentationMeasured: false,
             failureCount: lockedReuse ? 0 : 1, exportedLockRegionMaxChannelDelta: inside, exportedOutsideRegionMaxChannelDelta: outside,
             previews: ["local": local, "locked": locked], exports: ["local": localExports, "locked": lockedExports])
+    }
+
+    private static func verifyContinuousUHD(_ video: VideoStudio, state: ProjectCoordinator, source: VideoSource,
+                                            root: URL, index: Data, original: RecipeV1,
+                                            sourceRange: RationalRange) async throws {
+        let frames = source.frameIndex.samples
+        guard let project = video.project, let clip = video.clip, let anchor = video.manualMaskFrame,
+              anchor.sampleIndex == 0 else {
+            throw ContractError.invalid("The first UHD mask anchor is unavailable.")
+        }
+        let identityPreview = try imageDigest(video.image)
+        let worker = WorkerClient(root: root.appendingPathComponent("WorkerStaging"), appBundle: .main)
+        var recipe = original
+        recipe.localLayers = try await approveContinuousLayers(state, source: source, project: project,
+            clip: clip, anchor: anchor, sourceRange: sourceRange, worker: worker)
+        let stored = try state.commitManualGrade(projectID: project.id, expectedRevision: state.project(id: project.id).revision,
+            clipID: clip.id, baseGradeID: clip.workingGradeID, recipe: recipe, label: "Four reviewed moving layers")
+        guard let gradeID = stored.gradeID else { throw ContractError.invalid("The UHD spatial grade was not saved.") }
+
+        let plan = try state.freezeLocalGrade(gradeID: gradeID, sourceRange: sourceRange)
+        let counts = try frames.map { try plan.samples(at: $0.pts, sampleIndex: $0.sampleIndex).count }
+        guard counts.allSatisfy({ $0 == 4 }) else {
+            throw ContractError.invalid("Every UHD frame must use four frozen local layers.")
+        }
+        try video.studio.refreshProject(choose: clip.id)
+        let targets = [0, 23, 47, 12, 0]
+        var assignments = [try await measurePreview(video, sample: 0) { video.synchronizeGrade() }]
+        let gradedPreview = try imageDigest(video.image)
+        for target in targets.dropFirst() {
+            assignments.append(try await measurePreview(video, sample: target) { video.seek(target) })
+        }
+        guard gradedPreview != identityPreview, try imageDigest(video.image) == gradedPreview,
+              video.clip?.workingGradeID == gradeID else {
+            throw ContractError.invalid("The UHD spatial preview did not replay its saved grade on the same source sample.")
+        }
+
+        var exports = try await repeatedExports(video, source: source, root: root, name: "continuous")
+        exports.append(try await export(video, source: source, root: root, name: "continuous-playback", mode: "concurrent_playback"))
+        exports.append(try await export(video, source: source, root: root, name: "continuous-cancel", mode: "cancel_after_progress"))
+        try state.verifyIntegrity()
+        let report = try ContinuousReport(sourceSHA256: source.sha256, sourceWidth: source.orientedWidth,
+            sourceHeight: source.orientedHeight, sourceFrames: frames.count, frameIndexSHA256: ContentDigest.sha256(index),
+            recipeSHA256: ContentDigest.sha256(CanonicalJSON.encode(recipe)),
+            maskManifestSHA256: recipe.localLayers.map(\.maskRevisionDigest), activeLayerCountPerSourceFrame: counts,
+            modelAssignmentSamples: targets, modelAssignments: assignments, exports: exports)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(report).write(to: root.appendingPathComponent("continuous-uhd.json"), options: .atomic)
+        print("Verified four reviewed moving layers on all 48 UHD frames, viewport replay, frozen ProRes and cancellation.")
+    }
+
+    private static func approveContinuousLayers(
+        _ state: ProjectCoordinator, source: VideoSource, project: ProjectRecord, clip: ClipRecord,
+        anchor: ManualMaskFrame, sourceRange: RationalRange, worker: WorkerClient
+    ) async throws -> [LocalLayerV1] {
+        // The fixture places four textured rectangles on these exact source-pixel centers.
+        let centers = [(600.0, 500.0), (3240.0, 500.0), (620.0, 1660.0), (3220.0, 1660.0)]
+        let exposures = [0.5, -0.5, 0.75, -0.75]
+        let viewport = MaskViewRect(x: 0, y: 0, width: 3840, height: 2160)
+        var layers: [LocalLayerV1] = []
+        for (index, center) in centers.enumerated() {
+            let (x, y) = center
+            let box = try ManualMaskEdit(operation: .add, shape: .box(
+                from: MaskPoint(x: (x - 272) / 3840, y: (y - 192) / 2160),
+                to: MaskPoint(x: (x + 272) / 3840, y: (y + 192) / 2160)))
+            let label = "Moving region \(index + 1)"
+            _ = try state.saveManualMask(projectID: project.id, expectedRevision: state.project(id: project.id).revision,
+                frame: anchor, label: label, edits: [box], viewport: viewport, previewSourceURL: source.url)
+            guard let seed = try state.manualMasks(projectID: project.id, frame: anchor).first(where: { $0.label == label }) else {
+                throw ContractError.invalid("Missing UHD seed for \(label).")
+            }
+            _ = try state.reviewMaskRevision(projectID: project.id, expectedRevision: state.project(id: project.id).revision,
+                frame: anchor, regionID: seed.id, priorManifestDigest: seed.manifestDigest,
+                sourceRange: seed.sourceRange, previewSourceURL: source.url)
+            guard let reviewedSeed = try state.manualMasks(projectID: project.id, frame: anchor)
+                .first(where: { $0.id == seed.id && $0.reviewState == .approved }) else {
+                throw ContractError.invalid("Missing reviewed UHD seed for \(label).")
+            }
+            let request = VideoMaskTracking.Request(projectID: project.id,
+                expectedRevision: try state.project(id: project.id).revision, clip: clip, anchor: anchor, regionID: seed.id,
+                priorManifestDigest: reviewedSeed.manifestDigest, sourceRange: sourceRange, revisionID: UUIDv7.make())
+            let chunks = try await VideoMaskTracking.run(request, state: state, worker: worker)
+            guard chunks.count == 1, let chunk = chunks.first, chunk.sourceRange == sourceRange else {
+                throw ContractError.invalid("Expected one full-range tracking chunk for \(label).")
+            }
+            let review = try state.reviewMaskRevision(projectID: project.id,
+                expectedRevision: state.project(id: project.id).revision, frame: anchor, regionID: seed.id,
+                priorManifestDigest: chunk.manifestDigest, sourceRange: sourceRange, previewSourceURL: source.url)
+            guard let approved = try state.trackedMasks(projectID: project.id, frame: anchor)
+                .first(where: { $0.id == review.maskRevisionID }), approved.frameRange == 0..<source.frameIndex.samples.count,
+                approved.bundle.samples.allSatisfy({ $0.visibility == .visible }),
+                Set(approved.bundle.samples.map(\.maskBlobSHA256)).count > 1 else {
+                throw ContractError.invalid("Expected reviewed visible moving coverage on every frame for \(label).")
+            }
+            layers.append(LocalLayerV1(id: UUIDv7.make(), maskTrackID: approved.bundle.maskTrackID,
+                maskRevisionDigest: approved.manifestDigest, sourceRange: approved.sourceRange, opacity: 0.75,
+                ops: OpsV1(exposureEV: exposures[index], saturation: 1.15)))
+        }
+        return layers
     }
 
     private static func approveLayers(

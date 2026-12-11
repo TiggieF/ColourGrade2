@@ -110,3 +110,34 @@ The seek workload cycles through twelve frames and does not establish
 a cold OS-cache result. These runs do not measure physical presentation,
 sustained spatial load or memory pressure. Logs and source digests are in
 integration `.build/evidence/p4-capability-integrated/perf-preview.TKPXm1/`.
+
+## Continuous four-layer UHD grading
+
+Run the automated check with a tracking-enabled bundle, Python 3 and FFmpeg
+with the `libx264` encoder. The output directory must be new.
+
+```sh
+python3 tools/verify-spatial-uhd.py /path/to/ThemeGrade.app .build/spatial-uhd-run
+```
+
+The verifier creates a two-second 3840 × 2160 Rec.709 H.264 clip at 24 fps.
+The four textured regions move independently throughout all 48 samples. The
+native benchmark creates seed masks, tracks them using the packaged worker,
+approves the full fixture range and freezes four layers at 75% opacity with
+nonidentity exposure and saturation. It requires distinct moving mask data
+and four active layers throughout the frame index. It measures five viewport
+model assignments, renders three ProRes HQ masters, renders another master
+while playback processes all 48 samples and cancels a fifth export in flight.
+
+FFprobe verifies the dimensions, Rec.709 tags, 10-bit ProRes HQ format and
+every exact frame interval of each published master. An independent FFmpeg
+decode checks each moving region's luma against the expected linear-light
+exposure blend at its known trajectory. Four trailing probes and one fixed
+probe per frame confirm that the background retains its source luma.
+`independent.json`, `workflow/continuous-uhd.json` and `run.log` record the
+source and output digests, pixel errors, timings and process memory figures.
+
+The synthetic two-second workload covers continuous regional grading and
+export/playback overlap at UHD resolution. Sustained spatial throughput,
+editor integration under load, representative customer footage and physical
+display presentation still need separate evidence.
