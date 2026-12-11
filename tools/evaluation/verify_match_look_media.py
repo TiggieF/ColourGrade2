@@ -169,8 +169,13 @@ def verify(bundle, root):
                 "The input format or rotation tag does not match the fixture.")
     expected_duration = sum((duration for _, duration in source_timing), Fraction(0))
     audio = stereo_pcm(source_video, expected_duration)
+    require(len(audio) == expected_duration * 48_000 * 6, "The source must have continuous PCM through its last frame.")
+    source_gray = np.frombuffer(decode(source_video, "gray"), dtype=np.uint8).reshape(-1, 160, 96).astype(np.int16)
     expected_alpha = np.repeat(np.repeat(np.array([[65535, 32768], [0, 49152]]), 23, axis=0), 36, axis=1)
     expected_alpha = np.rot90(expected_alpha, -1)
+    level = 12_000 + np.arange(72) * 230 + np.arange(46)[:, None] * 120
+    expected_rgb = np.rot90(np.stack((level, level + 4_000, level + 11_000), axis=-1), -1)
+    visible = expected_alpha > 0
     rows = []
     for method, routes in (("baseline", PAIRINGS), ("enhanced", (*PAIRINGS, "video-selected-shots"))):
         for route in routes:
@@ -194,7 +199,10 @@ def verify(bundle, root):
                 pixels = png_pixels(output, (46, 72))
                 error = int(np.abs(pixels[:, :, 3].astype(np.int32) - expected_alpha).max())
                 require(error <= 1, f"Transparency changed or orientation is wrong in {directory}.")
-                row["max_alpha_error_codes"] = error
+                delta = np.abs(pixels[visible, :3].astype(np.int32) - expected_rgb[visible]).max(axis=-1)
+                changed = np.count_nonzero(delta > 655)
+                require(changed > delta.size / 4, f"The still export lacks the fitted colour change in {directory}.")
+                row.update(max_alpha_error_codes=error, visible_pixels_changed_by_more_than_one_percent=changed)
             else:
                 output = directory / "matched.mov"
                 stream, timing = probe_video(output)
@@ -207,7 +215,9 @@ def verify(bundle, root):
                 gray = np.frombuffer(decode(output, "gray"), dtype=np.uint8).reshape(-1, 160, 96)
                 require(picture_codes(gray, 160, 96, 90) == list(range(24)), f"Wrong ordered source pictures in {directory}.")
                 require(stereo_pcm(output, expected_duration) == audio, f"Stereo PCM changed in {directory}.")
-                row.update(pictures=len(timing), stereo_samples=len(audio) // 6)
+                changed = np.count_nonzero(np.abs(gray.astype(np.int16) - source_gray) > 8)
+                require(changed > gray.size / 4, f"The video export lacks the fitted colour change in {directory}.")
+                row.update(pictures=len(timing), stereo_samples=len(audio) // 6, samples_changed_by_more_than_eight_luma_codes=changed)
             require(hash_file(output) == row["export_sha256"], f"Export receipt changed in {directory}.")
             rows.append(row)
     refusal_digest = verify_unknown_profile_refusal(root, executable, source_still, reference_still, source_video, reference_video)
