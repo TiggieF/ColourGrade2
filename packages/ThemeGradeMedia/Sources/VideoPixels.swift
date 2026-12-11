@@ -2,6 +2,26 @@ import CoreVideo
 import Dispatch
 import Foundation
 
+func forEachVideoRowBatch(height: Int, _ work: @Sendable (Range<Int>) -> Void) throws {
+    let rowsPerWorker = 32
+    let workers = min(8, ProcessInfo.processInfo.activeProcessorCount, (height + rowsPerWorker - 1) / rowsPerWorker)
+    let rowsPerBatch = rowsPerWorker * workers
+    for first in stride(from: 0, to: height, by: rowsPerBatch) {
+        try Task.checkCancellation()
+        let remaining = min(rowsPerBatch, height - first)
+        let chunks = (remaining + rowsPerWorker - 1) / rowsPerWorker
+        if chunks == 1 {
+            work(first..<first + remaining)
+        } else {
+            DispatchQueue.concurrentPerform(iterations: chunks) { chunk in
+                let start = first + chunk * rowsPerWorker
+                work(start..<min(start + rowsPerWorker, first + remaining))
+            }
+        }
+    }
+    try Task.checkCancellation()
+}
+
 public struct VideoOutputGeometry: Sendable {
     public let width: Int
     public let height: Int
@@ -96,8 +116,9 @@ public enum VideoOutputPixels {
         if high, w == sourceWidth, h == sourceHeight, xScale == 1, yScale == 1, w.isMultiple(of: 2) {
             try linear.withUnsafeBufferPointer { pixels in
                 guard let source = pixels.baseAddress else { throw VideoMediaError.read("The rendered video frame is empty.") }
-                try ProResRows(source: source, luma: luma, chroma: chroma, width: w,
-                              lumaStride: lumaStride, chromaStride: chromaStride).pack(height: h)
+                let output = ProResRows(source: source, luma: luma, chroma: chroma, width: w,
+                                        lumaStride: lumaStride, chromaStride: chromaStride)
+                try forEachVideoRowBatch(height: h) { output.pack($0) }
             }
         } else {
             for row in stride(from: 0, to: h, by: vertical) {
@@ -143,27 +164,7 @@ public enum VideoOutputPixels {
         let lumaStride: Int
         let chromaStride: Int
 
-        func pack(height: Int) throws {
-            let rowsPerWorker = 32
-            let workers = min(8, ProcessInfo.processInfo.activeProcessorCount, (height + rowsPerWorker - 1) / rowsPerWorker)
-            let rowsPerBatch = rowsPerWorker * workers
-            for first in stride(from: 0, to: height, by: rowsPerBatch) {
-                try Task.checkCancellation()
-                let remaining = min(rowsPerBatch, height - first)
-                let chunks = (remaining + rowsPerWorker - 1) / rowsPerWorker
-                if chunks == 1 {
-                    pack(first..<first + remaining)
-                } else {
-                    DispatchQueue.concurrentPerform(iterations: chunks) { chunk in
-                        let start = first + chunk * rowsPerWorker
-                        pack(start..<min(start + rowsPerWorker, first + remaining))
-                    }
-                }
-            }
-            try Task.checkCancellation()
-        }
-
-        private func pack(_ rows: Range<Int>) {
+        func pack(_ rows: Range<Int>) {
             for row in rows {
                 let input = source.advanced(by: row * width * 4)
                 let yPlane = luma.advanced(by: row * lumaStride).assumingMemoryBound(to: UInt16.self)

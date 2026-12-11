@@ -124,6 +124,65 @@ final class VideoDecodeTests: XCTestCase {
         XCTAssertEqual(actual, (0..<1024).map { Float(Double($0 - 64) / 876) })
     }
 
+    func testLargeRotatedTenBitFrameMatchesTheScalarChromaOracle() throws {
+        let width = 274
+        let height = 42
+        func luma(_ x: Int, _ y: Int) -> Int { (37 * x + 53 * y) % 1024 }
+        func chroma(_ x: Int, _ y: Int, _ channel: Int) -> Int {
+            (61 * x + 101 * y + 113 * channel) % 1024
+        }
+        let buffer = try makeBuffer(width: width, height: height,
+                                    format: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange) { pixels in
+            let yPlane = try XCTUnwrap(CVPixelBufferGetBaseAddressOfPlane(pixels, 0))
+            let uvPlane = try XCTUnwrap(CVPixelBufferGetBaseAddressOfPlane(pixels, 1))
+            let yStride = CVPixelBufferGetBytesPerRowOfPlane(pixels, 0)
+            let uvStride = CVPixelBufferGetBytesPerRowOfPlane(pixels, 1)
+            for y in 0..<height {
+                for x in 0..<width {
+                    yPlane.storeBytes(of: UInt16(luma(x, y)) << 6, toByteOffset: y * yStride + x * 2, as: UInt16.self)
+                }
+            }
+            for y in 0..<(height / 2) {
+                for x in 0..<(width / 2) {
+                    let offset = y * uvStride + x * 4
+                    uvPlane.storeBytes(of: UInt16(chroma(x, y, 0)) << 6, toByteOffset: offset, as: UInt16.self)
+                    uvPlane.storeBytes(of: UInt16(chroma(x, y, 1)) << 6, toByteOffset: offset + 2, as: UInt16.self)
+                }
+            }
+            CVBufferSetAttachment(pixels, kCVImageBufferChromaLocationTopFieldKey,
+                                  kCVImageBufferChromaLocation_Center, .shouldPropagate)
+        }
+        let decoded = try VideoMedia.decode(buffer, orientation: 8)
+        XCTAssertEqual(decoded.count, width * height * 4)
+        guard decoded.count == width * height * 4 else { return }
+        func expectedChroma(_ x: Int, _ y: Int, _ channel: Int) -> Double {
+            let u = min(Double(width / 2 - 1), max(0, (Double(x) - 0.5) / 2))
+            let v = min(Double(height / 2 - 1), max(0, (Double(y) - 0.5) / 2))
+            let left = Int(u), right = Int(ceil(u))
+            let top = Int(v), bottom = Int(ceil(v))
+            let fx = u - Double(left), fy = v - Double(top)
+            let rows = Double(chroma(left, top, channel)) * (1 - fx) + Double(chroma(right, top, channel)) * fx
+            let next = Double(chroma(left, bottom, channel)) * (1 - fx) + Double(chroma(right, bottom, channel)) * fx
+            return (rows * (1 - fy) + next * fy - 512) / 896
+        }
+        for row in 0..<width {
+            for column in 0..<height {
+                let x = width - 1 - row, y = column
+                let yp = Double(luma(x, y) - 64) / 876
+                let cb = expectedChroma(x, y, 0), cr = expectedChroma(x, y, 1)
+                let expected = SIMD4(Float(yp + 1.5748 * cr),
+                                     Float(yp - 0.1873242729306488 * cb - 0.4681242729306488 * cr),
+                                     Float(yp + 1.8556 * cb), 1)
+                let i = (row * height + column) * 4
+                let actual = SIMD4(decoded[i], decoded[i + 1], decoded[i + 2], decoded[i + 3])
+                guard actual == expected else {
+                    XCTFail("Unexpected rotated pixel at (\(column), \(row)): \(actual), expected \(expected)")
+                    return
+                }
+            }
+        }
+    }
+
     private func makeBars(_ bars: [YCbCr8], format: OSType) throws -> CVPixelBuffer {
         try makeBuffer(width: bars.count * barWidth, height: 2, format: format) { buffer in
             let luma = try XCTUnwrap(CVPixelBufferGetBaseAddressOfPlane(buffer, 0))

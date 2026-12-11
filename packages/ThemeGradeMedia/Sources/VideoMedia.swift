@@ -456,17 +456,6 @@ public enum VideoMedia {
         let chromaRow = CVPixelBufferGetBytesPerRowOfPlane(buffer, 1)
         let outWidth = orientation >= 5 ? height : width
         let outHeight = orientation >= 5 ? width : height
-        let step = high ? 4.0 : 1.0
-        let yOffset = full ? 0.0 : 16.0 * step
-        let yDiv = full ? (high ? 1023.0 : 255.0) : 219.0 * step
-        let cDiv = full ? (high ? 1023.0 : 255.0) : 224.0 * step
-        let cOffset = 128.0 * step
-        func code(_ plane: UnsafeMutableRawPointer, _ row: Int, _ col: Int, stride: Int) -> Double {
-            if high {
-                return Double(plane.load(fromByteOffset: row * stride + col * 2, as: UInt16.self) >> 6)
-            }
-            return Double(plane.load(fromByteOffset: row * stride + col, as: UInt8.self))
-        }
         let chromaWidth = CVPixelBufferGetWidthOfPlane(buffer, 1)
         let chromaHeight = CVPixelBufferGetHeightOfPlane(buffer, 1)
         let location = CVBufferCopyAttachment(buffer, kCVImageBufferChromaLocationTopFieldKey, nil) as? String
@@ -484,7 +473,7 @@ public enum VideoMedia {
         else if location.map(bottom.contains) == true { originY = 1 }
         else { originY = 0.5 }
         func chromaAxis(count: Int, chromaCount: Int, origin: Double, factor: Double)
-            -> [(lower: Int, upper: Int, fraction: Double)] {
+            -> [ChromaInterpolation] {
             (0..<count).map { position in
                 let coordinate = max(0, min(Double(chromaCount - 1), (Double(position) - origin) / factor))
                 let lower = Int(coordinate)
@@ -495,9 +484,53 @@ public enum VideoMedia {
         let vertical = chromaAxis(count: height, chromaCount: chromaHeight, origin: originY,
                                   factor: Double(verticalFactor))
 
+        let count = outWidth * outHeight * 4
+        let step = high ? 4.0 : 1.0
+        let fullRangeDivisor = high ? 1023.0 : 255.0
+        return try [Float](unsafeUninitializedCapacity: count) { rgba, initializedCount in
+            guard let output = rgba.baseAddress, count > 0 else { return }
+            let rows = VideoDecodeRows(yPlane: yPlane, chroma: chroma, output: output, yRow: yRow,
+                chromaRow: chromaRow, high: high, width: width, height: height, outWidth: outWidth,
+                orientation: orientation, horizontal: horizontal, vertical: vertical,
+                yOffset: full ? 0 : 16 * step, yDiv: full ? fullRangeDivisor : 219 * step,
+                cOffset: 128 * step, cDiv: full ? fullRangeDivisor : 224 * step)
+            try forEachVideoRowBatch(height: outHeight) { rows.decode($0) }
+            initializedCount = count
+        }
+    }
+
+    private typealias ChromaInterpolation = (lower: Int, upper: Int, fraction: Double)
+
+    // The input planes stay locked through the synchronous join. Workers
+    // initialize disjoint output rows while reading from the same two planes.
+    private struct VideoDecodeRows: @unchecked Sendable {
+        let yPlane: UnsafeRawPointer
+        let chroma: UnsafeRawPointer
+        let output: UnsafeMutablePointer<Float>
+        let yRow: Int
+        let chromaRow: Int
+        let high: Bool
+        let width: Int
+        let height: Int
+        let outWidth: Int
+        let orientation: Int
+        let horizontal: [ChromaInterpolation]
+        let vertical: [ChromaInterpolation]
+        let yOffset: Double
+        let yDiv: Double
+        let cOffset: Double
+        let cDiv: Double
+
         @inline(__always)
-        func sampleChroma(_ x: (lower: Int, upper: Int, fraction: Double),
-                          _ y: (lower: Int, upper: Int, fraction: Double), _ channel: Int) -> Double {
+        func code(_ plane: UnsafeRawPointer, _ row: Int, _ col: Int, stride: Int) -> Double {
+            if high {
+                return Double(plane.load(fromByteOffset: row * stride + col * 2, as: UInt16.self) >> 6)
+            }
+            return Double(plane.load(fromByteOffset: row * stride + col, as: UInt8.self))
+        }
+
+        @inline(__always)
+        func sampleChroma(_ x: ChromaInterpolation, _ y: ChromaInterpolation, _ channel: Int) -> Double {
             let left = 2 * x.lower + channel
             let right = 2 * x.upper + channel
             let top = code(chroma, y.lower, left, stride: chromaRow) * (1 - x.fraction)
@@ -507,33 +540,31 @@ public enum VideoMedia {
             return (top * (1 - y.fraction) + bottom * y.fraction - cOffset) / cDiv
         }
 
-        var rgba = [Float](repeating: 1, count: width * height * 4)
-        for y in 0..<outHeight {
-            try Task.checkCancellation()
-            for x in 0..<outWidth {
-                let sx: Int, sy: Int
-                switch orientation {
-                case 2: (sx, sy) = (width - 1 - x, y)
-                case 3: (sx, sy) = (width - 1 - x, height - 1 - y)
-                case 4: (sx, sy) = (x, height - 1 - y)
-                case 5: (sx, sy) = (y, x)
-                case 6: (sx, sy) = (y, height - 1 - x)
-                case 7: (sx, sy) = (width - 1 - y, height - 1 - x)
-                case 8: (sx, sy) = (width - 1 - y, x)
-                default: (sx, sy) = (x, y)
+        func decode(_ rows: Range<Int>) {
+            for y in rows {
+                let row = output.advanced(by: y * outWidth * 4)
+                for x in 0..<outWidth {
+                    let sx: Int, sy: Int
+                    switch orientation {
+                    case 2: (sx, sy) = (width - 1 - x, y)
+                    case 3: (sx, sy) = (width - 1 - x, height - 1 - y)
+                    case 4: (sx, sy) = (x, height - 1 - y)
+                    case 5: (sx, sy) = (y, x)
+                    case 6: (sx, sy) = (y, height - 1 - x)
+                    case 7: (sx, sy) = (width - 1 - y, height - 1 - x)
+                    case 8: (sx, sy) = (width - 1 - y, x)
+                    default: (sx, sy) = (x, y)
+                    }
+                    let yp = (code(yPlane, sy, sx, stride: yRow) - yOffset) / yDiv
+                    let cb = sampleChroma(horizontal[sx], vertical[sy], 0)
+                    let cr = sampleChroma(horizontal[sx], vertical[sy], 1)
+                    row.advanced(by: x * 4).initialize(to: Float(yp + 1.5748 * cr))
+                    row.advanced(by: x * 4 + 1).initialize(to: Float(yp - 0.1873242729306488 * cb - 0.4681242729306488 * cr))
+                    row.advanced(by: x * 4 + 2).initialize(to: Float(yp + 1.8556 * cb))
+                    row.advanced(by: x * 4 + 3).initialize(to: 1)
                 }
-                let yp = (code(yPlane, sy, sx, stride: yRow) - yOffset) / yDiv
-                let xWeights = horizontal[sx]
-                let yWeights = vertical[sy]
-                let cb = sampleChroma(xWeights, yWeights, 0)
-                let cr = sampleChroma(xWeights, yWeights, 1)
-                let i = (y * outWidth + x) * 4
-                rgba[i] = Float(yp + 1.5748 * cr)
-                rgba[i + 1] = Float(yp - 0.1873242729306488 * cb - 0.4681242729306488 * cr)
-                rgba[i + 2] = Float(yp + 1.8556 * cb)
             }
         }
-        return rgba
     }
 }
 
