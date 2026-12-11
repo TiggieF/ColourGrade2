@@ -48,3 +48,19 @@ mkdir "$trial/return"
 ```
 
 The edited source intervals are frames 1 through 5 and 36 through 40. The workspace's one-second handle request results in two renders of 35 and 63 frames after source-boundary clipping and whole-frame alignment. The two grades are frozen before a subsequent working edit. The independently decoded mono PCM matches the original 56,056 and 100,901 samples, respectively. The second movie presents only part of its final sample to end exactly on the picture clock and retains the whole sample in the PCM stream. Both replacements rebase their clip timecode while the sequence retains its drop-frame origin, cut offsets, marker and keyword.
+
+## Portable project and relative connected audio
+
+Use the 12-frame neutral 24 fps Rec.709 movie with one-hour timecode and 48 kHz mono PCM, and a separate one-second 48 kHz mono WAV. Set `SOURCE_MOV` and `CONNECTED_WAV` to those fixture paths.
+
+```sh
+trial="$(mktemp -d .build/editor-portable.XXXXXX)"
+"$THEMEGRADE_APP_BUNDLE/Contents/MacOS/ThemeGrade" --verify-final-cut-return \
+  "$trial" "$SOURCE_MOV" "$THEMEGRADE_TEST_FCPXML_DTD" "$CONNECTED_WAV" --portable-linked-audio
+recipient="$trial/Relocated Recipient"
+.build/venv/bin/python tools/verify-editor-interchange.py fcpxml \
+  "$recipient/Original material.fcpxmld/Info.fcpxml" "$recipient/Returned timeline.fcpxmld" \
+  "$THEMEGRADE_TEST_FCPXML_DTD" > "$trial/independent.json"
+```
+
+The check moves the editor input and a ThemeGrade project with its included picture original, then opens the project in a fresh recipient library. The recipient renders from its own digest-named movie. A return attempt without authorization refuses to publish the relative audio link, and reauthorization refuses an audio file with the same length and different bytes. Reauthorizing the relocated input with the exact audio allows publication. The returned XML resolves the connected audio to that file and keeps its source trim and timeline anchor. The two picture replacements retain distinct grades and each preserves the exact 12,000 linked PCM samples. This is a same-host development check. Final Cut import and re-export remain open.

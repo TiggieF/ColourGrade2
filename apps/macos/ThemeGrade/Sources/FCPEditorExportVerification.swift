@@ -8,12 +8,24 @@ import ThemeGradePersistence
 
 @MainActor
 enum FCPEditorExportVerification {
+    private enum SimulatedCrash: Error { case afterRename }
+
+    private struct Recipient {
+        let state: ProjectCoordinator
+        let library: URL
+        let originalBundle: URL?
+        let folder: URL
+        let source: URL
+        let mediaRoots: [URL]
+    }
+
     static func run() -> Never {
         let arguments = ProcessInfo.processInfo.arguments
         Task {
             do {
-                guard (5...6).contains(arguments.count) else {
-                    throw ContractError.invalid("Supply a scratch directory, a timecoded Rec.709/PCM fixture, and the reviewed Apple DTD. Optionally add a connected-audio fixture, --rotated-stereo or --drop-frame.")
+                let portableAudio = arguments.count == 7 && arguments[6] == "--portable-linked-audio"
+                guard (5...6).contains(arguments.count) || portableAudio else {
+                    throw ContractError.invalid("Supply a scratch directory, a timecoded Rec.709/PCM fixture, and the reviewed Apple DTD. Optionally add a connected-audio fixture, --rotated-stereo or --drop-frame. Add --portable-linked-audio after a connected-audio fixture to check portable replay.")
                 }
                 let root = URL(filePath: arguments[2])
                 let fixture = URL(filePath: arguments[3])
@@ -23,8 +35,9 @@ enum FCPEditorExportVerification {
                     exit(EXIT_SUCCESS)
                 }
                 let rotatedStereo = arguments.last == "--rotated-stereo"
-                let connectedAudio = arguments.count == 6 && !rotatedStereo ? URL(filePath: arguments[5]) : nil
-                try await verify(root: root, fixture: fixture, dtdURL: dtdURL, connectedAudio: connectedAudio, rotatedStereo: rotatedStereo)
+                let connectedAudio = (arguments.count == 6 && !rotatedStereo) || portableAudio ? URL(filePath: arguments[5]) : nil
+                try await verify(root: root, fixture: fixture, dtdURL: dtdURL, connectedAudio: connectedAudio,
+                                 rotatedStereo: rotatedStereo, portableAudio: portableAudio)
                 exit(EXIT_SUCCESS)
             } catch {
                 FileHandle.standardError.write(Data(("Final Cut return verification failed: " + error.localizedDescription + "\n").utf8))
@@ -35,25 +48,23 @@ enum FCPEditorExportVerification {
         fatalError("Final Cut verification run loop exited.")
     }
 
-    private static func verify(root: URL, fixture: URL, dtdURL: URL, connectedAudio: URL?, rotatedStereo: Bool) async throws {
+    private static func verify(root: URL, fixture: URL, dtdURL: URL, connectedAudio: URL?,
+                               rotatedStereo: Bool, portableAudio: Bool) async throws {
         let folder = root.resolvingSymlinksInPath().standardizedFileURL
         let library = folder.appendingPathComponent("Library")
-        let source = try await VideoMedia.inspect(fixture.resolvingSymlinksInPath().standardizedFileURL)
         let dtd = try FCPXMLDTD(bytes: Data(contentsOf: dtdURL))
-        let sampleRate = rotatedStereo ? 44_100 : 48_000
-        let channels = rotatedStereo ? 2 : 1
-        guard source.frameIndex.samples.count == 12, !source.frameIndex.isVariableFrameRate,
-              source.frameIndex.samples.first?.duration == (try RationalTime(ticks: 1, timescale: 24)),
-              source.audio?.sampleRate == sampleRate, source.audio?.channels == channels,
-              !rotatedStereo || source.orientation >= 5 else {
-            throw ContractError.invalid("Use a 12-frame, 24 fps fixture with one-hour timecode and the requested orientation and PCM layout.")
-        }
+        var pictureURL = fixture.resolvingSymlinksInPath().standardizedFileURL
         let originalBundle: URL?
         let audioURL: URL?
         if let connectedAudio {
             let bundle = folder.appendingPathComponent("Verification input.fcpxmld", isDirectory: true)
             let media = bundle.appendingPathComponent("Media", isDirectory: true)
             try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+            if portableAudio {
+                let pictureCopy = media.appendingPathComponent("Camera Original.mov")
+                try FileManager.default.copyItem(at: pictureURL, to: pictureCopy)
+                pictureURL = pictureCopy
+            }
             let local = media.appendingPathComponent(connectedAudio.lastPathComponent)
             try FileManager.default.copyItem(at: connectedAudio, to: local)
             originalBundle = bundle
@@ -62,9 +73,21 @@ enum FCPEditorExportVerification {
             originalBundle = nil
             audioURL = nil
         }
+        let source = try await VideoMedia.inspect(pictureURL)
+        let sampleRate = rotatedStereo ? 44_100 : 48_000
+        let channels = rotatedStereo ? 2 : 1
+        guard source.frameIndex.samples.count == 12, !source.frameIndex.isVariableFrameRate,
+              source.frameIndex.samples.first?.duration == (try RationalTime(ticks: 1, timescale: 24)),
+              source.audio?.sampleRate == sampleRate, source.audio?.channels == channels,
+              !rotatedStereo || source.orientation >= 5 else {
+            throw ContractError.invalid("Use a 12-frame, 24 fps fixture with one-hour timecode and the requested orientation and PCM layout.")
+        }
         let mediaRoots = [source.url, audioURL].compactMap { $0 }.map { $0.deletingLastPathComponent() }
         func sourceAttribute(_ url: URL) -> String {
-            url.absoluteString.replacingOccurrences(of: "&", with: "&amp;")
+            var components = URLComponents()
+            components.path = "Media/" + url.lastPathComponent
+            let reference = portableAudio ? components.percentEncodedPath : url.absoluteString
+            return reference.replacingOccurrences(of: "&", with: "&amp;")
                 .replacingOccurrences(of: "\"", with: "&quot;")
         }
         let connectedAsset = audioURL.map { url in
@@ -103,12 +126,14 @@ enum FCPEditorExportVerification {
         """.utf8)
         let input = originalBundle?.appendingPathComponent("Info.fcpxml") ?? folder.appendingPathComponent("Verification input.fcpxml")
         try originalXML.write(to: input, options: .withoutOverwriting)
-        let document = try FCPXMLPreflight.read(originalXML, authorizedMediaRoots: mediaRoots, validatingWith: dtd)
-        let timeline = try await FCPXMLTimelineMapper.map(document)
-        enum SimulatedCrash: Error { case afterRename }
-        let state = try ProjectCoordinator(root: library) { checkpoint in
-            if checkpoint == .afterEditorPublication { throw SimulatedCrash.afterRename }
+        let document: FCPXMLDocument
+        if portableAudio, let originalBundle {
+            document = try FCPXMLPreflight.read(contentsOf: originalBundle, validatingWith: dtd)
+        } else {
+            document = try FCPXMLPreflight.read(originalXML, authorizedMediaRoots: mediaRoots, validatingWith: dtd)
         }
+        let timeline = try await FCPXMLTimelineMapper.map(document)
+        let state = try publicationCoordinator(root: library)
         let theme = try state.createTheme(name: "Final Cut fixture")
         let project = try state.createProject(name: "Repeated cuts", themeID: theme.id)
         _ = try state.importFCPXMLTimeline(projectID: project.id, expectedRevision: project.revision, timeline: timeline)
@@ -122,39 +147,51 @@ enum FCPEditorExportVerification {
         }
         guard let first = pictures.first else { throw ContractError.invalid("The first cut is missing.") }
         let approvedMask = try applyFixtureMask(in: state, clipID: first.clipInstanceID, source: source)
-        let current = try state.project(id: project.id)
-        if audioURL != nil {
-            let reopened = try await state.rehydrateFCPXMLTimeline(projectID: project.id, validatingWith: dtd)
+        let delivery: Recipient
+        if portableAudio {
+            guard let originalBundle, let audioURL else {
+                throw ContractError.invalid("The portable case requires an original bundle with connected audio.")
+            }
+            delivery = try await restorePortableTimeline(state: state, projectID: project.id, source: source,
+                                                         audio: audioURL, bundle: originalBundle, root: folder, dtd: dtd)
+        } else {
+            delivery = Recipient(state: state, library: library, originalBundle: originalBundle, folder: folder,
+                                 source: source.url, mediaRoots: mediaRoots)
+        }
+        let receiver = delivery.state
+        let current = try receiver.project(id: project.id)
+        if audioURL != nil, !portableAudio {
+            let reopened = try await receiver.rehydrateFCPXMLTimeline(projectID: project.id, validatingWith: dtd)
             guard case .requiresRelink = reopened.document.assets["r3"]?.originalMedia else {
                 throw ContractError.invalid("Archived XML unexpectedly reauthorized original connected audio.")
             }
         }
-        let restored = try await state.rehydrateFCPXMLTimeline(projectID: project.id, validatingWith: dtd,
-                                                              authorizingOriginalBundle: originalBundle)
-        let frozen = try FrozenEditorExport(timeline: restored, project: current, state: state,
+        let restored = try await receiver.rehydrateFCPXMLTimeline(projectID: project.id, validatingWith: dtd,
+                                                                 authorizingOriginalBundle: delivery.originalBundle)
+        let frozen = try FrozenEditorExport(timeline: restored, project: current, state: receiver,
                                             requestedHandles: RationalTime(ticks: 1, timescale: 12)) { _ in nil }
         guard frozen.dependencyDigests.contains(approvedMask) else {
             throw ContractError.invalid("The Final Cut snapshot did not retain the approved local mask.")
         }
-        let target = folder.appendingPathComponent("Returned timeline.fcpxmld", isDirectory: true)
+        let target = delivery.folder.appendingPathComponent("Returned timeline.fcpxmld", isDirectory: true)
         let stage = try FCPXMLReturnBundleStage(destination: target)
         defer { try? stage.discard() }
-        let job = try state.beginFCPXMLReturnExport(projectID: project.id, expectedRevision: current.revision,
+        let job = try receiver.beginFCPXMLReturnExport(projectID: project.id, expectedRevision: current.revision,
                                                    plan: frozen.plan, stage: stage, dependencies: frozen.dependencyDigests)
         let renderer = try ColorRenderer()
         let file = try await frozen.render(in: stage, renderer: renderer, validatingWith: dtd)
         do {
-            try state.completeFCPXMLReturnExport(job, bundle: file)
+            try receiver.completeFCPXMLReturnExport(job, bundle: file)
             throw ContractError.invalid("Expected an interruption immediately after publishing the directory.")
         } catch SimulatedCrash.afterRename {}
-        guard try state.jobState(job) == .running else {
+        guard try receiver.jobState(job) == .running else {
             throw ContractError.invalid("The interrupted writer committed the job prematurely.")
         }
-        let reopened = try ProjectCoordinator(root: library)
+        let reopened = try ProjectCoordinator(root: delivery.library)
         guard try reopened.jobState(job) == .succeeded else {
             throw ContractError.invalid("The verified published bundle did not reconcile on reopen.")
         }
-        let returned = try FCPXMLPreflight.read(contentsOf: target, authorizedMediaRoots: mediaRoots, validatingWith: dtd)
+        let returned = try FCPXMLPreflight.read(contentsOf: target, authorizedMediaRoots: delivery.mediaRoots, validatingWith: dtd)
         let mapped = try await FCPXMLTimelineMapper.map(returned)
         let manifest = try CanonicalJSON.decode(FCPXMLReturnManifest.self, from: file.manifest)
         let cuts = manifest.occurrences
@@ -180,13 +217,14 @@ enum FCPEditorExportVerification {
               returned.sequence.spine.first?.metadata.map(\.start) == [
                 try RationalTime(ticks: 1, timescale: 24), try RationalTime(ticks: 1, timescale: 12)
               ],
-              try VideoMedia.sourceIdentity(source.url).digest == source.sha256 else {
+              try VideoMedia.sourceIdentity(delivery.source).digest == source.sha256 else {
             throw ContractError.invalid("The published return did not preserve the independent cuts, handle limits or linked audio.")
         }
         if audioURL != nil {
-            guard let old = timeline.spine.first?.connectedAudio.first, let new = mapped.spine.first?.connectedAudio.first,
+            guard let old = restored.spine.first?.connectedAudio.first, let new = mapped.spine.first?.connectedAudio.first,
                   old.timelineRange == new.timelineRange, old.xmlSourceRange == new.xmlSourceRange,
-                  returned.assets["r3"]?.originalMedia == document.assets["r3"]?.originalMedia,
+                  case let .authorizedLocal(_, originalURL) = old.asset.originalMedia,
+                  case let .authorizedLocal(_, returnedURL) = new.asset.originalMedia, originalURL == returnedURL,
                   manifest.connectedAudio.count == 1, manifest.connectedAudio.first?.needsRelink == false else {
                 throw ContractError.invalid("The connected audio's link, anchor or source trim changed in the returned timeline.")
             }
@@ -220,6 +258,69 @@ enum FCPEditorExportVerification {
         print("Approved local frame: inside \(insideMean), outside \(outsideMean).")
         print("Recovered a published bundle after interruption between the directory rename and SQLite completion.")
         print(target.path)
+    }
+
+    private static func publicationCoordinator(root: URL) throws -> ProjectCoordinator {
+        try ProjectCoordinator(root: root) { checkpoint in
+            if checkpoint == .afterEditorPublication { throw SimulatedCrash.afterRename }
+        }
+    }
+
+    private static func restorePortableTimeline(state: ProjectCoordinator, projectID: UUID, source: VideoSource,
+                                                audio: URL, bundle: URL, root: URL, dtd: FCPXMLDTD) async throws -> Recipient {
+        let projectBundle = root.appendingPathComponent("Portable project.themegrade")
+        _ = try state.exportProjectBundle(projectID: projectID, to: projectBundle, mediaPolicy: .includeSources)
+        let folder = root.appendingPathComponent("Relocated Recipient", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let relocated = folder.appendingPathComponent("Original material.fcpxmld", isDirectory: true)
+        try FileManager.default.moveItem(at: bundle, to: relocated)
+        let deliveredProject = folder.appendingPathComponent(projectBundle.lastPathComponent)
+        try FileManager.default.moveItem(at: projectBundle, to: deliveredProject)
+
+        let library = folder.appendingPathComponent("Recipient Library", isDirectory: true)
+        let recipient = try publicationCoordinator(root: library)
+        let imported = try recipient.importBundle(from: deliveredProject)
+        guard imported.projectID == projectID, imported.linkedAssetIDs.isEmpty,
+              !FileManager.default.fileExists(atPath: source.url.path) else {
+            throw ContractError.invalid("The recipient needs a relocated project with an included picture original.")
+        }
+        let unauthorized = try await recipient.rehydrateFCPXMLTimeline(projectID: projectID, validatingWith: dtd)
+        guard let managed = unauthorized.pictureSources["r2"]?.nativeSource,
+              managed.url.pathComponents.starts(with: library.appendingPathComponent("objects").pathComponents),
+              managed.url.lastPathComponent == source.sha256, managed.sha256 == source.sha256,
+              case let .requiresRelink(reference) = unauthorized.document.assets["r3"]?.originalMedia,
+              reference.hasPrefix("Media/") else {
+            throw ContractError.invalid("The recipient must resolve its own managed picture and require the original connected audio.")
+        }
+        try await refuseUnresolvedAudio(unauthorized, state: recipient, projectID: projectID, root: folder, dtd: dtd)
+
+        let decoy = folder.appendingPathComponent("Changed audio.fcpxmld", isDirectory: true)
+        try FileManager.default.copyItem(at: relocated, to: decoy)
+        let changedAudio = decoy.appendingPathComponent("Media").appendingPathComponent(audio.lastPathComponent)
+        var altered = try Data(contentsOf: changedAudio)
+        guard let last = altered.indices.last else { throw ContractError.invalid("The connected-audio fixture is empty.") }
+        altered[last] ^= 1
+        try altered.write(to: changedAudio)
+        do {
+            _ = try await recipient.rehydrateFCPXMLTimeline(projectID: projectID, validatingWith: dtd, authorizingOriginalBundle: decoy)
+            throw ContractError.invalid("The recipient accepted a connected-audio file with changed bytes.")
+        } catch PersistenceError.conflict(let detail) where detail.contains("original connected audio") {}
+        try recipient.verifyIntegrity()
+        print("Portable Final Cut replay used the recipient's managed picture and refused missing authorization and changed connected audio.")
+        return Recipient(state: recipient, library: library, originalBundle: relocated, folder: folder, source: managed.url,
+                         mediaRoots: [relocated.appendingPathComponent("Media"), managed.url.deletingLastPathComponent()])
+    }
+
+    private static func refuseUnresolvedAudio(_ timeline: FCPXMLTimeline, state: ProjectCoordinator, projectID: UUID,
+                                              root: URL, dtd: FCPXMLDTD) async throws {
+        let frozen = try FrozenEditorExport(timeline: timeline, project: state.project(id: projectID), state: state,
+                                            requestedHandles: RationalTime(ticks: 1, timescale: 12)) { _ in nil }
+        let stage = try FCPXMLReturnBundleStage(destination: root.appendingPathComponent("Unauthorized.fcpxmld"))
+        defer { try? stage.discard() }
+        do {
+            _ = try await frozen.render(in: stage, renderer: ColorRenderer(), validatingWith: dtd)
+            throw ContractError.invalid("The receiver prepared a return without reauthorizing relative connected audio.")
+        } catch let diagnostic as FCPXMLDiagnostic where diagnostic.kind == .mediaLocation && diagnostic.detail.contains("relative connected-audio") {}
     }
 
     private static func verifyDropFrame(root: URL, fixture: URL, dtdURL: URL) async throws {
