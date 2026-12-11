@@ -18,7 +18,7 @@ The offline comparison used two archived photos and frames 0, 22, 43 and 65 from
 On the aligned MODIS photo the baseline recovered −0.50 EV and the enhanced fitter chose −0.375 EV. With the bright band, both fitters chose the wrong magnitude or direction on the two photos. On all four perturbed Mars frames the baseline chose −0.125 EV and the enhanced fitter retained −0.50 EV. The video measurements come from one source group and one controlled perturbation. There were zero customer judgments. Perceptual preference, indoor and portrait performance, and generalisation to new creators remain unmeasured.
 
 ```sh
-.build/venv/bin/python tools/evaluation/match_look_exposure.py \
+PYTHONPATH=services/analysis .build/venv/bin/python tools/evaluation/match_look_exposure.py \
   --photo ../../.build/acceptance/apollo17-blue-marble.jpg \
   --photo ../../.build/acceptance/modis-blue-marble-2002.jpg \
   --video .build/evidence/p3-real-motion-native.DrvEGM/ingenuity-assumed-bt709.mp4 \
@@ -26,3 +26,17 @@ On the aligned MODIS photo the baseline recovered −0.50 EV and the enhanced fi
 ```
 
 The tool retains scoped derivative bytes and worker results with their digests. It uses FFmpeg to decode 160-pixel-wide proxies for the analytical comparison. The independent native export checks above use the packaged app's full-resolution output. Two fresh exposure runs produced identical reports, SHA-256 `7975c8ef059b11d81bbc452fb642a300eabe91e099a333ce1d564b886ccc40d8`. The first report is at `.build/evidence/match-look/living-content.WWrk4j/exposure-comparison-final/report.json`.
+
+## When the source and reference share a region
+
+The `--paired-regions` mode runs the same −0.50 EV test and adds the enhanced fitter with both selections set to the lower three quarters. The fixture determines this selection before fitting. It also adds three synthetic linear-RGB stills with interior, portrait and outdoor tonal distributions. Every route analyses the same inputs and selects the exposure facet alone.
+
+| Input with an unrelated bright band in the reference | Whole-image baseline within 0.15 EV | Whole-image enhanced within 0.15 EV | Paired regions within 0.15 EV |
+|---|---:|---:|---:|
+| Two archived photos | 0 of 2 | 0 of 2 | 2 of 2 |
+| Three synthetic stills | 0 of 3 | 1 of 3 | 3 of 3 |
+| Four frames from one Mars clip | 0 of 4 | 4 of 4 | 4 of 4 |
+
+All nine paired fits produced identical exposure and clipping measurements with and without the outside bright band. The second archived still retained a 0.125 EV error. The checks verified the exact region identity returned by the worker and exact preservation of unselected operations. This measures known corresponding content on proxies and analytical stills. Customer quality on real portraits, interiors and outdoor captures remains unmeasured.
+
+Run the command above with `--paired-regions` and a fresh output path. Two runs with FFmpeg 9.0.2 gave byte-identical reports with SHA-256 `1f2e10d35637cb42bd3ebeebf9756228fb661a968188374285d7fe70a2180a9e`. The report is at `.build/evidence/match-look/paired-exposure.ZCdkud/first/report.json`.
