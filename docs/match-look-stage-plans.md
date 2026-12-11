@@ -2,7 +2,7 @@
 
 Planning revision 11 December 2026. See the [product stage plans](spec/27_STAGE_PLANS.md) and [release gates](spec/23_RELEASE_GATES.md) for release dependencies.
 
-Stages 1–5 are implemented. Automated checks have covered all four source/reference pairings, both fitters, still and video region protection, and selected-shot export on CFR and VFR fixtures. Stage 6 remains open for customer briefs and full-clip quality evaluation. The broader release checklist also requires distribution and host compatibility evidence. [Automated release checkpoint](development-evidence.md#clean-package-automated-release-checkpoint) · [Regional checkpoint](development-evidence.md#static-still-protection-and-paired-regions) · [Release audit](tg-071-release-readiness.md)
+Stages 1–5 are implemented. Automated checks have covered all four source/reference pairings, both fitters, still and video region protection, and selected-shot exports on CFR and VFR fixtures. Video comparison now shows the saved grade and candidate on the same indexed frame before applying the match. Stage 6 remains open for customer briefs and full-clip quality evaluation. The broader release checklist also requires distribution and host compatibility evidence. [Verified video review](development-evidence.md#verified-before-and-after-video-match-review) · [Regional checkpoint](development-evidence.md#static-still-protection-and-paired-regions) · [Release audit](tg-071-release-readiness.md)
 
 ## Customer outcome
 

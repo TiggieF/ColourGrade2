@@ -567,3 +567,28 @@ Independent FFprobe and FFmpeg checks verified 1,440 exact presentation interval
 The exact package also overlapped UHD preview and export on the 72-frame fixture. Both paths retained all 72 samples, preview processing reached 322.6 ms p95, peak RSS was 786,137,088 bytes, and cancellation after packing started published no output. The preview measurement ends at image generation. A separate exact-package run with `MallocGuardEdges` and `MallocScribble` enabled produced the same FFmpeg frame and timing manifest as the baseline. See `exact-overlap.log` and `exact-guarded.framemd5`.
 
 AddressSanitizer execution remains open on this toolchain. The SwiftPM XCTest helper rejected loading the sanitizer runtime under the host's platform policy. A direct instrumented app launch stalled before entering ThemeGrade, inside sanitizer shadow-memory initialization, and the test process was stopped. Logs are in `asan-video-pixels.log` and `asan-direct-sample.txt`.
+
+### Verified before-and-after video match review
+
+The clean `554c7e7ddb930b992e3f8d1d5b7daab0ed0f62f0` development app is at `.build/evidence/prores-transfer/clean/ThemeGrade.app`. Its detached catalogue SHA-256 `6cc2274e1499aaff40780fc9e473d5f266050dbf7cfdb007e091b4a00c7a68c6` passed strict signature, inventory and semantic capability verification. Automated tests passed 152 XCTest cases, 49 Swift Testing cases, 53 worker tests and seven package provenance tests.
+
+- Single-shot, selected-shot, and paired-region video matches can be reviewed as side-by-side saved and candidate grades at the same indexed source presentation frame. Apply rechecks the saved revision, clip and source identity, and verifies that the proof belongs to the rendered candidate. The native renderer returned the three archived 1280 × 720 enhanced comparisons in 0.515, 0.499 and 0.479 seconds. The saved view and working grade stayed unchanged during review, and the applied grade reproduced the candidate pixels exactly. All four baseline pairings also passed, along with the protected and paired-region replays. See `exact-reference.log`, `exact-reference-baseline.log`, `exact-reference-independent.json` and `exact-protected-reference.log`.
+- The independent CFR oracle verified all 24 delivery start times and their source picture IDs. It checked nine picture holds, five dropped source pictures and a deliberately shifted render with unchanged timing. See `exact-cfr-review/report.json`. [CFR reproduction](#exact-vfr-to-cfr-review-picture-selection)
+- The package audit independently recomputed all 13 probe digests, derived enabled codecs and export presets from passing probes, and bound 15 worker source records to the declared worker hash. The development snapshot has empty host and optional model lists, and records the experimental, installed-unvalidated and unavailable statuses. See `distribution-audit.json`.
+
+### Exact ProRes transfer cache and exports
+
+Unscaled 10-bit ProRes packing now reuses exact transfer values for repeated input channels. Every cache hit compares the full Float bit pattern. A miss uses the scalar transfer and the existing YCbCr and quantization equations. The packing test covers colliding channel values, repeated values and random values across multiple row batches.
+
+Three timed runs per variant alternated the clean `7cb61f9` baseline and a locally assembled optimized trial with the new packing path. Concurrent development work was active during this comparison. On the 72-frame UHD fixture, median export time fell from 6.79 to 4.98 seconds. The 24-frame noise fixture measured 2.61 and 2.51 second medians, with overlapping ranges. FFmpeg frame and timing manifests matched the respective baseline for all twelve masters. See `paired-short.log` and `paired-short.S6Kz2L/`.
+
+The exact `554c7e7` package then ran both archived 60-second fixtures three times in fresh app processes on the M2 Pro Mac on AC power. The system's filesystem caches were left in their normal state.
+
+| Source | First export (s) | Following exports (s) | Clip duration multiple | Peak RSS |
+|---|---:|---:|---:|---:|
+| 3840 × 2160 UHD, 24 fps | 72.171 | 80.237, 86.762 | 1.20–1.45× | 0.87–0.94 GiB |
+| 1080 × 1920 portrait, 24 fps | 24.758 | 24.683, 24.761 | 0.41× | 0.91–0.93 GiB |
+
+All three UHD runs met the 90-second target on the archived fixture. The first two reported nominal thermal state at both endpoints. The third ended at fair, and the portrait runs reported fair at both endpoints. Independent FFmpeg and FFprobe verification found all 1,440 exact presentation intervals and 2,880,000 mono PCM24 samples in every master. Each master retained the 60 audio impulse positions with zero sample offset. See `long-export-independent.json`, `uhd-60s-repeat.log` and `portrait-60s-repeat.log`.
+
+The clean package also reproduced the baseline's 72-frame manifest with `MallocGuardEdges` and `MallocScribble` enabled. An overlapping preview and export run preserved 72 frames in both paths, reported 313.3 ms p95 preview processing and left no final file after an in-flight cancellation. See `exact-guarded.framemd5` and `exact-overlap.log`.
