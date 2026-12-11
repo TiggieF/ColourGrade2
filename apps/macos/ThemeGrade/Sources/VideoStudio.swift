@@ -32,7 +32,8 @@ final class VideoStudio {
     var status = ""
     var diagnostics = ""
     var playing = false
-    var showOriginal = false
+    var previewMode = PreviewMode.result
+    var comparisonPosition = 0.5
     private(set) var inspectSourcePixels = false
     private(set) var displayedSourcePixels = false
     var playTask: Task<Void, Never>?
@@ -67,6 +68,9 @@ final class VideoStudio {
     @ObservationIgnored var observePlayback: ((Int, ContinuousClock.Instant) -> Void)?
 
     enum VideoEditScope: String, CaseIterable { case shot = "This Shot", project = "This Clip" }
+    enum PreviewMode: String, CaseIterable {
+        case original = "Original", split = "Split", result = "Result"
+    }
 
     init(studio: Studio) {
         self.studio = studio
@@ -108,7 +112,12 @@ final class VideoStudio {
     }
 
     var project: ProjectRecord? { studio.project }
-    var previewing: CGImage? { showOriginal ? sourceFrameImage : image }
+    var previewing: CGImage? { previewMode == .original ? sourceFrameImage : image }
+    var previewComparison: StillPreview.Comparison? {
+        guard previewMode == .split, let original = sourceFrameImage, let result = image,
+              original.width == result.width, original.height == result.height else { return nil }
+        return StillPreview.Comparison(original: original, fraction: comparisonPosition)
+    }
     var showingPreviousPreview: Bool {
         previewing != nil && (preparingPreview || !canUseSource || displayedSample != sample
                               || displayedGeneration != focusGeneration)

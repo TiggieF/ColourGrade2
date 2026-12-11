@@ -756,7 +756,7 @@ struct VideoDirectionControls: View {
                     try check(draft.seed, state: state)
                     guard video.sample == sample, video.focusGeneration == generation else { return }
                     video.display(result)
-                    video.showOriginal = false
+                    video.previewMode = .result
                     displayedGrade = grade
                 } catch is CancellationError {
                 } catch { note = error.localizedDescription }

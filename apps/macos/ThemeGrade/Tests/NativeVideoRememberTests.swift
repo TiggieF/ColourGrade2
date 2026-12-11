@@ -50,6 +50,28 @@ struct NativeVideoRememberTests {
         await video.frameTask?.value
         try #require(video.issue == nil, Comment(rawValue: video.issue ?? ""))
         #expect(video.canRememberWorkingFrame)
+        let displayedOriginal = try #require(video.sourceFrameImage)
+        let displayedResult = try #require(video.image)
+        video.previewMode = .original
+        #expect(try displayBytes(#require(video.previewing)) == displayBytes(displayedOriginal))
+        video.previewMode = .split
+        video.comparisonPosition = 0.25
+        let comparison = try #require(video.previewComparison)
+        #expect(comparison.fraction == 0.25)
+        #expect(try displayBytes(comparison.original) == displayBytes(displayedOriginal))
+        #expect(try displayBytes(#require(video.previewing)) == displayBytes(displayedResult))
+        // A queued seek retains both sides from the same previous frame.
+        video.seek(edited.sampleIndex + 1)
+        #expect(video.showingPreviousPreview)
+        #expect(try displayBytes(#require(video.previewComparison).original) == displayBytes(displayedOriginal))
+        #expect(try displayBytes(#require(video.previewing)) == displayBytes(displayedResult))
+        await video.frameTask?.value
+        #expect(!video.showingPreviousPreview)
+        #expect(video.previewComparison != nil)
+        video.previewMode = .result
+        #expect(video.previewComparison == nil)
+        video.seek(edited.sampleIndex)
+        await video.frameTask?.value
         video.previewDraft(exposure: -0.25)
         await video.frameTask?.value
         #expect(video.hasDraftControls && !video.canRememberWorkingFrame)

@@ -8,6 +8,39 @@ struct VideoWorkspaceSpokenContext: Equatable {
     let message: String
 }
 
+@MainActor
+struct VideoWorkspaceTransport {
+    let video: VideoStudio
+    let drawing: VideoMaskEditor
+
+    var canNavigate: Bool { video.canUseSource && !drawing.hasDrawing }
+    var canToggleMasks: Bool { canNavigate && !video.playing && video.operation == nil }
+    var drawingNotice: String? {
+        drawing.hasDrawing ? "Save or discard the mask drawing to change frames, play, or leave Masks." : nil
+    }
+
+    func seek(_ target: Int) {
+        guard canNavigate else { return }
+        video.seek(target)
+    }
+
+    func play() {
+        guard canNavigate else { return }
+        video.play()
+    }
+
+    func masksBinding(_ enabled: Binding<Bool>) -> Binding<Bool> {
+        Binding(get: { enabled.wrappedValue }, set: { showMasks in
+            guard canToggleMasks else { return }
+            enabled.wrappedValue = showMasks
+            if showMasks {
+                if video.previewMode == .split { video.previewMode = .result }
+                video.setSourceInspection(false)
+            }
+        })
+    }
+}
+
 extension VideoStudio {
     var workspaceClipName: String? {
         guard let asset = studio.asset, asset.mediaKind == .video,
@@ -26,7 +59,6 @@ extension VideoStudio {
 }
 
 struct VideoWorkspace: View {
-    @Environment(\.displayScale) private var displayScale
     let model: VideoStudio
     @State private var sceneMatch: SceneMatchSelection?
     @State private var maskMode = false
@@ -51,6 +83,7 @@ struct VideoWorkspace: View {
     var body: some View {
         @Bindable var video = model
         let announcement = video.workspaceSpokenContext
+        let transport = VideoWorkspaceTransport(video: video, drawing: maskEditor)
         VStack(spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
@@ -102,25 +135,45 @@ struct VideoWorkspace: View {
                         }
                     }
                     HStack {
-                        Button { video.seek(max(0, video.sample - 1)) } label: { Image(systemName: "backward.end") }
-                            .accessibilityLabel("Previous presentation frame")
-                        Button { video.play() } label: { Image(systemName: video.playing ? "pause.fill" : "play.fill") }
-                            .accessibilityLabel(video.playing ? "Pause" : "Play")
-                        Button { video.seek(min(video.frameCount - 1, video.sample + 1)) } label: { Image(systemName: "forward.end") }
-                            .accessibilityLabel("Next presentation frame")
-                        Slider(value: Binding(get: { Double(video.sample) }, set: { video.seek(Int($0)) }),
-                               in: 0...Double(max(1, video.frameCount - 1)), step: 1)
-                            .accessibilityLabel("Presentation frame")
-                            .accessibilityValue(video.frameCount == 0 ? "No video loaded" :
-                                "Frame \(video.sample + 1) of \(video.frameCount), \(video.currentTimeLabel)")
+                        Group {
+                            Button { transport.seek(max(0, video.sample - 1)) } label: { Image(systemName: "backward.end") }
+                                .accessibilityLabel("Previous presentation frame")
+                            Button { transport.play() } label: { Image(systemName: video.playing ? "pause.fill" : "play.fill") }
+                                .accessibilityLabel(video.playing ? "Pause" : "Play")
+                            Button { transport.seek(min(video.frameCount - 1, video.sample + 1)) } label: { Image(systemName: "forward.end") }
+                                .accessibilityLabel("Next presentation frame")
+                            Slider(value: Binding(get: { Double(video.sample) }, set: { transport.seek(Int($0)) }),
+                                   in: 0...Double(max(1, video.frameCount - 1)), step: 1)
+                                .accessibilityLabel("Presentation frame")
+                                .accessibilityValue(video.frameCount == 0 ? "No video loaded" :
+                                    "Frame \(video.sample + 1) of \(video.frameCount), \(video.currentTimeLabel)")
+                        }.disabled(!transport.canNavigate)
                         Text(video.currentTimeLabel).monospacedDigit()
-                        Toggle("Original", isOn: $video.showOriginal).toggleStyle(.button)
-                        Toggle("Masks", isOn: Binding(get: { maskMode }, set: { enabled in
-                            maskMode = enabled
-                            if enabled { video.setSourceInspection(false) }
-                        })).toggleStyle(.button)
-                            .disabled(video.playing || video.operation != nil)
+                        Picker("Video comparison", selection: $video.previewMode) {
+                            Text("Original").tag(VideoStudio.PreviewMode.original)
+                            Text("Split").tag(VideoStudio.PreviewMode.split).disabled(maskMode)
+                            Text("Result").tag(VideoStudio.PreviewMode.result)
+                        }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                            .accessibilityLabel("Video comparison")
+                        Toggle("Masks", isOn: transport.masksBinding($maskMode)).toggleStyle(.button)
+                            .disabled(!transport.canToggleMasks)
                     }.padding(12).disabled(!video.canUseSource)
+                    if let notice = transport.drawingNotice {
+                        Text(notice).font(.caption).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 12).padding(.bottom, 8)
+                    }
+                    if video.previewMode == .split && !maskMode {
+                        HStack {
+                            Text("Original").font(.caption)
+                            Slider(value: $video.comparisonPosition, in: 0...1, step: 0.05)
+                                .accessibilityLabel("Before and after divider")
+                                .accessibilityValue("\(Int((video.comparisonPosition * 100).rounded())) percent original")
+                                .frame(maxWidth: 220)
+                                .disabled(video.previewComparison == nil || !video.canUseSource)
+                            Text("Result").font(.caption)
+                        }.padding(.horizontal, 12).padding(.bottom, 8)
+                    }
                     if let source = video.source, video.selectionMatches {
                         HStack {
                             Picker("Preview zoom", selection: Binding(
@@ -248,12 +301,14 @@ struct VideoWorkspace: View {
 
     @ViewBuilder
     private func previewImage(_ image: CGImage) -> some View {
+        let preview = StillPreview(image: image, sourcePixels: model.displayedSourcePixels,
+                                   comparison: maskMode ? nil : model.previewComparison)
         if model.displayedSourcePixels {
             ScrollView([.horizontal, .vertical]) {
-                Image(decorative: image, scale: displayScale).interpolation(.none)
+                preview
             }.defaultScrollAnchor(.center)
         } else {
-            Image(decorative: image, scale: 1).resizable().scaledToFit()
+            preview
         }
     }
 
