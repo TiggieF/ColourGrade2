@@ -347,14 +347,7 @@ final class VideoStudio {
             while !Task.isCancelled, let request = self.pendingPreview {
                 self.pendingPreview = nil
                 do {
-                    let result = try await self.viewportDecoder.preview(request)
-                    guard !Task.isCancelled, request.generation == self.focusGeneration,
-                          self.selectionMatches else { continue }
-                    try result.version.checkCurrent()
-                    self.display(result.preview)
-                    if let timing = result.timing {
-                        self.observePreview?(request.generation, request.frame.sampleIndex, timing, .now)
-                    }
+                    try await self.assignPreview(request)
                 } catch is CancellationError {
                     return
                 } catch {
@@ -362,6 +355,31 @@ final class VideoStudio {
                           self.selectionMatches else { continue }
                     self.reportFrameError(error)
                 }
+            }
+        }
+    }
+
+    private func assignPreview(_ request: PreviewRequest) async throws {
+        var retried = false
+        while true {
+            try Task.checkCancellation()
+            guard request.generation == focusGeneration, selectionMatches else { return }
+            do {
+                let result = try await viewportDecoder.preview(request)
+                try Task.checkCancellation()
+                guard request.generation == focusGeneration, selectionMatches else { return }
+                try result.version.checkCurrent()
+                display(result.preview)
+                if let timing = result.timing {
+                    observePreview?(request.generation, request.frame.sampleIndex, timing, .now)
+                }
+                return
+            } catch VideoMediaError.sourceChanged where !retried {
+                guard request.generation == focusGeneration, selectionMatches, !Task.isCancelled else { return }
+                // A file's metadata can change while it is being opened. Discard
+                // this frame and let the decoder verify the exact saved source again.
+                retried = true
+                clearPreviewCache()
             }
         }
     }

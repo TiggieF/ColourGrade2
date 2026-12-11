@@ -238,7 +238,7 @@ enum SpatialVideoBenchmark {
     }
 
     private static func measurePreview(
-        _ video: VideoStudio, sample: Int, request: () throws -> Void
+        _ video: VideoStudio, sample: Int, line: UInt = #line, request: () throws -> Void
     ) async throws -> PreviewSample {
         var received: (UUID, Int, PreviewRenderTiming, ContinuousClock.Instant)?
         video.observePreview = { received = ($0, $1, $2, $3) }
@@ -247,8 +247,10 @@ enum SpatialVideoBenchmark {
         let start = ContinuousClock.now
         try request()
         let requested = video.focusGeneration
-        guard requested != previous else { throw ContractError.invalid("The preview request did not advance its generation.") }
-        try await wait("assign the requested preview", video: video) { received != nil }
+        guard requested != previous else {
+            throw ContractError.invalid("Preview request at line \(line) did not start for sample \(sample + 1).")
+        }
+        try await wait("assign preview requested at line \(line) for sample \(sample + 1)", video: video) { received != nil }
         guard let (generation, assignedSample, timing, assigned) = received,
               generation == requested, assignedSample == sample, video.sample == sample,
               timing.sourceReady >= start, timing.imageReady >= timing.sourceReady, assigned >= timing.imageReady else {
@@ -507,11 +509,36 @@ enum SpatialVideoBenchmark {
                 throw ContractError.invalid("A metadata-only source change did not cold-decode the original pixels.")
             }
         }
+        try await verifyMetadataChangeDuringDecode(video, sample: sample, fixture: fixture, expectedPixels: expected)
         video.reopenSelected()
         try await wait("reinspect the source after the metadata-only change", video: video) {
             video.operation == nil && !video.preparingPreview && !video.showingPreviousPreview
         }
         _ = try await measurePreview(video, sample: sample) { video.seek(sample) }
+    }
+
+    private static func verifyMetadataChangeDuringDecode(
+        _ video: VideoStudio, sample: Int, fixture: URL, expectedPixels: String
+    ) async throws {
+        video.clearPreviewCache()
+        defer { video.observePreviewDecoded = nil }
+        var decodes = 0
+        var metadataChange: Result<Void, Error>?
+        video.observePreviewDecoded = {
+            decodes += 1
+            if decodes == 1 {
+                metadataChange = Result {
+                    try FileManager.default.setAttributes(
+                        [.modificationDate: Date(timeIntervalSince1970: 999_999_999)], ofItemAtPath: fixture.path)
+                }
+            }
+        }
+        let preview = try await measurePreview(video, sample: sample) { video.seek(sample) }
+        try metadataChange?.get()
+        guard decodes == 2, !preview.reusedProxy, video.canUseSource,
+              try imageDigest(video.image) == expectedPixels else {
+            throw ContractError.invalid("A metadata change during decode did not discard and verify the frame again.")
+        }
     }
 
     private static func verifyUnavailableControls(_ video: VideoStudio, sample: Int, expectedPixels: String) throws {
@@ -654,7 +681,7 @@ enum SpatialVideoBenchmark {
         }
 
         // The benchmark uses a disposable copy. Change its metadata while leaving its pixels intact.
-        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000_000)],
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000_001)],
                                               ofItemAtPath: fixture.path)
         let changedFile = try await measurePreview(video, sample: sample) { video.seek(sample) }
         let repeatedChangedFile = try await measurePreview(video, sample: sample) { video.seek(sample) }
