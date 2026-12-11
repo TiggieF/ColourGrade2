@@ -712,22 +712,28 @@ final class VideoStudio {
             original = try StillMedia.displayImage(old.rgba, width: width, height: height)
         }
         try Task.checkCancellation()
-        let new: RenderedFrame
-        let displayPixels: [Float]
+        let result = try renderVideoPreviewGrade(pixels, width: width, height: height, recipe: recipe,
+            renderer: renderer, lut: lut, frame: frame, localGrade: localGrade, lockedSource: lockedSource)
+        return try RenderedPreview(proxy: proxy, original: original,
+                                   graded: StillMedia.displayImage(result.rgba, width: width, height: height),
+                                   diagnostics: result.diagnostics, sourcePixels: inspection != nil)
+    }
+
+    nonisolated static func renderVideoPreviewGrade(
+        _ pixels: [Float], width: Int, height: Int, recipe: RecipeV1, renderer: ColorRenderer, lut: CubeLUT?,
+        frame: VideoFrameSample?, localGrade: FrozenLocalGrade?, lockedSource: (pixels: [Float], source: VideoSource)?
+    ) throws -> (rgba: [Float], diagnostics: RenderDiagnostics) {
         if let lockedSource {
             let source = lockedSource.source
-            new = try renderGradedVideoFrame(lockedSource.pixels, width: source.orientedWidth, height: source.orientedHeight,
-                recipe: recipe, renderer: renderer, lut: lut, frame: frame, localGrade: localGrade, viewProfile: .sRGB)
-            displayPixels = VideoMedia.preview(new.rgba, source: source,
-                maxEdge: max(proxy.width, proxy.height), profile: .sRGB).rgba
-        } else {
-            new = try renderGradedVideoFrame(pixels, width: width, height: height, recipe: recipe,
-                renderer: renderer, lut: lut, frame: frame, localGrade: localGrade, viewProfile: .sRGB)
-            displayPixels = new.rgba
+            let rendered = try renderGradedVideoFrame(lockedSource.pixels, width: source.orientedWidth,
+                height: source.orientedHeight, recipe: recipe, renderer: renderer, lut: lut, frame: frame,
+                localGrade: localGrade, viewProfile: .sRGB)
+            let proxy = VideoMedia.preview(rendered.rgba, source: source, maxEdge: max(width, height), profile: .sRGB)
+            return (proxy.rgba, rendered.diagnostics)
         }
-        return try RenderedPreview(proxy: proxy, original: original,
-                                   graded: StillMedia.displayImage(displayPixels, width: width, height: height),
-                                   diagnostics: new.diagnostics, sourcePixels: inspection != nil)
+        let rendered = try renderGradedVideoFrame(pixels, width: width, height: height, recipe: recipe,
+            renderer: renderer, lut: lut, frame: frame, localGrade: localGrade, viewProfile: .sRGB)
+        return (rendered.rgba, rendered.diagnostics)
     }
 
     nonisolated static func stats(_ diagnostics: RenderDiagnostics) -> String {

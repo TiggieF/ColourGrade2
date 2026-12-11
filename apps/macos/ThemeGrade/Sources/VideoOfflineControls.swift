@@ -80,8 +80,10 @@ struct VideoOfflineControls: View {
                     }
                 }
                 Button("Approve Grade") { approve() }
-                Button("Remember for This Theme…") { confirmRemember = true }
-                    .disabled(!video.canUseSource || video.operation != nil)
+                Button("Remember for This Theme…") {
+                    video.stop()
+                    confirmRemember = true
+                }.disabled(!video.canRememberWorkingFrame)
                 if let error { Text(error).font(.caption).foregroundStyle(.red) }
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -127,7 +129,7 @@ struct VideoOfflineControls: View {
             Button("Add to Theme") { remember() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This stores the source and result at the selected presentation frame with the immutable grade. It updates the theme for future proposals.")
+            Text("This stores the source and saved grade at the selected presentation frame. It updates the theme for future proposals.")
         }
     }
 
@@ -171,42 +173,10 @@ struct VideoOfflineControls: View {
     }
 
     private func remember() {
-        guard let source = video.source, let recipe = video.recipe, let clip = video.clip, let project = video.project,
-              let sample = video.sourcePreview, let renderer = video.studio.renderer, let worker = video.studio.worker,
-              let frame = video.currentFrame(source), let state = video.studio.coordinator else { return }
+        guard let worker = video.studio.worker else { return }
         do {
-            let range = try video.currentShot(source)
-            let input = video.makeInput("video-descriptor.rgba", sample, role: "source")
-            let payload = JSONValue.object(["image": try video.imageInfo(input, sample: sample, time: frame.pts)])
-            let ticket = try state.beginJob(projectID: project.id, expectedRevision: project.revision, method: "analysis.describe",
-                                            input: CanonicalJSON.encode(payload))
-            let scope = video.referenceWorkerScope(ticket: ticket, source: source, project: project, clip: clip, range: range)
-            let resolved = recipe.resolved(at: frame.pts)
-            let lut = try video.studio.lut(for: resolved)
-            video.launchOperation(status: "Preparing the theme evidence…", ticket: ticket) { model, generation in
-                let job = Task.detached {
-                    var originalRecipe = resolved
-                    originalRecipe.globalOps = .identity
-                    originalRecipe.globalLUT = nil
-                    let before = try renderer.render(sample.rgba, width: sample.width, height: sample.height,
-                                                      recipe: originalRecipe, viewProfile: .sRGB)
-                    let after = try renderer.render(sample.rgba, width: sample.width, height: sample.height,
-                                                     recipe: resolved, lut: lut, viewProfile: .sRGB)
-                    let original = try StillMedia.encode(before.rgba, width: sample.width, height: sample.height, preset: .png)
-                    let result = try StillMedia.encode(after.rgba, width: sample.width, height: sample.height, preset: .png)
-                    let description = try worker.run(method: "analysis.describe", scope: scope, payload: payload, inputs: [input])
-                    return (original, result, description)
-                }
-                let result = try await withTaskCancellationHandler { try await job.value } onCancel: { job.cancel() }
-                try model.checkOperation(generation)
-                guard let descriptor = result.2["descriptor"],
-                      try state.finishJob(ticket, output: CanonicalJSON.encode(result.2)) == .succeeded else { return }
-                let remembered = try state.rememberGrade(projectID: project.id, expectedRevision: project.revision,
-                    clipID: clip.id, gradeID: clip.workingGradeID, sourcePreview: result.0, resultPreview: result.1,
-                    descriptor: CanonicalJSON.encode(descriptor))
-                try model.studio.refreshProject(choose: clip.id)
-                model.clip = model.studio.clip
-                model.status = remembered.state == .succeeded ? "Theme updated for future proposals" : "Theme evidence saved, update pending"
+            try video.rememberWorkingFrame { scope, payload, inputs in
+                try worker.run(method: "analysis.describe", scope: scope, payload: payload, inputs: inputs)
             }
         } catch { self.error = error.localizedDescription }
     }
@@ -223,6 +193,82 @@ struct VideoReferenceMatch: Identifiable, Sendable {
 }
 
 extension VideoStudio {
+    var canRememberWorkingFrame: Bool {
+        canUseSource && operation == nil && !hasDraftControls && sourcePreview != nil &&
+            !preparingPreview && !showingPreviousPreview
+    }
+
+    func rememberWorkingFrame(
+        describe: @escaping @Sendable (WorkerScope, JSONValue, [WorkerInput]) throws -> JSONValue
+    ) throws {
+        guard canRememberWorkingFrame, let source, let clip, let project, let sample = sourcePreview,
+              let renderer = studio.renderer, let frame = currentFrame(source), let state = studio.coordinator,
+              let sourceFrameIndexDigest else {
+            throw ContractError.invalid("Select a frame and save any video adjustments before remembering it.")
+        }
+        stop()
+        let recipe = try state.recipe(gradeID: clip.workingGradeID)
+        let range = try RationalRange(start: frame.pts, end: RationalTime(frame.time + frame.length))
+        let localGrade = try recipe.hasSpatialEdits ? state.freezeLocalGrade(gradeID: clip.workingGradeID, sourceRange: range) : nil
+        try localGrade?.validateExport(recipe: recipe, sourceDigest: source.sha256,
+                                      frameIndexDigest: sourceFrameIndexDigest, sourceRange: range)
+        let resolved = recipe.resolved(at: frame.pts)
+        let lut = try studio.lut(for: recipe)
+        let input = makeInput("video-descriptor.rgba", sample, role: "source")
+        let payload = JSONValue.object(["image": try imageInfo(input, sample: sample, time: frame.pts)])
+        let ticket = try state.beginJob(projectID: project.id, expectedRevision: project.revision, method: "analysis.describe",
+                                        input: CanonicalJSON.encode(payload))
+        let scope = referenceWorkerScope(ticket: ticket, source: source, project: project, clip: clip, range: range)
+        issue = nil
+        launchOperation(status: "Preparing the theme evidence…", ticket: ticket) { model, generation in
+            let job = Task.detached(priority: .userInitiated) {
+                var verifier = VideoPreviewSourceVerifier()
+                let version = try verifier.verify(source)
+                var originalRecipe = resolved
+                originalRecipe.globalOps = .identity
+                originalRecipe.globalLUT = nil
+                originalRecipe.localLayers = []
+                originalRecipe.appearanceLocks = []
+                let before = try renderer.render(sample.rgba, width: sample.width, height: sample.height,
+                                                  recipe: originalRecipe, viewProfile: .sRGB)
+                let lockedSource = try await Self.rememberedLockInput(source: source, frame: frame, recipe: resolved)
+                let after = try Self.renderVideoPreviewGrade(sample.rgba, width: sample.width, height: sample.height,
+                    recipe: resolved, renderer: renderer, lut: lut, frame: frame, localGrade: localGrade,
+                    lockedSource: lockedSource)
+                let original = try StillMedia.encode(before.rgba, width: sample.width, height: sample.height, preset: .png)
+                let result = try StillMedia.encode(after.rgba, width: sample.width, height: sample.height, preset: .png)
+                let description = try describe(scope, payload, [input])
+                try version.checkCurrent()
+                return (original: original, graded: result, description: description, sourceVersion: version)
+            }
+            let result = try await withTaskCancellationHandler { try await job.value } onCancel: { job.cancel() }
+            try model.checkOperation(generation)
+            guard model.selectionMatches, model.clip?.id == clip.id else { throw CancellationError() }
+            try result.sourceVersion.checkCurrent()
+            guard let descriptor = result.description["descriptor"] else { throw WorkerError.protocolFailure }
+            guard try state.finishJob(ticket, output: CanonicalJSON.encode(result.description)) == .succeeded else { return }
+            let remembered = try state.rememberGrade(projectID: project.id, expectedRevision: project.revision,
+                clipID: clip.id, gradeID: clip.workingGradeID, sourcePreview: result.original, resultPreview: result.graded,
+                descriptor: CanonicalJSON.encode(descriptor))
+            try model.studio.refreshProject(choose: clip.id)
+            model.clip = model.studio.clip
+            model.status = remembered.state == .succeeded ? "Theme updated for future proposals" : "Theme evidence saved, update pending"
+        }
+    }
+
+    nonisolated private static func rememberedLockInput(source: VideoSource, frame: VideoFrameSample, recipe: RecipeV1) async throws
+        -> (pixels: [Float], source: VideoSource)? {
+        guard !recipe.appearanceLocks.isEmpty else { return nil }
+        let decoder = try await VideoMedia.openFrameSource(source, startingAt: frame.time)
+        while let decoded = try decoder.frame() {
+            try Task.checkCancellation()
+            if decoded.pts < frame.time { continue }
+            if decoded.pts == frame.time { return (decoded.rgba, source) }
+            break
+        }
+        throw VideoMediaError.read("The selected presentation sample is missing.")
+    }
+
     func fitOfflineReference(
         _ target: StillImage, referenceID: UUID, label: String,
         version requested: ReferenceFitVersion = .baseline,
