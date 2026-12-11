@@ -266,3 +266,22 @@ The raw native report, independent report and unchanged masters are in
 integration `.build/evidence/automated-acceptance/exact-minute-uhd/`. The
 minute workload measured frozen render performance and exposed tracking
 drift on the repetitive synthetic clip.
+
+#### Recheck after correcting mask transport
+
+The clean `65050bb` build ran the byte-identical source with `tg-farneback-2`.
+All three masters passed the original geometry tolerances and retained all
+1,440 exact presentation intervals. Each master passed 372 center probes
+and 837 exterior probes across the same 93 sampled frames. Maximum center
+and frozen-mask blend errors were 0.074 of an 8-bit luma code. All 837
+exterior probes had zero mask coverage and retained their source luma.
+
+Tracking and review took 506.506 seconds. The first export took 94.013
+seconds and the repeats took 91.474 and 91.800 seconds. The observed factors
+were 1.525–1.567× real time, within the existing 3× four-layer target. All
+export thermal endpoints were nominal. Maximum resident size for the native
+process was 877,805,568 bytes.
+
+The original failed masters remain in their original evidence folder. The
+revised run, including the packaged worker identity and independent report,
+is in integration `.build/evidence/anchor-coordinate-tracking/exact-minute/`.
