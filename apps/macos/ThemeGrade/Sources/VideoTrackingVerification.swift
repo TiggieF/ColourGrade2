@@ -13,8 +13,9 @@ enum VideoTrackingVerification {
         let arguments = ProcessInfo.processInfo.arguments
         Task {
             do {
-                guard arguments.count == 5 else {
-                    throw ContractError.invalid("Supply a new library directory, a rotated VFR fixture and either --bundled or pinned worker resources.")
+                let archivedIngenuity = arguments.count == 6 && arguments[5] == "--archived-ingenuity"
+                guard arguments.count == 5 || archivedIngenuity else {
+                    throw ContractError.invalid("Supply a new library directory, a rotated VFR fixture and either --bundled or pinned worker resources. For the tagged Ingenuity fixture add --archived-ingenuity.")
                 }
                 let resources: URL?
                 if arguments[4] == "--bundled" {
@@ -26,7 +27,7 @@ enum VideoTrackingVerification {
                     resources = URL(filePath: arguments[4])
                 }
                 try await verify(root: URL(filePath: arguments[2]), fixture: URL(filePath: arguments[3]),
-                                 resources: resources)
+                                 resources: resources, archivedIngenuity: archivedIngenuity)
                 exit(EXIT_SUCCESS)
             } catch {
                 FileHandle.standardError.write(Data(("Video tracking verification failed: " + error.localizedDescription + "\n").utf8))
@@ -37,7 +38,7 @@ enum VideoTrackingVerification {
         fatalError("Video tracking verification run loop exited.")
     }
 
-    private static func verify(root: URL, fixture: URL, resources: URL?) async throws {
+    private static func verify(root: URL, fixture: URL, resources: URL?, archivedIngenuity: Bool) async throws {
         let state = try ProjectCoordinator(root: root)
         let staging = root.appending(path: "WorkerStaging")
         let worker = resources.map { WorkerClient(root: staging, resources: $0) }
@@ -45,6 +46,10 @@ enum VideoTrackingVerification {
         let sourceURL = root.appending(path: "TrackingSource." + fixture.pathExtension)
         try FileManager.default.copyItem(at: fixture, to: sourceURL)
         let source = try await VideoMedia.inspect(sourceURL)
+        if archivedIngenuity {
+            try await verifyArchivedVisibility(root: root, state: state, source: source, worker: worker)
+            return
+        }
         let frames = source.frameIndex.samples
         guard source.width > source.height, source.orientation >= 5,
               source.orientedHeight > 512, source.frameIndex.isVariableFrameRate, frames.count >= 9,
@@ -166,6 +171,147 @@ enum VideoTrackingVerification {
         print("approved chunks assembled one exact five-frame VFR mask, reopened through portable import, and rendered a local ProRes master")
         print("sequential tracking preserved exact forward and backward VFR boundaries across reopen and portable import")
         print("a cancelled continuation preserved its earlier proposal for resume, and an uncertain boundary stopped further jobs")
+    }
+
+    private static func verifyArchivedVisibility(root: URL, state: ProjectCoordinator, source: VideoSource,
+                                                 worker: WorkerClient) async throws {
+        let frames = source.frameIndex.samples
+        guard source.sha256 == "925845164c5805225ec558345490212173eb98d0eaff7af6a12272e76bfe85cb",
+              frames.count == 66 else {
+            throw ContractError.invalid("Use the archived 66-frame Ingenuity excerpt with the declared BT.709 tags.")
+        }
+        let theme = try state.createTheme(name: "Archived motion tracking")
+        let project = try state.createProject(name: "Ingenuity visibility review", themeID: theme.id)
+        let fullRange = try RationalRange(start: RationalTime(source.frameIndex.coverage.start),
+                                          end: RationalTime(source.frameIndex.coverage.end))
+        let index = try CanonicalJSON.encode(source.frameIndex)
+        let input = try VideoAssetInput(url: source.url, width: source.orientedWidth, height: source.orientedHeight,
+            sourceStart: fullRange.start, sourceEnd: fullRange.end, frameIndex: index, codec: source.codec,
+            bitDepth: source.bitDepth, orientation: source.orientation, expectedSourceDigest: source.sha256,
+            expectedByteLength: source.byteLength)
+        let identity = RecipeV1(sourceAssetID: input.id, clipInstanceID: input.clipID, inputProfileID: .rec709)
+        _ = try state.importVideo(projectID: project.id, expectedRevision: project.revision, asset: input, recipe: identity)
+        let clip = try state.clip(id: input.clipID)
+        let frameIndexDigest = ContentDigest.sha256(index)
+        func frame(_ sample: Int) -> ManualMaskFrame {
+            ManualMaskFrame(clipID: clip.id, mappingID: clip.mappingID, sourceAssetID: input.id,
+                sourceMediaDigest: source.sha256, frameIndexDigest: frameIndexDigest, orientation: source.orientation,
+                orientedWidth: source.orientedWidth, orientedHeight: source.orientedHeight,
+                sampleIndex: sample, pts: frames[sample].pts)
+        }
+        func range(_ samples: Range<Int>) throws -> RationalRange {
+            try RationalRange(start: frames[samples.lowerBound].pts, end: frames[samples.upperBound].pts)
+        }
+        let anchor = frame(8)
+        _ = try state.saveManualMask(projectID: project.id, expectedRevision: state.project(id: project.id).revision,
+            frame: anchor, label: "Ingenuity fuselage",
+            edits: [ManualMaskEdit(operation: .add, shape: .box(
+                from: MaskPoint(x: 242.0 / 512, y: 229.0 / 288), to: MaskPoint(x: 258.0 / 512, y: 241.0 / 288)))],
+            viewport: MaskViewRect(x: 0, y: 0, width: 512, height: 288), previewSourceURL: source.url)
+        guard let seed = try state.manualMasks(projectID: project.id, frame: anchor).first else {
+            throw MaskBundleError.invalidReview
+        }
+        _ = try state.reviewMaskRevision(projectID: project.id, expectedRevision: state.project(id: project.id).revision,
+            frame: anchor, regionID: seed.id, priorManifestDigest: seed.manifestDigest,
+            sourceRange: seed.sourceRange, previewSourceURL: source.url)
+        guard let approvedSeed = try state.manualMasks(projectID: project.id, frame: anchor)
+            .first(where: { $0.id == seed.id && $0.reviewState == .approved }) else { throw MaskBundleError.reviewRequired }
+
+        let trackedRange = try range(8..<26)
+        let request = VideoMaskTracking.Request(projectID: project.id, expectedRevision: try state.project(id: project.id).revision,
+            clip: clip, anchor: anchor, regionID: seed.id, priorManifestDigest: approvedSeed.manifestDigest,
+            sourceRange: trackedRange, revisionID: UUIDv7.make())
+        let results = try await VideoMaskTracking.run(request, state: state, worker: worker)
+        let expectedVisibility: [MaskVisibility] = Array(repeating: .visible, count: 15) + Array(repeating: .unknown, count: 3)
+        guard results.count == 1, let tracked = results.first,
+              let proposal = try state.trackedMasks(projectID: project.id, frame: anchor)
+                .first(where: { $0.id == tracked.revisionID }), proposal.frameRange == 8..<26,
+              proposal.bundle.samples.map(\.visibility) == expectedVisibility,
+              let retained = try proposal.coverage(at: frame(24), read: state.artifact),
+              retained.littleEndianBytes.contains(where: { $0 != 0 }) else {
+            throw ContractError.invalid("The archived worker result did not reach the expected uncertain visibility interval.")
+        }
+
+        var brighter = OpsV1.identity
+        brighter.exposureEV = 0.5
+        func commit(_ masks: [TrackedMaskReviewRevision], label: String) throws -> UUID {
+            let base = try state.clip(id: clip.id)
+            var recipe = identity
+            recipe.localLayers = masks.map {
+                LocalLayerV1(id: UUIDv7.make(), maskTrackID: $0.bundle.maskTrackID, maskRevisionDigest: $0.manifestDigest,
+                             sourceRange: $0.sourceRange, opacity: 1, ops: brighter)
+            }
+            let result = try state.commitManualGrade(projectID: project.id, expectedRevision: state.project(id: project.id).revision,
+                clipID: clip.id, baseGradeID: base.workingGradeID, recipe: recipe, label: label)
+            guard let grade = result.gradeID else { throw MaskBundleError.invalidReview }
+            return grade
+        }
+        let unresolved = try commit([proposal], label: "Preview unresolved tracking")
+        do {
+            _ = try state.freezeLocalGrade(gradeID: unresolved, sourceRange: fullRange)
+            throw ContractError.invalid("An unresolved tracking proposal could be frozen for export.")
+        } catch MaskBundleError.reviewRequired {}
+
+        func approve(_ samples: Range<Int>, markInvisible: Bool) throws -> TrackedMaskReviewRevision {
+            let approval = try state.reviewMaskRevision(projectID: project.id,
+                expectedRevision: state.project(id: project.id).revision, frame: frame(samples.lowerBound),
+                regionID: seed.id, priorManifestDigest: proposal.manifestDigest, sourceRange: range(samples),
+                markInvisible: markInvisible, previewSourceURL: source.url)
+            guard let accepted = try state.trackedMasks(projectID: project.id, frame: anchor)
+                .first(where: { $0.id == approval.maskRevisionID }), accepted.frameRange == samples,
+                  accepted.bundle.reviewState == .approved else { throw MaskBundleError.invalidReview }
+            return accepted
+        }
+        let visible = try approve(8..<23, markInvisible: false)
+        let invisible = try approve(23..<26, markInvisible: true)
+        guard invisible.bundle.samples.allSatisfy({ $0.visibility == .invisible && $0.provenance.kind == .explicitInvisible }) else {
+            throw MaskBundleError.invalidReview
+        }
+        let grade = try commit([visible, invisible], label: "Apply the reviewed visible track")
+        let portable = root.appending(path: "ReviewedVisibility.themegrade")
+        _ = try state.exportProjectBundle(projectID: project.id, to: portable, mediaPolicy: .includeSources)
+        let replay = try ProjectCoordinator(root: root.appending(path: "ArchivedReplay"))
+        _ = try replay.importBundle(from: portable)
+        try replay.verifyIntegrity()
+        let window = try range(7..<27)
+        let recipe = try replay.recipe(gradeID: grade)
+        let plan = try replay.freezeLocalGrade(gradeID: grade, sourceRange: window)
+        guard plan.dependencyDigests.contains(visible.manifestDigest), plan.dependencyDigests.contains(invisible.manifestDigest) else {
+            throw MaskBundleError.reviewRequired
+        }
+        for sample in 7..<27 {
+            let layers = try plan.samples(at: frames[sample].pts, sampleIndex: sample)
+            guard layers.count == ((8..<26).contains(sample) ? 1 : 0) else { throw MaskBundleError.invalidReview }
+            if let layer = layers.first {
+                guard layer.coverage.contains(where: { $0 != 0 }) == (8..<23).contains(sample) else {
+                    throw MaskBundleError.invalidReview
+                }
+            }
+        }
+        let managed = try await VideoMedia.inspect(replay.sourceURL(assetID: input.id), expectedManagedDigest: source.sha256)
+        let geometry = try VideoOutputGeometry(sourceWidth: managed.orientedWidth, sourceHeight: managed.orientedHeight, review: false)
+        let rate = VideoStudio.exactEncoderRate(managed)
+        let options = VideoEncodeOptions(width: geometry.width, height: geometry.height,
+            range: CMTimeRange(start: frames[7].time, end: frames[27].time), preset: .masterProRes422HQ, preserveAudio: false,
+            expectedFrameRateNumerator: rate.0, expectedFrameRateDenominator: rate.1, sourcePixelFormat: managed.decoderPixelFormat)
+        let renderer = try ColorRenderer(backend: .cpu)
+        let outputs: [(String, RecipeV1, FrozenLocalGrade?)] = [
+            ("archived-identity", identity, nil), ("archived-reviewed", recipe, plan),
+        ]
+        for (name, gradeRecipe, frozen) in outputs {
+            let destination = root.appending(path: name + ".mov")
+            let result = try VideoStudio.encodeVideo(source: managed, recipe: gradeRecipe, renderer: renderer, lut: nil,
+                destination: destination, options: options, geometry: geometry, localGrade: frozen)
+            let output = try await VideoMedia.inspect(destination)
+            guard result.frameCount == 20, output.frameIndex.samples.map(\.duration) == frames[7..<27].map(\.duration) else {
+                throw ContractError.invalid("The archived motion export changed the selected presentation intervals.")
+            }
+        }
+        guard managed.sha256 == source.sha256, try VideoMedia.sourceIdentity(source.url).digest == source.sha256 else {
+            throw ContractError.invalid("The archived source bytes changed.")
+        }
+        try state.verifyIntegrity()
+        print("Archived visibility verified: pending coverage blocked freeze, samples 23–25 were marked invisible, and the reviewed grade reopened from a portable bundle with the exact source.")
     }
 
     private struct TrackingAssembly {

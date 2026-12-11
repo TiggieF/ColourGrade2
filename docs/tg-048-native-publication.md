@@ -32,6 +32,22 @@ trial="$(mktemp -d .build/video-tracking.XXXXXX)"
 
 The check imports a generated rotated H.264 VFR source, reviews a manual anchor, and publishes frames 2–4 at exact PTS 1/30, 2/15 and 1/6 seconds. It reopens the library, verifies the original anchor and both propagation directions, and reads all coverage and confidence planes at 288 × 512. It verifies exact partial approval and a corrective two-anchor retrack. It also verifies rejection of off-index boundaries, stale project context, changed source bytes and unavailable worker resources. Cancellation after worker capture leaves that job unpublished. With a reduced test limit, the check also tracks in forward and backward chunks, verifies the identical cached boundary after portable import, resumes after cancelling a later chunk, and confirms that an uncertain boundary prevents the next job.
 
+## Archived motion and explicit invisibility
+
+The opt-in archived check uses the previously verified BT.709 test copy of the Ingenuity excerpt. The pinned worker marks zero-based samples 23–25 as unknown and retains nonzero coverage at sample 24. Freezing a grade against the unresolved proposal fails. Applying the native **Mark Invisible** review stores explicit provenance and zero coverage for those three samples. A separate review preserves coverage at samples 8–22. The check reopens both approvals from a portable bundle with included originals and exports the selected 20-frame window.
+
+The independent check compares two decoded Rec.709 ProRes HQ masters, with and without the reviewed grade. Both preserve all 20 source-relative presentation intervals. The grade changes samples 8–22. The invisible samples and the two outside samples match the identity master byte for byte after decoding. This verifies one archived review boundary. Human acceptance and representative tracking evaluation remain open. [Source provenance and earlier run](development-evidence.md#native-reviewed-tracking-on-the-archived-ingenuity-excerpt)
+
+With a tracking-enabled development package and the local archived fixture:
+
+```sh
+trial="$(mktemp -d .build/archived-visibility.XXXXXX)"
+fixture="$PWD/.build/evidence/p3-real-motion-native.DrvEGM/ingenuity-assumed-bt709.mp4"
+"$THEMEGRADE_APP_BUNDLE/Contents/MacOS/ThemeGrade" --verify-video-tracking \
+  "$trial" "$fixture" --bundled --archived-ingenuity
+.build/venv/bin/python tools/evaluation/verify_archived_visibility.py "$fixture" "$trial"
+```
+
 ## Assemble approved chunks
 
 Review each chunk in the video mask inspector. Select a tracked revision for the region, expand **Assemble Approved Chunks**, select the exact approved revisions, and choose **Assemble Selected Chunks**. The new **Approved Assembly** becomes the selected mask. **Add Layer** in **Local Grade** binds its full source interval to a new grade. Previously saved grades retain their mask revisions.
