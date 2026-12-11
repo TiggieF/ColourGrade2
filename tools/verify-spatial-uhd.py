@@ -8,6 +8,7 @@ import os
 import signal
 import subprocess
 import sys
+import tempfile
 from contextlib import contextmanager
 from fractions import Fraction
 from pathlib import Path
@@ -15,10 +16,12 @@ from statistics import median
 
 
 WIDTH, HEIGHT, FPS = 3840, 2160, 24
-SHORT_FRAMES, EXTENDED_FRAMES = 48, 144
+SHORT_FRAMES, EXTENDED_FRAMES, MINUTE_FRAMES = 48, 144, 1_440
+MINUTE_CYCLE = 120
 PATCH_WIDTH, PATCH_HEIGHT = 544, 384
 MOTION = ((600, 500, 12, -4), (3240, 500, -12, 4), (620, 1660, 14, -4), (3220, 1660, -14, 4))
 TURN_FRAMES = (47, 43, 41, 45)
+MINUTE_TURN_FRAMES = (20, 30, 60, 15)
 EXPOSURES = (0.5, -0.5, 0.75, -0.75)
 OPACITY = 0.75
 SOAK_SECONDS = 900
@@ -51,14 +54,27 @@ def patch(region):
 
 def center_at(region, frame, frame_count):
     x, y, dx, dy = MOTION[region]
-    if frame_count == EXTENDED_FRAMES:
-        turn = TURN_FRAMES[region]
+    if frame_count != SHORT_FRAMES:
+        turn = (MINUTE_TURN_FRAMES if frame_count == MINUTE_FRAMES else TURN_FRAMES)[region]
         phase = frame % (2 * turn)
         frame = min(phase, 2 * turn - phase)
     return x + dx * frame, y + dy * frame
 
 
 def make_fixture(destination, frame_count=SHORT_FRAMES):
+    if frame_count == MINUTE_FRAMES:
+        with tempfile.TemporaryDirectory(dir=destination.parent) as scratch:
+            cycle = Path(scratch) / "Cycle.mp4"
+            encode_motion(cycle, frame_count, MINUTE_CYCLE)
+            subprocess.run([
+                "ffmpeg", "-v", "error", "-nostdin", "-n", "-stream_loop", str(frame_count // MINUTE_CYCLE - 1),
+                "-i", str(cycle), "-map", "0:v:0", "-c:v", "copy", "-movflags", "+write_colr+faststart", str(destination),
+            ], check=True, timeout=120)
+        return
+    encode_motion(destination, frame_count, frame_count)
+
+
+def encode_motion(destination, frame_count, encode_frames):
     # All texture, motion and luma values are fixed independently of the tracker.
     command = [
         "ffmpeg", "-v", "error", "-nostdin", "-n", "-f", "rawvideo", "-pixel_format", "yuv420p",
@@ -72,7 +88,7 @@ def make_fixture(destination, frame_count=SHORT_FRAMES):
     patterns = [patch(index) for index in range(len(MOTION))]
     with subprocess.Popen(command, stdin=subprocess.PIPE) as encoder:
         with encoder.stdin as stream:
-            for index in range(frame_count):
+            for index in range(encode_frames):
                 luma = bytearray(background)
                 for region, rows in enumerate(patterns):
                     x, y = center_at(region, index, frame_count)
@@ -86,6 +102,23 @@ def make_fixture(destination, frame_count=SHORT_FRAMES):
         require(encoder.wait(timeout=30) == 0, "FFmpeg did not create the moving-region fixture.")
 
 
+def prepare_minute_proxy(source, destination):
+    # Check that the same decoded luma cycle represents the actual packets at all 1,440 source indices.
+    packet_data = json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_packets", "-show_data_hash", "sha256",
+        "-show_entries", "packet=data_hash", "-of", "json", str(source),
+    ], timeout=60))
+    hashes = [packet["data_hash"] for packet in packet_data["packets"]]
+    require(len(hashes) == MINUTE_FRAMES and hashes == hashes[:MINUTE_CYCLE] * (MINUTE_FRAMES // MINUTE_CYCLE),
+            "Encoded packets must repeat the verified tracking cycle exactly.")
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-nostdin", "-n", "-i", str(source), "-map", "0:v:0",
+        "-vf", "extractplanes=y,scale=512:288:flags=area", "-frames:v", str(MINUTE_CYCLE),
+        "-pix_fmt", "gray", "-f", "rawvideo", str(destination),
+    ], check=True, timeout=120)
+    require(destination.stat().st_size == 512 * 288 * MINUTE_CYCLE, "Incomplete tracking proxy cycle.")
+
+
 def media_timing(path, master, frame_count=SHORT_FRAMES):
     data = json.loads(subprocess.check_output([
         "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_streams", "-show_frames",
@@ -93,7 +126,7 @@ def media_timing(path, master, frame_count=SHORT_FRAMES):
         "stream=codec_name,profile,pix_fmt,width,height,time_base,color_space,color_range,color_primaries,color_transfer:"
         "frame=best_effort_timestamp,duration,pkt_duration",
         "-of", "json", str(path),
-    ], timeout=30))
+    ], timeout=120 if frame_count == MINUTE_FRAMES else 30))
     stream, = data["streams"]
     require((stream["width"], stream["height"]) == (WIDTH, HEIGHT), f"Unexpected dimensions: {path}")
     require(stream.get("color_range") == "tv" and all(stream.get(key) == "bt709" for key in (
@@ -111,17 +144,21 @@ def media_timing(path, master, frame_count=SHORT_FRAMES):
 
 
 @contextmanager
-def luma_frames(path, master, frame_count=SHORT_FRAMES):
+def luma_frames(path, master, frame_count=SHORT_FRAMES, selected=None):
     require(sys.byteorder == "little", "The 10-bit luma verifier requires a little-endian host.")
     bytes_per_sample = 2 if master else 1
     frame_size = WIDTH * HEIGHT * bytes_per_sample
+    filters = "extractplanes=y"
+    if selected is not None:
+        sample_filter = "+".join(f"eq(n,{sample})" for sample in selected)
+        filters = f"select='{sample_filter}',{filters}"
     decoder = subprocess.Popen([
-        "ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-map", "0:v:0", "-vf", "extractplanes=y",
+        "ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-map", "0:v:0", "-vf", filters,
         "-fps_mode", "passthrough", "-pix_fmt", "gray10le" if master else "gray", "-f", "rawvideo", "pipe:1",
     ], stdout=subprocess.PIPE)
     try:
         def read():
-            for _ in range(frame_count):
+            for _ in range(frame_count if selected is None else len(selected)):
                 pixels = decoder.stdout.read(frame_size)
                 require(len(pixels) == frame_size, f"Short luma frame: {path}")
                 yield memoryview(pixels).cast("H" if master else "B")
@@ -140,13 +177,14 @@ def probe_mean(pixels, x, y, scale):
     return total / 121 / scale
 
 
-def verify_pixels(source, destination, frame_count=SHORT_FRAMES):
+def verify_pixels(source, destination, frame_count=SHORT_FRAMES, selected=None):
     media_timing(destination, master=True, frame_count=frame_count)
     maximum_inside_error = maximum_outside_error = 0.0
     exterior_probes = 0
-    with luma_frames(source, master=False, frame_count=frame_count) as original, \
-            luma_frames(destination, master=True, frame_count=frame_count) as output:
-        for index, (before, after) in enumerate(zip(original, output)):
+    with luma_frames(source, master=False, frame_count=frame_count, selected=selected) as original, \
+            luma_frames(destination, master=True, frame_count=frame_count, selected=selected) as output:
+        indices = range(frame_count) if selected is None else selected
+        for index, before, after in zip(indices, original, output):
             outside = [(1920, 1080)]
             for region, ev in enumerate(EXPOSURES):
                 x, y = center_at(region, index, frame_count)
@@ -157,7 +195,7 @@ def verify_pixels(source, destination, frame_count=SHORT_FRAMES):
                 error = abs(probe_mean(after, x, y, 4) - target)
                 maximum_inside_error = max(maximum_inside_error, error)
                 require(error <= 2.5, f"Wrong region {region + 1} grade in {destination.name}, frame {index}: {error:.2f} luma codes.")
-                if frame_count == EXTENDED_FRAMES:
+                if frame_count != SHORT_FRAMES:
                     outside.extend(((x - 400, y), (x + 400, y)))
                 else:
                     outside.append((x - (400 if MOTION[region][2] > 0 else -400), y))
@@ -169,7 +207,8 @@ def verify_pixels(source, destination, frame_count=SHORT_FRAMES):
     return {
         "mediaSHA256": digest(destination),
         "frames": frame_count,
-        "movingCoreProbes": frame_count * len(MOTION),
+        "lumaSampleCount": len(indices),
+        "movingCoreProbes": len(indices) * len(MOTION),
         "exteriorProbes": exterior_probes,
         "maximumMovingCoreErrorLumaCodes8bit": maximum_inside_error,
         "maximumExteriorErrorLumaCodes8bit": maximum_outside_error,
@@ -183,10 +222,19 @@ def run(bundle, evidence, frame_count=SHORT_FRAMES):
     workflow = evidence / "workflow"
     make_fixture(source, frame_count)
     media_timing(source, master=False, frame_count=frame_count)
-    extended = frame_count == EXTENDED_FRAMES
-    command = ["/usr/bin/time", "-l", str(executable), "--benchmark-video-spatial",
-               str(source), str(workflow), "--extended-uhd" if extended else "--continuous-uhd"]
-    measured_run(command, evidence / "run.log", 900 if extended else 300)
+    command = ["/usr/bin/time", "-l", str(executable), "--benchmark-video-spatial", str(source), str(workflow)]
+    if frame_count == MINUTE_FRAMES:
+        proxy = evidence / "TrackingCycle.gray"
+        prepare_minute_proxy(source, proxy)
+        command.extend(("--minute-uhd", str(proxy)))
+        timeout = 2_400
+    elif frame_count == EXTENDED_FRAMES:
+        command.append("--extended-uhd")
+        timeout = 900
+    else:
+        command.append("--continuous-uhd")
+        timeout = 300
+    measured_run(command, evidence / "run.log", timeout)
     verify_run(bundle, evidence, frame_count)
 
 
@@ -214,22 +262,39 @@ def verify_run(bundle, evidence, frame_count=SHORT_FRAMES):
             and native["activeLayerCountPerSourceFrame"] == [len(MOTION)] * frame_count
             and len(set(native["maskManifestSHA256"])) == len(MOTION),
             "The native frozen benchmark did not bind the four continuous masks.")
-    extended = frame_count == EXTENDED_FRAMES
-    if extended:
+    names = ["continuous-1.mov", "continuous-2.mov", "continuous-3.mov"]
+    selected = None
+    exports = native["exports"]
+    if frame_count == MINUTE_FRAMES:
+        starts = list(range(0, frame_count, MINUTE_CYCLE))
+        require(native["trackingChunkStartsPerLayer"] == [starts] * len(MOTION)
+                and native["trackingProxyLumaSHA256"] == digest(evidence / "TrackingCycle.gray"),
+                "Expected four assembled full-minute masks bound to the decoded tracking cycle.")
+        targets = [0, 719, 720, 721, 1_439, 0]
+        selected = {0, frame_count - 1}
+        selected.update(start + offset for start in starts[1:] for offset in (-1, 0, 1))
+        selected.update(second * FPS + (7 * second) % FPS for second in range(frame_count // FPS))
+        selected = sorted(selected)
+    elif frame_count == EXTENDED_FRAMES:
         require(native["trackingChunkStartsPerLayer"] == [[0, 63, 126]] * len(MOTION),
                 "Expected four assembled masks with both reviewed chunk handoffs.")
-    targets = [0, 62, 63, 64, 125, 126, 127, 143, 0] if extended else [0, 23, 47, 12, 0]
+        targets = [0, 62, 63, 64, 125, 126, 127, 143, 0]
+    else:
+        targets = [0, 23, 47, 12, 0]
     require(native["modelAssignmentSamples"] == targets and len(native["modelAssignments"]) == len(targets)
             and not native["displayPresentationMeasured"], "Incomplete viewport model assignment trace.")
-    names = ("continuous-1.mov", "continuous-2.mov", "continuous-3.mov", "continuous-playback.mov", "continuous-cancel.mov")
-    first, warm1, warm2, overlap, cancelled = native["exports"]
-    require(overlap["playbackFrameCount"] == frame_count and overlap["playbackAssignmentsDuringFramePacking"] > 0,
-            "The playback trace did not overlap the export or missed source samples.")
-    require(0 < cancelled["packedFrameCount"] < frame_count and not (workflow / names[-1]).exists(),
-            "Cancellation missed the in-flight export or published a final master.")
+    if frame_count != MINUTE_FRAMES:
+        first, warm1, warm2, overlap, cancelled = exports
+        require(overlap["playbackFrameCount"] == frame_count and overlap["playbackAssignmentsDuringFramePacking"] > 0,
+                "The playback trace did not overlap the export or missed source samples.")
+        require(0 < cancelled["packedFrameCount"] < frame_count and not (workflow / "continuous-cancel.mov").exists(),
+                "Cancellation missed the in-flight export or published a final master.")
+        names.append("continuous-playback.mov")
+        exports = (first, warm1, warm2, overlap)
+    require(len(exports) == len(names), "Unexpected number of timed masters.")
     verified = {}
-    for name, export in zip(names[:-1], (first, warm1, warm2, overlap)):
-        media = verify_pixels(source, workflow / name, frame_count)
+    for name, export in zip(names, exports):
+        media = verify_pixels(source, workflow / name, frame_count, selected)
         require(export["packedFrameCount"] == frame_count and export["outputSHA256"] == media["mediaSHA256"],
                 f"Native export record disagrees with the independently verified master: {name}")
         verified[name] = media
@@ -238,6 +303,7 @@ def verify_run(bundle, evidence, frame_count=SHORT_FRAMES):
         "executableSHA256": digest(executable),
         "bundledBuildInfo": json.loads((bundle / "Contents/Resources/BuildInfo.json").read_text()),
         "nativeReport": "workflow/continuous-uhd.json",
+        "selectedLumaSamples": selected,
         "verifiedMasters": verified,
     }
     (evidence / "independent.json").write_text(json.dumps(result, indent=2) + "\n")
@@ -315,6 +381,7 @@ if __name__ == "__main__":
     parser.add_argument("evidence", type=Path)
     workload = parser.add_mutually_exclusive_group()
     workload.add_argument("--extended", action="store_true", help="Verify six seconds and assemble three tracked chunks per layer.")
+    workload.add_argument("--minute", action="store_true", help="Track and export one 60-second UHD source three times.")
     workload.add_argument("--soak-from", type=Path, metavar="CHECKPOINT",
                           help="Sustain UHD export for 15 minutes using a passed --extended evidence directory.")
     arguments = parser.parse_args()
@@ -324,7 +391,7 @@ if __name__ == "__main__":
         if arguments.soak_from:
             verify_thermal_soak(bundle, evidence, arguments.soak_from.resolve(strict=True))
         else:
-            frames = EXTENDED_FRAMES if arguments.extended else SHORT_FRAMES
+            frames = MINUTE_FRAMES if arguments.minute else EXTENDED_FRAMES if arguments.extended else SHORT_FRAMES
             run(bundle, evidence, frames)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         sys.exit(str(exc))

@@ -15,12 +15,72 @@ enum SpatialVideoBenchmark {
     private enum UHDWorkload: String {
         case short = "--continuous-uhd"
         case extended = "--extended-uhd"
+        case minute = "--minute-uhd"
 
-        var frameCount: Int { self == .short ? 48 : 144 }
-        var chunkFrameLimit: Int { self == .short ? 48 : 64 }
-        var expectedChunkStarts: [Int] { self == .short ? [0] : [0, 63, 126] }
-        var modelSamples: [Int] { self == .short ? [0, 23, 47, 12, 0] : [0, 62, 63, 64, 125, 126, 127, 143, 0] }
+        var frameCount: Int {
+            switch self {
+            case .short: 48
+            case .extended: 144
+            case .minute: 1_440
+            }
+        }
+
+        var chunkFrameLimit: Int {
+            switch self {
+            case .short: 48
+            case .extended: 64
+            case .minute: MinuteTrackingProxies.cycleFrames + 1
+            }
+        }
+
+        var expectedChunkStarts: [Int] { Array(stride(from: 0, to: frameCount - 1, by: chunkFrameLimit - 1)) }
+
+        var modelSamples: [Int] {
+            switch self {
+            case .short: [0, 23, 47, 12, 0]
+            case .extended: [0, 62, 63, 64, 125, 126, 127, 143, 0]
+            case .minute: [0, 719, 720, 721, 1_439, 0]
+            }
+        }
+
         var playbackTimeout: Duration { self == .short ? .seconds(20) : .seconds(120) }
+    }
+
+    private struct MinuteTrackingProxies: Sendable {
+        static let cycleFrames = 120
+
+        let raster: MaskRasterSize
+        let digest: String
+        let frames: [Data]
+
+        init(url: URL) throws {
+            let raster = try MaskRasterSize(orientedSourceWidth: 3840, orientedSourceHeight: 2160)
+            let pixelCount = raster.width * raster.height
+            let luma = try Data(contentsOf: url, options: .mappedIfSafe)
+            guard luma.count == Self.cycleFrames * pixelCount else {
+                throw ContractError.invalid("Provide one 120-frame cycle of 512 × 288 neutral Rec.709 luma.")
+            }
+            let lut = (0...255).map { code in
+                let signal = min(1, max(0, (Double(code) - 16) / 219))
+                let linear = Float(pow(signal, 2.4))
+                return SIMD4<Float>(linear, linear, linear, 1)
+            }
+            self.raster = raster
+            digest = ContentDigest.sha256(luma)
+            frames = luma.withUnsafeBytes { sourceBytes in
+                let source = sourceBytes.bindMemory(to: UInt8.self)
+                return (0..<Self.cycleFrames).map { index in
+                    var frame = Data(count: pixelCount * MemoryLayout<SIMD4<Float>>.stride)
+                    frame.withUnsafeMutableBytes { targetBytes in
+                        let target = targetBytes.bindMemory(to: SIMD4<Float>.self)
+                        for pixel in 0..<pixelCount {
+                            target[pixel] = lut[Int(source[index * pixelCount + pixel])]
+                        }
+                    }
+                    return frame
+                }
+            }
+        }
     }
 
     private struct PreviewSample: Encodable {
@@ -95,6 +155,8 @@ enum SpatialVideoBenchmark {
         let activeLayerCountPerSourceFrame: [Int]
         let modelAssignmentSamples: [Int]
         let modelAssignments: [PreviewSample]
+        let trackingProxyLumaSHA256: String?
+        let trackingAndReviewSeconds: Double
         let displayPresentationMeasured = false
         let exports: [ExportRun]
     }
@@ -121,10 +183,12 @@ enum SpatialVideoBenchmark {
         let args = ProcessInfo.processInfo.arguments
         Task {
             do {
-                let workload = mode == .timing && args.count == 5 ? UHDWorkload(rawValue: args[4]) : nil
+                let minute = mode == .timing && args.count == 6 && args[4] == UHDWorkload.minute.rawValue
+                let workload = minute ? .minute : (mode == .timing && args.count == 5 ? UHDWorkload(rawValue: args[4]) : nil)
+                let proxyURL = minute ? URL(fileURLWithPath: args[5]) : nil
                 let soak = mode == .timing && args.count == 6 && args[4] == "--soak-uhd"
-                guard args.count == 4 || workload != nil || soak else {
-                    throw ContractError.invalid("Supply a source and an empty output folder. Spatial options are --continuous-uhd, --extended-uhd or --soak-uhd LIBRARY.")
+                guard args.count == 4 || (workload != nil && workload != .minute) || minute || soak else {
+                    throw ContractError.invalid("Supply a source and an empty output folder. Spatial options are --continuous-uhd, --extended-uhd, --minute-uhd LUMA or --soak-uhd LIBRARY.")
                 }
                 let root = URL(fileURLWithPath: args[3], isDirectory: true)
                 try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -148,7 +212,7 @@ enum SpatialVideoBenchmark {
                     _ = try handle.seekToEnd()
                     try handle.write(contentsOf: Data([0, 0, 0, 9, 102, 114, 101, 101, 0]))
                 }
-                guard let report = try await exercise(fixture, root: root, mode: mode, workload: workload) else {
+                guard let report = try await exercise(fixture, root: root, mode: mode, workload: workload, proxyURL: proxyURL) else {
                     if mode == .cache {
                         print("Verified preview cache isolation, linked source recovery controls, and exact saved spatial replay.")
                     }
@@ -171,7 +235,7 @@ enum SpatialVideoBenchmark {
         fatalError("Spatial video benchmark run loop exited.")
     }
 
-    private static func exercise(_ url: URL, root: URL, mode: Mode, workload: UHDWorkload?) async throws -> Report? {
+    private static func exercise(_ url: URL, root: URL, mode: Mode, workload: UHDWorkload?, proxyURL: URL?) async throws -> Report? {
         let source = try await VideoMedia.inspect(url)
         let samples = source.frameIndex.samples
         if let workload {
@@ -206,8 +270,9 @@ enum SpatialVideoBenchmark {
             video.operation == nil && video.image != nil && !video.preparingPreview && !video.showingPreviousPreview
         }
         if let workload {
+            let proxies = try proxyURL.map(MinuteTrackingProxies.init)
             try await verifyContinuousUHD(video, state: state, source: source, root: root,
-                                         index: index, original: original, workload: workload,
+                                         index: index, original: original, workload: workload, trackingProxies: proxies,
                                          sourceRange: try RationalRange(start: RationalTime(range.start), end: RationalTime(range.end)))
             return nil
         }
@@ -275,7 +340,7 @@ enum SpatialVideoBenchmark {
 
     private static func verifyContinuousUHD(_ video: VideoStudio, state: ProjectCoordinator, source: VideoSource,
                                             root: URL, index: Data, original: RecipeV1, workload: UHDWorkload,
-                                            sourceRange: RationalRange) async throws {
+                                            trackingProxies: MinuteTrackingProxies?, sourceRange: RationalRange) async throws {
         let frames = source.frameIndex.samples
         guard let project = video.project, let clip = video.clip, let anchor = video.manualMaskFrame,
               anchor.sampleIndex == 0 else {
@@ -283,8 +348,11 @@ enum SpatialVideoBenchmark {
         }
         let identityPreview = try imageDigest(video.image)
         let worker = WorkerClient(root: root.appendingPathComponent("WorkerStaging"), appBundle: .main)
+        let trackingStart = ContinuousClock.now
         let tracks = try await approveContinuousLayers(state, source: source, project: project,
-            clip: clip, anchor: anchor, sourceRange: sourceRange, worker: worker, workload: workload)
+            clip: clip, anchor: anchor, sourceRange: sourceRange, worker: worker, workload: workload,
+            trackingProxies: trackingProxies)
+        let trackingAndReviewSeconds = ms(trackingStart, .now) / 1_000
         var recipe = original
         recipe.localLayers = tracks.map(\.layer)
         let stored = try state.commitManualGrade(projectID: project.id, expectedRevision: state.project(id: project.id).revision,
@@ -298,10 +366,11 @@ enum SpatialVideoBenchmark {
         }
         try video.studio.refreshProject(choose: clip.id)
         let targets = workload.modelSamples
-        var assignments = [try await measurePreview(video, sample: 0) { video.synchronizeGrade() }]
+        let assignmentTimeout: Duration = workload == .minute ? .seconds(120) : .seconds(20)
+        var assignments = [try await measurePreview(video, sample: 0, timeout: assignmentTimeout) { video.synchronizeGrade() }]
         let gradedPreview = try imageDigest(video.image)
         for target in targets.dropFirst() {
-            assignments.append(try await measurePreview(video, sample: target) { video.seek(target) })
+            assignments.append(try await measurePreview(video, sample: target, timeout: assignmentTimeout) { video.seek(target) })
         }
         guard gradedPreview != identityPreview, try imageDigest(video.image) == gradedPreview,
               video.clip?.workingGradeID == gradeID else {
@@ -309,20 +378,23 @@ enum SpatialVideoBenchmark {
         }
 
         var exports = try await repeatedExports(video, source: source, root: root, name: "continuous")
-        exports.append(try await export(video, source: source, root: root, name: "continuous-playback",
-            mode: "concurrent_playback", playbackTimeout: workload.playbackTimeout))
-        exports.append(try await export(video, source: source, root: root, name: "continuous-cancel", mode: "cancel_after_progress"))
+        if workload != .minute {
+            exports.append(try await export(video, source: source, root: root, name: "continuous-playback",
+                mode: "concurrent_playback", playbackTimeout: workload.playbackTimeout))
+            exports.append(try await export(video, source: source, root: root, name: "continuous-cancel", mode: "cancel_after_progress"))
+        }
         try state.verifyIntegrity()
         let report = try ContinuousReport(sourceSHA256: source.sha256, sourceWidth: source.orientedWidth,
             sourceHeight: source.orientedHeight, sourceFrames: frames.count, frameIndexSHA256: ContentDigest.sha256(index),
             recipeSHA256: ContentDigest.sha256(CanonicalJSON.encode(recipe)),
             maskManifestSHA256: recipe.localLayers.map(\.maskRevisionDigest),
             trackingChunkStartsPerLayer: tracks.map(\.chunkStarts), activeLayerCountPerSourceFrame: counts,
-            modelAssignmentSamples: targets, modelAssignments: assignments, exports: exports)
+            modelAssignmentSamples: targets, modelAssignments: assignments,
+            trackingProxyLumaSHA256: trackingProxies?.digest, trackingAndReviewSeconds: trackingAndReviewSeconds, exports: exports)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(report).write(to: root.appendingPathComponent("continuous-uhd.json"), options: .atomic)
-        print("Verified four reviewed moving layers on all \(frames.count) UHD frames, viewport replay, frozen ProRes and cancellation.")
+        print("Verified four reviewed moving layers on all \(frames.count) UHD frames and viewport replay. Published \(exports.compactMap(\.outputSHA256).count) frozen ProRes masters.")
     }
 
     private static func verifyThermalSoak(_ url: URL, root: URL, prepared: URL) async throws {
@@ -384,7 +456,8 @@ enum SpatialVideoBenchmark {
 
     private static func approveContinuousLayers(
         _ state: ProjectCoordinator, source: VideoSource, project: ProjectRecord, clip: ClipRecord,
-        anchor: ManualMaskFrame, sourceRange: RationalRange, worker: WorkerClient, workload: UHDWorkload
+        anchor: ManualMaskFrame, sourceRange: RationalRange, worker: WorkerClient, workload: UHDWorkload,
+        trackingProxies: MinuteTrackingProxies?
     ) async throws -> [(layer: LocalLayerV1, chunkStarts: [Int])] {
         // The fixture places four textured rectangles on these exact source-pixel centers.
         let centers = [(600.0, 500.0), (3240.0, 500.0), (620.0, 1660.0), (3220.0, 1660.0)]
@@ -412,8 +485,14 @@ enum SpatialVideoBenchmark {
             let request = VideoMaskTracking.Request(projectID: project.id,
                 expectedRevision: try state.project(id: project.id).revision, clip: clip, anchor: anchor, regionID: seed.id,
                 priorManifestDigest: reviewedSeed.manifestDigest, sourceRange: sourceRange, revisionID: UUIDv7.make())
-            let chunks = try await VideoMaskTracking.run(request, state: state, worker: worker,
-                chunkFrameLimit: workload.chunkFrameLimit)
+            let chunks: [SavedTrackedMask]
+            if let trackingProxies {
+                chunks = try await trackMinuteFixture(request, state: state, worker: worker,
+                    proxies: trackingProxies, label: label, limit: workload.chunkFrameLimit)
+            } else {
+                chunks = try await VideoMaskTracking.run(request, state: state, worker: worker,
+                    chunkFrameLimit: workload.chunkFrameLimit)
+            }
             let reviewed = try approveContinuousChunks(chunks, state: state, request: request, source: source)
             guard reviewed.chunkStarts == workload.expectedChunkStarts else {
                 throw ContractError.invalid("Unexpected tracking chunk boundaries for \(label).")
@@ -429,15 +508,37 @@ enum SpatialVideoBenchmark {
                 maskRevisionDigest: approved.manifestDigest, sourceRange: approved.sourceRange, opacity: 0.75,
                 ops: OpsV1(exposureEV: exposures[index], saturation: 1.15))
             tracks.append((layer, reviewed.chunkStarts))
+            if workload == .minute {
+                FileHandle.standardOutput.write(Data("Approved \(label) across \(chunks.count) chunks.\n".utf8))
+            }
         }
         return tracks
+    }
+
+    private static func trackMinuteFixture(_ request: VideoMaskTracking.Request, state: ProjectCoordinator,
+                                           worker: WorkerClient, proxies: MinuteTrackingProxies, label: String,
+                                           limit: Int) async throws -> [SavedTrackedMask] {
+        let store = VideoMaskTracking.TrackingStore(state: state)
+        let task = Task.detached(priority: .userInitiated) {
+            try await store.state.trackMaskRange(worker: worker, projectID: request.projectID,
+                expectedRevision: request.expectedRevision, clipID: request.clip.id, regionID: request.regionID,
+                approvedAnchorDigest: request.priorManifestDigest, revisionID: request.revisionID,
+                sourceRange: request.sourceRange, chunkFrameLimit: limit) { frames, _, raster in
+                    try Task.checkCancellation()
+                    guard raster == proxies.raster else { throw MaskBundleError.sourceMismatch }
+                    let line = "Tracking \(label), source samples \(frames.lowerBound)..<\(frames.upperBound).\n"
+                    FileHandle.standardOutput.write(Data(line.utf8))
+                    return frames.map { proxies.frames[$0 % proxies.frames.count] }
+                }
+        }
+        return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
 
     private static func approveContinuousChunks(
         _ chunks: [SavedTrackedMask], state: ProjectCoordinator, request: VideoMaskTracking.Request, source: VideoSource
     ) throws -> (revisionID: UUID, chunkStarts: [Int]) {
         let anchor = request.anchor
-        var approved: [TrackedMaskReviewRevision] = []
+        var approved: [(id: UUID, start: Int)] = []
         for chunk in chunks {
             let proposed = try MaskBundle.decode(state.artifact(digest: chunk.manifestDigest))
             guard let first = proposed.samples.first else { throw MaskBundleError.invalidReview }
@@ -448,16 +549,20 @@ enum SpatialVideoBenchmark {
             let review = try state.reviewMaskRevision(projectID: request.projectID, expectedRevision: request.expectedRevision,
                 frame: firstFrame, regionID: request.regionID, priorManifestDigest: chunk.manifestDigest,
                 sourceRange: chunk.sourceRange, previewSourceURL: source.url)
-            guard let revision = try state.trackedMasks(projectID: request.projectID, frame: firstFrame)
-                .first(where: { $0.id == review.maskRevisionID }) else { throw MaskBundleError.reviewRequired }
-            approved.append(revision)
+            guard let revisionID = review.maskRevisionID else { throw MaskBundleError.reviewRequired }
+            approved.append((revisionID, first.sampleIndex))
         }
         guard let first = approved.first else { throw MaskBundleError.reviewRequired }
-        let chunkStarts = approved.map { $0.frameRange.lowerBound }
+        let chunkStarts = approved.map(\.start)
         guard approved.count > 1 else { return (first.id, chunkStarts) }
+        let revisions = try state.trackedMasks(projectID: request.projectID, frame: anchor)
+        let digests = try approved.map { review in
+            guard let revision = revisions.first(where: { $0.id == review.id }) else { throw MaskBundleError.reviewRequired }
+            return revision.manifestDigest
+        }
         let assembly = try state.assembleApprovedMaskChunks(projectID: request.projectID,
             expectedRevision: request.expectedRevision, frame: anchor, regionID: request.regionID,
-            manifestDigests: approved.map(\.manifestDigest), previewSourceURL: source.url)
+            manifestDigests: digests, previewSourceURL: source.url)
         guard let revisionID = assembly.maskRevisionID else { throw MaskBundleError.reviewRequired }
         return (revisionID, chunkStarts)
     }
@@ -494,7 +599,7 @@ enum SpatialVideoBenchmark {
     }
 
     private static func measurePreview(
-        _ video: VideoStudio, sample: Int, line: UInt = #line, request: () throws -> Void
+        _ video: VideoStudio, sample: Int, line: UInt = #line, timeout: Duration = .seconds(20), request: () throws -> Void
     ) async throws -> PreviewSample {
         var received: (UUID, Int, PreviewRenderTiming, ContinuousClock.Instant)?
         video.observePreview = { received = ($0, $1, $2, $3) }
@@ -506,7 +611,7 @@ enum SpatialVideoBenchmark {
         guard requested != previous else {
             throw ContractError.invalid("Preview request at line \(line) did not start for sample \(sample + 1).")
         }
-        try await wait("assign preview requested at line \(line) for sample \(sample + 1)", video: video) { received != nil }
+        try await wait("assign preview requested at line \(line) for sample \(sample + 1)", video: video, timeout: timeout) { received != nil }
         guard let (generation, assignedSample, timing, assigned) = received,
               generation == requested, assignedSample == sample, video.sample == sample,
               timing.sourceReady >= start, timing.imageReady >= timing.sourceReady, assigned >= timing.imageReady else {

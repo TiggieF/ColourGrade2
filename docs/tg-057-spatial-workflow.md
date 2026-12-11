@@ -160,7 +160,7 @@ probes on opposite sides of each moving region, in addition to its center
 and the fixed background probe. Each master must satisfy 576 moving-center
 and 1,296 exterior probes with the same tolerances as the two-second test.
 This measures continuous grading through mask handoffs. The 60-second spatial
-and 15-minute thermal workloads still need separate evidence.
+and 15-minute thermal workloads use separate runs.
 
 The clean `7199511` build passed the extended check on the Apple M2 Pro
 development Mac during concurrent verification activity. All four masters
@@ -198,7 +198,7 @@ every timed master to its exported digest. It also checks exact frame
 intervals and luma in the first, midpoint and last timed masters. The run
 retains approximately 3 GB of output media locally and uses the six-second
 source throughout. The 60-second spatial export and companion editor scenario
-remain separate workloads.
+use separate workloads.
 
 The clean `04d0504` build completed 900.061 timed seconds on the Apple M2 Pro
 development Mac and published 95 masters containing 13,680 graded frames
@@ -215,3 +215,28 @@ decodes of masters 1, 47 and 95 verified 144 exact frame intervals each.
 The maximum moving-center and exterior errors were 0.074 and 0.25 of an
 8-bit luma code. The raw native and independent reports and retained masters
 are in integration `.build/evidence/versioned-release-coverage/thermal-soak/`.
+
+### Contiguous 60-second UHD export
+
+```sh
+python3 tools/verify-spatial-uhd.py /path/to/ThemeGrade.app .build/spatial-uhd-minute --minute
+```
+
+The verifier creates one 60-second UHD/24 H.264 source from twelve identical
+closed five-second cycles. Each of the four neutral textured regions follows
+its own bounded trajectory. FFprobe must verify all 1,440 exact intervals
+and the identical encoded packets at corresponding cycle positions. FFmpeg
+downsamples decoded luma from the first cycle to the native 512 × 288 mask
+raster. The app converts it to neutral working-linear proxies and uses them
+at the corresponding indexed times throughout the source. The packaged
+Farneback worker still generates the mask planes. The app reviews its chunks
+programmatically, assembles each full-range mask and freezes four real
+persisted layers for export.
+
+The run reports tracking and review time separately from three complete
+native ProRes HQ exports. Independent verification checks all 1,440 intervals
+in each master. It samples luma from each source second, at both endpoints
+and around every shared chunk boundary. `independent.json` records the exact
+luma sample indices. This is a synthetic moving-region render workload.
+The shorter tracked runs exercise the normal tracking decode route, playback
+overlap and in-flight cancellation.
