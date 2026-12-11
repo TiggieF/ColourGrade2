@@ -39,7 +39,50 @@ def reference_object(candidate, digest):
     return library / "objects" / "sha256" / digest[:2] / digest[2:4] / digest
 
 
-def pack_review(manifest, destination, partition):
+def response_template(study_id, commitment, cases, participant=""):
+    return {"version": 1, "study_id": study_id, "review_sha256": commitment, "data_kind": "human",
+            "participant_id": participant,
+            "observations": [{key: row[key] for key in ("pair_id", *SIDES)} |
+                             {"choice": None, "active_seconds": None, "left_usable": None, "right_usable": None}
+                             for row in cases]}
+
+
+def write_presentations(review, roster, study_id, partition, conditions, cases):
+    roster_data, _ = read_json(roster)
+    seed = text_field(roster_data, "seed")
+    participants = roster_data.get("participant_ids")
+    require(isinstance(participants, list) and participants and
+            all(isinstance(item, str) and item.strip() and item == item.strip() for item in participants),
+            "The review roster needs a list of nonempty participant pseudonyms.")
+    require(len(set(participants)) == len(participants), "The review roster contains duplicate pseudonyms.")
+
+    def order_key(*identifiers):
+        return sha256(json_bytes([seed, study_id, partition, *identifiers])).digest()
+
+    by_reviewer = {participant: [] for participant in sorted(participants)}
+    for pair in cases:
+        pair_id = pair["pair_id"]
+        ranked = sorted(by_reviewer, key=lambda participant: order_key("side", pair_id, participant))
+        # Split uneven rosters between the two orders without a fixed odd seat.
+        split = (len(ranked) + (order_key("odd", pair_id)[0] & 1)) // 2
+        for index, participant in enumerate(ranked):
+            order = SIDES if index < split else tuple(reversed(SIDES))
+            files = {**pair["files"], **{side: pair["files"][assigned] for side, assigned in zip(SIDES, order)}}
+            by_reviewer[participant].append({**pair, **{side: pair[assigned] for side, assigned in zip(SIDES, order)}, "files": files})
+
+    presentations = {}
+    for index, (participant, assigned) in enumerate(by_reviewer.items(), start=1):
+        assigned.sort(key=lambda pair: order_key("trial", participant, pair["pair_id"]))
+        path = Path("presentations") / f"reviewer-{index:04}"
+        (review / path).mkdir(parents=True)
+        document = json_bytes({"version": 1, "study_id": study_id, "partition": partition, "participant_id": participant,
+                               "conditions": conditions, "trials": assigned})
+        (review / path / "presentation.json").write_bytes(document)
+        presentations[participant] = {"folder": path.as_posix(), "sha256": sha256(document).hexdigest()}
+    return presentations
+
+
+def pack_review(manifest, destination, partition, roster=None):
     require(partition in {"development", "held_out"}, "Choose a review partition.")
     with TemporaryDirectory(prefix=".match-look-", dir=destination.parent) as temporary:
         stage = Path(temporary) / "study"
@@ -76,18 +119,23 @@ def pack_review(manifest, destination, partition):
             cases.append({**pair, "files": {role: (relative / name).as_posix() for role, name in names.items()},
                           "reference_time": row["reference_sample"]["time"]})
         audit["review_nonce"] = token_hex(32)
+        if roster is not None:
+            audit["presentations"] = write_presentations(review, roster, audit["study_id"], partition, sheet["conditions"], cases)
         review_manifest = {"version": 2, "study_id": audit["study_id"], "partition": partition,
                            "conditions": sheet["conditions"], "pairs": cases,
                            "private_plan_sha256": sha256(json_bytes(audit)).hexdigest()}
         document = json_bytes(review_manifest)
         commitment = sha256(document).hexdigest()
         (review / "review.json").write_bytes(document)
-        template = {"version": 1, "study_id": audit["study_id"], "review_sha256": commitment,
-                    "data_kind": "human", "participant_id": "",
-                    "observations": [{key: row[key] for key in ("pair_id", *SIDES)} |
-                                     {"choice": None, "active_seconds": None, "left_usable": None, "right_usable": None}
-                                     for row in cases]}
-        (review / "responses-template.json").write_bytes(json_bytes(template))
+        if roster is None:
+            (review / "responses-template.json").write_bytes(json_bytes(response_template(audit["study_id"], commitment, cases)))
+        else:
+            for participant, presentation in audit["presentations"].items():
+                folder = review / presentation["folder"]
+                assignment, _ = read_json(folder / "presentation.json")
+                template = response_template(audit["study_id"], commitment, assignment["trials"], participant)
+                template["presentation_sha256"] = presentation["sha256"]
+                (folder / "responses-template.json").write_bytes(json_bytes(template))
         audit["review_pack"] = {"partition": partition, "review_sha256": commitment}
         (stage / "private-audit.json").write_bytes(json_bytes(audit))
         # Reserve the destination and replace only the empty directory created here.
@@ -138,7 +186,7 @@ def seconds(value):
     return type(value) in (int, float) and 0 <= value < math.inf
 
 
-def read_observations(paths, study_id, commitment, pairs, private, conditions):
+def read_observations(paths, study_id, commitment, pairs, private, conditions, presentations):
     records, file_digests, seen = [], [], set()
     kinds = set()
     methods = {version: method for method, version in VERSIONS.items()}
@@ -147,6 +195,11 @@ def read_observations(paths, study_id, commitment, pairs, private, conditions):
         require(type(response.get("version")) is int and response["version"] == 1 and response.get("study_id") == study_id and
                 response.get("review_sha256") == commitment, f"{path}: response belongs to another review pack.")
         participant = text_field(response, "participant_id")
+        assignment = None
+        if presentations is not None:
+            assignment = presentations.get(participant)
+            require(assignment is not None and response.get("presentation_sha256") == assignment[0],
+                    f"{path}: response does not match a frozen presentation for {participant}.")
         kind = response.get("data_kind")
         require(kind in ("human", "synthetic"), f"{path}: declare human or synthetic observations.")
         kinds.add(kind)
@@ -161,6 +214,8 @@ def read_observations(paths, study_id, commitment, pairs, private, conditions):
             candidates = private[pair_id]["candidate_key"]
             order = {side: text_field(item, side) for side in SIDES}
             require(set(order.values()) == set(candidates), f"{path}: candidates do not match {pair_id}.")
+            if assignment is not None:
+                require(order == assignment[1][pair_id], f"{path}: submitted sides differ from the frozen presentation for {pair_id}.")
             choice, follow_up = item.get("choice"), item.get("follow_up")
             if choice is None:
                 require(all(item.get(key) is None for key in ("active_seconds", "left_usable", "right_usable", "follow_up")),
@@ -242,7 +297,21 @@ def summarize_medium(rows, medium_pair_ids, private, conditions, holdout_unit, h
 def score_review(study, paths):
     audit, audit_digest, review, commitment, private, pairs = checked_review(study)
     conditions = audit["conditions"]
-    rows, digests, kind = read_observations(paths, audit["study_id"], commitment, pairs, private, conditions)
+    presentations = None
+    if "presentations" in audit:
+        require(review["version"] == 2, "Counterbalanced orders need a version 2 review pack.")
+        presentations = {}
+        review_dir = (study / "review").resolve()
+        for participant, info in audit["presentations"].items():
+            path = (review_dir / info["folder"] / "presentation.json").resolve(strict=True)
+            require(path.is_relative_to(review_dir), f"Frozen presentation is outside the review pack for {participant}.")
+            document, digest = read_json(path)
+            require(digest == digest_field(info, "sha256") and document["participant_id"] == participant,
+                    f"Frozen presentation changed for {participant}.")
+            order = {trial["pair_id"]: {side: trial[side] for side in SIDES} for trial in document["trials"]}
+            require(order.keys() == pairs.keys(), f"Frozen presentation has different pairs for {participant}.")
+            presentations[participant] = digest, order
+    rows, digests, kind = read_observations(paths, audit["study_id"], commitment, pairs, private, conditions, presentations)
     by_kind = defaultdict(list)
     for row in rows:
         by_kind[row["medium"]].append(row)
@@ -254,7 +323,7 @@ def score_review(study, paths):
     return {"version": 1, "study_id": audit["study_id"], "review_sha256": commitment,
             "private_audit_sha256": audit_digest, "response_sha256": digests, "partition": review["partition"],
             "data_kind": kind, "observation_count": len(rows), "evaluation_build": audit.get("evaluation_build"),
-            "acceptance": acceptance,
+            "acceptance": acceptance, "counterbalanced_roster_size": len(presentations) if presentations is not None else None,
             "media": {medium: summarize_medium(by_kind[medium], {key for key, pair in pairs.items() if pair["source_kind"] == medium},
                                                private, conditions[medium], audit["holdout_unit"], held_out_human)
                       for medium in MEDIA}}
@@ -267,6 +336,7 @@ def main():
     pack.add_argument("manifest", type=Path)
     pack.add_argument("--partition", choices=("development", "held_out"), required=True)
     pack.add_argument("--out", type=Path, required=True, help="new study output directory")
+    pack.add_argument("--roster", type=Path, help="freeze counterbalanced trial orders using a seed and participant pseudonyms")
     score = modes.add_parser("score", help="verify submitted observations and report descriptive metrics")
     score.add_argument("study", type=Path)
     score.add_argument("responses", type=Path, nargs="+")
@@ -274,8 +344,10 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "pack":
-            count = pack_review(args.manifest.resolve(strict=True), args.out.resolve(), args.partition)
-            print(f"Prepared {count} blinded pairs. Share only the review folder.")
+            count = pack_review(args.manifest.resolve(strict=True), args.out.resolve(), args.partition, args.roster)
+            details = ("Use the shared media and each reviewer's assigned presentation." if args.roster
+                       else "Share only the review folder.")
+            print(f"Prepared {count} blinded pairs. {details}")
         else:
             report = score_review(args.study.resolve(strict=True), args.responses)
             with args.out.open("xb") as output:

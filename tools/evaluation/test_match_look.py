@@ -1,6 +1,7 @@
 """Regression checks for Match Look study preparation and artifact binding."""
 
 from base64 import b64decode
+from collections import Counter, defaultdict
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -281,6 +282,72 @@ class MatchLookPreparationTests(unittest.TestCase):
         write_json(path, evidence)
         write_json(baseline, baseline_evidence)
         self.assertEqual(pack_review(self.manifest, self.output, "held_out"), 2)
+
+    def test_rosters_freeze_blinded_and_counterbalanced_presentations(self):
+        self.prepare_pack_fixture()
+        roster = self.root / "roster.json"
+        for count in (4, 5):
+            with self.subTest(participants=count):
+                participants = [f"reviewer {index}" for index in range(count)]
+                write_json(roster, {"seed": "fixed", "participant_ids": participants})
+                output = self.root / f"roster-{count}"
+                self.assertEqual(pack_review(self.manifest, output, "development", roster), 2)
+                audit = json.loads((output / "private-audit.json").read_bytes())
+                review = output / "review"
+                keys = {row["pair_id"]: row["candidate_key"] for row in audit["pairs"]}
+                sides = defaultdict(Counter)
+                responses = []
+                for participant in participants:
+                    record = audit["presentations"][participant]
+                    folder = review / record["folder"]
+                    data = (folder / "presentation.json").read_bytes()
+                    trials = json.loads(data)["trials"]
+                    response = json.loads((folder / "responses-template.json").read_bytes())
+                    self.assertEqual(response["participant_id"], participant)
+                    self.assertEqual(response["presentation_sha256"], sha256(data).hexdigest())
+                    self.assertNotIn(b"baseline", data)
+                    self.assertNotIn(b"enhanced", data)
+                    for pair, row in zip(trials, response["observations"], strict=True):
+                        self.assertEqual(pair["pair_id"], row["pair_id"])
+                        candidates = keys[pair["pair_id"]]
+                        sides[pair["pair_id"]][candidates[pair["left"]]["fitter"]] += 1
+                        for side in ("left", "right"):
+                            self.assertEqual(pair[side], row[side])
+                            given = (review / pair["files"][side]).read_bytes()
+                            self.assertEqual(sha256(given).hexdigest(), candidates[row[side]]["export_sha256"])
+                        row.update(choice="left", active_seconds=4, left_usable=True, right_usable=True)
+                    path = self.root / f"{participant}.json"
+                    write_json(path, {**response, "data_kind": "synthetic"})
+                    responses.append(path)
+                self.assertTrue(all(abs(wins[VERSIONS["enhanced"]] - wins[VERSIONS["baseline"]]) <= 1 for wins in sides.values()))
+                report = score_review(output, responses)
+                self.assertEqual(report["counterbalanced_roster_size"], count)
+                self.assertEqual(report["observation_count"], 2 * count)
+                self.assertEqual(report["acceptance"], "unmeasured")
+        write_json(roster, {"seed": "fixed", "participant_ids": ["one", "one"]})
+        with self.assertRaisesRegex(ValueError, "duplicate pseudonyms"):
+            pack_review(self.manifest, self.output, "development", roster)
+
+    def test_frozen_presentation_refuses_altered_sides_and_other_reviewers(self):
+        self.prepare_pack_fixture()
+        roster = self.root / "roster.json"
+        write_json(roster, {"seed": "fixed", "participant_ids": ["reviewer-01", "reviewer-02"]})
+        pack_review(self.manifest, self.output, "development", roster)
+        folder = self.output / "review" / "presentations" / "reviewer-0001"
+        response = json.loads((folder / "responses-template.json").read_bytes())
+        path = self.root / "response.json"
+        write_json(path, {**response, "participant_id": "reviewer-02"})
+        with self.assertRaisesRegex(ValueError, "does not match a frozen presentation"):
+            score_review(self.output, [path])
+        row = response["observations"][0]
+        row["left"], row["right"] = row["right"], row["left"]
+        write_json(path, response)
+        with self.assertRaisesRegex(ValueError, "submitted sides differ"):
+            score_review(self.output, [path])
+        assignment = folder / "presentation.json"
+        assignment.write_bytes(assignment.read_bytes() + b"\n")
+        with self.assertRaisesRegex(ValueError, "Frozen presentation changed"):
+            score_review(self.output, [path])
 
 
 class MatchLookStatisticsTests(unittest.TestCase):
