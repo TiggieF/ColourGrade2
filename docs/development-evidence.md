@@ -637,3 +637,9 @@ The automated suite passed 152 XCTest, 54 Swift Testing, 53 worker, eight packag
 .build/venv/bin/python tools/evaluation/verify_match_look_media.py \
   /path/to/ThemeGrade.app .build/match-look-media-check
 ```
+
+### Sustained four-layer UHD export
+
+The clean `04d0504` tracking app reopened a copy of the previously verified six-second UHD/24 library and linked the byte-identical source. The run matched the saved frame index, recipe and four reviewed mask manifests. After an untimed warm-up, the app published 95 ProRes HQ masters in 900.061 seconds. The host reported AC power at both ends and nominal thermal state at every timed export start and finish. Median export time was 9.509 seconds in the first third and 9.341 seconds in the last third, a measured change of −1.77% under the observed development load.
+
+The independent checker verified the SHA-256 of all 95 outputs and decoded the first, midpoint and final masters. Each decoded master retained all 144 exact presentation intervals and passed 576 moving-core and 1,296 exterior luma probes. Maximum errors were 0.074 and 0.25 of an 8-bit luma code. The benchmark exercised repeated six-second exports. Contiguous 60-second spatial performance, physical presentation timing and the companion-editor workload remain open. See `.build/evidence/versioned-release-coverage/thermal-soak/{independent.json,workflow/thermal-soak.json,run.log}`. [Sustained workload reproduction](tg-057-spatial-workflow.md#fifteen-minute-spatial-export-workload)
