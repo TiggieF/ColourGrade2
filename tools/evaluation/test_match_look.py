@@ -1,5 +1,6 @@
 """Regression checks for Match Look study preparation and artifact binding."""
 
+from base64 import b64decode
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -9,6 +10,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from match_look import MEDIA, VERSIONS, prepare
+from match_look_review import pack_review, score_review
 
 
 def write_json(path, value):
@@ -116,6 +118,115 @@ class MatchLookPreparationTests(unittest.TestCase):
         write_json(self.manifest, self.study)
         with self.assertRaisesRegex(ValueError, "separate photo and video conditions"):
             prepare(self.manifest, self.output)
+
+    def prepare_pack_fixture(self, held_out=False):
+        png = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+        frame = sha256(png).hexdigest()
+        for case in self.study["cases"]:
+            if held_out:
+                case.update(partition="held_out", rights_cleared=True)
+            source = self.root / case["source"]
+            suffix = ".png" if case["source_kind"] == "photo" else ".mov"
+            source = source.rename(source.with_suffix(suffix))
+            case["source"] = source.name
+            for method in VERSIONS:
+                folder = self.root / case[method]
+                evidence_path = folder / "evidence.json"
+                evidence = json.loads(evidence_path.read_bytes())
+                evidence["reference_frame_sha256"] = frame
+                write_json(evidence_path, evidence)
+                store = folder / "Library" / "objects" / "sha256" / frame[:2] / frame[2:4]
+                store.mkdir(parents=True)
+                (store / frame).write_bytes(png)
+        write_json(self.manifest, self.study)
+        return png
+
+    def review_data(self):
+        private = json.loads((self.output / "private-audit.json").read_bytes())
+        review = self.output / "review"
+        public = json.loads((review / "review.json").read_bytes())
+        template = json.loads((review / "responses-template.json").read_bytes())
+        return private, public, template
+
+    def test_pack_materializes_frozen_source_reference_and_blinded_outputs(self):
+        reference = self.prepare_pack_fixture()
+        self.assertEqual(pack_review(self.manifest, self.output, "development"), 2)
+        private, public, template = self.review_data()
+        review_root = self.output / "review"
+        self.assertEqual(private["review_pack"]["review_sha256"], template["review_sha256"])
+        private_cases = {row["pair_id"]: row for row in private["pairs"]}
+        for case in public["pairs"]:
+            evidence = private_cases[case["pair_id"]]
+            files = case["files"]
+            self.assertEqual((review_root / files["reference"]).read_bytes(), reference)
+            self.assertEqual((review_root / files["source"]).read_bytes(), Path(evidence["source_path"]).read_bytes())
+            for side in ("left", "right"):
+                copy = (review_root / files[side]).read_bytes()
+                self.assertEqual(sha256(copy).hexdigest(), evidence["candidate_key"][case[side]]["export_sha256"])
+        public_data = (review_root / "review.json").read_bytes()
+        self.assertNotIn(str(self.root).encode(), public_data)
+        self.assertNotIn(b"baseline", public_data)
+        self.assertNotIn(b"enhanced", public_data)
+        self.assertFalse((review_root / "private-audit.json").exists())
+
+    def test_score_handles_actual_display_order_medians_and_no_synthetic_acceptance(self):
+        self.prepare_pack_fixture(held_out=True)
+        pack_review(self.manifest, self.output, "held_out")
+        private, public, template = self.review_data()
+        keys = {row["pair_id"]: row["candidate_key"] for row in private["pairs"]}
+        cases = {row["pair_id"]: row["source_kind"] for row in public["pairs"]}
+        responses = []
+        for participant in ("synthetic-a", "synthetic-b"):
+            result = json.loads(json.dumps(template))
+            result.update(participant_id=participant, data_kind="synthetic")
+            for row in result["observations"]:
+                pair_id = row["pair_id"]
+                if participant.endswith("b"):
+                    row["left"], row["right"] = row["right"], row["left"]
+                enhanced = next(side for side in ("left", "right") if keys[pair_id][row[side]]["fitter"] == VERSIONS["enhanced"])
+                baseline = "right" if enhanced == "left" else "left"
+                row.update(active_seconds=8, left_usable=True, right_usable=True)
+                if cases[pair_id] == "photo":
+                    row["choice"] = enhanced if participant.endswith("a") else "tie"
+                    row["follow_up"] = {"candidate_id": row[enhanced], "status": "approved" if participant.endswith("a") else "timeout",
+                                        "elapsed_seconds": 20 if participant.endswith("a") else 60, "revisions": 2}
+                else:
+                    row["choice"] = baseline if participant.endswith("b") else "neither"
+            path = self.root / f"{participant}.json"
+            write_json(path, result)
+            responses.append(path)
+        score = score_review(self.output, responses)
+        self.assertEqual(score, score_review(self.output, list(reversed(responses))))
+        self.assertEqual(score["observation_count"], 4)
+        self.assertEqual(score["acceptance"], "unmeasured")
+        photo, video = (score["media"][medium] for medium in ("photo", "video"))
+        self.assertEqual(photo["comparison"]["enhanced_preference_share"], 0.75)
+        self.assertEqual(photo["participants"], 2)
+        self.assertEqual(photo["recording_sessions"], 1)
+        self.assertEqual(photo["edit_follow_up"]["enhanced"]["approved_revisions"]["median"], 2)
+        self.assertEqual(photo["edit_follow_up"]["enhanced"]["unfinished_elapsed_seconds"], [60])
+        self.assertEqual(video["comparison"]["enhanced_preference_share"], 0)
+        self.assertEqual(video["comparison"]["neither_rate"], 0.5)
+
+    def test_score_rejects_unbound_duplicate_and_modified_observations_or_media(self):
+        self.prepare_pack_fixture()
+        pack_review(self.manifest, self.output, "development")
+        _, public, response = self.review_data()
+        response.update(participant_id="synthetic-a", data_kind="synthetic")
+        response["observations"][0].update(choice="left", active_seconds=3, left_usable=True, right_usable=False)
+        path = self.root / "response.json"
+        write_json(path, response)
+        with self.assertRaisesRegex(ValueError, "duplicate observation"):
+            score_review(self.output, [path, path])
+        bad_response = {**response, "review_sha256": "0" * 64}
+        write_json(path, bad_response)
+        with self.assertRaisesRegex(ValueError, "another review pack"):
+            score_review(self.output, [path])
+        write_json(path, response)
+        file = self.output / "review" / public["pairs"][0]["files"]["left"]
+        file.write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "Review media changed"):
+            score_review(self.output, [path])
 
 
 if __name__ == "__main__":

@@ -33,6 +33,18 @@ def workflow(tasks, pairs, budget_seconds):
             raise ValueError("Invalid task status, timing or count")
     statuses = Counter(row["status"] for row in tasks)
     approved = [row for row in tasks if row["grade_approved"]]
+    return {
+        "budget_seconds": budget_seconds, "acceptance": {"started": len(tasks), "approved": len(approved),
+                                                           "rate": share(len(approved), len(tasks))},
+        "unfinished": {state: {"count": statuses[state], "rate": share(statuses[state], len(tasks))}
+                       for state in allowed_states[1:]},
+        "right_censored_elapsed_seconds": [row["elapsed_seconds"] for row in tasks if row not in approved],
+        "approved_task_distributions": {field: distribution([row[field] for row in approved]) for field in fields},
+        "pairwise": pairwise(pairs),
+    }
+
+
+def pairwise(pairs):
     comparison_counts = Counter()
     for row in pairs:
         choice, left = row["choice"], row["left_method"]
@@ -41,18 +53,9 @@ def workflow(tasks, pairs, budget_seconds):
         comparison_counts[choice if choice in ("tie", "neither") else
                           left if choice == "left" else ("B" if left == "A" else "A")] += 1
     a, b, tied, neither = (comparison_counts[key] for key in ("A", "B", "tie", "neither"))
-    return {
-        "budget_seconds": budget_seconds, "acceptance": {"started": len(tasks), "approved": len(approved),
-                                                           "rate": share(len(approved), len(tasks))},
-        "unfinished": {state: {"count": statuses[state], "rate": share(statuses[state], len(tasks))}
-                       for state in allowed_states[1:]},
-        "right_censored_elapsed_seconds": [row["elapsed_seconds"] for row in tasks if row not in approved],
-        "approved_task_distributions": {field: distribution([row[field] for row in approved]) for field in fields},
-        "pairwise": {"A_wins": a, "B_wins": b, "ties": tied, "neither": neither,
-                     "preference_denominator": a + b + tied, "total": len(pairs),
-                     "A_preference_share": share(a + .5 * tied, a + b + tied),
-                     "neither_rate": share(neither, len(pairs))},
-    }
+    return {"A_wins": a, "B_wins": b, "ties": tied, "neither": neither,
+            "preference_denominator": a + b + tied, "total": len(pairs),
+            "A_preference_share": share(a + .5 * tied, a + b + tied), "neither_rate": share(neither, len(pairs))}
 
 
 def binary_predictions(rows):
