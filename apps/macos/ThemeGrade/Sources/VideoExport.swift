@@ -9,7 +9,7 @@ import ThemeGradePersistence
 import ThemeGradePlanning
 
 extension VideoStudio {
-    func exportVideo(_ preset: VideoEncodePreset) {
+    func exportVideo(_ preset: VideoEncodePreset, to destination: URL? = nil) {
         guard canExportVideo, let source, let clip, let project, let recipe, let record = studio.asset, let state = studio.coordinator,
               let renderer = studio.renderer else { return }
         let audioTrack = preserveAudio ? source.audio : nil
@@ -18,11 +18,6 @@ extension VideoStudio {
             stop()
             let geometry = try VideoOutputGeometry(sourceWidth: source.orientedWidth, sourceHeight: source.orientedHeight,
                                                    review: preset == .reviewH264)
-            let panel = NSSavePanel()
-            panel.allowedContentTypes = [preset == .reviewH264 ? .mpeg4Movie : .quickTimeMovie]
-            let recipeDigest = ContentDigest.sha256(try CanonicalJSON.encode(recipe))
-            panel.nameFieldStringValue = source.url.deletingPathExtension().lastPathComponent + "-" +
-                clip.id.uuidString.suffix(8) + "-" + recipeDigest.prefix(8) + "." + preset.fileExtension
             let conversion = preset == .reviewH264 && reviewCFR
             if audioTrack?.supported == false {
                 throw VideoMediaError.unsupported("The source audio layout or rate is unsupported. Choose video-only export explicitly.")
@@ -49,13 +44,7 @@ extension VideoStudio {
                 estimate = ByteCountFormatter.string(fromByteCount: Int64(pixelCount * 2.5 * Double(frames) + pcm * duration),
                                                       countStyle: .file)
             }
-            let audioSummary = source.audio == nil ? "No source audio"
-                : (audioTrack == nil ? "Video only" : "Preserve audio programme")
-            panel.message = "\(geometry.contentWidth) × \(geometry.contentHeight) · SDR Rec.709 · " +
-                (conversion ? "24 fps sample hold" : "Preserve source timing") + " · " +
-                audioSummary +
-                (preset == .reviewH264 ? "\nEstimated output: " : "\nUncompressed planning size: ") + estimate
-            panel.chooseWorkspaceURL { [weak self] target in
+            let publish: @MainActor (URL) -> Void = { [weak self] target in
                 guard let self, self.canUseSource, self.clip?.id == clip.id, self.operation == nil else { return }
                 do {
                     let options = VideoEncodeOptions(width: geometry.width, height: geometry.height,
@@ -102,6 +91,22 @@ extension VideoStudio {
                         throw error
                     }
                 } catch { self.issue = error.localizedDescription }
+            }
+            if let destination {
+                publish(destination)
+            } else {
+                let panel = NSSavePanel()
+                panel.allowedContentTypes = [preset == .reviewH264 ? .mpeg4Movie : .quickTimeMovie]
+                let recipeDigest = ContentDigest.sha256(try CanonicalJSON.encode(recipe))
+                panel.nameFieldStringValue = source.url.deletingPathExtension().lastPathComponent + "-" +
+                    clip.id.uuidString.suffix(8) + "-" + recipeDigest.prefix(8) + "." + preset.fileExtension
+                let audioSummary = source.audio == nil ? "No source audio"
+                    : (audioTrack == nil ? "Video only" : "Preserve audio programme")
+                panel.message = "\(geometry.contentWidth) × \(geometry.contentHeight) · SDR Rec.709 · " +
+                    (conversion ? "24 fps sample hold" : "Preserve source timing") + " · " +
+                    audioSummary +
+                    (preset == .reviewH264 ? "\nEstimated output: " : "\nUncompressed planning size: ") + estimate
+                panel.chooseWorkspaceURL(publish)
             }
         } catch { issue = error.localizedDescription }
     }

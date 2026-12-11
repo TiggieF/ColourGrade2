@@ -7,7 +7,8 @@ import ThemeGradePersistence
 enum AppearanceLockFrameRenderer {
     static func render(_ pixels: [Float], width: Int, height: Int, recipe: RecipeV1,
                        renderer: ColorRenderer, lut: CubeLUT?, time: RationalTime, sampleIndex: Int,
-                       plan: FrozenLocalGrade, viewProfile: ColorProfile?, finalWorkingLinear: Bool) throws -> RenderedFrame {
+                       plan: FrozenLocalGrade, viewProfile: ColorProfile?, finalWorkingLinear: Bool,
+                       preClampWorkingLinear: Bool = false) throws -> RenderedFrame {
         let frame = try plan.frame(at: time, sampleIndex: sampleIndex)
         var reachable = Set<String>()
         var remainingConsumers: [String: Int] = [:]
@@ -71,7 +72,8 @@ enum AppearanceLockFrameRenderer {
             let rendered = try renderer.render(pixels, width: width, height: height, recipe: current,
                 sourceTime: time, localLayers: layers, appearanceLocks: locks, lut: cube,
                 viewProfile: root ? viewProfile : nil, finalWorkingLinear: root && finalWorkingLinear,
-                preClampWorkingLinear: !root, purpose: root ? nil : .analysis)
+                preClampWorkingLinear: !root || preClampWorkingLinear,
+                purpose: root && !preClampWorkingLinear ? nil : .analysis)
             for parent in Set(node.appearanceLocks.map(\.lock.baselineRecipeDigest)) {
                 remainingConsumers[parent, default: 0] -= 1
                 if remainingConsumers[parent] == 0 { baselinePixels.removeValue(forKey: parent) }

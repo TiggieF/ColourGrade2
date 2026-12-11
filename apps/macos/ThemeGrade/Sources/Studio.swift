@@ -48,8 +48,8 @@ final class Studio {
     var error: String?
     var currentOperation: Task<Void, Never>?
     var operationID: UUID?
-    var profileRequest: (url: URL, reference: Bool)?
-    var facets = Set(ReferenceFacet.allCases)
+    var profileRequest: (url: URL, reference: Bool, referenceProject: ProjectRecord?)?
+    var facets = Set(ReferenceInput.allFacets.compactMap(ReferenceFacet.init(rawValue:)))
     var strength = 1.0
     var comparisonRequest: StillComparisonRequest?
     var comparisonSelection: ComparisonSelection?
@@ -61,6 +61,9 @@ final class Studio {
     var dismissedRememberIDs = Set<UUID>()
     var activeJob: JobTicket?
     var activeCandidate: UUID?
+    @ObservationIgnored var stillPreviewGrade: (id: UUID, plan: FrozenLocalGrade)?
+    var stillRegionMarks = StillRegionMarks()
+    var stagedStillRegionFit: StillRegionFit?
     var compareReason = ""
     var compareForTheme = false
     var diagnosticCounts = ""
@@ -182,7 +185,11 @@ final class Studio {
     private func loadClip(_ item: ClipRecord) throws {
         guard let coordinator else { return }
         let changed = item.id != clip?.id
-        if changed { viewerMode = .result }
+        if changed {
+            viewerMode = .result
+            stillPreviewGrade = nil
+            stagedStillRegionFit = nil
+        }
         clip = item
         draft = nil
         activeCandidate = nil
@@ -235,18 +242,25 @@ final class Studio {
     }
 
     func pickStill(asReference: Bool = false) {
+        let referenceProject = asReference ? project : nil
+        if asReference && referenceProject == nil { return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.png, .jpeg, .tiff]
         panel.allowsMultipleSelection = false
         panel.message = asReference ? "Choose a reference still." : "Choose a still to grade."
         panel.chooseWorkspaceURL { [weak self] url in
-            self?.importStill(url, asReference: asReference)
+            self?.importStill(url, asReference: asReference, expectedReferenceProject: referenceProject)
         }
     }
 
-    func importStill(_ url: URL, asReference: Bool = false, declareSRGB: Bool = false) {
+    func importStill(_ url: URL, asReference: Bool = false, declareSRGB: Bool = false,
+                     expectedReferenceProject: ProjectRecord? = nil) {
         guard let coordinator else { return }
+        let referenceProject = asReference ? expectedReferenceProject ?? project : nil
         do {
+            if let referenceProject, project != referenceProject {
+                throw ContractError.invalid("The project changed. Choose the reference photo again.")
+            }
             let imported = try NativeCapabilities.openStillForImport(url, declareSRGB: declareSRGB)
             if project == nil { createProject(url.deletingPathExtension().lastPathComponent) }
             guard let project else { return }
@@ -255,12 +269,12 @@ final class Studio {
                                         managed: url.deletingLastPathComponent() == root,
                                         declaredProfile: imported.profileWasDeclared, expectedSourceDigest: imported.sourceDigest)
             if asReference {
-                _ = try coordinator.importReference(projectID: project.id, expectedRevision: project.revision, asset: input)
                 let preview = imported.preview()
                 let png = try StillMedia.encode(preview.rgba, width: preview.width, height: preview.height, preset: .png)
                 let selection = ReferenceInput(sourceAssetID: input.id, imagePNG: png, width: preview.width,
                                                height: preview.height, facets: facets.map(\.rawValue).sorted(),
                                                strength: strength)
+                _ = try coordinator.importReference(projectID: project.id, expectedRevision: project.revision, asset: input)
                 _ = try coordinator.setReferenceSelection(projectID: project.id, expectedRevision: project.revision,
                                                           references: [selection])
                 try refreshSavedReference()
@@ -273,7 +287,7 @@ final class Studio {
                 status = "Imported \(url.lastPathComponent)"
             }
         } catch StillMediaError.needsProfile {
-            profileRequest = (url, asReference)
+            profileRequest = (url, asReference, referenceProject)
         } catch {
             self.error = error.localizedDescription
         }
@@ -363,7 +377,7 @@ final class Studio {
         perform {
             let saved = try $0.recipe(gradeID: id)
             activeCandidate = id
-            try renderViewer(override: saved)
+            try renderViewer(override: saved, savedGradeID: id)
         }
     }
 
@@ -441,7 +455,7 @@ final class Studio {
         commit(recipe, label: "Remove LUT")
     }
 
-    func renderViewer(override: RecipeV1? = nil) throws {
+    func renderViewer(override: RecipeV1? = nil, savedGradeID: UUID? = nil) throws {
         var comparisonRecipe: RecipeV1?
         if override == nil, draft == nil, let activeCandidate, let comparisonRequest,
            let candidate = comparisonRequest.candidates.first(where: { $0.row.gradeID == activeCandidate }) {
@@ -452,15 +466,20 @@ final class Studio {
             }
             comparisonRecipe = try coordinator?.recipe(gradeID: activeCandidate)
         }
+        let regionCandidate = override == nil && draft == nil && activeCandidate == nil ? pendingStillRegionFit : nil
+        let regionRecipe = try regionCandidate.flatMap { try coordinator?.recipe(gradeID: $0.gradeID) }
         guard let sample = fullResolution ? photo : preview,
-              let chosen = override ?? draft ?? comparisonRecipe ?? recipe else { return }
+              let chosen = override ?? draft ?? comparisonRecipe ?? regionRecipe ?? recipe else { return }
         guard let renderer else { throw ContractError.unsupported("The renderer could not start.") }
         let needOriginal = originalImage?.width != sample.width || originalImage?.height != sample.height
         let lookup = bypass ? nil : try lut(for: chosen)
         let isBypassed = bypass
+        let selectedGrade = savedGradeID ?? regionCandidate?.gradeID ??
+            (comparisonRecipe == nil ? clip?.workingGradeID : activeCandidate)
+        let localPlan = isBypassed ? nil : try selectedGrade.flatMap { try stillPreviewPlan(for: chosen, gradeID: $0) }
         if synchronousVerification {
             let display = try PreviewRenderer.draw(sample, recipe: chosen, lut: lookup, renderer: renderer,
-                                                  needOriginal: needOriginal, bypass: isBypassed)
+                                                  needOriginal: needOriginal, bypass: isBypassed, localPlan: localPlan)
             updatePreview(display, sample: sample)
             return
         }
@@ -470,7 +489,7 @@ final class Studio {
         previewTask = Task { [weak self, previewRenderer] in
             do {
                 let display = try await previewRenderer.draw(sample, recipe: chosen, lut: lookup, renderer: renderer,
-                                                             needOriginal: needOriginal, bypass: isBypassed)
+                                                             needOriginal: needOriginal, bypass: isBypassed, localPlan: localPlan)
                 guard let self, self.previewGeneration == generation, !Task.isCancelled else { return }
                 self.updatePreview(display, sample: sample)
             } catch {
@@ -533,20 +552,20 @@ private actor PreviewRenderer {
 
     func draw(
         _ image: StillImage, recipe: RecipeV1, lut: CubeLUT?, renderer: ColorRenderer,
-        needOriginal: Bool, bypass: Bool
+        needOriginal: Bool, bypass: Bool, localPlan: StillGradeFramePlan?
     ) throws -> Result {
-        try Self.draw(image, recipe: recipe, lut: lut, renderer: renderer, needOriginal: needOriginal, bypass: bypass)
+        try Self.draw(image, recipe: recipe, lut: lut, renderer: renderer, needOriginal: needOriginal,
+                      bypass: bypass, localPlan: localPlan)
     }
 
     static func draw(
         _ image: StillImage, recipe: RecipeV1, lut: CubeLUT?, renderer: ColorRenderer,
-        needOriginal: Bool, bypass: Bool
+        needOriginal: Bool, bypass: Bool, localPlan: StillGradeFramePlan?
     ) throws -> Result {
         try Task.checkCancellation()
         let original = needOriginal ? try StillMedia.displayImage(image.rgba, width: image.width, height: image.height) : nil
         if bypass { return Result(original: original, graded: nil) }
-        let frame = try renderer.render(image.rgba, width: image.width, height: image.height,
-                                        recipe: recipe, lut: lut, viewProfile: .sRGB)
+        let frame = try StillGradeFramePlan.render(image, recipe: recipe, lut: lut, renderer: renderer, plan: localPlan)
         try Task.checkCancellation()
         return try Result(original: original, graded: StillMedia.displayImage(frame.rgba, width: image.width, height: image.height))
     }

@@ -18,7 +18,8 @@ extension ProjectCoordinator {
             }
             let record = try grade(id: gradeID)
             let recipe = try readRecipe(digest: record.recipeDigest)
-            guard !recipe.appearanceLocks.isEmpty else { continue }
+            guard !recipe.localLayers.isEmpty || !recipe.appearanceLocks.isEmpty else { continue }
+            let label = recipe.appearanceLocks.isEmpty ? "Spatial export" : "Locked export"
             let occurrence = try requireClip(record.clipID, projectID: projectID, baseGradeID: gradeID)
             let source = try asset(id: record.sourceAssetID)
             let clipID = record.clipID.uuidString.lowercased()
@@ -35,18 +36,18 @@ extension ProjectCoordinator {
                   sourceBinding["interpretation_digest"]?.stringValue == source.probeDigest,
                   sourceBinding["frame_index_digest"]?.stringValue == source.frameIndexDigest,
                   let dependencyValues = snapshot["dependency_digests"]?.arrayValue else {
-                throw PersistenceError.invalid("Locked export must retain its exact grade, source and timeline mapping")
+                throw PersistenceError.invalid("\(label) must retain its exact grade, source and timeline mapping")
             }
             let mappingManifest = try CanonicalJSON.decode(JSONValue.self, from: artifact(digest: mappingDigest))
             guard let range = mappingManifest["source_range"],
                   mappingManifest["clip_mapping_digest"]?.stringValue == (try clipMappingDigest(clipID: occurrence.id, mappingID: occurrence.mappingID)) else {
-                throw PersistenceError.invalid("Locked export is missing its exact indexed source range")
+                throw PersistenceError.invalid("\(label) is missing its exact indexed source range")
             }
             let sourceRange = try CanonicalJSON.decode(RationalRange.self, from: CanonicalJSON.encode(range))
             let plan = try freezeLocalGrade(gradeID: gradeID, sourceRange: sourceRange)
             let required = Set(plan.dependencyDigests + [record.recipeDigest, source.probeDigest, mappingDigest])
             guard required.isSubset(of: dependencyValues.compactMap(\.stringValue)) else {
-                throw PersistenceError.invalid("Locked export is missing a frozen baseline or mask dependency")
+                throw PersistenceError.invalid("\(label) is missing a frozen baseline or mask dependency")
             }
             for digest in required {
                 try edge(snapshotDigest, digest, role: "export_appearance_dependency")

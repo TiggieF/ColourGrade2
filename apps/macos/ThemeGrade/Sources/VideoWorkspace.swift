@@ -187,8 +187,8 @@ struct VideoWorkspace: View {
                         if video.reviewCFR { Text("Review export may repeat or drop frames.").font(.caption).foregroundStyle(.secondary) }
                         Divider()
                         VideoExportRecoveryView(video: video)
-                        VideoReferenceControls(video: video)
-                        VideoOfflineControls(video: video).disabled(video.hasDraftControls)
+                        ReferenceControls(studio: video.studio, targetScope: "Matches the current shot")
+                        VideoOfflineControls(video: video, reviewedMask: localGradeMask).disabled(video.hasDraftControls)
                         Button("Add Another Occurrence") { video.duplicateOccurrence() }.disabled(video.operation != nil)
                         #if THEMEGRADE_PROVIDER_UI
                         VideoDirectionControls(video: video, cloud: cloud, region: localGradeMask).disabled(video.hasDraftControls)

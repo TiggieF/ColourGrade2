@@ -103,7 +103,7 @@ extension ProjectCoordinator {
         try verifyGradeArtifactBudget(closure)
         for (digest, node) in closure.nodes {
             _ = try verifyLUT(node.recipe)
-            try validateLocalMaskBindings(node.recipe, asset: asset)
+            try validateLocalMaskBindings(node.recipe, asset: asset, mappingID: grade.mappingID)
             try requireGradeEdge(digest, asset.probeDigest, role: "source_interpretation")
             for layer in node.recipe.localLayers {
                 try requireGradeEdge(digest, layer.maskRevisionDigest, role: "local_mask_revision")
@@ -154,7 +154,7 @@ extension ProjectCoordinator {
                                              recipeDigest: recipeDigest, asset: source)
         try verifyGradeArtifactBudget(closure)
         _ = try verifyLUT(recipe)
-        try validateLocalMaskBindings(recipe, asset: source)
+        try validateLocalMaskBindings(recipe, asset: source, mappingID: mappingID)
         if !recipe.appearanceLocks.isEmpty {
             try validateAppearanceAdmission(closure, previous: previous, clipID: recipe.clipInstanceID,
                                             mappingID: mappingID, asset: source)
@@ -298,9 +298,11 @@ extension ProjectCoordinator {
             throw PersistenceError.invalid("A proposal needs one to three unique candidate IDs")
         }
         guard referenceFacetsByCandidate.isEmpty ||
-                (provenance == "deterministic_reference_fit_v1" &&
+                (["deterministic_reference_fit_v1", "deterministic_reference_fit_v2"].contains(provenance) &&
                  Set(referenceFacetsByCandidate.keys).isSubset(of: candidateIDs) &&
-                 referenceFacetsByCandidate.values.allSatisfy({ !$0.isEmpty })) else {
+                 referenceFacetsByCandidate.values.allSatisfy({
+                     !$0.isEmpty && (provenance == "deterministic_reference_fit_v2" || !$0.contains(.shadowColour))
+                 })) else {
             throw PersistenceError.invalid("Reference facets must identify a fitted candidate")
         }
         let values = try proposalCandidateValues(candidates, referenceFacetsByCandidate: referenceFacetsByCandidate)

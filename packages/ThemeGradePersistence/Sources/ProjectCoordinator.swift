@@ -9,6 +9,8 @@ public enum PersistenceCheckpoint: Sendable, Equatable {
     case afterThemeStep(Int)
     case afterVideoPublication
     case beforeStillPublication
+    case beforeLUTPublication
+    case afterLUTPublication
     case afterEditorPublication
     case afterTrackingCapture
     case afterManagedCopyRetirementIntent

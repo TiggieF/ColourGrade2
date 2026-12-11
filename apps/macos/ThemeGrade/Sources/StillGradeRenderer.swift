@@ -1,0 +1,49 @@
+import Foundation
+import ThemeGradeContracts
+import ThemeGradeCore
+import ThemeGradeMedia
+import ThemeGradePersistence
+
+struct StillGradeFramePlan: Sendable {
+    let grade: FrozenLocalGrade
+    let time: RationalTime
+
+    static func render(
+        _ image: StillImage, recipe: RecipeV1, lut: CubeLUT?, renderer: ColorRenderer,
+        plan: StillGradeFramePlan?, preClampWorkingLinear: Bool = false
+    ) throws -> RenderedFrame {
+        let view: ColorProfile? = preClampWorkingLinear ? nil : .sRGB
+        guard recipe.hasSpatialEdits else {
+            if preClampWorkingLinear {
+                return try renderer.render(image.rgba, width: image.width, height: image.height, recipe: recipe,
+                    sourceTime: RationalTime(ticks: 0, timescale: 1), localLayers: [], appearanceLocks: [], lut: lut,
+                    preClampWorkingLinear: true, purpose: .analysis)
+            }
+            return try renderer.render(image.rgba, width: image.width, height: image.height, recipe: recipe,
+                                       lut: lut, viewProfile: view)
+        }
+        guard let plan else { throw ContractError.invalid("The still grade's saved region bindings are unavailable.") }
+        return try AppearanceLockFrameRenderer.render(image.rgba, width: image.width, height: image.height,
+            recipe: recipe, renderer: renderer, lut: lut, time: plan.time, sampleIndex: 0, plan: plan.grade,
+            viewProfile: view, finalWorkingLinear: false, preClampWorkingLinear: preClampWorkingLinear)
+    }
+}
+
+extension Studio {
+    func stillPreviewPlan(for recipe: RecipeV1, gradeID: UUID) throws -> StillGradeFramePlan? {
+        guard recipe.hasSpatialEdits else { return nil }
+        guard let coordinator, let clip, clip.id == recipe.clipInstanceID else {
+            throw ContractError.invalid("The still grade is outside the current photograph.")
+        }
+        let frame = try coordinator.stillMaskFrame(clipID: clip.id)
+        let plan: FrozenLocalGrade
+        if let stillPreviewGrade, stillPreviewGrade.id == gradeID {
+            plan = stillPreviewGrade.plan
+        } else {
+            plan = try coordinator.previewLocalGrade(gradeID: gradeID)
+        }
+        try plan.validatePreview(recipe: recipe, sourceDigest: frame.sourceMediaDigest, frameIndexDigest: frame.frameIndexDigest)
+        stillPreviewGrade = (gradeID, plan)
+        return StillGradeFramePlan(grade: plan, time: frame.pts)
+    }
+}

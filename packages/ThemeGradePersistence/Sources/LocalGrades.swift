@@ -204,7 +204,7 @@ extension ProjectCoordinator {
             let grade = try grade(id: gradeID)
             let recipe = try readRecipe(digest: grade.recipeDigest)
             let asset = try asset(id: grade.sourceAssetID)
-            let source = try indexedMaskSource(asset)
+            let source = try indexedMaskSource(asset, clipID: grade.clipID, mappingID: grade.mappingID)
             let projectID = try gradeOccurrenceProject(clipID: grade.clipID, asset: asset)
             guard recipe.clipInstanceID == grade.clipID, recipe.sourceAssetID == asset.id,
                   recipe.inputProfileID == asset.profile else { throw MaskBundleError.sourceMismatch }
@@ -290,15 +290,18 @@ extension ProjectCoordinator {
         return first < after ? first..<after : nil
     }
 
-    func validateLocalMaskBindings(_ recipe: RecipeV1, asset: AssetRecord) throws {
+    func validateLocalMaskBindings(_ recipe: RecipeV1, asset: AssetRecord, mappingID: UUID) throws {
         guard !recipe.localLayers.isEmpty || !recipe.appearanceLocks.isEmpty else { return }
-        guard let index = asset.frameIndexDigest, let range = asset.sourceRange else { throw MaskBundleError.sourceMismatch }
-        let source = try localMaskSource(asset, index: index)
+        let source = try maskSourceMetadata(asset, clipID: recipe.clipInstanceID, mappingID: mappingID)
         let masks = recipe.localLayers.map { ($0.maskTrackID, $0.maskRevisionDigest, $0.sourceRange) } +
             recipe.appearanceLocks.map { ($0.maskTrackID, $0.maskRevisionDigest, $0.sourceRange) }
+        if asset.mediaKind == .still, !recipe.localLayers.allSatisfy({ $0.keyframes.isEmpty }) {
+            throw PersistenceError.invalid("A local grade on a still image is static.")
+        }
         for (track, digest, active) in masks {
-            guard range.start <= active.start, active.end <= range.end else { throw MaskBundleError.sourceMismatch }
-            _ = try gradeMask(track, digest: digest, clipID: recipe.clipInstanceID, asset: asset, source: source)
+            guard source.range.start <= active.start, active.end <= source.range.end,
+                  asset.mediaKind == .video || active == source.range else { throw MaskBundleError.sourceMismatch }
+            _ = try gradeMask(track, digest: digest, clipID: recipe.clipInstanceID, asset: asset, source: source.binding)
         }
     }
 
@@ -309,7 +312,7 @@ extension ProjectCoordinator {
             throw MaskBundleError.sourceMismatch
         }
         let asset = try asset(id: clip.sourceAssetID)
-        let source = try indexedMaskSource(asset)
+        let source = try indexedMaskSource(asset, clipID: clip.id, mappingID: clip.mappingID)
         let row = try required(Self.maskRevisionRows + "WHERE g.clip_instance_id=? AND r.manifest_sha256=?",
                                [.uuid(clip.id), .text(digest)], label: "Reviewed region mask")
         let trackID = try row.id("mask_track_id")
@@ -318,16 +321,11 @@ extension ProjectCoordinator {
         return try (row.id("region_id"), trackID, row.text("label"))
     }
 
-    private func indexedMaskSource(_ asset: AssetRecord) throws -> IndexedMaskSource {
-        guard let range = asset.sourceRange, let index = asset.frameIndexDigest else { throw MaskBundleError.sourceMismatch }
-        return try IndexedMaskSource(binding: localMaskSource(asset, index: index), range: range,
-            times: Self.verifyFrameIndex(artifact(digest: index), sourceRange: range))
-    }
-
-    private func localMaskSource(_ asset: AssetRecord, index: String) throws -> MaskSourceBinding {
-        let orientation = try maskOrientationBytes(orientation: asset.orientation, width: asset.width, height: asset.height)
-        return MaskSourceBinding(sourceAssetID: asset.id, sourceMediaDigest: asset.sha256, frameIndexDigest: index,
-                                 orientationTransformDigest: ContentDigest.sha256(orientation))
+    private func indexedMaskSource(_ asset: AssetRecord, clipID: UUID, mappingID: UUID) throws -> IndexedMaskSource {
+        let source = try maskSourceMetadata(asset, clipID: clipID, mappingID: mappingID)
+        let times = asset.mediaKind == .still ? [source.range.start]
+            : try Self.verifyFrameIndex(artifact(digest: source.binding.frameIndexDigest), sourceRange: source.range)
+        return IndexedMaskSource(binding: source.binding, range: source.range, times: times)
     }
 
     func gradeOccurrenceProject(clipID: UUID, asset: AssetRecord) throws -> UUID {
@@ -344,7 +342,8 @@ extension ProjectCoordinator {
         guard rows.count == 1, let row = rows.first else { throw MaskBundleError.sourceMismatch }
         let bundle = try maskBundle(row)
         guard try row.id("source_asset_id") == asset.id, try row.id("shot_source_id") == asset.id,
-              bundle.binding == source, bundle.maskTrackID == track, bundle.revisionID == (try row.id("id")) else {
+              bundle.binding == source, bundle.maskTrackID == track, bundle.revisionID == (try row.id("id")),
+              asset.mediaKind == .video || bundle.creationMethod == .manual else {
             throw MaskBundleError.sourceMismatch
         }
         guard bundle.reviewState != .rejected else { throw MaskBundleError.reviewRequired }
@@ -388,7 +387,7 @@ extension ProjectCoordinator {
 extension ProjectCoordinator {
     func validateAppearanceAdmission(_ closure: GradeRecipeClosure, previous: RecipeV1?, clipID: UUID,
                                      mappingID: UUID, asset: AssetRecord) throws {
-        let source = try indexedMaskSource(asset)
+        let source = try indexedMaskSource(asset, clipID: clipID, mappingID: mappingID)
         let projectID = try gradeOccurrenceProject(clipID: clipID, asset: asset)
         for (digest, node) in closure.nodes.sorted(by: { $0.key < $1.key }) {
             var locks: [(AppearanceLockV1, GradeMaskBinding)] = []

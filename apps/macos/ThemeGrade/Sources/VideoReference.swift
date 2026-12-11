@@ -5,30 +5,54 @@ import ThemeGradeContracts
 import ThemeGradeMedia
 import ThemeGradePersistence
 
-struct VideoReferenceControls: View {
-    let video: VideoStudio
+struct ReferenceControls: View {
+    @Bindable var studio: Studio
+    let targetScope: String
     @State private var pickerProject: ProjectRecord?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button("Choose Video Reference…") { pickerProject = video.studio.project }
-            if let primary = video.studio.primaryReference, let index = primary.sampleIndex {
-                let references = video.studio.selectedReferences
-                let indices = references.filter { $0.sourceAssetID == primary.sourceAssetID }.compactMap(\.sampleIndex).sorted()
-                Group {
-                    if references.count > 1 {
-                        if indices.count == references.count {
-                            Text("Selected frames: \(indices.map { String($0 + 1) }.joined(separator: ", "))")
+            HStack {
+                Menu("Choose Reference…") {
+                    Button("Photo…") { studio.pickStill(asReference: true) }
+                    Button("Video…") { pickerProject = studio.project }
+                }.disabled(studio.project == nil)
+                if studio.reference != nil { Button("Clear") { studio.removeReference() } }
+            }
+            if let primary = studio.primaryReference, let picture = studio.referenceImage {
+                HStack {
+                    Image(decorative: picture, scale: 1).resizable().scaledToFit()
+                        .frame(width: 56, height: 48)
+                    VStack(alignment: .leading) {
+                        if let index = primary.sampleIndex {
+                            Text("Video reference · Frame \(index + 1)")
+                        } else {
+                            Text("Photo reference")
                         }
-                        Text("Offline matching uses frame \(index + 1).")
-                    } else {
-                        Text("Selected reference frame \(index + 1)")
-                    }
-                }.font(.caption).foregroundStyle(.secondary)
+                        Text(targetScope).foregroundStyle(.secondary)
+                    }.font(.caption)
+                }
+                if studio.selectedReferences.count > 1 {
+                    let frames = studio.selectedReferences.compactMap(\.sampleIndex).sorted().map { String($0 + 1) }
+                    Text("Selected frames: \(frames.joined(separator: ", ")). Offline matching uses the primary frame.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(ReferenceFacet.allCases) { facet in
+                    Toggle(facet.title, isOn: Binding(get: { studio.facets.contains(facet) },
+                                         set: { _ in studio.toggleFacet(facet) }))
+                }
+                Text("Unselected controls stay unchanged. Colour changes can still affect perceived brightness or contrast.")
+                    .font(.caption).foregroundStyle(.secondary)
+                let strength = studio.strength.formatted(.percent.precision(.fractionLength(0)))
+                Text("Strength \(strength)").font(.caption)
+                Slider(value: $studio.strength, in: 0...1, onEditingChanged: { editing in
+                    if !editing { studio.perform { _ in try studio.saveReferenceOptions() } }
+                }).accessibilityLabel("Reference strength").accessibilityValue(strength)
             }
         }
         .sheet(item: $pickerProject) { project in
-            VideoReferencePicker(video: video, project: project)
+            VideoReferencePicker(studio: studio, project: project)
         }
     }
 }
@@ -40,7 +64,7 @@ private struct VideoReferencePicker: View {
         var id: Self { self }
     }
 
-    let video: VideoStudio
+    let studio: Studio
     let project: ProjectRecord
     @Environment(\.dismiss) private var dismiss
     @State private var source: VideoSource?
@@ -127,7 +151,7 @@ private struct VideoReferencePicker: View {
     }
 
     private func choose() {
-        guard let renderer = video.studio.renderer else { return }
+        guard let renderer = studio.renderer else { return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.movie]
         let opening = runID
@@ -152,7 +176,7 @@ private struct VideoReferencePicker: View {
     }
 
     private func seek(_ target: Int) {
-        guard index != target, let source, let renderer = video.studio.renderer else { return }
+        guard index != target, let source, let renderer = studio.renderer else { return }
         index = target
         picture = nil
         run({
@@ -163,23 +187,23 @@ private struct VideoReferencePicker: View {
     }
 
     private func use() {
-        guard let source, let renderer = video.studio.renderer,
+        guard let source, let renderer = studio.renderer,
               let primary = mode == .frame ? index : primary else { return }
         let indices = mode == .frame ? [index] : segmentSamples
         let mode = mode
-        let facets = video.studio.facets.map(\.rawValue).sorted()
-        let strength = video.studio.strength
+        let facets = studio.facets.map(\.rawValue).sorted()
+        let strength = studio.strength
         saving = true
         run({
             try await VideoReferenceCapture.prepare(source: source, indices: indices, renderer: renderer)
         }) { capture in
-            guard video.studio.project?.id == project.id, let state = video.studio.coordinator else {
+            guard studio.project?.id == project.id, let state = studio.coordinator else {
                 throw ContractError.invalid("The project changed. Reopen the reference picker.")
             }
             _ = try capture.publish(in: state, project: project, primary: primary, facets: facets, strength: strength)
-            try video.studio.refreshSavedReference()
-            video.status = mode == .frame ? "Selected exact video reference frame \(primary + 1)"
-                                         : "Selected \(indices.count) reference frames. Offline match uses frame \(primary + 1)."
+            try studio.refreshSavedReference()
+            studio.status = mode == .frame ? "Selected exact video reference frame \(primary + 1)"
+                                          : "Selected \(indices.count) reference frames. Offline match uses frame \(primary + 1)."
             dismiss()
         }
     }

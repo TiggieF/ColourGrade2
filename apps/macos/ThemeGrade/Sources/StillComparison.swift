@@ -99,8 +99,8 @@ extension Studio {
               preview.sourceDigest == asset.sha256, base.inputProfileID == .sRGB else {
             throw ContractError.invalid("Comparison needs the current oriented still and its saved grade.")
         }
-        guard base.globalKeyframes.isEmpty, base.localLayers.isEmpty, base.appearanceLocks.isEmpty else {
-            throw ContractError.unsupported("Still comparison needs a grade without spatial or time-varying adjustments.")
+        guard base.globalKeyframes.isEmpty else {
+            throw ContractError.unsupported("Still comparison needs a static grade.")
         }
         let binding = StillComparisonRequest.Binding(project: project, clip: clip, sourceDigest: asset.sha256)
         let range = try state.clipSourceRange(clipID: clip.id)
@@ -124,6 +124,7 @@ extension Studio {
         var accepted: [(option: ProposedGrade, digest: String, features: [Double], image: CGImage)] = []
         var uniqueDigests = Set<String>()
         let lookup = try lut(for: anchor)
+        let localPlan = try stillPreviewPlan(for: base, gradeID: clip.workingGradeID)
         for option in options {
             var fixedRecipe = option.recipe
             fixedRecipe.globalOps = anchor.globalOps
@@ -134,13 +135,12 @@ extension Studio {
             let digest = ContentDigest.sha256(try CanonicalJSON.encode(option.recipe))
             guard uniqueDigests.insert(digest).inserted else { continue }
             do {
-                let outcome = try renderer.render(sample.rgba, width: sample.width, height: sample.height,
-                    recipe: option.recipe, sourceTime: range.start, localLayers: [], appearanceLocks: [], lut: lookup,
-                    preClampWorkingLinear: true, purpose: .analysis)
+                let outcome = try StillGradeFramePlan.render(sample, recipe: option.recipe, lut: lookup, renderer: renderer,
+                                                             plan: localPlan, preClampWorkingLinear: true)
                 let features = try PreferenceFeatures.extract(renderedRGBA: outcome.rgba, source: source,
                                                               outputProfile: option.recipe.outputProfileID)
-                let display = try renderer.render(sample.rgba, width: sample.width, height: sample.height,
-                                                  recipe: option.recipe, lut: lookup, viewProfile: .sRGB)
+                let display = try StillGradeFramePlan.render(sample, recipe: option.recipe, lut: lookup, renderer: renderer,
+                                                             plan: localPlan)
                 let image = try StillMedia.displayImage(display.rgba, width: sample.width, height: sample.height)
                 accepted.append((option, digest, features, image))
             } catch {

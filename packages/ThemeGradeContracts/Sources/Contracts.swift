@@ -361,6 +361,7 @@ public struct RecipeV1: Codable, Equatable, Sendable {
 public enum ReferenceFacet: String, Codable, CaseIterable, Sendable, Identifiable {
     case palette, exposure, contrast, saturation
     case shadowDepth = "shadow_depth"
+    case shadowColour = "shadow_colour"
     case highlightSoftness = "highlight_softness"
 
     public var id: String { rawValue }
@@ -371,6 +372,7 @@ public enum ReferenceFacet: String, Codable, CaseIterable, Sendable, Identifiabl
         case .contrast: "Contrast"
         case .saturation: "Saturation"
         case .shadowDepth: "Shadow depth"
+        case .shadowColour: "Shadow colour (experimental)"
         case .highlightSoftness: "Highlight softness"
         }
     }

@@ -1,0 +1,232 @@
+"""Verify paired Match Look exports and prepare a blinded comparison sheet."""
+
+import argparse
+from fractions import Fraction
+from hashlib import file_digest, sha256
+import json
+import math
+from pathlib import Path
+import re
+import sys
+
+
+VERSIONS = {"baseline": "deterministic_reference_fit_v1", "enhanced": "deterministic_reference_fit_v2"}
+MEDIA = {"photo": ("matched.png", "full_resolution_still"), "video": ("matched.mov", "full_at_source_cadence")}
+PROFILE_FIELDS = ("engine_version", "input_profile_id", "working_space_id", "output_profile_id")
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def unique_object(entries):
+    result = dict(entries)
+    require(len(result) == len(entries), "JSON object contains duplicate fields.")
+    return result
+
+
+def reject_constant(value):
+    raise ValueError(f"Nonfinite JSON number: {value}.")
+
+
+def finite_float(value):
+    result = float(value)
+    require(math.isfinite(result), f"Nonfinite JSON number: {value}.")
+    return result
+
+
+def read_json(path):
+    data = path.read_bytes()
+    try:
+        value = json.loads(data, object_pairs_hook=unique_object, parse_constant=reject_constant, parse_float=finite_float)
+        require(isinstance(value, dict), "Expected a JSON object.")
+    except ValueError as error:
+        raise ValueError(f"{path}: {error}") from error
+    return value, sha256(data).hexdigest()
+
+
+def text_field(data, name):
+    value = data.get(name)
+    require(isinstance(value, str) and bool(value.strip()), f"{name} must be nonempty text.")
+    return value
+
+
+def digest_field(data, name):
+    value = text_field(data, name)
+    require(re.fullmatch(r"[0-9a-f]{64}", value), f"{name} must be a SHA-256 digest.")
+    return value
+
+
+def input_path(root, data, name):
+    return (root / text_field(data, name)).resolve(strict=True)
+
+
+def hash_file(path):
+    require(path.is_file(), f"Expected a file: {path}.")
+    with path.open("rb") as stream:
+        return file_digest(stream, "sha256").hexdigest()
+
+
+def check_conditions(conditions):
+    require(isinstance(conditions, dict) and conditions.keys() == MEDIA.keys(),
+            "Declare separate photo and video conditions.")
+    for medium, (_, presentation) in MEDIA.items():
+        rule = conditions[medium]
+        require(isinstance(rule, dict), f"{medium} conditions must be a JSON object.")
+        require(rule.get("presentation_mode") == presentation, f"{medium} requires {presentation} presentation.")
+        for name in ("display_conditions", "uncertainty_rule", "exclusion_rule"):
+            text_field(rule, name)
+        for name in ("held_out_case_target", "participant_target"):
+            require(type(rule.get(name)) is int and rule[name] > 0, f"{medium} {name} must be a positive integer.")
+        budget = rule.get("edit_budget_seconds")
+        require(type(budget) is int and budget >= 0, f"{medium} edit budget must be a nonnegative second count.")
+        share = rule.get("minimum_preference_share")
+        require(type(share) in (int, float) and 0.5 < share <= 1,
+                f"{medium} minimum preference share must be above 0.5 and at most 1.")
+
+
+def reference_time(value, kind):
+    if kind == "photo":
+        require(value is None, "A photo reference must have a null reference time.")
+        return None
+    require(isinstance(value, dict) and value.keys() == {"ticks", "timescale"},
+            "A video reference needs a rational presentation time.")
+    ticks, timescale = value["ticks"], value["timescale"]
+    require(isinstance(ticks, str) and re.fullmatch(r"0|-?[1-9][0-9]*", ticks)
+            and type(timescale) is int and timescale > 0, "Invalid reference presentation time.")
+    rational = Fraction(int(ticks), timescale)
+    return {"ticks": str(rational.numerator), "timescale": rational.denominator}
+
+
+def output_shape(evidence, source_kind, export_digest):
+    output = evidence.get("output")
+    require(isinstance(output, dict), "Missing native output details.")
+    if source_kind == "photo":
+        keys = ("width", "height")
+        require(all(type(output.get(key)) is int and output[key] > 0 for key in keys),
+                "Missing photo export dimensions.")
+        return {key: output[key] for key in keys}
+    require(digest_field(output, "output_sha256") == export_digest, "The video receipt names another export.")
+    frames = output.get("frame_count")
+    require(type(frames) is int and frames > 0, "Missing video frame count.")
+    require("audio_samples" in output, "Missing video audio disposition.")
+    samples = output["audio_samples"]
+    require(samples is None or (isinstance(samples, str) and re.fullmatch(r"0|[1-9][0-9]*", samples)),
+            "Invalid video audio sample count.")
+    return {"frame_count": frames, "audio_samples": samples}
+
+
+def verify_candidate(directory, version, source_kind, reference_kind, source_digest, reference_digest):
+    evidence, evidence_digest = read_json(directory / "evidence.json")
+    require(evidence.get("fit_version") == version, f"{directory}: expected fitter {version}.")
+    require(digest_field(evidence, "source_sha256") == source_digest, f"{directory}: source digest mismatch.")
+    require(digest_field(evidence, "reference_sha256") == reference_digest, f"{directory}: reference digest mismatch.")
+    require("reference_time" in evidence, f"{directory}: missing reference time field.")
+    fixed_reference = {"frame_sha256": digest_field(evidence, "reference_frame_sha256"),
+                       "time": reference_time(evidence["reference_time"], reference_kind)}
+    export_path = directory / MEDIA[source_kind][0]
+    export_digest = hash_file(export_path)
+    require(export_digest == digest_field(evidence, "export_sha256"), f"{export_path}: export digest mismatch.")
+    recipe, recipe_digest = read_json(directory / "recipe.json")
+    require(recipe_digest == digest_field(evidence, "recipe_sha256"), f"{directory}: recipe digest mismatch.")
+    conditions = {"recipe_profiles": {key: text_field(recipe, key) for key in PROFILE_FIELDS},
+                  "native_output": output_shape(evidence, source_kind, export_digest)}
+    artifact = {"fitter": version, "grade_id": text_field(evidence, "grade"),
+                "evidence_path": str(directory / "evidence.json"), "evidence_sha256": evidence_digest,
+                "recipe_path": str(directory / "recipe.json"), "recipe_sha256": recipe_digest,
+                "export_path": str(export_path), "export_sha256": export_digest}
+    return fixed_reference, conditions, artifact
+
+
+def prepare(manifest, destination):
+    request, request_digest = read_json(manifest)
+    require(type(request.get("version")) is int and request["version"] == 1, "Unknown Match Look study manifest version.")
+    study_id = text_field(request, "study_id")
+    seed = text_field(request, "seed")
+    holdout_unit = request.get("holdout_unit")
+    require(holdout_unit in ("source_group", "creator"), "Holdout unit must be source_group or creator.")
+    conditions = request.get("conditions")
+    check_conditions(conditions)
+    cases = request.get("cases")
+    require(isinstance(cases, list) and cases, "Declare at least one comparison case.")
+    task_ids, partitions, source_groups = set(), {}, {}
+    counts = {kind: {"development": 0, "held_out": 0} for kind in MEDIA}
+    audit, sheet = [], []
+    for case in cases:
+        require(isinstance(case, dict), "Each case must be a JSON object.")
+        task = text_field(case, "task_id")
+        require(task not in task_ids, f"Duplicate task: {task}.")
+        task_ids.add(task)
+        group = text_field(case, "source_group")
+        creator = text_field(case, "creator_id")
+        session = text_field(case, "session_id")
+        partition = case.get("partition")
+        require(partition in ("development", "held_out"), f"{task}: invalid partition.")
+        if partition == "held_out":
+            require(case.get("rights_cleared") is True, f"{task}: declare held-out media rights clearance.")
+        unit_ids = [("source_group", group), ("session", creator, session)]
+        if holdout_unit == "creator":
+            unit_ids.append(("creator", creator))
+        for unit in unit_ids:
+            require(partitions.setdefault(unit, partition) == partition, f"{task}: {unit[0]} crosses partitions.")
+        kinds = (text_field(case, "source_kind"), text_field(case, "reference_kind"))
+        require(all(kind in MEDIA for kind in kinds), f"{task}: unsupported source/reference media kind.")
+        source_kind, reference_kind = kinds
+        brief = case.get("brief")
+        require(isinstance(brief, dict), f"{task}: missing comparison brief.")
+        brief = {key: text_field(brief, key) for key in ("match", "preserve")}
+        source = input_path(manifest.parent, case, "source")
+        reference = input_path(manifest.parent, case, "reference")
+        source_digest, reference_digest = hash_file(source), hash_file(reference)
+        require(source_groups.setdefault(source_digest, group) == group, f"{task}: source bytes assigned to multiple groups.")
+        pair = [
+            verify_candidate(input_path(manifest.parent, case, method), version, *kinds, source_digest, reference_digest)
+            for method, version in VERSIONS.items()
+        ]
+        require(pair[0][0] == pair[1][0], f"{task}: candidates use different reference frames or times.")
+        require(pair[0][1] == pair[1][1], f"{task}: candidates have different recorded profiles or output conditions.")
+
+        randomization = sha256(json.dumps([seed, task], ensure_ascii=False).encode()).hexdigest()
+        pair_id = randomization[:24]
+        if int(randomization[-1], 16) % 2:
+            pair.reverse()
+        sides = {side: f"{pair_id}-{side}" for side in ("left", "right")}
+        counts[source_kind][partition] += 1
+        sheet.append({"pair_id": pair_id, "source_kind": source_kind, "reference_kind": reference_kind,
+                      "brief": brief, **sides})
+        audit.append({"pair_id": pair_id, "task_id": task, "source_group": group, "session_id": session,
+                      "creator_id": creator, "partition": partition, "source_path": str(source), "source_sha256": source_digest,
+                      "reference_path": str(reference), "reference_sha256": reference_digest,
+                      "reference_sample": pair[0][0], "candidate_conditions": pair[0][1],
+                      "identical_exports": pair[0][2]["export_sha256"] == pair[1][2]["export_sha256"],
+                      "candidate_key": {candidate_id: item[2] for candidate_id, item in zip(sides.values(), pair)}})
+    report = {"version": 1, "study_id": study_id, "input_manifest_sha256": request_digest, "holdout_unit": holdout_unit,
+              "conditions": conditions, "pair_counts": counts, "judgment_count": 0, "acceptance": "unmeasured",
+              "pairs": sorted(audit, key=lambda row: row["pair_id"])}
+    presentation = {kind: {key: rule[key] for key in ("display_conditions", "presentation_mode")}
+                    for kind, rule in conditions.items()}
+    destination.mkdir()
+    for name, value in (("private-audit.json", report),
+                        ("comparison-sheet.json", {"version": 1, "study_id": study_id, "conditions": presentation,
+                                                   "pairs": sorted(sheet, key=lambda row: row["pair_id"])})):
+        with (destination / name).open("x", encoding="utf-8") as stream:
+            json.dump(value, stream, indent=2, sort_keys=True, allow_nan=False)
+            stream.write("\n")
+    return counts
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("manifest", type=Path)
+    parser.add_argument("--out", type=Path, required=True, help="new directory for the audit and comparison sheet")
+    options = parser.parse_args()
+    try:
+        counts = prepare(options.manifest.resolve(strict=True), options.out.resolve())
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"Match Look study: {error}\n")
+    print(f"Prepared {sum(sum(count.values()) for count in counts.values())} pairs. No customer judgments collected.")
+
+
+if __name__ == "__main__":
+    main()

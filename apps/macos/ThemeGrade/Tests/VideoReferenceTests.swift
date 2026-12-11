@@ -93,6 +93,36 @@ struct VideoReferenceTests {
         #expect(records.map(\.sourceTime) == [try RationalTime(ticks: 1, timescale: 6)])
     }
 
+    @Test func delayedPhotoChoiceCannotReplaceTheReferenceAfterProjectOrRevisionChanges() async throws {
+        _ = try await NativeCapabilities.current()
+        let library = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let studio = Studio(root: library, acquireMetalRenderer: { try ColorRenderer(backend: .cpu) })
+        defer { try? FileManager.default.removeItem(at: library) }
+        let photo = library.appending(path: "Reference.png")
+        try StillMedia.encode([0.25, 0.5, 0.75, 1], width: 1, height: 1, preset: .png).write(to: photo)
+        let state = try #require(studio.coordinator)
+        studio.createProject("Reference owner")
+        let owner = try #require(studio.project)
+        studio.importStill(photo, asReference: true, expectedReferenceProject: owner)
+        let selection = try state.referenceSelection(projectID: owner.id)
+        let reference = try #require(selection.first)
+        #expect(reference.mediaKind == .still && reference.sampleIndex == nil)
+        let current = try #require(studio.project)
+        #expect(current.revision > owner.revision)
+
+        studio.importStill(photo, asReference: true, expectedReferenceProject: owner)
+        #expect(studio.error?.contains("project changed") == true)
+        #expect(try state.referenceSelection(projectID: owner.id) == selection)
+
+        studio.createProject("Other project")
+        let other = try #require(studio.project)
+        studio.error = nil
+        studio.importStill(photo, asReference: true, expectedReferenceProject: current)
+        #expect(studio.error?.contains("project changed") == true)
+        #expect(try state.referenceSelection(projectID: other.id).isEmpty)
+        #expect(try state.referenceSelection(projectID: owner.id) == selection)
+    }
+
     @Test func cancellationStaleRevisionAndSourceReplacementPreserveTheActiveSelection() async throws {
         let (library, url) = try fixture()
         defer { try? FileManager.default.removeItem(at: library) }

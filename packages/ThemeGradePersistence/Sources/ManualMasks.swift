@@ -100,6 +100,51 @@ private struct ManualMaskCapture: Codable {
 }
 
 extension ProjectCoordinator {
+    /// A still has one presentation sample at the start of its immutable native mapping.
+    public func stillMaskFrame(clipID: UUID) throws -> ManualMaskFrame {
+        try locked {
+            let clip = try clip(id: clipID)
+            let asset = try asset(id: clip.sourceAssetID)
+            guard asset.mediaKind == .still else {
+                throw PersistenceError.invalid("Select a still image to draw a static mask.")
+            }
+            let timing = try stillMaskTiming(clipID: clipID, mappingID: clip.mappingID)
+            return ManualMaskFrame(clipID: clipID, mappingID: clip.mappingID, sourceAssetID: asset.id,
+                sourceMediaDigest: asset.sha256, frameIndexDigest: timing.digest, orientation: asset.orientation,
+                orientedWidth: asset.width, orientedHeight: asset.height, sampleIndex: 0, pts: timing.range.start)
+        }
+    }
+
+    func stillMaskTiming(clipID: UUID, mappingID: UUID) throws -> (digest: String, range: RationalRange) {
+        let row = try required("""
+            SELECT mapping_sha256,source_start_ticks AS start_ticks,source_end_ticks AS end_ticks,source_timescale AS timescale
+            FROM clip_mapping_versions WHERE id=? AND clip_instance_id=?
+            """, [.uuid(mappingID), .uuid(clipID)], label: "Still mask mapping")
+        let digest = try row.text("mapping_sha256")
+        let range = try maskRange(row)
+        let mapping = try jsonArtifact(digest).objectValue
+        guard mapping?["schema_version"]?.stringValue == "1.0.0", mapping?["kind"]?.stringValue == "still",
+              let wire = mapping?["source_range"],
+              try CanonicalJSON.decode(RationalRange.self, from: CanonicalJSON.encode(wire)) == range else {
+            throw PersistenceError.corrupt("Still mask mapping does not bind its exact source range")
+        }
+        return (digest, range)
+    }
+
+    func maskSourceMetadata(_ asset: AssetRecord, clipID: UUID, mappingID: UUID)
+        throws -> (binding: MaskSourceBinding, range: RationalRange) {
+        let timing: (digest: String, range: RationalRange)
+        if asset.mediaKind == .still {
+            timing = try stillMaskTiming(clipID: clipID, mappingID: mappingID)
+        } else {
+            guard let range = asset.sourceRange, let digest = asset.frameIndexDigest else { throw MaskBundleError.sourceMismatch }
+            timing = (digest, range)
+        }
+        let orientation = try maskOrientationBytes(orientation: asset.orientation, width: asset.width, height: asset.height)
+        return (MaskSourceBinding(sourceAssetID: asset.id, sourceMediaDigest: asset.sha256, frameIndexDigest: timing.digest,
+                                  orientationTransformDigest: ContentDigest.sha256(orientation)), timing.range)
+    }
+
     /// Stores one native user-drawn region as a proposed, immutable source sample.
     public func saveManualMask(projectID: UUID, expectedRevision: Int64, frame: ManualMaskFrame, label: String,
                                edits: [ManualMaskEdit], viewport: MaskViewRect, featherRadius: Double = 0,
@@ -137,7 +182,7 @@ extension ProjectCoordinator {
             if let previewSourceURL {
                 let identity = try fingerprintFile(previewSourceURL)
                 guard identity.digest == frame.sourceMediaDigest else {
-                    throw PersistenceError.conflict("The video changed after the drawing preview was loaded.")
+                    throw PersistenceError.conflict("The source changed after the drawing preview was loaded.")
                 }
             } else {
                 _ = try sourceURL(assetID: frame.sourceAssetID)
@@ -305,12 +350,12 @@ extension ProjectCoordinator {
             let asset = try asset(id: row.id("source_asset_id"))
             let projectID = try gradeOccurrenceProject(clipID: id, asset: asset)
             let capture = try maskCapture(row)
-            guard let sample = bundle.samples.first, let indexDigest = asset.frameIndexDigest,
-                  let mappingID = UUID(uuidString: capture.mappingVersionID) else {
+            guard let sample = bundle.samples.first, let mappingID = UUID(uuidString: capture.mappingVersionID) else {
                 throw PersistenceError.corrupt("Invalid saved manual mask identity")
             }
+            let source = try maskSourceMetadata(asset, clipID: id, mappingID: mappingID)
             let frame = ManualMaskFrame(clipID: id, mappingID: mappingID, sourceAssetID: asset.id,
-                sourceMediaDigest: asset.sha256, frameIndexDigest: indexDigest, orientation: asset.orientation,
+                sourceMediaDigest: asset.sha256, frameIndexDigest: source.binding.frameIndexDigest, orientation: asset.orientation,
                 orientedWidth: asset.width, orientedHeight: asset.height, sampleIndex: sample.sampleIndex, pts: sample.pts)
             _ = try validatedMaskOccurrence(projectID: projectID, frame: frame, requireCurrentMapping: false)
             let range = try validatedMaskSample(frame: frame, asset: asset)
@@ -428,18 +473,26 @@ extension ProjectCoordinator {
             """, [.uuid(frame.clipID), .uuid(projectID), .int(requireCurrentMapping ? 1 : 0)], label: "Mask occurrence")
         guard (!requireCurrentMapping || clip["current_mapping_version_id"].id == frame.mappingID),
               clip["source_asset_id"].id == frame.sourceAssetID else {
-            throw PersistenceError.conflict("The video occurrence changed. Select the frame again.")
+            throw PersistenceError.conflict("The source occurrence changed. Select the preview again.")
         }
         let asset = try asset(id: frame.sourceAssetID)
-        guard asset.mediaKind == .video, asset.sha256 == frame.sourceMediaDigest, asset.frameIndexDigest == frame.frameIndexDigest,
+        guard asset.sha256 == frame.sourceMediaDigest,
               (1...8).contains(frame.orientation), asset.orientation == frame.orientation,
               asset.width == frame.orientedWidth, asset.height == frame.orientedHeight else {
-            throw PersistenceError.conflict("The source, frame index or video orientation changed.")
+            throw PersistenceError.conflict("The source or its orientation changed.")
+        }
+        if asset.mediaKind == .still {
+            let timing = try stillMaskTiming(clipID: frame.clipID, mappingID: frame.mappingID)
+            guard frame.frameIndexDigest == timing.digest, frame.sampleIndex == 0, frame.pts == timing.range.start else {
+                throw MaskBundleError.sourceMismatch
+            }
+            return asset
         }
         let mappingDigest = try clipMappingDigest(clipID: frame.clipID, mappingID: frame.mappingID)
         let mapping = try jsonArtifact(mappingDigest).objectValue
         let rate = mapping?["rate"]?.objectValue
-        guard mapping?["kind"]?.stringValue == "video", mapping?["frame_index_digest"]?.stringValue == frame.frameIndexDigest,
+        guard asset.frameIndexDigest == frame.frameIndexDigest, mapping?["kind"]?.stringValue == "video",
+              mapping?["frame_index_digest"]?.stringValue == frame.frameIndexDigest,
               rate?["numerator"]?.stringValue == "1", rate?["denominator"]?.stringValue == "1" else {
             throw PersistenceError.invalid("Manual masks require a native video occurrence with a declared source mapping.")
         }
@@ -452,6 +505,13 @@ extension ProjectCoordinator {
     }
 
     private func validatedMaskSample(frame: ManualMaskFrame, asset: AssetRecord) throws -> RationalRange {
+        if asset.mediaKind == .still {
+            let timing = try stillMaskTiming(clipID: frame.clipID, mappingID: frame.mappingID)
+            guard frame.frameIndexDigest == timing.digest, frame.sampleIndex == 0, frame.pts == timing.range.start else {
+                throw MaskBundleError.sourceMismatch
+            }
+            return timing.range
+        }
         let dates = try CanonicalJSON.decode(IndexedPresentationTimes.self, from: artifact(digest: frame.frameIndexDigest)).samples
         guard dates.indices.contains(frame.sampleIndex), dates[frame.sampleIndex].pts == frame.pts, let end = asset.sourceRange?.end else {
             throw PersistenceError.conflict("The selected frame does not match its exact presentation timestamp.")
@@ -472,7 +532,14 @@ extension ProjectCoordinator {
 
     private func manualMaskShot(projectID: UUID, frame: ManualMaskFrame, range: RationalRange) throws -> ShotRecord {
         let shots: [ShotRecord]
-        if let map = try currentShotMap(projectID: projectID, clipID: frame.clipID) {
+        let asset = try asset(id: frame.sourceAssetID)
+        if asset.mediaKind == .still {
+            let segmentation = try CanonicalJSON.encode([
+                "schema_version": "1.0.0", "kind": "still", "source_range": WireValue.encode(range)
+            ] as [String: WireValue])
+            let digest = ContentDigest.sha256(segmentation)
+            shots = try self.shots(assetID: frame.sourceAssetID).filter { $0.segmentationDigest == digest }
+        } else if let map = try currentShotMap(projectID: projectID, clipID: frame.clipID) {
             shots = map.shots
         } else {
             func initialDigest(_ range: RationalRange) throws -> String {
@@ -486,7 +553,7 @@ extension ProjectCoordinator {
             let occurrence = try clipSourceRange(clipID: frame.clipID)
             let exactDigest = try initialDigest(occurrence)
             let exact = available.filter { $0.segmentationDigest == exactDigest }
-            if exact.isEmpty, let sourceRange = try asset(id: frame.sourceAssetID).sourceRange {
+            if exact.isEmpty, let sourceRange = asset.sourceRange {
                 let legacyDigest = try initialDigest(sourceRange)
                 shots = available.filter { $0.segmentationDigest == legacyDigest }
             } else {

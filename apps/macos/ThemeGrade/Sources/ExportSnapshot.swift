@@ -56,8 +56,8 @@ enum NativeExportSnapshot {
         if !recipe.hasSpatialEdits {
             localGrade = nil
         } else {
-            guard output.mediaKind == "video", let sourceRange = output.sourceRange else {
-                throw ContractError.unsupported("Local colour layers need an exact indexed video export range.")
+            guard output.mediaKind == asset.mediaKind.rawValue, let sourceRange = output.sourceRange else {
+                throw ContractError.unsupported("Spatial grading needs a frozen image or video export range.")
             }
             localGrade = try state.freezeLocalGrade(gradeID: grade.id, sourceRange: sourceRange)
         }

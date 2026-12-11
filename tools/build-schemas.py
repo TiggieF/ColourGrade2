@@ -136,7 +136,7 @@ definitions["GradeProposal"]["allOf"] = [
      "then": {"properties": {"candidates": {"maxItems": 0}, "needs_input": {"type": "object"}}}},
 ]
 options = obj(allowed_facets={**seq({"enum": ["palette", "exposure", "contrast", "shadow_depth", "highlight_softness",
-                                            "saturation", "skin_treatment"]}, 7, 1), "uniqueItems": True}, strength=num(0, 1))
+                                            "saturation", "skin_treatment", "shadow_colour"]}, 8, 1), "uniqueItems": True}, strength=num(0, 1))
 selected = obj(reference_id=entity_id, origin={"const": "manual_reference"}, source_asset_id=entity_id, source_sha256=digest,
     media_kind={"enum": ["still", "video"]}, interpretation_digest=digest, source_profile_id=profile,
     source_time=nullable(ref("Time")), sample_index=nullable(integer(0, 108000)), frame_index_digest=nullable(digest),

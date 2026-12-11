@@ -155,8 +155,8 @@ public struct CloudReferenceFrame: Sendable {
     public let strength: Double
 
     public init(image: CloudProxyImage, facets: [String], strength: Double) throws {
-        let allowed: Set<String> = ["palette", "exposure", "contrast", "shadow_depth", "highlight_softness", "saturation"]
-        guard !facets.isEmpty, Set(facets).count == facets.count, Set(facets).isSubset(of: allowed),
+        guard !facets.isEmpty, Set(facets).count == facets.count,
+              facets.allSatisfy({ ReferenceFacet(rawValue: $0) != nil }),
               (0...1).contains(strength) else {
             throw CloudPlannerError.invalidScope
         }

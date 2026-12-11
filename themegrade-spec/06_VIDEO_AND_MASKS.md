@@ -110,7 +110,7 @@ Masks are scalar coverage, not alpha replacement or semantic truth. Zero means n
 
 ### 4.2 Mask artifact
 
-A MaskBundle manifest contains schema_version, source_asset_id, source_media_digest, FrameIndex digest, orientation transform digest, track ID, revision ID, mask dimensions, creation method/version, review state and an ordered list of sample entries.
+A MaskBundle manifest contains schema_version, source_asset_id, source_media_digest, source timing digest, orientation transform digest, track ID, revision ID, mask dimensions, creation method/version, review state and an ordered list of sample entries. For video, the source timing digest is the exact FrameIndex.
 
 Each entry records sample_index, exact PTS, mask_blob_sha256, confidence_blob_sha256, frame_confidence, visibility_state and anchor provenance. Mask planes are tightly packed little-endian uint16, row-major, top-left. Coverage = integer/65535. Confidence planes use the same layout. A plane digest identifies its exact bytes. The bundle digest identifies canonical manifest bytes, which transitively bind every plane.
 
@@ -123,6 +123,12 @@ review_event_id references a native ProjectEvent with event_type MaskRevisionRev
 The mask raster's longest dimension is at most 512 in baseline tracking, with the other dimension chosen to preserve source aspect ratio and rounded to the nearest positive integer. A higher-resolution user correction may opt into a separate bundle up to source resolution if the declared disk budget permits it. Dimensions cannot change within a bundle.
 
 A renderer samples masks bilinearly. For normalized coordinate x, texel coordinate is x*mask_width-0.5, and similarly for y. Clamp texel indices to the edge for coordinates inside [0,1]; coordinates outside that interval return zero. There is no temporal interpolation between mask frames: select the mask for the selected source sample. Every requested source sample MUST have an entry, including explicitly invisible entries with zero coverage.
+
+### Static still regions
+
+A native still mask binds sample index zero to the still occurrence's saved mapping start. For this one-sample timing contract, the existing `frame_index_digest` key in the mask and review records contains the immutable still clip-mapping artefact digest. The still source record keeps its normal media kind and has no video frame index. Native still masks are manual, cover the complete still occurrence, and use the same review, coverage and appearance-lock ancestry validation as video.
+
+A still region match renders the current grade into working linear for analysis, samples the two chosen oriented rectangles, and proposes one local layer of bounded controls on the reviewed source mask. A video region match samples the selected frame inside an approved source mask and derives one saved local grade for that mask's reviewed interval. Candidate scope and materialisation authenticate the reviewed mask and base grade. The current grade changes on Apply. PNG/JPEG or ProRes export freezes the exact reviewed masks, baseline recipes and LUT dependencies used by the saved grade.
 
 ### 4.3 Feathering and opacity
 

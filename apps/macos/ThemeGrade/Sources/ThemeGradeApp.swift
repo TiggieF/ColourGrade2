@@ -18,6 +18,12 @@ struct ThemeGradeApp: App {
     #endif
 
     init() {
+        if ProcessInfo.processInfo.arguments.dropFirst().first == "--verify-still-regions" {
+            StillRegionVerification.run()
+        }
+        if ProcessInfo.processInfo.arguments.dropFirst().first == "--verify-reference-match" {
+            ReferenceMatchVerification.run()
+        }
         if ProcessInfo.processInfo.arguments.contains("--probe-capabilities") {
             NativeCapabilities.runCommand()
         }
@@ -243,7 +249,8 @@ struct Workspace: View {
             Button("Declare sRGB") {
                 if let request = studio.profileRequest {
                     studio.profileRequest = nil
-                    studio.importStill(request.url, asReference: request.reference, declareSRGB: true)
+                    studio.importStill(request.url, asReference: request.reference, declareSRGB: true,
+                                       expectedReferenceProject: request.referenceProject)
                 }
             }
             Button("Cancel", role: .cancel) {}
@@ -682,24 +689,19 @@ struct Workspace: View {
 
     private var referenceControls: some View {
         Group {
-            HStack {
-                Button("Choose Reference…") { studio.pickStill(asReference: true) }
-                if studio.reference != nil { Button("Clear") { studio.removeReference() } }
-            }
+            ReferenceControls(studio: studio, targetScope: "Matches this photo")
             if studio.reference != nil {
-                Text(studio.selectedReferences.count > 1 ? "Offline match frame options" : "Match selected facets").font(.headline)
-                ForEach(ReferenceFacet.allCases) { facet in
-                    Toggle(facet.title, isOn: Binding(get: { studio.facets.contains(facet) },
-                                                      set: { _ in studio.toggleFacet(facet) }))
+                let usesEnhancedFit = studio.facets.contains(.shadowColour) || studio.recipe?.hasSpatialEdits == true
+                Button(usesEnhancedFit ? "Match Look (Experimental)" : "Match Reference") {
+                    studio.fitSelectedReference()
                 }
-                Text("Unselected controls stay unchanged. Colour changes can still affect perceived brightness or contrast.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Slider(value: $studio.strength, in: 0...1, onEditingChanged: { editing in
-                    if !editing { studio.perform { _ in try studio.saveReferenceOptions() } }
-                }).accessibilityLabel("Reference strength")
-                Button("Match Reference") { studio.fitSelectedReference() }
                     .buttonStyle(.borderedProminent).disabled(studio.isBusy || studio.photo == nil)
+                if !usesEnhancedFit {
+                    Button("Match Look (Experimental)") { studio.fitSelectedReference(version: .enhanced) }
+                        .disabled(studio.isBusy || studio.photo == nil)
+                }
             }
+            if studio.photo != nil { StillReferenceRegionControls(studio: studio) }
             Divider()
             HStack {
                 Text("Approved Examples").font(.headline)

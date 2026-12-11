@@ -31,7 +31,7 @@ extension ProjectCoordinator {
             let geometry = try Self.pngDimensions(item.imagePNG)
             guard geometry.width == item.width, geometry.height == item.height,
                   !item.facets.isEmpty, Set(item.facets).count == item.facets.count,
-                  Set(item.facets).isSubset(of: Set(ReferenceInput.allFacets)),
+                  item.facets.allSatisfy({ ReferenceFacet(rawValue: $0) != nil }),
                   (0...1).contains(item.strength) else {
                 throw PersistenceError.invalid("Invalid reference options, dimensions or unsupported facet")
             }

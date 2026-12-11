@@ -13,6 +13,7 @@ from themegrade_worker.contracts import canonical_digest
 from themegrade_worker.planner import RENDER_LIMITS
 from themegrade_worker.protocol import pack
 from themegrade_worker.preference import fit_preference
+from themegrade_worker.reference import LOOK_FIT_VERSION
 from test_preference import direct_feature_fixture
 from test_protocol import HELLO, read_frame, request, suite_scope, uid
 from test_reference import InMemoryDerivatives, make_recipe
@@ -150,21 +151,28 @@ class WorkerIntegrationTests(unittest.TestCase):
             attempt = staged(root, scope, artifacts)
             for artifact in artifacts:
                 (attempt / artifact["relative_path"]).write_bytes(derivatives.data[artifact["sha256"]])
-            fit_id, describe_id = uid(1001), uid(1002)
+            fit_id, describe_id, look_id = uid(1001), uid(1002), uid(1004)
             descriptor_scope = scope | {"attempt_id": uid(1003)}
             descriptor_attempt = staged(root, descriptor_scope, [source["artifact"]])
             data = derivatives.data[source["artifact"]["sha256"]]
             (descriptor_attempt / source["artifact"]["relative_path"]).write_bytes(data)
+            look_scope = scope | {"job_id": uid(1005), "attempt_id": uid(1006)}
+            look_attempt = staged(root, look_scope, artifacts)
+            for artifact in artifacts:
+                (look_attempt / artifact["relative_path"]).write_bytes(derivatives.data[artifact["sha256"]])
             response = call(
                 root,
                 request("reference.fit", wrap(scope, payload), fit_id),
                 request("analysis.describe", wrap(descriptor_scope, {"image": source}), describe_id),
+                request("reference.fit", wrap(look_scope, payload | {"fit_version": LOOK_FIT_VERSION}), look_id),
             )
             self.assertEqual(sha256((attempt / source["artifact"]["relative_path"]).read_bytes()).hexdigest(),
                              source["artifact"]["sha256"])
         self.assertEqual(response[fit_id]["result"]["changed_parameter_paths"], ["/global_ops/0/params/ev"])
         self.assertAlmostEqual(response[fit_id]["result"]["candidate_ops"][0]["params"]["ev"], 0.95, delta=0.08)
         self.assertAlmostEqual(response[describe_id]["result"]["descriptor"]["mean_y"], 0.125, places=6)
+        self.assertEqual(response[look_id]["result"]["fit_version"], LOOK_FIT_VERSION)
+        self.assertEqual(response[look_id]["result"]["fit_status"], "matched")
 
     def test_staged_artifact_guards_reject_traversal_symlink_and_byte_mismatch(self):
         scope = suite_scope()

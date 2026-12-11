@@ -61,8 +61,9 @@ def _selected_reference(value):
         digest(value["frame_index_digest"])
     options = fields(value["options"], {"allowed_facets", "strength"})
     facets = options["allowed_facets"]
-    require(type(facets) is list and 1 <= len(facets) <= 7
-            and all(type(facet) is str and (facet in FACETS or facet == "skin_treatment") for facet in facets)
+    require(type(facets) is list and 1 <= len(facets) <= 8
+            and all(type(facet) is str and (facet in FACETS or facet in {"skin_treatment", "shadow_colour"})
+                    for facet in facets)
             and len(set(facets)) == len(facets), "Selected reference has invalid facets.")
     number(options["strength"], 0, 1)
 

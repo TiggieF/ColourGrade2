@@ -1,9 +1,10 @@
 from hashlib import sha256
+from math import log2
 import struct
 import unittest
 
-from themegrade_worker.contracts import canonical_digest
-from themegrade_worker.reference import fit
+from themegrade_worker.contracts import WorkerError, canonical_digest
+from themegrade_worker.reference import LOOK_FIT_VERSION, fit
 from themegrade_worker.retrieval import describe, retrieve
 from test_protocol import suite_scope, uid
 
@@ -13,15 +14,18 @@ class InMemoryDerivatives:
         self.data = {}
 
     def image(self, role, rgb, *, alpha=1, profile="srgb_display_v1"):
-        data = struct.pack("<4f", *rgb, alpha)
+        return self.rgba(role, [(*rgb, alpha)], 1, 1, profile=profile)
+
+    def rgba(self, role, samples, width, height, *, profile="srgb_display_v1"):
+        data = b"".join(struct.pack("<4f", *sample) for sample in samples)
         digest = sha256(data).hexdigest()
         self.data[digest] = data
         return {
             "artifact": {
-                "sha256": digest, "relative_path": f"inputs/{role}.rgba", "byte_length": "16",
+                "sha256": digest, "relative_path": f"inputs/{role}.rgba", "byte_length": str(len(data)),
                 "media_type": "application/x-themegrade-rgbaf32le", "role": role,
             },
-            "width": 1, "height": 1, "profile_id": profile, "sample_encoding": "encoded",
+            "width": width, "height": height, "profile_id": profile, "sample_encoding": "encoded",
         }
 
     def read(self, reference, **_):
@@ -72,11 +76,177 @@ class ReferenceTests(unittest.TestCase):
         self.assertEqual(result["changed_parameter_paths"], ["/global_ops/0/params/ev"])
         self.assertLess(result["final_objective"], result["base_objective"])
         self.assertEqual(result, fit(payload, scope, access, no_cancel))
+        self.assertNotIn("fit_version", result)
 
         payload["options"]["strength"] = 0
         unchanged = fit(payload, scope, access, no_cancel)
         self.assertEqual(unchanged["candidate_ops"], recipe["global_ops"])
         self.assertEqual(unchanged["edits"], [])
+
+
+class LookFitTests(unittest.TestCase):
+    def setUp(self):
+        self.scope = suite_scope()
+        self.access = InMemoryDerivatives()
+        self.recipe = make_recipe(self.scope)
+
+    def payload(self, source, reference, facets, *, strength=1):
+        return {
+            "source_image": source, "reference_image": reference,
+            "base_recipe": self.recipe, "base_recipe_digest": canonical_digest(self.recipe),
+            "reference_id": uid(900), "options": {"allowed_facets": facets, "strength": strength},
+            "fit_bounds": {}, "source_time": {"ticks": "0", "timescale": 1},
+            "global_lut_vertices": None, "fit_version": LOOK_FIT_VERSION,
+        }
+
+    def chart(self, role, groups):
+        return self.access.rgba(role, [(*rgb, alpha) for count, rgb, alpha in groups for _ in range(count)],
+                                64, 64)
+
+    def test_shadow_match_recovers_bounded_cool_treatment_with_unrelated_bright_content(self):
+        def encode(linear):
+            return 1.055 * linear**(1 / 2.4) - 0.055
+
+        # The reference uses the neutral shadow's known split-tone renderer weight.
+        # Tolerance covers 1/255 encoded output plus the search grid and regularizer.
+        y = 0.125
+        source_shadow = (encode(y),) * 3
+        shadow_rgb = (0, 0, 0.05)
+        luma = 0.0722 * shadow_rgb[2]
+        weight = 4 * y * (1 - y)**2
+        expected = tuple(encode(y + weight * (channel - luma)) for channel in shadow_rgb)
+        source = self.chart("source", [(3072, source_shadow, 1), (1024, (0.7, 0.7, 0.7), 1)])
+        reference = self.chart("reference", [(3072, expected, 1), (1024, (0.3, 0.64, 0.96), 1)])
+        payload = self.payload(source, reference, ["shadow_colour"])
+        result = fit(payload, self.scope, self.access, no_cancel)
+        self.assertEqual(result["fit_version"], LOOK_FIT_VERSION)
+        self.assertEqual(result["fit_status"], "matched")
+        self.assertEqual(result["candidate_ops"][:4], self.recipe["global_ops"][:4])
+        self.assertEqual(result["candidate_ops"][5:], self.recipe["global_ops"][5:])
+        split = result["candidate_ops"][4]["params"]
+        self.assertEqual(split["highlight_rgb"], [0, 0, 0])
+        red, green, blue = split["shadow_rgb"]
+        actual_luma = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+        actual = tuple(encode(y + weight * (channel - actual_luma)) for channel in split["shadow_rgb"])
+        for measured, wanted in zip(actual, expected):
+            self.assertAlmostEqual(measured, wanted, delta=0.012)
+        self.assertEqual([edit["path"] for edit in result["edits"]], ["/global_ops/4/params/shadow_rgb"])
+        self.assertLess(result["final_objective"], result["base_objective"])
+        self.assertEqual(result, fit(payload, self.scope, self.access, no_cancel))
+
+        del payload["fit_version"]
+        with self.assertRaises(WorkerError):
+            fit(payload, self.scope, self.access, no_cancel)
+
+    def test_exposure_uses_median_and_keeps_nonidentity_base_controls(self):
+        self.recipe = make_recipe(self.scope, exposure=0.25)
+        self.recipe["global_ops"][2]["params"]["amount"] = 1.1
+        source = self.chart("source", [(3072, (0.388572859,) * 3, 1), (1024, (0.15,) * 3, 1)])
+        reference = self.chart("reference", [(3072, (0.58383149,) * 3, 1), (1024, (1,) * 3, 1)])
+        payload = self.payload(source, reference, ["exposure", "shadow_colour"])
+        result = fit(payload, self.scope, self.access, no_cancel)
+        self.assertEqual(result["fit_status"], "matched")
+        self.assertEqual(result["fit_limited_facets"], ["shadow_colour"])
+        expected_ev = log2(0.18 * (0.30 / 0.18)**(1 / 1.1) / 0.125)
+        self.assertAlmostEqual(result["candidate_ops"][0]["params"]["ev"], expected_ev, delta=0.08)
+        self.assertEqual(result["candidate_ops"][1:], self.recipe["global_ops"][1:])
+
+        payload["options"]["strength"] = 0
+        unchanged = fit(payload, self.scope, self.access, no_cancel)
+        self.assertEqual(unchanged["fit_status"], "kept_base_zero_strength")
+        self.assertEqual(unchanged["candidate_ops"], self.recipe["global_ops"])
+
+    def test_transparency_and_clipped_samples_do_not_invent_a_match(self):
+        source = self.access.image("source", (0.50,) * 3)
+        reference = self.chart("reference", [(2048, (1, 0.8, 0.6), 1), (2048, (0.3, 0.4, 0.6), 0)])
+        payload = self.payload(source, reference, ["palette", "exposure"])
+        result = fit(payload, self.scope, self.access, no_cancel)
+        self.assertEqual(result["fit_status"], "kept_base_weak_evidence")
+        self.assertEqual(result["fit_limited_facets"], ["exposure", "palette"])
+        self.assertEqual(result["candidate_ops"], self.recipe["global_ops"])
+        self.assertEqual(result["edits"], [])
+        self.assertEqual(result["final_objective"], result["base_objective"])
+
+    def test_exposure_will_not_clip_existing_highlights_to_match_a_brighter_reference(self):
+        source = self.chart("source", [(3072, (0.388572859,) * 3, 1), (1024, (0.8,) * 3, 1)])
+        reference = self.access.image("reference", (0.7,) * 3)
+        result = fit(self.payload(source, reference, ["exposure"]), self.scope, self.access, no_cancel)
+        self.assertEqual(result["fit_status"], "matched")
+        exposure = result["candidate_ops"][0]["params"]["ev"]
+        self.assertGreater(exposure, 0.5)
+        self.assertLessEqual(exposure, log2(1 / 0.603827338))
+        self.assertEqual(result["diagnostics"]["final"]["pre_clamp_clipped_pixel_fraction"], 0)
+
+    def test_sparse_opaque_support_keeps_enhanced_base_without_changing_classic_rejection(self):
+        reference = self.access.image("reference", (0.45,) * 3)
+        for opaque_count in (0, 500):
+            with self.subTest(opaque_count=opaque_count):
+                source = self.chart("source", [(opaque_count, (0.2,) * 3, 1),
+                                                (4096 - opaque_count, (0.3,) * 3, 0)])
+                payload = self.payload(source, reference, ["exposure"])
+                result = fit(payload, self.scope, self.access, no_cancel)
+                self.assertEqual(result["fit_status"], "kept_base_weak_evidence")
+                self.assertEqual(result["candidate_ops"], self.recipe["global_ops"])
+                del payload["fit_version"]
+                with self.assertRaises(WorkerError):
+                    fit(payload, self.scope, self.access, no_cancel)
+
+
+    def paired_payload(self, source, reference):
+        payload = self.payload(source, reference, ["exposure"])
+        payload["paired_regions"] = {
+            "source": {"image_sha256": source["artifact"]["sha256"], "bounds_ppm": [0, 0, 1_000_000, 250_000]},
+            "reference": {"image_sha256": reference["artifact"]["sha256"],
+                          "bounds_ppm": [0, 750_000, 1_000_000, 1_000_000]},
+        }
+        return payload
+
+    def test_paired_fit_uses_separate_source_and_reference_regions(self):
+        source = self.chart("source", [(1024, (0.388572859,) * 3, 1), (3072, (0.65,) * 3, 1)])
+        reference = self.chart("reference", [(3072, (0.18,) * 3, 1), (1024, (0.53709873,) * 3, 1)])
+        payload = self.paired_payload(source, reference)
+        result = fit(payload, self.scope, self.access, no_cancel)
+        self.assertEqual(result["fit_status"], "matched")
+        self.assertAlmostEqual(result["candidate_ops"][0]["params"]["ev"], 1, delta=0.08)
+        self.assertEqual(result["candidate_ops"][1:], self.recipe["global_ops"][1:])
+        self.assertEqual(result["paired_regions_sha256"], canonical_digest(payload["paired_regions"]))
+        self.assertEqual(result, fit(payload, self.scope, self.access, no_cancel))
+        del payload["paired_regions"]
+        global_result = fit(payload, self.scope, self.access, no_cancel)
+        self.assertLess(global_result["candidate_ops"][0]["params"]["ev"], 0)
+        self.assertNotIn("paired_regions_sha256", global_result)
+
+    def test_paired_fit_rejects_wrong_derivatives_bad_geometry_and_baseline_requests(self):
+        source = self.chart("source", [(4096, (0.3,) * 3, 1)])
+        reference = self.chart("reference", [(4096, (0.5,) * 3, 1)])
+        payload = self.paired_payload(source, reference)
+        source_region = payload["paired_regions"]["source"]
+        source_region["image_sha256"] = reference["artifact"]["sha256"]
+        with self.assertRaisesRegex(WorkerError, "different image derivative"):
+            fit(payload, self.scope, self.access, no_cancel)
+        source_region["image_sha256"] = source["artifact"]["sha256"]
+        for bad_bounds in ([250_000, 0, 0, 250_000], [-1, 0, 1_000_000, 250_000], [0, 0, 0.5, 250_000]):
+            with self.subTest(bounds=bad_bounds):
+                source_region["bounds_ppm"] = bad_bounds
+                with self.assertRaises(WorkerError):
+                    fit(payload, self.scope, self.access, no_cancel)
+        del payload["fit_version"]
+        with self.assertRaisesRegex(WorkerError, "Paired regions require Match Look v2"):
+            fit(payload, self.scope, self.access, no_cancel)
+
+    def test_paired_fit_holds_base_for_tiny_or_transparent_crop(self):
+        source = self.chart("source", [(1024, (0.3,) * 3, 0), (3072, (0.3,) * 3, 1)])
+        reference = self.chart("reference", [(4096, (0.5,) * 3, 1)])
+        payload = self.paired_payload(source, reference)
+        for source_region in ([0, 0, 1_000_000, 250_000], [0, 250_000, 1_000_000, 265_625]):
+            with self.subTest(bounds=source_region):
+                payload["paired_regions"]["source"]["bounds_ppm"] = source_region
+                result = fit(payload, self.scope, self.access, no_cancel)
+                self.assertEqual(result["fit_status"], "kept_base_weak_evidence")
+                self.assertEqual(result["fit_limited_facets"], ["exposure"])
+                self.assertEqual(result["candidate_ops"], self.recipe["global_ops"])
+                self.assertEqual(result["edits"], [])
+                self.assertEqual(result["diagnostics"]["final"]["pre_clamp_clipped_pixel_fraction"], 0)
 
 
 class RetrievalTests(unittest.TestCase):

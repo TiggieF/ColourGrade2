@@ -593,10 +593,11 @@
                         "shadow_depth",
                         "highlight_softness",
                         "saturation",
-                        "skin_treatment"
+                        "skin_treatment",
+                        "shadow_colour"
                       ]
                     },
-                    "maxItems": 7,
+                    "maxItems": 8,
                     "minItems": 1,
                     "type": "array",
                     "uniqueItems": true

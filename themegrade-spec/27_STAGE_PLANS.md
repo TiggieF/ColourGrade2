@@ -51,6 +51,8 @@ Build one path from source to pinned recipe and offline replay first. Expand tha
 
 ## Stage map
 
+The [Match Look stage plans](../docs/match-look-stage-plans.md) cover the proposed photo/video reference workflow, selective colour transfer and customer validation using exported results.
+
 | Stage | Start and parallel opportunities | Demo and exit |
 |---|---|---|
 | P0 | TG-000, then TG-001/002. Start CPU, storage and transport branches at their verified task frontier. | Real generated still, immutable saved recipe and offline reopen on Mac. TG-013 / G-P0. |

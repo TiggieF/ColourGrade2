@@ -91,6 +91,7 @@ extension ProjectCoordinator {
     public func trackedMasks(projectID: UUID, frame: ManualMaskFrame) throws -> [TrackedMaskReviewRevision] {
         try locked {
             let asset = try validatedMaskOccurrence(projectID: projectID, frame: frame)
+            guard asset.mediaKind == .video else { return [] }
             let timing = try maskReviewTiming(clipID: frame.clipID, mappingID: frame.mappingID, asset: asset)
             let rows = try db.query(Self.maskRevisionRows + """
                 WHERE g.clip_instance_id=? ORDER BY r.created_at DESC,r.id DESC
@@ -156,6 +157,9 @@ extension ProjectCoordinator {
                             expectedRevision: expectedRevision, payload: request) { _, now in
             let asset = try validatedMaskOccurrence(projectID: projectID, frame: frame)
             let prior = try maskRevision(scope, manifestDigest: priorManifestDigest, containing: sourceRange, asset: asset)
+            if asset.mediaKind == .still, markInvisible {
+                throw MaskBundleError.invalidReview
+            }
             let timing = try maskReviewTiming(clipID: scope.clipID, mappingID: scope.mappingID, asset: asset)
             let frames = try timing.frames(in: sourceRange)
             guard frames.first == MaskFrameIdentity(sampleIndex: frame.sampleIndex, pts: frame.pts) else {
@@ -205,6 +209,7 @@ extension ProjectCoordinator {
         return try mutation(commandID: commandID, type: "MaskRevisionReviewed", projectID: projectID,
                             expectedRevision: expectedRevision, payload: request, cancellable: true) { _, now in
             let asset = try validatedMaskOccurrence(projectID: projectID, frame: frame)
+            guard asset.mediaKind == .video else { throw MaskBundleError.invalidReview }
             let timing = try maskReviewTiming(clipID: scope.clipID, mappingID: scope.mappingID, asset: asset)
             let chunks = try reviewedMaskChunks(scope, digests: manifestDigests, timing: timing)
             let eventID = Self.newID()
@@ -242,7 +247,7 @@ extension ProjectCoordinator {
         if let previewSourceURL {
             let fingerprint = try fingerprintFile(previewSourceURL)
             guard fingerprint.digest == asset.sha256, fingerprint.length == asset.byteLength else {
-                throw PersistenceError.conflict("The video changed after the mask preview was loaded.")
+                throw PersistenceError.conflict("The source changed after the mask preview was loaded.")
             }
         } else {
             _ = try sourceURL(assetID: asset.id)
@@ -428,7 +433,7 @@ extension ProjectCoordinator {
 
     private func maskRevision(_ scope: MaskReviewScope, manifestDigest: String, containing requested: RationalRange?,
                               asset: AssetRecord) throws -> (row: SQLRow, bundle: MaskBundle, range: RationalRange) {
-        guard ContentDigest.isValid(manifestDigest), asset.mediaKind == .video, let frameIndex = asset.frameIndexDigest else {
+        guard ContentDigest.isValid(manifestDigest) else {
             throw MaskBundleError.sourceMismatch
         }
         let row = try required(Self.maskRevisionRows + "WHERE g.id=? AND g.clip_instance_id=? AND r.manifest_sha256=?",
@@ -436,12 +441,11 @@ extension ProjectCoordinator {
         let range = try maskRange(row)
         let shot = try maskRange(row, prefix: "shot_")
         let bundle = try maskBundle(row)
-        let orientation = try maskOrientationBytes(orientation: asset.orientation, width: asset.width, height: asset.height)
-        let binding = MaskSourceBinding(sourceAssetID: asset.id, sourceMediaDigest: asset.sha256, frameIndexDigest: frameIndex,
-                                        orientationTransformDigest: ContentDigest.sha256(orientation))
+        let source = try maskSourceMetadata(asset, clipID: scope.clipID, mappingID: scope.mappingID)
         guard try row.id("source_asset_id") == asset.id, try row.id("shot_source_id") == asset.id,
               bundle.maskTrackID == (try row.id("mask_track_id")), bundle.revisionID == (try row.id("id")),
-              bundle.binding == binding else { throw MaskBundleError.sourceMismatch }
+              bundle.binding == source.binding,
+              asset.mediaKind == .video || bundle.creationMethod == .manual else { throw MaskBundleError.sourceMismatch }
         guard shot.start <= range.start, range.end <= shot.end,
               requested.map({ range.start <= $0.start && $0.end <= range.end }) ?? true else {
             throw MaskBundleError.invalidReview
@@ -450,6 +454,10 @@ extension ProjectCoordinator {
     }
 
     private func maskReviewTiming(clipID: UUID, mappingID: UUID, asset: AssetRecord) throws -> MaskReviewTiming {
+        if asset.mediaKind == .still {
+            let range = try stillMaskTiming(clipID: clipID, mappingID: mappingID).range
+            return MaskReviewTiming(occurrence: range, sourceEnd: range.end, times: [range.start], indexByTime: [range.start: 0])
+        }
         guard let source = asset.sourceRange, let index = asset.frameIndexDigest else { throw MaskBundleError.sourceMismatch }
         let mapping = try required("""
             SELECT source_start_ticks AS start_ticks,source_end_ticks AS end_ticks,source_timescale AS timescale

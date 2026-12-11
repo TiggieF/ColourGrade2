@@ -75,6 +75,66 @@ A human comparison record includes participant pseudonym, task ID, source group,
 
 An export record includes the requested and actual codec, profile tags, audio route, source/output duration, frame/PTS checks, unsupported elements and completion status. No failed task or excluded clip disappears from the denominator without a recorded reason.
 
+### 5.1 Preparing paired Match Look exports
+
+Use the packaged `tools/themegrade smoke-reference` workflow with the same four media files for both runs, adding `--enhanced` only for the enhanced run. Each run writes a directory for every pairing, with `evidence.json`, `recipe.json` and `matched.png` or `matched.mov`. A study manifest links these directories and the original source and reference files. Declare the protocol before preparing held-out cases.
+
+```json
+{
+  "version": 1,
+  "study_id": "match-look-pilot",
+  "seed": "freeze-before-scoring",
+  "holdout_unit": "creator",
+  "conditions": {
+    "photo": {
+      "presentation_mode": "full_resolution_still",
+      "display_conditions": "Same calibrated display and zoom for both candidates",
+      "held_out_case_target": 12,
+      "participant_target": 6,
+      "edit_budget_seconds": 90,
+      "minimum_preference_share": 0.55,
+      "uncertainty_rule": "Paired interval by creator and recording session",
+      "exclusion_rule": "List missing exports and technical failures by task"
+    },
+    "video": {
+      "presentation_mode": "full_at_source_cadence",
+      "display_conditions": "Same calibrated display and audio level for the complete pair",
+      "held_out_case_target": 12,
+      "participant_target": 6,
+      "edit_budget_seconds": 120,
+      "minimum_preference_share": 0.55,
+      "uncertainty_rule": "Paired interval by creator and recording session",
+      "exclusion_rule": "List missing exports and technical failures by task"
+    }
+  },
+  "cases": [
+    {
+      "task_id": "interior-photo-1",
+      "source_group": "interior-capture-group",
+      "creator_id": "creator-01",
+      "session_id": "capture-01",
+      "partition": "development",
+      "source_kind": "photo",
+      "reference_kind": "video",
+      "brief": {"match": "Cooler shadows", "preserve": "Natural skin colour"},
+      "source": "media/source.jpg",
+      "reference": "media/reference.mov",
+      "baseline": "baseline/photo-with-video",
+      "enhanced": "enhanced/photo-with-video"
+    }
+  ]
+}
+```
+
+Use study-specific targets and rules in place of the example. Paths are relative to the manifest or absolute. A `held_out` case needs `rights_cleared: true` to record the study owner's clearance declaration. Keep near-duplicates together in `source_group`, give each recording session one `session_id` within the creator, and use `creator` for new-creator evaluation or `source_group` otherwise. Archived smoke inputs belong to `development`.
+
+```sh
+.build/venv/bin/python tools/evaluation/match_look.py study.json --out .build/match-look-study
+.build/venv/bin/python -m unittest discover -s tools/evaluation -p test_match_look.py
+```
+
+The verifier hashes original media, recipes and exports. It checks shared reference sample identity, recorded recipe profiles and the native output shapes for each pair. It does not decode media a second time. The private audit includes candidate methods, paths and hashes. Use it to resolve the opaque IDs in `comparison-sheet.json` while presenting media, and keep the key out of participant view. The sheet seeds an initial presentation order. Counterbalance across participants and record the order each actually sees. The outputs record preparation with zero judgments. Keep the build, exclusion log, observed judgments and acceptance analysis with the eventual study record.
+
 ## 6. Workflow and preference metrics
 
 ### 6.1 Acceptance and effort
