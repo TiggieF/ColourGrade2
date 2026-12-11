@@ -89,20 +89,24 @@ enum StillRegionVerification {
         }
         let newReferenceRegion = StillReferenceRectangle(300_000, 125_000, 700_000, 875_000)
         studio.setStillReferenceRegion(newReferenceRegion, for: .reference)
-        var rejectedStaleFit = false
-        do {
-            try studio.applyStillRegionFit()
-        } catch ContractError.invalid {
-            rejectedStaleFit = true
-        }
-        guard rejectedStaleFit, studio.pendingStillRegionFit == nil,
-              try previewDigest(studio) == oldPreview,
-              try state.clip(id: clip.id).workingGradeID == clip.workingGradeID else {
-            throw ContractError.invalid("Changing the reference rectangle did not invalidate the displayed candidate.")
-        }
+        try verifyInvalidatedFit(studio, state: state, clip: clip, preview: oldPreview, edit: "rectangle")
+
         studio.setStillReferenceRegion(referenceRegion, for: .reference)
+        let optionsFit = try await match(studio, baseGradeID: clip.workingGradeID)
+        guard try previewDigest(studio) != oldPreview else {
+            throw ContractError.invalid("The regional fit did not change the displayed preview.")
+        }
+        studio.strength = 0.5
+        try studio.saveReferenceOptions()
+        guard studio.primaryReference?.strength == 0.5 else {
+            throw ContractError.invalid("The reference strength was not saved.")
+        }
+        try verifyInvalidatedFit(studio, state: state, clip: clip, preview: oldPreview, edit: "strength")
+
+        studio.strength = reference.strength
+        try studio.saveReferenceOptions()
         let finalFit = try await match(studio, baseGradeID: clip.workingGradeID)
-        guard finalFit.gradeID != firstFit.gradeID else {
+        guard finalFit.gradeID != firstFit.gradeID, finalFit.gradeID != optionsFit.gradeID else {
             throw ContractError.invalid("A stale fit was returned as the new candidate.")
         }
         try studio.applyStillRegionFit()
@@ -154,6 +158,21 @@ enum StillRegionVerification {
             throw ContractError.invalid(studio.error ?? "No valid paired-region candidate was produced. \(studio.status)")
         }
         return fit
+    }
+
+    private static func verifyInvalidatedFit(_ studio: Studio, state: ProjectCoordinator, clip: ClipRecord,
+                                             preview: String, edit: String) throws {
+        do {
+            try studio.applyStillRegionFit()
+        } catch ContractError.invalid {
+            guard studio.stagedStillRegionFit == nil, studio.pendingStillRegionFit == nil,
+                  try previewDigest(studio) == preview,
+                  try state.clip(id: clip.id).workingGradeID == clip.workingGradeID else {
+                throw ContractError.invalid("Changing the reference \(edit) did not discard its regional preview.")
+            }
+            return
+        }
+        throw ContractError.invalid("Changing the reference \(edit) left a stale fit applicable.")
     }
 
     private static func fixture(reference: Bool) throws -> Data {

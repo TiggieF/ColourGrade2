@@ -75,7 +75,12 @@ extension Studio {
         try restoreReference()
         let showingComparison = candidates.contains { $0.gradeID == activeCandidate }
         resetComparison()
-        if showingComparison { cancelDraft() }
+        if showingComparison {
+            if pendingStillRegionFit == nil { stagedStillRegionFit = nil }
+            cancelDraft()
+        } else if pendingStillRegionFit == nil {
+            discardStillRegionFit()
+        }
     }
 
     func toggleFacet(_ facet: ReferenceFacet) {
