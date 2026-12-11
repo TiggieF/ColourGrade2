@@ -161,3 +161,19 @@ and the fixed background probe. Each master must satisfy 576 moving-center
 and 1,296 exterior probes with the same tolerances as the two-second test.
 This measures continuous grading through mask handoffs. The 60-second spatial
 and 15-minute thermal workloads still need separate evidence.
+
+The clean `7199511` build passed the extended check on the Apple M2 Pro
+development Mac during concurrent verification activity. All four masters
+retained 144 exact frame intervals and passed every luma probe. The largest
+error was 0.074 of an 8-bit luma code at a moving center and 0.25 at an
+exterior probe. The three exports took 9.452, 9.390 and 9.494 seconds.
+The playback-overlap export took 10.343 seconds. The playback model assigned
+all 144 frames, including 22 during packing, and the eight seek assignments
+took 408.578–441.938 ms. The in-flight cancel settled in 26.508 ms
+after two packed frames and published no master.
+
+Every export started and finished at nominal thermal state. The full native
+run, including tracking and review, took 367.02 seconds and reached
+915,439,616 bytes maximum resident size. Source and binary digests, the
+independent report and native traces are in integration
+`.build/evidence/customer-release-checkpoint/exact-spatial-extended/`.
