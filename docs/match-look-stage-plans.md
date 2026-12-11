@@ -52,6 +52,19 @@ The current still workflow applied a selected reference facet to a real photo an
 
 **Automated preparation.** The blinded pack collects the original, exact sampled reference and both full exports under opaque candidate IDs. It binds the private candidate mapping and prespecified scoring settings before the review. The scorer records preference, usability and edit follow-up and can estimate uncertainty while grouping repeated ratings and media from one source session or creator. A development rehearsal passed with eight export pairs and 32 synthetic observations. Customer briefs, playback judgments and held-out acceptance remain open. [Preparation and scoring](spec/15_EVALUATION_AND_BENCHMARKS.md#51-preparing-paired-match-look-exports)
 
+## Verified development formats
+
+The `7199511` package ran both fitters on all four combinations below. Each receipt recorded the same clean package build and worker. The still fixtures were tagged sRGB JPEGs. The clips were progressive SDR Rec.709 video. The detailed media contract describes the validated input constraints. [Development evidence](development-evidence.md#saved-video-examples-and-match-look-study-analysis) · [Media formats and limits](spec/10_MEDIA_AND_EXPORT.md)
+
+| Source | Reference | Before applying | Verified full output |
+|---|---|---|---|
+| Photo | Photo | Reference-driven grade on the source image | Full-resolution sRGB PNG16 |
+| Photo | Selected video frame | Grade tied to the chosen presentation time | Full-resolution sRGB PNG16 |
+| Video | Photo | Saved and proposed grades on the same indexed source frame | Rec.709 ProRes HQ with exact source intervals |
+| Video | Selected video frame | Same indexed source frame and a saved reference timestamp | Rec.709 ProRes HQ with exact source intervals |
+
+The package capability audit enabled PNG8, PNG16, JPEG and TIFF still input, and SDR H.264, ProRes 422 and ProRes 422 HQ video input. The locally enabled outputs include sRGB PNG16 or JPEG and Rec.709 ProRes HQ or H.264 review. The HEVC probe was unavailable on this build. Product coverage still depends on the release host and customer evaluation. [Capability release checks](tg-071-release-readiness.md#gate-status-and-remaining-acceptance)
+
 ## First implementation slice
 
 Use the packaged `tools/themegrade smoke-reference SOURCE_PHOTO REFERENCE_PHOTO SOURCE_VIDEO REFERENCE_VIDEO` command for the baseline. Add `--enhanced` to export the improved candidates and an additional selected-shot ProRes master. The command applies the candidate through the native grade path, exports through the normal publication path and verifies the saved recipe after reopening the library. Run `tools/themegrade smoke-still-regions` for a protected and paired still fit with byte-identical PNG16 replay.
