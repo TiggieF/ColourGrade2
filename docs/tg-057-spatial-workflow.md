@@ -237,6 +237,32 @@ The run reports tracking and review time separately from three complete
 native ProRes HQ exports. Independent verification checks all 1,440 intervals
 in each master. It samples luma from each source second, at both endpoints
 and around every shared chunk boundary. `independent.json` records the exact
-luma sample indices. This is a synthetic moving-region render workload.
+luma sample indices. It verifies the render against the approved mask planes
+read from the content-addressed library and independently replays the blend
+in linear light. It also checks the intended moving-region geometry using
+the original center and exterior tolerances. The command records both results
+and exits with a failure if the tracked geometry misses those tolerances.
 The shorter tracked runs exercise the normal tracking decode route, playback
 overlap and in-flight cancellation.
+
+The clean `3affbd8` build tracked and reviewed the four masks in 436.022
+seconds. The first complete master took 96.318 seconds. The repeats took
+98.682 and 105.313 seconds. The observed 1.605–1.755× real-time factors were
+within the existing 3× four-layer target, and export thermal endpoints were
+nominal. The complete native process reached 1,253,556,224 bytes maximum
+resident size.
+
+All three masters retained the exact 1,440 presentation intervals. Each
+passed the frozen-mask blend check across 93 stratified samples, with a
+maximum render error of 0.124 of an 8-bit luma code. The 187 exterior probes
+with zero mask coverage per master retained their exact source luma. The
+intended-region geometry failed on each master at 26 center probes and 377
+exterior probes. The maximum departures were 3.277 and 4.50 codes. At the
+first failure, sample 300 at source pixel (1060, 1420), the tracked mask had
+up to 12.08% coverage. It predicted luma 66.221 from source luma 65. The
+master measured 66.25.
+
+The raw native report, independent report and unchanged masters are in
+integration `.build/evidence/automated-acceptance/exact-minute-uhd/`. The
+minute workload measured frozen render performance and exposed tracking
+drift on the repetitive synthetic clip.

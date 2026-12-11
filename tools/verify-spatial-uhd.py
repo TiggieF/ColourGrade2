@@ -11,6 +11,7 @@ import sys
 import tempfile
 from contextlib import contextmanager
 from fractions import Fraction
+from math import floor, prod
 from pathlib import Path
 from statistics import median
 
@@ -215,6 +216,122 @@ def verify_pixels(source, destination, frame_count=SHORT_FRAMES, selected=None):
     }
 
 
+def minute_mask_planes(workflow, native, indices):
+    objects = workflow / "Library/objects/sha256"
+
+    def artifact(expected):
+        require(len(expected) == 64 and all(c in "0123456789abcdef" for c in expected), "Invalid mask artifact digest.")
+        data = (objects / expected[:2] / expected[2:4] / expected).read_bytes()
+        require(hashlib.sha256(data).hexdigest() == expected, "Mask artifact digest mismatch.")
+        return data
+
+    manifests = []
+    for digest_value in native["maskManifestSHA256"]:
+        mask = json.loads(artifact(digest_value))
+        require(mask["review_state"] == "approved" and mask["creation_method"] == "farneback_v1"
+                and mask["source_media_digest"] == native["sourceSHA256"]
+                and mask["frame_index_digest"] == native["frameIndexSHA256"]
+                and (mask["width"], mask["height"]) == (512, 288), "The persisted mask is not bound to this native source.")
+        require(len(mask["samples"]) == MINUTE_FRAMES, "The persisted mask does not cover the full minute.")
+        for index, sample in enumerate(mask["samples"]):
+            pts = sample["pts"]
+            require(sample["sample_index"] == index and Fraction(int(pts["ticks"]), pts["timescale"]) == Fraction(index, FPS)
+                    and sample["visibility_state"] == "visible" and sample["anchor_provenance"]["review_event_id"],
+                    f"Unreviewed or misindexed frozen mask plane at sample {index}.")
+        manifests.append(mask["samples"])
+
+    result = {}
+    for index in indices:
+        planes = [artifact(samples[index]["mask_blob_sha256"]) for samples in manifests]
+        require(all(len(plane) == 512 * 288 * 2 for plane in planes), f"Wrong mask plane size at sample {index}.")
+        result[index] = tuple(memoryview(plane).cast("H") for plane in planes)
+    return result
+
+
+def bilinear_coverage(plane, x, y):
+    u = min(511, max(0, (x + 0.5) * 512 / WIDTH - 0.5))
+    v = min(287, max(0, (y + 0.5) * 288 / HEIGHT - 0.5))
+    left, top = floor(u), floor(v)
+    right, bottom = min(511, left + 1), min(287, top + 1)
+    s, t = u - left, v - top
+    upper = (1 - s) * plane[top * 512 + left] + s * plane[top * 512 + right]
+    lower = (1 - s) * plane[bottom * 512 + left] + s * plane[bottom * 512 + right]
+    return ((1 - t) * upper + t * lower) / 65_535
+
+
+def expected_frozen_luma(source, planes, x, y):
+    total = 0.0
+    maximum_coverages = [0.0] * len(MOTION)
+    for row in range(y - 5, y + 6):
+        for column in range(x - 5, x + 6):
+            coverages = [bilinear_coverage(plane, column, row) for plane in planes]
+            maximum_coverages = [max(a, b) for a, b in zip(maximum_coverages, coverages)]
+            gain = prod(1 + OPACITY * coverage * (2**ev - 1) for coverage, ev in zip(coverages, EXPOSURES))
+            total += 16 + (source[row * WIDTH + column] - 16) * gain ** (1 / 2.4)
+    return total / 121, maximum_coverages
+
+
+def verify_minute_render(source, destination, selected, masks):
+    media_timing(destination, master=True, frame_count=MINUTE_FRAMES)
+    frozen_max = core_max = exterior_max = untouched_max = 0.0
+    core_failures = exterior_failures = covered_exteriors = untouched_exteriors = 0
+    first_failure = None
+    with luma_frames(source, master=False, frame_count=MINUTE_FRAMES, selected=selected) as original, \
+            luma_frames(destination, master=True, frame_count=MINUTE_FRAMES, selected=selected) as output:
+        for index, before, after in zip(selected, original, output):
+            cores = []
+            exteriors = [(1920, 1080, None)]
+            for region, ev in enumerate(EXPOSURES):
+                x, y = center_at(region, index, MINUTE_FRAMES)
+                cores.append((x, y, ev))
+                exteriors.extend(((x - 400, y, None), (x + 400, y, None)))
+            for x, y, ev in cores + exteriors:
+                start = probe_mean(before, x, y, 1)
+                actual = probe_mean(after, x, y, 4)
+                frozen, coverages = expected_frozen_luma(before, masks[index], x, y)
+                frozen_error = abs(actual - frozen)
+                frozen_max = max(frozen_max, frozen_error)
+                tolerance = 1 if ev is None else 2.5
+                require(frozen_error <= tolerance, f"Wrong persisted-mask render in {destination.name}, frame {index}, ({x}, {y}).")
+                if ev is None:
+                    desired = start
+                    if any(coverages):
+                        covered_exteriors += 1
+                    else:
+                        untouched_exteriors += 1
+                        untouched_max = max(untouched_max, abs(actual - start))
+                    exterior_max = max(exterior_max, abs(actual - desired))
+                    exterior_failures += abs(actual - desired) > tolerance
+                else:
+                    require(abs(start - 112) <= 1, f"Fixture center is incorrect at frame {index}, ({x}, {y}).")
+                    desired = 16 + (start - 16) * (1 + OPACITY * (2**ev - 1)) ** (1 / 2.4)
+                    core_max = max(core_max, abs(actual - desired))
+                    core_failures += abs(actual - desired) > tolerance
+                if first_failure is None and abs(actual - desired) > tolerance:
+                    first_failure = {"sampleIndex": index, "x": x, "y": y, "actualLuma": actual,
+                                     "desiredLuma": desired, "frozenMaskLuma": frozen, "maximumCoverageByLayer": coverages}
+
+    return {
+        "mediaSHA256": digest(destination),
+        "frames": MINUTE_FRAMES,
+        "lumaSampleCount": len(selected),
+        "movingCoreProbes": len(selected) * len(MOTION),
+        "exteriorProbes": covered_exteriors + untouched_exteriors,
+        "maximumFrozenMaskRenderErrorLumaCodes8bit": frozen_max,
+        "untouchedExteriorProbes": untouched_exteriors,
+        "maximumUntouchedExteriorErrorLumaCodes8bit": untouched_max,
+        "coveredExteriorProbes": covered_exteriors,
+        "intendedGeometry": {
+            "passed": core_failures == exterior_failures == 0,
+            "coreFailures": core_failures,
+            "exteriorFailures": exterior_failures,
+            "maximumMovingCoreErrorLumaCodes8bit": core_max,
+            "maximumExteriorErrorLumaCodes8bit": exterior_max,
+            "firstFailure": first_failure,
+        },
+    }
+
+
 def run(bundle, evidence, frame_count=SHORT_FRAMES):
     evidence.mkdir(parents=True)
     executable = bundle / "Contents/MacOS/ThemeGrade"
@@ -293,8 +410,12 @@ def verify_run(bundle, evidence, frame_count=SHORT_FRAMES):
         exports = (first, warm1, warm2, overlap)
     require(len(exports) == len(names), "Unexpected number of timed masters.")
     verified = {}
+    masks = minute_mask_planes(workflow, native, selected) if frame_count == MINUTE_FRAMES else None
     for name, export in zip(names, exports):
-        media = verify_pixels(source, workflow / name, frame_count, selected)
+        if masks is not None:
+            media = verify_minute_render(source, workflow / name, selected, masks)
+        else:
+            media = verify_pixels(source, workflow / name, frame_count)
         require(export["packedFrameCount"] == frame_count and export["outputSHA256"] == media["mediaSHA256"],
                 f"Native export record disagrees with the independently verified master: {name}")
         verified[name] = media
@@ -307,6 +428,9 @@ def verify_run(bundle, evidence, frame_count=SHORT_FRAMES):
         "verifiedMasters": verified,
     }
     (evidence / "independent.json").write_text(json.dumps(result, indent=2) + "\n")
+    if masks is not None:
+        require(all(master["intendedGeometry"]["passed"] for master in verified.values()),
+                "The frozen renders and exact intervals passed, but the tracked masks missed the intended geometry. See independent.json.")
     print(f"Independently verified exact UHD/24 intervals and four moving grades in {len(verified)} masters. Evidence: {evidence}")
 
 
