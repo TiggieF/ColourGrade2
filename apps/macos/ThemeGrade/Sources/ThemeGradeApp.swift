@@ -705,10 +705,10 @@ struct Workspace: View {
                 Button(usesEnhancedFit ? "Match Look (Experimental)" : "Match Reference") {
                     studio.fitSelectedReference()
                 }
-                    .buttonStyle(.borderedProminent).disabled(studio.isBusy || studio.photo == nil)
+                    .buttonStyle(.borderedProminent).disabled(!studio.canFitStillReference)
                 if !usesEnhancedFit {
                     Button("Match Look (Experimental)") { studio.fitSelectedReference(version: .enhanced) }
-                        .disabled(studio.isBusy || studio.photo == nil)
+                        .disabled(!studio.canFitStillReference)
                 }
             }
             if studio.photo != nil { StillReferenceRegionControls(studio: studio) }
@@ -738,7 +738,7 @@ struct Workspace: View {
                 Button("Replay") { studio.replayExample(outcome.example) }
                     .disabled(outcome.source?.mediaKind != .still || outcome.grade == nil || studio.isBusy)
                 Button("Adapt") { studio.fitApprovedExample(outcome.example) }
-                    .disabled(!resultAvailable || studio.isBusy || studio.photo == nil)
+                    .disabled(!resultAvailable || !studio.canFitStillReference)
             }
         }
     }

@@ -90,7 +90,7 @@ extension Studio {
         status = "Removed the appearance lock from the working grade."
     }
 
-    func fitSelectedStillRegions() {
+    func fitSelectedStillRegions(run: AnalysisRunner? = nil) {
         guard let sourceRegion = stillSourceRegion, let referenceRegion = stillReferenceRegion,
               let image = preview, let target = reference, let referenceID = primaryReference?.id,
               let recipe, let clip, let renderer, draft == nil, !isBusy, recipe.localLayers.count < 8 else {
@@ -110,7 +110,7 @@ extension Studio {
                 sourceRegion: sourceRegion, referenceRegion: referenceRegion, referenceID: referenceID,
                 recipe: recipe, sourceTime: range.start, facets: allowed, strength: strength)
             launchWorker(method: "reference.fit", scope: current, payload: request.payload, inputs: request.inputs,
-                         status: "Matching selected regions…") { [weak self] output, state, bound in
+                         status: "Matching selected regions…", run: run) { [weak self] output, state, bound in
                 guard let self, let project = self.project,
                       self.stillSourceRegion == sourceRegion, self.stillReferenceRegion == referenceRegion,
                       self.primaryReference?.id == referenceID else { return }

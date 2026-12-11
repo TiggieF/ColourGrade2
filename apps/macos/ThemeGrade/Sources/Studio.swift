@@ -328,6 +328,7 @@ final class Studio {
         update(&next.globalOps)
         do {
             try next.validated()
+            cancelReferenceFit(for: next)
             draft = next
             bypass = false
             activeCandidate = nil
@@ -449,6 +450,7 @@ final class Studio {
     func setLUTStrength(_ strength: Double) {
         guard var next = draft ?? recipe, next.globalLUT != nil else { return }
         next.globalLUT?.strength = strength
+        cancelReferenceFit(for: next)
         draft = next
         perform { _ in try renderViewer() }
     }
@@ -539,6 +541,12 @@ final class Studio {
         if currentOperation != nil { status = "Cancelled" }
         currentOperation = nil
         operationID = nil
+    }
+
+    private func cancelReferenceFit(for next: RecipeV1) {
+        guard activeJob?.method == "reference.fit", next != (draft ?? recipe) else { return }
+        cancelAnalysis()
+        status = "Reference match cancelled while editing the grade."
     }
 
     func clearReferenceDisplay() {

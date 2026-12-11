@@ -8,6 +8,8 @@ import ThemeGradePersistence
 import ThemeGradePlanning
 import UniformTypeIdentifiers
 
+typealias AnalysisRunner = @Sendable (WorkerScope, JSONValue, [WorkerInput]) throws -> JSONValue
+
 enum ReferenceFitVersion: String, Sendable {
     case baseline = "deterministic_reference_fit_v1"
     case enhanced = "deterministic_reference_fit_v2"
@@ -100,6 +102,8 @@ extension Studio {
         }
     }
 
+    var canFitStillReference: Bool { photo != nil && draft == nil && !isBusy }
+
     func fitSelectedReference(version: ReferenceFitVersion = .baseline) {
         guard let reference, let primaryReference else { return }
         fitReference(reference, id: primaryReference.id, label: "Reference match", version: version)
@@ -118,7 +122,7 @@ extension Studio {
 
     private func fitReference(_ target: StillImage, id: UUID, label: String,
                               version requested: ReferenceFitVersion = .baseline) {
-        guard let recipe, let image = preview, worker != nil else { return }
+        guard canFitStillReference, let recipe, let image = preview, worker != nil else { return }
         let allowed = facets
         let version: ReferenceFitVersion = allowed.contains(.shadowColour) || recipe.hasSpatialEdits ? .enhanced : requested
         perform { state in
@@ -506,6 +510,7 @@ extension Studio {
 
     func launchWorker(
         method: String, scope: WorkerScope, payload: JSONValue, inputs: [WorkerInput], status: String,
+        run: AnalysisRunner? = nil,
         completion: @escaping @MainActor (JSONValue, ProjectCoordinator, WorkerScope) throws -> Void
     ) {
         guard let worker, let state = coordinator else { error = WorkerError.unavailable.localizedDescription; return }
@@ -522,7 +527,8 @@ extension Studio {
             activeJob = ticket
             self.status = status
             let background = Task.detached(priority: .userInitiated) {
-                try worker.run(method: method, scope: frozen, payload: payload, inputs: inputs)
+                if let run { return try run(frozen, payload, inputs) }
+                return try worker.run(method: method, scope: frozen, payload: payload, inputs: inputs)
             }
             currentOperation = Task { [weak self] in
                 do {
