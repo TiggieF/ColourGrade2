@@ -52,6 +52,28 @@ The current still workflow applied a selected reference facet to a real photo an
 
 **Automated preparation.** The blinded pack collects the original, exact sampled reference and both full exports under opaque candidate IDs. It binds the private candidate mapping and prespecified scoring settings before the review. A reviewer roster can freeze balanced left/right assignments and seeded trial order separately for each pseudonym. The scorer records preference, usability and edit follow-up and can estimate uncertainty while grouping repeated ratings and media from one source session or creator. A development rehearsal passed with eight export pairs and 32 synthetic observations. Customer briefs, playback judgments and held-out acceptance remain open. [Preparation and scoring](spec/15_EVALUATION_AND_BENCHMARKS.md#51-preparing-paired-match-look-exports)
 
+### Prepare a single customer case
+
+Use the saved study brief to choose the common fitter controls and the exact reference frame. Media paths in the case request can be relative to that file. Supply a zero-based `sample_index` for both video sources and video references. For a photo, omit `sample_index`.
+
+```json
+{
+  "version": 1,
+  "source": {"kind": "video", "path": "source.mov", "sample_index": 11},
+  "reference": {"kind": "photo", "path": "reference.png"},
+  "allowed_facets": ["exposure", "contrast"],
+  "strength": 1
+}
+```
+
+```sh
+mkdir -p "$CASE_OUTPUT"
+"$THEMEGRADE_APP_BUNDLE/Contents/MacOS/ThemeGrade" \
+  --verify-reference-match "$CASE_OUTPUT" --study-case "$CASE_JSON"
+```
+
+Start with an empty output directory. In the study manifest, point the baseline and enhanced fields to the corresponding subdirectories. Keep the shared `case-request.json` in their parent directory. The app writes it after both exports finish and their media identities agree. Each receipt binds the settings, chosen samples and saved worker result. A completed fit that kept its starting grade still supplies an export for review. Add the brief, rights clearance and session grouping through the study protocol. [Study preparation and scoring](spec/15_EVALUATION_AND_BENCHMARKS.md#51-preparing-paired-match-look-exports)
+
 ## Verified development formats
 
 The `7199511` package ran both fitters on all four combinations below. Each receipt recorded the same clean package build and worker. The still fixtures were tagged sRGB JPEGs. The clips were progressive SDR Rec.709 video. The detailed media contract describes the validated input constraints. [Development evidence](development-evidence.md#saved-video-examples-and-match-look-study-analysis) · [Media formats and limits](spec/10_MEDIA_AND_EXPORT.md)

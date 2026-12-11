@@ -13,9 +13,11 @@ tools/themegrade audit-distribution \
   .build/evidence/p4-distribution-preflight/static-audit.json
 ```
 
-The command verifies the sealed app inventory, detached catalogue, strict recursive signature, helper and interpreter entitlements, manifest deployment target, and the arm64 load commands of the inventoried native code. It records signing metadata and component review status using the verified build identity.
+The command verifies the sealed app inventory, detached catalogue, strict recursive signature, helper and interpreter entitlements, manifest deployment target, and the arm64 load commands of the inventoried native code. It checks the strict signature of each native file across all of its architectures and records the result by path. Packages created by the current packager require every file to pass. Reports for earlier packages display the individual results.
 
 For `8535b95`, the command passed and reproduced the same report bytes across two runs. The JSON SHA-256 is `f045be60adbf1b9c9bc223aa53571f4757cf71c3d8eb77fb008edf29c18b7c52`. All 103 inventoried native files declare macOS 11.0 or 14.0. The audited app, helper, and interpreter were ad hoc signed. The helper carried only the application sandbox entitlement. The interpreter carried sandbox and inheritance entitlements. Redistribution review is pending for ten component records. The deployment-target result covers load commands. Actual macOS 14 execution remains open.
+
+The development packager validates the original wheel RECORD before signing. It keeps valid native wheel files byte for byte, signs a wheel file only when its individual verification fails, and records its input and packaged SHA-256 digests. It then signs the interpreter and enclosing XPC helper with their existing entitlements, inventories the signed contents and signs the app. [Apple distribution signing guide](https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac/)
 
 ## Reproduce the development SBOM
 
