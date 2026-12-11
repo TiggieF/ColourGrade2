@@ -527,3 +527,30 @@ The optimized package built from clean `946b38e193c87c4f44615b74897c411d88c21992
 The app is at `.build/evidence/pressure-responsiveness/linked-recovery-clean/ThemeGrade.app`. The detached catalogue SHA-256 is `9f5789d5c445cb38e1a22b35e32664ce3c769ee3a622391d340d670f8b8f22de`. Strict package and static distribution verification passed. The Swift suite passed all 200 cases. The pressure verifier repeated on the exact package, and the independently decoded ProRes manifests again matched each other and the preceding build. See `final-cache-*.log`, `final-pressure.log`, `final-*.framemd5` and `linked-recovery-distribution.json` in that checkpoint folder.
 
 The same package exported all four enhanced Match Look pairings. The independent readback verified the exact authored highlight ramp across the 22 excluded samples, one successful fit of the two selected adjacent shots, and all 66 master presentation intervals. See `final-reference.log` and `final-shot-preservation.json`.
+
+### Exact-package photo, motion and migration checks
+
+The clean `7cb61f95de326a9acf0a3412593f1f3a53f119af` development app is at `.build/evidence/video-decode-throughput/clean/ThemeGrade.app`. Detached catalogue SHA-256 `a628dab71d516083a2ddee0c57c836398b33e804b4679c774f3b8c5304022987` passed strict signature and static distribution checks. The source passed 152 XCTest cases, 49 Swift Testing cases, 53 worker tests and five provenance tests. All checks in this checkpoint were automated.
+
+- Changing a still reference's strength or rectangle discards an unapplied regional match and restores the preview of the saved grade. Before the fix, the strength regression reproduced an old match still on screen after Apply became unavailable. The package passed that regression and exported two byte-identical 1536 × 256 PNG16 files across offline reopen. It also replayed all four enhanced Match Look pairings and retained the authored highlight ramp over 22 excluded video samples. See `exact-still.log`, `exact-reference.log` and `exact-reference-independent.json`.
+- The archived Ingenuity test rejected export of unresolved tracking coverage, marked samples 23–25 invisible and reopened the results from an included-source portable bundle. Independent FFmpeg and FFprobe checks confirmed that the 15 visible samples changed, the invisible and boundary samples matched the identity decode byte for byte, and both masters retained all 20 presentation intervals. The rotated VFR regression also passed. See `exact-visibility.json` and `exact-rotated.log`. [Archived fixture details](tg-048-native-publication.md)
+- The new packaged upgrade and rollback command reverified both exact app inventories and ran archived schema 1 and 2 through upgrade to schema 3 on the current development app. Separate processes reproduced the recipe and output, verified 48 and 72 original objects per library, reopened the backups in the archived apps and rejected direct downgrade without changing the newer database or WAL bytes. See `exact-migration-schema1.log` and `exact-migration-schema2.log`. [Migration reproduction](tg-067-migration-recovery.md)
+
+### Parallel video decoding throughput
+
+The native input decoder now initializes disjoint output rows in bounded parallel batches and keeps the existing range, chroma interpolation, orientation and RGB arithmetic. The focused suite checked all eight orientations, all 1,024 10-bit luma codes and every RGBA sample in a rotated 10-bit frame spanning multiple batches. Before this change, the short UHD profile recorded 1,584 stack samples in input decoding during the six-second observation.
+
+Three fresh exports per variant alternated on the same 72-frame UHD fixture under ordinary development load. The baseline was the clean `946b38e` app. The optimized trial app used the new decode code and was assembled for benchmarking before the exact-package rebuild. Export times were 8.56, 8.11 and 8.18 seconds on the baseline, and 4.83, 4.69 and 5.15 seconds on the new path. The median fell from 8.18 to 4.83 seconds. FFmpeg independently decoded identical frame and timing manifests across all six masters. Each run started and ended at nominal thermal state. These runs did not control OS caches. See `short-summary.log` and `alternating-short.15cRd2/`.
+
+The clean `7cb61f9` tracking package exported both archived 60-second fixtures three times on the M2 Pro Mac on AC power. It used fresh app processes and did not reset OS caches. The first UHD run overlapped the tail of the sanitizer investigation.
+
+| Source | First export (s) | Following exports (s) | Clip duration multiple | Peak RSS |
+|---|---:|---:|---:|---:|
+| 3840 × 2160 UHD, 24 fps | 99.482 | 98.116, 99.779 | 1.64–1.66× | 0.88–1.10 GiB |
+| 1080 × 1920 portrait, 24 fps | 32.844 | 33.799, 32.667 | 0.54–0.56× | 0.82–0.85 GiB |
+
+Independent FFprobe and FFmpeg checks verified 1,440 exact presentation intervals, Rec.709 ProRes HQ and 2,880,000 mono PCM24 samples in each output. All 60 audio impulses occupied the same sample positions as on the source. Each run started and ended at nominal thermal state. The UHD series remains above the 1.5× target. See `long-export-independent.json`, `uhd-60s-repeat.log` and `portrait-60s-repeat.log`.
+
+The exact package also overlapped UHD preview and export on the 72-frame fixture. Both paths retained all 72 samples, preview processing reached 322.6 ms p95, peak RSS was 786,137,088 bytes, and cancellation after packing started published no output. The preview measurement ends at image generation. A separate exact-package run with `MallocGuardEdges` and `MallocScribble` enabled produced the same FFmpeg frame and timing manifest as the baseline. See `exact-overlap.log` and `exact-guarded.framemd5`.
+
+AddressSanitizer execution remains open on this toolchain. The SwiftPM XCTest helper rejected loading the sanitizer runtime under the host's platform policy. A direct instrumented app launch stalled before entering ThemeGrade, inside sanitizer shadow-memory initialization, and the test process was stopped. Logs are in `asan-video-pixels.log` and `asan-direct-sample.txt`.
