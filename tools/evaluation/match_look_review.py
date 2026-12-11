@@ -90,8 +90,10 @@ def pack_review(manifest, destination, partition, roster=None):
         audit, _ = read_json(stage / "private-audit.json")
         sheet, _ = read_json(stage / "comparison-sheet.json")
         by_pair = {row["pair_id"]: row for row in audit["pairs"] if row["partition"] == partition}
-        require(by_pair, f"No cases in the {partition} partition.")
+        unavailable = [row for row in audit["unavailable_cases"] if row["partition"] == partition]
+        require(by_pair or unavailable, f"No enrolled cases in the {partition} partition.")
         review = stage / "review"
+        review.mkdir()
         cases = []
         for pair in sheet["pairs"]:
             pair_id = pair["pair_id"]
@@ -164,6 +166,9 @@ def checked_review(study):
     else:
         require(all("preference_analysis" not in rule for rule in audit["conditions"].values()),
                 "Preference analysis must be frozen in a version 2 review pack.")
+        require(not audit.get("unavailable_cases")
+                and all("maximum_unavailable_fraction" not in rule for rule in audit["conditions"].values()),
+                "Enrollment and technical exclusions must be frozen in a version 2 review pack.")
     private = {row["pair_id"]: row for row in audit["pairs"] if row["partition"] == review["partition"]}
     pairs = {row["pair_id"]: row for row in review["pairs"]}
     require(len(pairs) == len(review["pairs"]) and pairs.keys() == private.keys(), "Review pack has different pairs.")
@@ -243,8 +248,9 @@ def read_observations(paths, study_id, commitment, pairs, private, conditions, p
     return records, sorted(file_digests), kinds.pop()
 
 
-def summarize_scenes(rows, medium_pair_ids, private):
+def summarize_scenes(rows, medium_pair_ids, private, unavailable):
     packed = Counter(private[pair_id].get("scene_type") for pair_id in medium_pair_ids)
+    failed = Counter(case.get("scene_type") for case in unavailable)
     rated = defaultdict(set)
     observations, neither, unusable = Counter(), Counter(), Counter()
     for row in rows:
@@ -254,13 +260,14 @@ def summarize_scenes(rows, medium_pair_ids, private):
         observations[scene] += 1
         neither[scene] += row["choice"] == "neither"
         unusable.update((scene, row["method"][side]) for side in SIDES if not row["usable"][side])
-    return [{"scene_type": scene, "packed_pairs": packed[scene], "rated_pairs": len(rated[scene]),
+    return [{"scene_type": scene, "enrolled_cases": packed[scene] + failed[scene], "unavailable_cases": failed[scene],
+             "packed_pairs": packed[scene], "rated_pairs": len(rated[scene]),
              "observations": observations[scene], "neither": neither[scene],
              "unusable": {method: unusable[scene, method] for method in METHODS}}
-            for scene in sorted(packed, key=lambda name: name or "")]
+            for scene in sorted(packed.keys() | failed.keys(), key=lambda name: name or "")]
 
 
-def summarize_medium(rows, medium_pair_ids, private, conditions, holdout_unit, held_out_human):
+def summarize_medium(rows, medium_pair_ids, private, conditions, holdout_unit, held_out_human, unavailable=()):
     pairs = pairwise([{"choice": row["choice"], "left_method": "A" if row["method"]["left"] == "enhanced" else "B"}
                       for row in rows])
     pairs["enhanced_wins"] = pairs.pop("A_wins")
@@ -280,7 +287,22 @@ def summarize_medium(rows, medium_pair_ids, private, conditions, holdout_unit, h
                          "approved_revisions": distribution([item["revisions"] for item in approved]),
                          "unfinished_elapsed_seconds": [item["elapsed_seconds"] for item in items if item["status"] != "approved"]}
     pair_ids = {row["pair_id"] for row in rows}
-    result = {"packed_pairs": len(medium_pair_ids), "rated_pairs": len(pair_ids),
+    enrolled = len(medium_pair_ids) + len(unavailable)
+    limit = conditions.get("maximum_unavailable_fraction")
+    fraction = len(unavailable) / enrolled if enrolled else None
+    if not enrolled:
+        coverage = "no_enrollment"
+    elif not unavailable:
+        coverage = "complete"
+    elif limit is None:
+        coverage = "missing_limit"
+    else:
+        coverage = "within_limit" if fraction <= limit else "above_limit"
+    result = {"enrolled_cases": enrolled, "unavailable_cases": len(unavailable),
+            "packed_pairs": len(medium_pair_ids), "rated_pairs": len(pair_ids),
+            "unrated_pairs": len(medium_pair_ids) - len(pair_ids),
+            "technical_coverage": {"status": coverage, "unavailable_fraction": fraction,
+                                   "maximum_unavailable_fraction": limit},
             "participants": len({row["participant"] for row in rows}),
             "recording_sessions": len({(private[key]["creator_id"], private[key]["session_id"]) for key in pair_ids}),
             "held_out_case_target": conditions["held_out_case_target"], "participant_target": conditions["participant_target"],
@@ -288,15 +310,19 @@ def summarize_medium(rows, medium_pair_ids, private, conditions, holdout_unit, h
             "uncertainty_rule": conditions["uncertainty_rule"], "comparison": pairs,
             "active_seconds": distribution([row["active_seconds"] for row in rows]),
             "usability": {method: {"usable": usable[method], "reviewed": len(rows)} for method in METHODS},
-            "edit_follow_up": edits, "scene_outcomes": summarize_scenes(rows, medium_pair_ids, private)}
+            "edit_follow_up": edits, "scene_outcomes": summarize_scenes(rows, medium_pair_ids, private, unavailable)}
     if "preference_analysis" in conditions:
-        result["preference_analysis"] = analyze(rows, private, conditions, holdout_unit, held_out_human)
+        analysis = analyze(rows, private, conditions, holdout_unit, held_out_human)
+        if held_out_human and coverage in ("missing_limit", "above_limit"):
+            analysis["preference_criterion"] = "insufficient_technical_coverage"
+        result["preference_analysis"] = analysis
     return result
 
 
 def score_review(study, paths):
     audit, audit_digest, review, commitment, private, pairs = checked_review(study)
     conditions = audit["conditions"]
+    unavailable = [row for row in audit.get("unavailable_cases", []) if row["partition"] == review["partition"]]
     presentations = None
     if "presentations" in audit:
         require(review["version"] == 2, "Counterbalanced orders need a version 2 review pack.")
@@ -311,22 +337,32 @@ def score_review(study, paths):
             order = {trial["pair_id"]: {side: trial[side] for side in SIDES} for trial in document["trials"]}
             require(order.keys() == pairs.keys(), f"Frozen presentation has different pairs for {participant}.")
             presentations[participant] = digest, order
-    rows, digests, kind = read_observations(paths, audit["study_id"], commitment, pairs, private, conditions, presentations)
+    if paths:
+        rows, digests, kind = read_observations(paths, audit["study_id"], commitment, pairs, private, conditions, presentations)
+    else:
+        require(not pairs and unavailable, "Response files are required for a study with reviewable pairs.")
+        rows, digests, kind = [], [], None
     by_kind = defaultdict(list)
     for row in rows:
         by_kind[row["medium"]].append(row)
     held_out_human = bool(rows) and kind == "human" and review["partition"] == "held_out"
+    media = {medium: summarize_medium(by_kind[medium], {key for key, pair in pairs.items() if pair["source_kind"] == medium},
+                                     private, conditions[medium], audit["holdout_unit"], held_out_human,
+                                     [row for row in unavailable if row["source_kind"] == medium])
+             for medium in MEDIA}
     acceptance = "unmeasured"
     if held_out_human:
-        acceptance = ("pending_customer_acceptance" if any("preference_analysis" in rule for rule in conditions.values())
-                      else "pending_uncertainty_analysis")
+        if any(result["technical_coverage"]["status"] in ("missing_limit", "above_limit") for result in media.values()):
+            acceptance = "pending_technical_coverage"
+        elif any("preference_analysis" in rule for rule in conditions.values()):
+            acceptance = "pending_customer_acceptance"
+        else:
+            acceptance = "pending_uncertainty_analysis"
     return {"version": 1, "study_id": audit["study_id"], "review_sha256": commitment,
             "private_audit_sha256": audit_digest, "response_sha256": digests, "partition": review["partition"],
             "data_kind": kind, "observation_count": len(rows), "evaluation_build": audit.get("evaluation_build"),
             "acceptance": acceptance, "counterbalanced_roster_size": len(presentations) if presentations is not None else None,
-            "media": {medium: summarize_medium(by_kind[medium], {key for key, pair in pairs.items() if pair["source_kind"] == medium},
-                                               private, conditions[medium], audit["holdout_unit"], held_out_human)
-                      for medium in MEDIA}}
+            "unavailable_cases": unavailable, "media": media}
 
 
 def main():
@@ -339,14 +375,18 @@ def main():
     pack.add_argument("--roster", type=Path, help="freeze counterbalanced trial orders using a seed and participant pseudonyms")
     score = modes.add_parser("score", help="verify submitted observations and report descriptive metrics")
     score.add_argument("study", type=Path)
-    score.add_argument("responses", type=Path, nargs="+")
+    score.add_argument("responses", type=Path, nargs="*", help="response files for reviewable pairs")
     score.add_argument("--out", type=Path, required=True, help="new private report file")
     args = parser.parse_args()
     try:
         if args.command == "pack":
             count = pack_review(args.manifest.resolve(strict=True), args.out.resolve(), args.partition, args.roster)
-            details = ("Use the shared media and each reviewer's assigned presentation." if args.roster
-                       else "Share only the review folder.")
+            if not count:
+                details = "No cases are ready for review. Score enrollment without response files."
+            elif args.roster:
+                details = "Use the shared media and each reviewer's assigned presentation."
+            else:
+                details = "Share only the review folder."
             print(f"Prepared {count} blinded pairs. {details}")
         else:
             report = score_review(args.study.resolve(strict=True), args.responses)

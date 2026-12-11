@@ -77,7 +77,7 @@ An export record includes the requested and actual codec, profile tags, audio ro
 
 ### 5.1 Preparing paired Match Look exports
 
-Use the packaged `tools/themegrade smoke-reference` workflow with the same four media files for both runs, adding `--enhanced` only for the enhanced run. Each run writes a directory for every pairing, with `evidence.json`, `recipe.json` and `matched.png` or `matched.mov`. A study manifest links these directories and the original source and reference files. Declare the protocol before preparing held-out cases.
+Use the packaged `tools/themegrade smoke-reference` workflow with the same four media files for both runs, adding `--enhanced` only for the enhanced run. For an individually specified source and reference, use the [single-case exporter](../docs/match-look-stage-plans.md#prepare-a-single-customer-case). Each run writes a directory for every pairing, with `evidence.json`, `recipe.json` and `matched.png` or `matched.mov`. A study manifest links these directories and the original source and reference files. Declare the protocol before preparing held-out cases.
 
 ```json
 {
@@ -136,6 +136,10 @@ Use the packaged `tools/themegrade smoke-reference` workflow with the same four 
 ```
 
 Use study-specific targets and rules in place of the example. Paths are relative to the manifest or absolute. A `held_out` case needs `rights_cleared: true` to record the study owner's clearance declaration. Keep near-duplicates together in `source_group`, give each recording session one `session_id` within the creator, and use `creator` for new-creator evaluation or `source_group` otherwise. Held-out cases using `preference_analysis` must come from a single clean package whose smoke receipts identify the build, commit and worker. Archived smoke inputs belong to `development`.
+
+Keep an enrolled case whose source, reference or export could not be reviewed in the manifest with its split identity, media paths, brief and `unavailable_reason`. It can omit the candidate directories. The private audit retains the reason and the media hashes where available. The shared pack contains no case or response assignment for that unavailable pair.
+
+Declare any acceptable `maximum_unavailable_fraction` for each medium before freezing the review pack. The scorer reports enrolled, unavailable, packed, rated and unrated counts. Preference and usability observations come from rated pairs. A held-out medium with unavailable cases needs a prospective fraction limit and must stay within it to qualify from the remaining evidence. A partition with zero reviewable pairs can be scored without response files. It records zero judgments and unmeasured acceptance.
 
 ```sh
 .build/venv/bin/python tools/evaluation/match_look.py study.json --out .build/match-look-study

@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from match_look import MEDIA, VERSIONS, prepare
-from match_look_review import pack_review, score_review
+from match_look_review import pack_review, score_review, summarize_medium
 from match_look_statistics import METHOD, analyze
 
 
@@ -272,12 +272,75 @@ class MatchLookPreparationTests(unittest.TestCase):
         self.assertEqual(photo["participants"], 2)
         self.assertEqual(photo["recording_sessions"], 1)
         self.assertEqual(photo["preference_analysis"]["interval_status"], "insufficient_clusters")
-        self.assertEqual(photo["scene_outcomes"], [{"scene_type": "portrait", "packed_pairs": 1, "rated_pairs": 1,
+        self.assertEqual(photo["scene_outcomes"], [{"scene_type": "portrait", "enrolled_cases": 1, "unavailable_cases": 0,
+                         "packed_pairs": 1, "rated_pairs": 1,
                          "observations": 2, "neither": 0, "unusable": {"baseline": 0, "enhanced": 0}}])
         self.assertEqual(photo["edit_follow_up"]["enhanced"]["approved_revisions"]["median"], 2)
         self.assertEqual(photo["edit_follow_up"]["enhanced"]["unfinished_elapsed_seconds"], [60])
         self.assertEqual(video["comparison"]["enhanced_preference_share"], 0)
         self.assertEqual(video["comparison"]["neither_rate"], 0.5)
+
+    def test_unavailable_enrollment_keeps_the_reason_private_and_all_failed_medium_in_counts(self):
+        self.prepare_pack_fixture(held_out=True)
+        unavailable = self.study["cases"][1]
+        unavailable.update(unavailable_reason="Enhanced export timed out.", scene_type="interior")
+        del unavailable["enhanced"]
+        manifest_digest = write_json(self.manifest, self.study)
+        self.assertEqual(pack_review(self.manifest, self.output, "held_out"), 1)
+        private, public, response = self.review_data()
+        self.assertEqual(private["input_manifest_sha256"], manifest_digest)
+        self.assertEqual([(case["task_id"], case["reason"]) for case in private["unavailable_cases"]],
+                         [(unavailable["task_id"], unavailable["unavailable_reason"])])
+        self.assertEqual([pair["source_kind"] for pair in public["pairs"]], ["photo"])
+        roster = self.root / "roster.json"
+        write_json(roster, {"seed": "fixture-order", "participant_ids": ["reviewer-01", "reviewer-02"]})
+        roster_pack = self.root / "roster-pack"
+        self.assertEqual(pack_review(self.manifest, roster_pack, "held_out", roster), 1)
+        for folder in (self.output, roster_pack):
+            for file in (folder / "review").rglob("*.json"):
+                data = file.read_bytes()
+                for private_text in (str(self.root), unavailable["unavailable_reason"], *VERSIONS.values()):
+                    self.assertNotIn(private_text.encode(), data)
+        response.update(participant_id="fixture-reviewer", data_kind="synthetic")
+        path = self.root / "blank-response.json"
+        write_json(path, response)
+        report = score_review(self.output, [path])
+        self.assertEqual(report["observation_count"], 0)
+        self.assertEqual(report["acceptance"], "unmeasured")
+        stills, clips = (report["media"][name] for name in ("photo", "video"))
+        self.assertEqual(stills["unrated_pairs"], 1)
+        self.assertEqual([clips[key] for key in ("enrolled_cases", "unavailable_cases", "packed_pairs", "rated_pairs")],
+                         [1, 1, 0, 0])
+        self.assertEqual(clips["scene_outcomes"][0]["scene_type"], "interior")
+        self.assertEqual(clips["scene_outcomes"][0]["unavailable_cases"], 1)
+        self.assertIsNone(clips["comparison"]["enhanced_preference_share"])
+        self.assertEqual(clips["usability"]["enhanced"], {"usable": 0, "reviewed": 0})
+        private["unavailable_cases"][0]["reason"] = "Changed after publication."
+        write_json(self.output / "private-audit.json", private)
+        with self.assertRaisesRegex(ValueError, "Private analysis plan or candidate mapping changed"):
+            score_review(self.output, [path])
+
+    def test_fully_unavailable_pack_can_be_reported_without_responses(self):
+        self.prepare_pack_fixture(held_out=True)
+        for case in self.study["cases"]:
+            case["unavailable_reason"] = "Source unavailable at the assigned session."
+            (self.root / case["source"]).unlink()
+            del case["baseline"], case["enhanced"]
+        write_json(self.manifest, self.study)
+        self.assertEqual(pack_review(self.manifest, self.output, "held_out"), 0)
+        report = score_review(self.output, [])
+        self.assertEqual(report["acceptance"], "unmeasured")
+        self.assertIsNone(report["data_kind"])
+        self.assertEqual(report["observation_count"], 0)
+        self.assertEqual(report["response_sha256"], [])
+        self.assertEqual(len(report["unavailable_cases"]), 2)
+        self.assertTrue(all(case["source_sha256"] is None for case in report["unavailable_cases"]))
+        self.assertTrue(all(result["unavailable_cases"] == result["enrolled_cases"] == 1
+                            for result in report["media"].values()))
+        for file in (self.output / "review").rglob("*.json"):
+            data = file.read_bytes()
+            for private_text in (str(self.root), self.study["cases"][0]["unavailable_reason"], *VERSIONS.values()):
+                self.assertNotIn(private_text.encode(), data)
 
     def test_score_rejects_unbound_duplicate_and_modified_observations_or_media(self):
         self.prepare_pack_fixture()
@@ -448,6 +511,30 @@ class MatchLookStatisticsTests(unittest.TestCase):
         self.assertEqual(degenerate["interval_status"], "degenerate")
         self.assertEqual(degenerate["preference_criterion"], "unmeasured")
 
+    def test_technical_exclusions_require_a_prospective_limit_for_qualification(self):
+        cases = set(self.private)
+        rows = [self.row(participant, pair, "tie" if (participant, pair) == (0, 0) else "left") |
+                {"active_seconds": 8, "follow_up": None, "usable": {"left": True, "right": True}}
+                for participant in range(6) for pair in range(6)]
+        rule = {**self.conditions, "uncertainty_rule": "The lower endpoint must reach the threshold."}
+        unavailable = [{"scene_type": "interior"}]
+        for limit, coverage, criterion in ((None, "missing_limit", "insufficient_technical_coverage"),
+                                           (0.10, "above_limit", "insufficient_technical_coverage"),
+                                           (0.15, "within_limit", "met")):
+            with self.subTest(limit=limit):
+                settings = rule if limit is None else {**rule, "maximum_unavailable_fraction": limit}
+                report = summarize_medium(rows, cases, self.private, settings, "creator", True, unavailable)
+                self.assertEqual(report["enrolled_cases"], 7)
+                self.assertEqual(report["unavailable_cases"], 1)
+                self.assertEqual(report["preference_analysis"]["preference_criterion"], criterion)
+                self.assertEqual(report["technical_coverage"]["status"], coverage)
+                self.assertEqual(report["comparison"]["enhanced_wins"], 35)
+        settings = {**rule, "held_out_case_target": 7, "maximum_unavailable_fraction": 0.15}
+        report = summarize_medium(rows, cases, self.private, settings, "creator", True, unavailable)
+        self.assertEqual(report["enrolled_cases"], 7)
+        self.assertEqual(report["rated_pairs"], 6)
+        self.assertEqual(report["preference_analysis"]["pairs_contributing"], 6)
+        self.assertEqual(report["preference_analysis"]["preference_criterion"], "insufficient_coverage")
 
 if __name__ == "__main__":
     unittest.main()

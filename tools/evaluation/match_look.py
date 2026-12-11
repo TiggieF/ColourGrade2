@@ -87,6 +87,10 @@ def check_conditions(conditions):
         share = rule.get("minimum_preference_share")
         require(type(share) in (int, float) and 0.5 < share <= 1,
                 f"{medium} minimum preference share must be above 0.5 and at most 1.")
+        if "maximum_unavailable_fraction" in rule:
+            limit = rule["maximum_unavailable_fraction"]
+            require(type(limit) in (int, float) and 0 <= limit <= 1,
+                    f"{medium} maximum unavailable fraction must be between 0 and 1.")
         if "preference_analysis" in rule:
             plan = rule["preference_analysis"]
             fields = {"method", "confidence_level", "resamples", "seed", "minimum_media_clusters", "maximum_empty_fraction"}
@@ -232,7 +236,7 @@ def prepare(manifest, destination):
     require(isinstance(cases, list) and cases, "Declare at least one comparison case.")
     task_ids, partitions, source_groups = set(), {}, {}
     counts = {kind: {"development": 0, "held_out": 0} for kind in MEDIA}
-    audit, sheet = [], []
+    audit, sheet, unavailable = [], [], []
     evaluation_build = None
     for case in cases:
         require(isinstance(case, dict), "Each case must be a JSON object.")
@@ -258,12 +262,27 @@ def prepare(manifest, destination):
         brief = case.get("brief")
         require(isinstance(brief, dict), f"{task}: missing comparison brief.")
         brief = {key: text_field(brief, key) for key in ("match", "preserve")}
-        source = input_path(manifest.parent, case, "source")
-        reference = input_path(manifest.parent, case, "reference")
-        source_digest, reference_digest = hash_file(source), hash_file(reference)
+        reason = text_field(case, "unavailable_reason") if "unavailable_reason" in case else None
+        if reason is None:
+            source = input_path(manifest.parent, case, "source")
+            reference = input_path(manifest.parent, case, "reference")
+            source_digest, reference_digest = hash_file(source), hash_file(reference)
+        else:
+            source = (manifest.parent / text_field(case, "source")).resolve()
+            reference = (manifest.parent / text_field(case, "reference")).resolve()
+            source_digest = hash_file(source) if source.is_file() else None
+            reference_digest = hash_file(reference) if reference.is_file() else None
         source_group = (group, creator, session)
-        require(source_groups.setdefault(source_digest, source_group) == source_group,
-                f"{task}: identical source bytes assigned to different source groups, creators or sessions.")
+        if source_digest is not None:
+            require(source_groups.setdefault(source_digest, source_group) == source_group,
+                    f"{task}: identical source bytes assigned to different source groups, creators or sessions.")
+        identity = {"task_id": task, "source_group": group, "session_id": session, "scene_type": scene_type,
+                    "creator_id": creator, "partition": partition, "source_path": str(source), "source_sha256": source_digest,
+                    "reference_path": str(reference), "reference_sha256": reference_digest}
+        if reason is not None:
+            unavailable.append({**identity, "source_kind": source_kind, "reference_kind": reference_kind,
+                                "brief": brief, "reason": reason})
+            continue
         pair = [
             verify_candidate(input_path(manifest.parent, case, method), version, *kinds, source_digest, reference_digest)
             for method, version in VERSIONS.items()
@@ -286,15 +305,14 @@ def prepare(manifest, destination):
         counts[source_kind][partition] += 1
         sheet.append({"pair_id": pair_id, "source_kind": source_kind, "reference_kind": reference_kind,
                       "brief": brief, **sides})
-        audit.append({"pair_id": pair_id, "task_id": task, "source_group": group, "session_id": session, "scene_type": scene_type,
-                      "creator_id": creator, "partition": partition, "source_path": str(source), "source_sha256": source_digest,
-                      "reference_path": str(reference), "reference_sha256": reference_digest,
+        audit.append({"pair_id": pair_id, **identity,
                       "reference_sample": pair[0][0], "candidate_conditions": pair[0][1],
                       "identical_exports": pair[0][2]["export_sha256"] == pair[1][2]["export_sha256"],
                       "candidate_key": {candidate_id: item[2] for candidate_id, item in zip(sides.values(), pair)}})
     report = {"version": 1, "study_id": study_id, "input_manifest_sha256": request_digest, "holdout_unit": holdout_unit,
               "conditions": conditions, "pair_counts": counts, "judgment_count": 0, "acceptance": "unmeasured",
-              "evaluation_build": evaluation_build, "pairs": sorted(audit, key=lambda row: row["pair_id"])}
+              "evaluation_build": evaluation_build, "pairs": sorted(audit, key=lambda row: row["pair_id"]),
+              "unavailable_cases": sorted(unavailable, key=lambda row: row["task_id"])}
     presentation = {kind: {key: rule[key] for key in ("display_conditions", "presentation_mode")}
                     for kind, rule in conditions.items()}
     destination.mkdir()
