@@ -17,6 +17,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from urllib.parse import quote
+from uuid import NAMESPACE_URL, uuid5
 import zipfile
 
 
@@ -600,7 +602,7 @@ def verify_native_capabilities(app, manifest, info):
             **declarations}
 
 
-def audit_distribution(app, catalog, report):
+def distribution_audit(app, catalog):
     manifest = verify_manifest(app)
     files, catalogue_digest = verify_checksums(app, catalog)
     codesign = "/usr/bin/codesign"
@@ -661,7 +663,7 @@ def audit_distribution(app, catalog, report):
         raise ValueError("A packaged Mach-O target exceeds the app's declared macOS minimum")
     pending = sorted(component for component, record in manifest["components"].items()
                      if record["redistribution"]["status"] != "approved")
-    write_bytes(report, json_bytes({
+    audit = {
         "format": "themegrade-static-distribution-audit-1", "build": manifest["build"],
         "catalogueSHA256": catalogue_digest, "strictSignatureAndInventoryVerified": True,
         "signatures": signatures, "declaredMinimumMacOS": declared, "arm64MachOTargets": targets,
@@ -669,7 +671,110 @@ def audit_distribution(app, catalog, report):
         "componentNotices": component_notice_evidence(manifest["components"], files),
         "capabilitySnapshot": capability_snapshot,
         "componentRedistributionReviewPending": pending, "recordedReleaseChecks": manifest["releaseChecks"],
-    }))
+    }
+    return manifest, files, audit
+
+
+def audit_distribution(app, catalog, report):
+    _, _, audit = distribution_audit(app, catalog)
+    write_bytes(report, json_bytes(audit))
+
+
+def sbom_property(name, value):
+    return {"name": f"themegrade:{name}", "value": value}
+
+
+def sbom_sha256(digest):
+    return {"alg": "SHA-256", "content": digest}
+
+
+def cyclonedx_sbom(manifest, files, audit):
+    if set(audit["signatures"]) != {"app", "helper", "python"} or not all(
+            record["adHoc"] for record in audit["signatures"].values()):
+        raise ValueError("Expected an ad-hoc signed development app, helper and interpreter")
+    packages = manifest["components"]
+    tracking = "opencv-python-headless" in packages
+    if manifest["profile"] != ("development-tracking" if tracking else "development-core"):
+        raise ValueError("Package profile differs from the staged OpenCV component")
+    package_refs = {name: f"package:{name}" for name in packages}
+    package_components = {}
+    component_types = {"themegrade": "application", "analysis-host": "application", "tagged-srgb-sample": "data"}
+    for name, package in sorted(packages.items()):
+        paths = sorted(package["bundlePaths"])
+        if any(path not in files for path in paths):
+            raise ValueError(f"The {name} component declares a missing bundle path")
+        properties = [sbom_property("bundle-path", path) for path in paths]
+        properties.extend([sbom_property("declared-license", package["licence"]),
+                           sbom_property("redistribution-status", package["redistribution"]["status"]),
+                           sbom_property("redistribution-review", package["redistribution"]["reason"])])
+        for path, notice in sorted(audit["componentNotices"][name]["noticeFiles"].items()):
+            properties.append(sbom_property("license-notice-sha256", f"{notice['sha256']}  {path}"))
+        record = {"bom-ref": package_refs[name], "type": component_types.get(name, "library"),
+                  "name": name, "version": package["version"], "description": package["role"],
+                  "properties": properties}
+        if package["upstreamURL"].startswith("https://"):
+            record["externalReferences"] = [{"type": "website", "url": package["upstreamURL"]}]
+        if archive := package["provenance"].get("archive"):
+            record.setdefault("externalReferences", []).append({"type": "distribution", "url": archive["url"],
+                                                                 "hashes": [sbom_sha256(archive["sha256"])]})
+        if package["upstreamURL"].startswith("https://pypi.org/project/") or name in {"numpy", "opencv-python-headless"}:
+            pypi = name.removeprefix("cpython-")
+            record["purl"] = f"pkg:pypi/{quote(pypi, safe='-')}@{quote(package['version'], safe='')}"
+        package_components[name] = record
+
+    root = package_components.pop("themegrade")
+    root["name"] = "ThemeGrade"
+    root["hashes"] = [sbom_sha256(files[MAIN_EXECUTABLE]["sha256"])]
+    targets = audit["arm64MachOTargets"]
+    artefact_refs = {path: f"file:{path}" for path in targets}
+    artefacts = []
+    for path, minimum in sorted(targets.items()):
+        artefacts.append({"type": "file", "bom-ref": artefact_refs[path], "name": Path(path).name,
+                          "hashes": [sbom_sha256(files[path]["sha256"])],
+                          "properties": [sbom_property("bundle-path", path),
+                                         sbom_property("architecture", "arm64"),
+                                         sbom_property("minimum-macos", minimum)]})
+    dependencies = [{"ref": artefact_refs[path],
+                     "dependsOn": sorted({artefact_refs[record["path"]] for record in loads.values()})}
+                    for path, loads in audit["bundledNativeLoads"].items()]
+    for name, uses in {
+        "themegrade": ["analysis-host", "sqlite"],
+        "analysis-host": ["cpython", "themegrade-worker"],
+        "themegrade-worker": ["numpy"] + (["opencv-python-headless"] if tracking else []),
+    }.items():
+        dependencies.append({"ref": package_refs[name], "dependsOn": sorted(package_refs[used] for used in uses)})
+
+    catalogue = audit["catalogueSHA256"]
+    return {"$schema": "https://cyclonedx.org/schema/bom-1.6.schema.json", "bomFormat": "CycloneDX",
+            "specVersion": "1.6", "serialNumber": uuid5(NAMESPACE_URL, f"urn:themegrade:checksums:{catalogue}").urn,
+            "version": 1, "metadata": {"component": root, "properties": [
+                sbom_property("package-profile", manifest["profile"]),
+                sbom_property("signing-profile", manifest["signing"]["type"]),
+                sbom_property("catalogue-sha256", catalogue),
+                sbom_property("sealed-manifest-sha256", files[MANIFEST_PATH]["sha256"]),
+                sbom_property("capability-snapshot-sha256", files[CAPABILITY_PATH]["sha256"]),
+                sbom_property("minimum-macos", audit["declaredMinimumMacOS"]),
+                sbom_property("native-architecture", manifest["target"]["architecture"]),
+                sbom_property("source-tree-dirty", str(manifest["build"]["sourceTreeDirty"]).lower()),
+            ]}, "components": [*package_components.values(), *artefacts],
+            "dependencies": sorted(dependencies, key=lambda dependency: dependency["ref"]),
+            "compositions": [{"aggregate": "incomplete", "assemblies": [root["bom-ref"]]}]}
+
+
+def sbom_document(app, catalog):
+    return json_bytes(cyclonedx_sbom(*distribution_audit(app, catalog)))
+
+
+def write_sbom(app, catalog, destination):
+    output = destination.resolve()
+    if output.is_relative_to(app.resolve()) or output == catalog.resolve():
+        raise ValueError("Write the SBOM outside the app and its detached checksum catalogue")
+    write_bytes(destination, sbom_document(app, catalog))
+
+
+def verify_sbom(app, catalog, document):
+    if document.read_bytes() != sbom_document(app, catalog):
+        raise ValueError("SBOM differs from the document derived from the verified signed development bundle")
 
 
 def development_inventory(root, site, tracking):
@@ -715,6 +820,11 @@ def main():
     audit.add_argument("app", type=Path)
     audit.add_argument("catalog", type=Path)
     audit.add_argument("report", type=Path)
+    for name in ("sbom", "verify-sbom"):
+        subcommand = commands.add_parser(name)
+        subcommand.add_argument("app", type=Path)
+        subcommand.add_argument("catalog", type=Path)
+        subcommand.add_argument("document", type=Path)
     manifest = commands.add_parser("manifest")
     manifest.add_argument("app", type=Path)
     manifest.add_argument("root", type=Path)
@@ -736,6 +846,10 @@ def main():
         verify_manifest(args.app)
     elif args.command == "audit-distribution":
         audit_distribution(args.app, args.catalog, args.report)
+    elif args.command == "sbom":
+        write_sbom(args.app, args.catalog, args.document)
+    elif args.command == "verify-sbom":
+        verify_sbom(args.app, args.catalog, args.document)
     elif args.command == "prune-wheel-bytecode":
         remove_local_bytecode(args.dependencies)
     elif args.command in ("verify-inputs", "fetch-cpython", "stage-cpython"):

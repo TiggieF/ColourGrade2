@@ -17,6 +17,21 @@ The command verifies the sealed app inventory, detached catalogue, strict recurs
 
 For `8535b95`, the command passed and reproduced the same report bytes across two runs. The JSON SHA-256 is `f045be60adbf1b9c9bc223aa53571f4757cf71c3d8eb77fb008edf29c18b7c52`. All 103 inventoried native files declare macOS 11.0 or 14.0. The audited app, helper, and interpreter were ad hoc signed. The helper carried only the application sandbox entitlement. The interpreter carried sandbox and inheritance entitlements. Redistribution review is pending for ten component records. The deployment-target result covers load commands. Actual macOS 14 execution remains open.
 
+## Reproduce the development SBOM
+
+Use the ad hoc development app and its detached checksum catalogue. The generator and verifier run the same static checks as the distribution audit and require the ad hoc signatures on the app, helper and interpreter. Both commands work offline with the existing package tooling.
+
+```sh
+.build/venv/bin/python tools/package-provenance.py sbom \
+  "$THEMEGRADE_APP_BUNDLE" "$CHECKSUMS_PATH" .build/themegrade.cdx.json
+.build/venv/bin/python tools/package-provenance.py verify-sbom \
+  "$THEMEGRADE_APP_BUNDLE" "$CHECKSUMS_PATH" .build/themegrade.cdx.json
+```
+
+The CycloneDX 1.6 document binds the detached catalogue and sealed manifest and capability snapshot by SHA-256. It records component versions, known PyPI identities, pinned archive digests, notice paths and digests, and each bundled arm64 Mach-O file's digest, deployment target and verified bundled load targets. Package and notice locations are bundle-relative. The output omits local account and machine details. Its `incomplete` composition marks the remaining inventory of vendored and other transitive constituents. Licence descriptions and review status come from the sealed manifest. Redistribution approval remains a separate release requirement. [CycloneDX 1.6 JSON reference](https://cyclonedx.org/docs/1.6/json/)
+
+Verification regenerates the document and compares the exact JSON bytes. Keep it alongside the catalogue for the exact package that produced it. The development SBOM covers both package profiles, including the presence of OpenCV only when tracking is staged.
+
 ## Distribution acceptance sequence
 
 1. Freeze the release build, capability manifest, dependencies and notices. Inventory each dynamic library and executable. Use the same Developer ID Application team for the shipping code. Sign nested code before its enclosing helper and app, with secure timestamps and Hardened Runtime where required. Apply only the reviewed entitlements. Rebuild any sealed inventory that covers nested bytes after those nested signatures are applied. [Apple distribution signing guide](https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac/)

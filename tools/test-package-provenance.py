@@ -148,6 +148,55 @@ class PackageProvenanceTests(unittest.TestCase):
                 with self.subTest(dependency=dependency), self.assertRaisesRegex(ValueError, reason):
                     PROVENANCE.bundled_native_loads(app, {loader: [dependency]}, {})
 
+    def test_sbom_verifies_catalogue_bound_components_and_native_files(self):
+        main = PROVENANCE.MAIN_EXECUTABLE
+        numpy = "Contents/Resources/numpy"
+        binary = f"{numpy}/library.dylib"
+        notice = f"{numpy}/LICENSE.txt"
+        digest = "a" * 64
+        files = {name: {"sha256": digest} for name in
+                 (main, numpy, binary, notice, PROVENANCE.MANIFEST_PATH, PROVENANCE.CAPABILITY_PATH)}
+        packages = {name: {"bundlePaths": [numpy] if name == "numpy" else [main], "licence": "pending",
+                           "redistribution": {"status": "pending", "reason": "Development review"},
+                           "version": "1.0", "role": name, "upstreamURL": "repository:Source", "provenance": {}}
+                    for name in ("themegrade", "analysis-host", "sqlite", "cpython", "themegrade-worker", "numpy")}
+        manifest = {"components": packages, "profile": "development-core", "signing": {"type": "ad-hoc-development"},
+                    "target": {"architecture": "arm64"}, "build": {"sourceTreeDirty": False}}
+        audit = {"signatures": {name: {"adHoc": True} for name in ("app", "helper", "python")},
+                 "catalogueSHA256": digest, "declaredMinimumMacOS": "14.0",
+                 "componentNotices": {name: {"noticeFiles": {}} for name in packages},
+                 "arm64MachOTargets": {main: "14.0", binary: "11.0"},
+                 "bundledNativeLoads": {main: {"@rpath/library.dylib": {"path": binary}}},
+                 "capabilitySnapshot": {"probeHost": {"machineModel": "local-host-canary"}}}
+        audit["componentNotices"]["numpy"]["noticeFiles"][notice] = {"sha256": digest}
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            app, catalogue, path = root / "ThemeGrade.app", root / "checksums.json", root / "package.cdx.json"
+            with patch.object(PROVENANCE, "distribution_audit", return_value=(manifest, files, audit)):
+                PROVENANCE.write_sbom(app, catalogue, path)
+                PROVENANCE.verify_sbom(app, catalogue, path)
+                data = path.read_text()
+                document = json.loads(data)
+                self.assertEqual(document["bomFormat"], "CycloneDX")
+                self.assertEqual(document["compositions"][0]["aggregate"], "incomplete")
+                self.assertNotIn("local-host-canary", data)
+                self.assertNotIn("package:opencv-python-headless", data)
+                components = {c["bom-ref"]: c for c in document["components"]}
+                self.assertEqual(components["package:numpy"]["purl"], "pkg:pypi/numpy@1.0")
+                self.assertIn({"name": "themegrade:license-notice-sha256", "value": f"{digest}  {notice}"},
+                              components["package:numpy"]["properties"])
+                self.assertEqual(components[f"file:{binary}"]["hashes"], [{"alg": "SHA-256", "content": digest}])
+                self.assertIn({"ref": f"file:{main}", "dependsOn": [f"file:{binary}"]}, document["dependencies"])
+                path.write_text(data.replace('"version": "1.0"', '"version": "2.0"', 1))
+                with self.assertRaisesRegex(ValueError, "SBOM differs"):
+                    PROVENANCE.verify_sbom(app, catalogue, path)
+                for target in (app / "Contents/Resources/package.cdx.json", catalogue):
+                    with self.assertRaisesRegex(ValueError, "Write the SBOM outside"):
+                        PROVENANCE.write_sbom(app, catalogue, target)
+                packages["numpy"]["bundlePaths"] = ["Contents/Missing"]
+                with self.assertRaisesRegex(ValueError, "declares a missing bundle path"):
+                    PROVENANCE.write_sbom(app, catalogue, path)
+
     def test_probe_digest_uses_native_canonical_json(self):
         probe = {"id": "render_cpu", "status": "validated_experimental", "testedBitDepth": 16,
                  "explanation": "One / two\n", "preservesAlpha": True, "evidence": {"\ue000": "x", "😀": "y"}}
