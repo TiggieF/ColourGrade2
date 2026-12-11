@@ -735,8 +735,10 @@ struct Workspace: View {
         ApprovedOutcomesView(studio: studio, outcomes: outcomes, themeName: studio.currentTheme?.name ?? "Unavailable",
                              emptyMessage: emptyMessage) { outcome, resultAvailable in
             HStack {
-                Button("Replay") { studio.replayExample(outcome.example) }
-                    .disabled(outcome.source?.mediaKind != .still || outcome.grade == nil || studio.isBusy)
+                if outcome.source?.mediaKind == .still {
+                    Button("Replay") { studio.replayExample(outcome.example) }
+                        .disabled(outcome.grade == nil || studio.isBusy)
+                }
                 Button("Adapt") { studio.fitApprovedExample(outcome.example) }
                     .disabled(!resultAvailable || !studio.canFitStillReference)
             }

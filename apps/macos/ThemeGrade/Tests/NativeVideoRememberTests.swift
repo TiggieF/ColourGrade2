@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 import ThemeGradeContracts
@@ -63,7 +64,9 @@ struct NativeVideoRememberTests {
             #expect(scope.sourceDigest == source.sha256)
             #expect(payload["image"]?["source_time"] == expectedTime)
             #expect(inputs.count == 1)
-            return .object(["descriptor": .object(["representative_sample_times": .array([expectedTime])])])
+            return .object(["descriptor": .object([
+                "source_asset_id": .uuid(asset.id), "representative_sample_times": .array([expectedTime])
+            ])])
         }
         let recording = try #require(video.operation)
         let job = try #require(video.operationJob)
@@ -107,13 +110,44 @@ struct NativeVideoRememberTests {
         let staleRecording = try #require(video.operation)
         let staleJob = try #require(video.operationJob)
         var newRecipe = try state.recipe(gradeID: gradeID)
-        newRecipe.globalOps.saturation = 0.75
+        newRecipe.globalOps.exposureEV += 0.5
         _ = try state.commitManualGrade(projectID: project.id, expectedRevision: state.project(id: project.id).revision,
                                         clipID: asset.clipID, baseGradeID: gradeID, recipe: newRecipe)
         await staleRecording.value
         #expect(try state.jobState(staleJob) == .stale)
         #expect(try state.approvedExamples(projectID: project.id).map(\.id) == [example.id])
+
+        let receivingProject = try state.createProject(name: "Replay in another project", themeID: theme.id)
+        studio.selectProject(receivingProject.id)
+        let replay = try await studio.replayApprovedVideoFrame(example)
+        #expect(replay.assetName == "Original.mov")
+        #expect(replay.gradeLabel == (try state.grade(id: gradeID)).label)
+        #expect(replay.sample.sampleIndex == edited.sampleIndex && replay.sample.pts == edited.pts)
+        #expect(studio.project?.id == receivingProject.id && studio.clip == nil)
+        #expect(try state.project(id: receivingProject.id) == receivingProject)
+        let originalDisplay = try StillMedia.displayImage(before.rgba, width: before.width, height: before.height)
+        let approvedDisplay = try StillMedia.displayImage(after.rgba, width: after.width, height: after.height)
+        #expect(try displayBytes(replay.original) == displayBytes(originalDisplay))
+        #expect(try displayBytes(replay.approved) == displayBytes(approvedDisplay))
+
+        var tampered = try Data(contentsOf: original)
+        tampered[tampered.count - 1] ^= 1
+        try tampered.write(to: original, options: .atomic)
+        await #expect(throws: PersistenceError.self) {
+            try await studio.replayApprovedVideoFrame(example)
+        }
+        _ = try state.pinTheme(projectID: receivingProject.id, expectedRevision: receivingProject.revision,
+                               themeID: theme.id, themeVersionID: project.themeVersionID)
+        try studio.refreshProject()
+        await #expect(throws: ContractError.self) {
+            try await studio.replayApprovedVideoFrame(example)
+        }
         try state.verifyIntegrity()
+    }
+
+    private func displayBytes(_ image: CGImage) throws -> Data {
+        let bytes = try #require(image.dataProvider?.data)
+        return bytes as Data
     }
 
     private func saveSpatialGrade(_ treatment: SpatialTreatment, sample: VideoFrameSample, source: VideoSource,

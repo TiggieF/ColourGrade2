@@ -14,6 +14,7 @@ struct ApprovedOutcomesView<Actions: View>: View {
     @State private var luminance: SourceLuminance?
     @State private var profile: ColorProfile?
     @State private var facet: ReferenceFacet?
+    @State private var videoReplay: ApprovedExampleRecord?
 
     private var matches: [ApprovedOutcomeDetails] {
         outcomes.filter { $0.matches(mediaKind: mediaKind, luminance: luminance, profile: profile, facet: facet) }
@@ -53,11 +54,19 @@ struct ApprovedOutcomesView<Actions: View>: View {
                 }
                 LazyVStack(alignment: .leading, spacing: 12) {
                     ForEach(matches) { outcome in
-                        ApprovedOutcomeCard(studio: studio, outcome: outcome, actions: actions)
+                        ApprovedOutcomeCard(studio: studio, outcome: outcome) { item, resultAvailable in
+                            if item.source?.mediaKind == .video, item.grade != nil {
+                                Button("Replay Approved Frame…") { videoReplay = item.example }
+                            }
+                            actions(item, resultAvailable)
+                        }
                         Divider()
                     }
                 }
             }
+        }
+        .sheet(item: $videoReplay) { example in
+            ApprovedVideoReplaySheet(studio: studio, example: example)
         }
     }
 }
