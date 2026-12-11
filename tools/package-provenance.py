@@ -24,6 +24,9 @@ MANIFEST_PATH = "Contents/Resources/third_party_manifest.json"
 MAIN_EXECUTABLE = "Contents/MacOS/ThemeGrade"
 MANIFEST_EXCLUSIONS = {MANIFEST_PATH, MAIN_EXECUTABLE, "Contents/_CodeSignature",
                        "Contents/_CodeSignature/CodeResources"}
+MACH_O_MAGIC = {bytes.fromhex(value) for value in (
+    "feedface", "cefaedfe", "feedfacf", "cffaedfe", "cafebabe", "bebafeca", "cafebabf", "bfbafeca",
+)}
 
 
 def sha256(path):
@@ -90,10 +93,12 @@ def write_checksums(app, destination):
 
 
 def verify_checksums(app, catalog):
-    expected = json.loads(catalog.read_bytes())
+    document = catalog.read_bytes()
+    expected = json.loads(document)
     if expected["format"] != "themegrade-package-checksums-1":
         raise ValueError("Unsupported package checksum format")
     compare_files(inventory(app), expected["files"])
+    return expected["files"], hashlib.sha256(document).hexdigest()
 
 
 def tool_output(*arguments):
@@ -222,6 +227,13 @@ def license_paths(files, prefix):
             if name.startswith(prefix + "/") and item["kind"] == "file"
             and (Path(name).name.lower().startswith(("license", "copying", "notice"))
                  or "/licenses/" in name.lower())]
+
+
+def linked_libraries(app, path):
+    output = tool_output("/usr/bin/otool", "-arch", "arm64", "-L", str(app / path))
+    # A dylib's own install name precedes its dependency load commands.
+    first_load = 2 if path.endswith(".dylib") else 1
+    return [line.strip() for line in output.splitlines()[first_load:]]
 
 
 def component(category, role, owner, upstream, version, paths, license_id, notices,
@@ -360,15 +372,10 @@ def embedded_manifest(app, root, runtime, configuration, tracking):
                          or any((app / dependencies).glob("opencv_python*.dist-info"))):
         raise ValueError("OpenCV was staged for the core packaging profile")
 
-    native_loads = {}
     mach_o = [MAIN_EXECUTABLE, helper_executable, python_executable]
     mach_o.extend(name for name, item in files.items()
                   if item["kind"] == "file" and Path(name).suffix in (".so", ".dylib"))
-    for executable in mach_o:
-        output = tool_output("/usr/bin/otool", "-arch", "arm64", "-L", str(app / executable))
-        # otool lists a dylib's own install name before its dependency load commands.
-        first_load = 2 if executable.endswith(".dylib") else 1
-        native_loads[executable] = [line.strip() for line in output.splitlines()[first_load:]]
+    native_loads = {path: linked_libraries(app, path) for path in mach_o}
     return {
         "format": "themegrade-development-package-1",
         "profile": "development-tracking" if tracking else "development-core",
@@ -412,9 +419,79 @@ def verify_manifest(app):
     return manifest
 
 
+def mach_o_files(app, files):
+    for path, record in files.items():
+        if record["kind"] != "file":
+            continue
+        with (app / path).open("rb") as stream:
+            if stream.read(4) in MACH_O_MAGIC:
+                yield path
+
+
+def bundled_native_loads(app, native_linkage, files):
+    root = app.resolve()
+    local_loads = {}
+    for path, loads in native_linkage.items():
+        directory = (root / path).parent
+        runpaths = None
+        for entry in loads:
+            dependency = entry.partition(" (compatibility version ")[0]
+            if dependency.startswith(("/usr/lib/", "/System/Library/")):
+                continue
+            if dependency.startswith("@loader_path/"):
+                candidates = [directory / dependency.removeprefix("@loader_path/")]
+            elif dependency.startswith("@rpath/"):
+                if runpaths is None:
+                    commands = tool_output("/usr/bin/otool", "-arch", "arm64", "-l", str(root / path))
+                    names = re.findall(r"(?m)^\s*cmd LC_RPATH\s*\n\s*cmdsize \d+\s*\n"
+                                       r"\s*path (.+?) \(offset \d+\)$", commands)
+                    if any(not name.startswith("@loader_path/") for name in names):
+                        raise ValueError(f"Unsupported non-local Mach-O runpath in {path}")
+                    runpaths = [directory / name.removeprefix("@loader_path/") for name in names]
+                candidates = [runpath / dependency.removeprefix("@rpath/") for runpath in runpaths]
+            else:
+                raise ValueError(f"Unsupported Mach-O dependency in {path}: {dependency}")
+
+            targets = set()
+            for candidate in candidates:
+                resolved = candidate.resolve()
+                if not resolved.is_relative_to(root):
+                    raise ValueError(f"Mach-O dependency leaves the bundle in {path}: {dependency}")
+                relative = resolved.relative_to(root).as_posix()
+                if relative in native_linkage:
+                    targets.add(relative)
+            if len(targets) != 1:
+                raise ValueError(f"Expected one inventoried Mach-O target in {path}: {dependency}")
+            target = targets.pop()
+            local_loads.setdefault(path, {})[dependency] = {
+                "path": target, "sha256": files[target]["sha256"],
+            }
+    return local_loads
+
+
+def component_notice_evidence(components, files):
+    evidence = {}
+    for name, component in components.items():
+        notices = {}
+        supporting_files = []
+        for path in component["licencePaths"]:
+            file = files[path]
+            if file["kind"] != "file" or not file["bytes"]:
+                raise ValueError(f"Declared licence path is not a nonempty regular file: {path}")
+            if Path(path).suffix in (".py", ".pyc", ".pyo"):
+                supporting_files.append(path)
+            else:
+                notices[path] = {"sha256": file["sha256"], "bytes": file["bytes"]}
+        evidence[name] = {
+            "declaredLicence": component["licence"], "redistributionReview": component["redistribution"],
+            "noticeFiles": notices, "supportingSourceFiles": sorted(supporting_files),
+        }
+    return evidence
+
+
 def audit_distribution(app, catalog, report):
     manifest = verify_manifest(app)
-    verify_checksums(app, catalog)
+    files, catalogue_digest = verify_checksums(app, catalog)
     codesign = "/usr/bin/codesign"
     subprocess.run([codesign, "--verify", "--deep", "--strict", str(app)], check=True)
     helper = app / "Contents/XPCServices/AnalysisHost.xpc"
@@ -447,8 +524,12 @@ def audit_distribution(app, catalog, report):
     if declared != manifest["target"]["minimumMacOS"]:
         raise ValueError("The bundle and its manifest declare different macOS minimums")
     vtool = tool_output("/usr/bin/xcrun", "--find", "vtool")
+    native_linkage = manifest["linkedNativeLibraries"]
+    compare_files(dict.fromkeys(mach_o_files(app, files)), dict.fromkeys(native_linkage))
 
     def inspect(path):
+        if linked_libraries(app, path) != native_linkage[path]:
+            raise ValueError(f"The Mach-O loads differ from the package manifest: {path}")
         load = tool_output(vtool, "-arch", "arm64", "-show-build", str(app / path))
         build = re.search(r"(?m)^\s+platform MACOS\s*\n\s+minos (\d+(?:\.\d+)+)", load)
         if not build and "LC_VERSION_MIN_MACOSX" in load:
@@ -457,12 +538,6 @@ def audit_distribution(app, catalog, report):
             raise ValueError(f"The arm64 Mach-O macOS deployment target is unavailable: {path}")
         return path, build[1]
 
-    native_linkage = manifest["linkedNativeLibraries"]
-    for path, loads in native_linkage.items():
-        for entry in loads:
-            dependency = entry.split(" (", 1)[0]
-            if dependency.startswith("/") and not dependency.startswith(("/usr/lib/", "/System/Library/")):
-                raise ValueError(f"A packaged Mach-O has a non-system absolute dependency: {path}")
     with ThreadPoolExecutor(max_workers=6) as pool:
         targets = dict(pool.map(inspect, sorted(native_linkage)))
     def version_key(version):
@@ -475,8 +550,10 @@ def audit_distribution(app, catalog, report):
                      if record["redistribution"]["status"] != "approved")
     write_bytes(report, json_bytes({
         "format": "themegrade-static-distribution-audit-1", "build": manifest["build"],
-        "catalogueSHA256": sha256(catalog), "strictSignatureAndInventoryVerified": True,
+        "catalogueSHA256": catalogue_digest, "strictSignatureAndInventoryVerified": True,
         "signatures": signatures, "declaredMinimumMacOS": declared, "arm64MachOTargets": targets,
+        "bundledNativeLoads": bundled_native_loads(app, native_linkage, files),
+        "componentNotices": component_notice_evidence(manifest["components"], files),
         "componentRedistributionReviewPending": pending, "recordedReleaseChecks": manifest["releaseChecks"],
     }))
 

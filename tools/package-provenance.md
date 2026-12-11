@@ -46,6 +46,21 @@ interpreter and library hashes, then records the packaged interpreter separately
 after signing. Development tools still use the uv-managed Python environment.
 [Astral release](https://github.com/astral-sh/python-build-standalone/releases/tag/20261026)
 
+Run the distribution audit with the checksum file for the same package.
+
+```sh
+tools/themegrade audit-distribution "$CHECKSUMS_PATH" "$PWD/.build/distribution-audit.json"
+```
+
+The audit discovers Mach-O files by their headers and compares their arm64 load
+records with the in-app manifest. It resolves bundled `@loader_path` dependencies
+and image-local `@rpath` dependencies to exact checked bytes. It also records
+each declared notice's size and SHA-256 alongside the component's recorded
+redistribution status. Python source found inside a notice directory remains
+visible as supporting source. The linkage check covers static load commands
+and image-local runpaths. Runtime loading and licence clearance each require
+separate evidence.
+
 The package is ad-hoc signed for local development. Distribution identity,
 notarization, clean-machine installation, minimum-target runtime, release
 migration/rollback, and release redistribution decisions remain pending.

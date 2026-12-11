@@ -1,5 +1,6 @@
 """Test the package byte-verification command with a small bundle."""
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 import subprocess
@@ -7,9 +8,13 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 TOOL = Path(__file__).with_name("package-provenance.py")
+SPEC = importlib.util.spec_from_file_location("package_provenance", TOOL)
+PROVENANCE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(PROVENANCE)
 
 
 class PackageProvenanceTests(unittest.TestCase):
@@ -102,6 +107,45 @@ class PackageProvenanceTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertTrue(wheel_bytecode.exists())
             self.assertFalse(local_bytecode.exists())
+
+    def test_bundled_loads_resolve_runpath_and_symlink_to_the_inventoried_file(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app = Path(temporary)
+            framework = app / "Contents/Frameworks"
+            framework.mkdir(parents=True)
+            library = "Contents/Frameworks/Preview (arm64).dylib"
+            (app / library).touch()
+            alias = framework / "Alias.dylib"
+            alias.symlink_to((app / library).name)
+            loader = "Contents/MacOS/ThemeGrade"
+            loads = {
+                loader: [
+                    "@loader_path/../Frameworks/Alias.dylib (compatibility version 0.0.0, current version 0.0.0)",
+                    "@rpath/Preview (arm64).dylib (compatibility version 0.0.0, current version 0.0.0)",
+                    "/usr/lib/libSystem.B.dylib",
+                ],
+                library: [],
+            }
+            commands = "     cmd LC_RPATH\n cmdsize 40\n    path @loader_path/../Frameworks (offset 12)"
+            with patch.object(PROVENANCE, "tool_output", return_value=commands):
+                targets = PROVENANCE.bundled_native_loads(app, loads, {library: {"sha256": "digest"}})
+            expected = {"path": library, "sha256": "digest"}
+            self.assertEqual(targets, {loader: {
+                "@loader_path/../Frameworks/Alias.dylib": expected,
+                "@rpath/Preview (arm64).dylib": expected,
+            }})
+
+    def test_bundled_loads_reject_missing_and_external_dependencies(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app = Path(temporary) / "ThemeGrade.app"
+            loader = "Contents/MacOS/ThemeGrade"
+            for dependency, reason in (
+                ("@loader_path/Preview.dylib", "one inventoried Mach-O target"),
+                ("@loader_path/../../../Preview.dylib", "leaves the bundle"),
+                ("/opt/Preview.dylib", "Unsupported Mach-O dependency"),
+            ):
+                with self.subTest(dependency=dependency), self.assertRaisesRegex(ValueError, reason):
+                    PROVENANCE.bundled_native_loads(app, {loader: [dependency]}, {})
 
 
 if __name__ == "__main__":
