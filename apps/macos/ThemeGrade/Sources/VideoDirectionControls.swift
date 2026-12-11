@@ -98,7 +98,7 @@ struct VideoDirectionControls: View {
                         .disabled(!video.canUseSource || task != nil)
                     if task != nil {
                         Button("Cancel") { cancel() }
-                        ProgressView().controlSize(.small).accessibilityLabel("Preparing a direction proposal")
+                        WorkspaceActivityIndicator().accessibilityLabel("Preparing a direction proposal")
                     }
                 }
                 if !note.isEmpty { Text(note).font(.caption) }

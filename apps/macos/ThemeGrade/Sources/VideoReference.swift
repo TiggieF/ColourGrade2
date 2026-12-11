@@ -90,7 +90,10 @@ private struct VideoReferencePicker: View {
             HStack {
                 Button("Open Reference Video…") { choose() }.disabled(loading)
                 if let source { Text(source.url.lastPathComponent).lineLimit(1) }
-                if loading { ProgressView().controlSize(.small) }
+                if loading {
+                    WorkspaceActivityIndicator()
+                        .accessibilityLabel(saving ? "Saving reference frames" : "Preparing reference preview")
+                }
             }
             ZStack {
                 Color.black

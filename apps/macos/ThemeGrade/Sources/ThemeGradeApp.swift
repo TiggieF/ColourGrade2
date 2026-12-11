@@ -210,7 +210,7 @@ struct Workspace: View {
                 Divider()
                 if video.operation != nil {
                     HStack {
-                        ProgressView().controlSize(.small)
+                        WorkspaceActivityIndicator()
                         Text(video.status)
                         Spacer()
                         Button("Cancel") { video.cancel() }
@@ -793,11 +793,11 @@ struct Workspace: View {
     private var statusBar: some View {
         HStack(spacing: 9) {
             if video.operation != nil {
-                ProgressView().controlSize(.small)
+                WorkspaceActivityIndicator()
                 Text(video.status).lineLimit(1)
                 Button("Cancel Video Job") { video.cancel() }
             } else {
-                if studio.isBusy || studio.linkingExternalOriginal { ProgressView().controlSize(.small) }
+                if studio.isBusy || studio.linkingExternalOriginal { WorkspaceActivityIndicator() }
                 Text(studio.status).lineLimit(1)
                 if studio.isBusy { Button("Cancel") { studio.cancelAnalysis() } }
             }

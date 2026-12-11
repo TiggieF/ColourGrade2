@@ -30,7 +30,7 @@ struct VideoReferenceReviewSheet: View {
                     comparison(review.after, title: "Reference match")
                 }
             } else if error == nil {
-                ProgressView("Preparing comparison…")
+                WorkspaceActivityIndicator("Preparing comparison…")
                     .frame(maxWidth: .infinity, minHeight: 300)
             }
             if let error { Text(error).foregroundStyle(.red) }

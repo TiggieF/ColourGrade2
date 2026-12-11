@@ -204,7 +204,7 @@ struct VideoWorkspace: View {
             }
             Divider()
             HStack {
-                if video.operation != nil { ProgressView().controlSize(.small) }
+                if video.operation != nil { WorkspaceActivityIndicator() }
                 Text(video.status).foregroundStyle(.secondary)
                 Spacer()
                 if video.operation != nil { Button("Cancel") { video.cancel() } }
