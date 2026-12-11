@@ -148,6 +148,43 @@ class PackageProvenanceTests(unittest.TestCase):
                 with self.subTest(dependency=dependency), self.assertRaisesRegex(ValueError, reason):
                     PROVENANCE.bundled_native_loads(app, {loader: [dependency]}, {})
 
+    @unittest.skipUnless(sys.platform == "darwin", "macOS codesign is required")
+    def test_leaf_signing_preserves_verified_bytes_and_seals_a_missing_universal_signature(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            app = root / "ThemeGrade.app"
+            wheel = app / PROVENANCE.ANALYSIS_DEPENDENCIES / "cv2"
+            wheel.mkdir(parents=True)
+            source = root / "fixture.c"
+            source.write_text("int fixture(void) { return 7; }\n")
+            signed, unsigned = wheel / "signed.dylib", wheel / "unsigned.dylib"
+            sdk = subprocess.check_output(["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
+            subprocess.run(["/usr/bin/xcrun", "clang", "-arch", "arm64", "-arch", "x86_64",
+                            "-isysroot", sdk, "-mmacosx-version-min=14.0", "-dynamiclib", str(source),
+                            "-o", str(signed)], check=True)
+            subprocess.run([PROVENANCE.CODESIGN, "--force", "--sign", "-", str(signed)], check=True)
+            original = signed.read_bytes()
+            unsigned.write_bytes(original)
+            subprocess.run([PROVENANCE.CODESIGN, "--remove-signature", str(unsigned)], check=True)
+            bytecode = wheel / "fixture.pyc"
+            bytecode.write_bytes(b"\xA7\x0D\x0D\x0A" + bytes(16))
+            files = PROVENANCE.inventory(app)
+            path = unsigned.relative_to(app).as_posix()
+            self.assertTrue(PROVENANCE.strict_native_signature(signed))
+            self.assertFalse(PROVENANCE.strict_native_signature(unsigned))
+            with self.assertRaisesRegex(ValueError, "outside a verified wheel"):
+                PROVENANCE.sign_missing_leaf_signatures(app, files, ())
+            self.assertFalse(PROVENANCE.strict_native_signature(unsigned))
+
+            signing = PROVENANCE.sign_missing_leaf_signatures(app, files, ("cv2",))
+            self.assertEqual(signing, {
+                path: {"inputSHA256": files[path]["sha256"], "packagedSHA256": PROVENANCE.sha256(unsigned)},
+            })
+            self.assertNotEqual(signing[path]["inputSHA256"], signing[path]["packagedSHA256"])
+            self.assertTrue(PROVENANCE.strict_native_signature(unsigned))
+            self.assertEqual(signed.read_bytes(), original)
+            self.assertEqual(bytecode.read_bytes(), b"\xA7\x0D\x0D\x0A" + bytes(16))
+
     def test_sbom_verifies_catalogue_bound_components_and_native_files(self):
         main = PROVENANCE.MAIN_EXECUTABLE
         numpy = "Contents/Resources/numpy"

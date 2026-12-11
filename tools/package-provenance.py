@@ -25,13 +25,19 @@ import zipfile
 MANIFEST_PATH = "Contents/Resources/third_party_manifest.json"
 MAIN_EXECUTABLE = "Contents/MacOS/ThemeGrade"
 CAPABILITY_PATH = "Contents/Resources/NativeCapabilities.json"
-WORKER_PACKAGE_PATH = "Contents/XPCServices/AnalysisHost.xpc/Contents/Resources/Analysis/themegrade_worker"
+ANALYSIS_HOST = "Contents/XPCServices/AnalysisHost.xpc"
+ANALYSIS_RESOURCES = f"{ANALYSIS_HOST}/Contents/Resources"
+ANALYSIS_EXECUTABLE = f"{ANALYSIS_HOST}/Contents/MacOS/AnalysisHost"
+ANALYSIS_PYTHON = f"{ANALYSIS_RESOURCES}/Python/bin/python3.11"
+ANALYSIS_DEPENDENCIES = f"{ANALYSIS_RESOURCES}/AnalysisDependencies"
+WORKER_PACKAGE_PATH = f"{ANALYSIS_RESOURCES}/Analysis/themegrade_worker"
 WORKER_SOURCE_PATH = "services/analysis/themegrade_worker"
 MANIFEST_EXCLUSIONS = {MANIFEST_PATH, MAIN_EXECUTABLE, "Contents/_CodeSignature",
                        "Contents/_CodeSignature/CodeResources"}
 MACH_O_MAGIC = {bytes.fromhex(value) for value in (
     "feedface", "cefaedfe", "feedfacf", "cffaedfe", "cafebabe", "bebafeca", "cafebabf", "bfbafeca",
 )}
+CODESIGN = "/usr/bin/codesign"
 
 
 def sha256(path):
@@ -241,6 +247,40 @@ def linked_libraries(app, path):
     return [line.strip() for line in output.splitlines()[first_load:]]
 
 
+def strict_native_signature(path):
+    result = subprocess.run([CODESIGN, "--verify", "--strict", "--all-architectures", str(path)],
+                            check=False, capture_output=True)
+    return result.returncode == 0
+
+
+def sign_missing_leaf_signatures(app, files, verified_wheels):
+    roots = tuple(f"{ANALYSIS_DEPENDENCIES}/{name}/" for name in verified_wheels)
+    entry_points = {MAIN_EXECUTABLE, ANALYSIS_EXECUTABLE, ANALYSIS_PYTHON}
+    changed = {}
+    for relative in sorted(set(mach_o_files(app, files)) - entry_points):
+        path = app / relative
+        if strict_native_signature(path):
+            continue
+        if not relative.startswith(roots):
+            raise ValueError(f"Invalid native signature outside a verified wheel: {relative}")
+        subprocess.run([CODESIGN, "--force", "--sign", "-", str(path)], check=True)
+        if not strict_native_signature(path):
+            raise ValueError(f"Strict native signature verification failed after signing: {relative}")
+        changed[relative] = {"inputSHA256": files[relative]["sha256"], "packagedSHA256": sha256(path)}
+    return changed
+
+
+def seal_analysis_host(app, root):
+    entitlements = root / "apps/macos/AnalysisHost"
+    for relative, profile in ((ANALYSIS_PYTHON, "Python.entitlements"),
+                              (ANALYSIS_HOST, "AnalysisHost.entitlements")):
+        path = app / relative
+        subprocess.run([CODESIGN, "--force", "--sign", "-", "--entitlements", str(entitlements / profile),
+                        str(path)], check=True)
+        if not strict_native_signature(path):
+            raise ValueError(f"Strict nested signature verification failed: {relative}")
+
+
 def component(category, role, owner, upstream, version, paths, license_id, notices,
               provenance, pending, patches=()):
     return {"category": category, "role": role, "upstreamOwner": owner, "upstreamURL": upstream,
@@ -252,14 +292,8 @@ def component(category, role, owner, upstream, version, paths, license_id, notic
 
 def embedded_manifest(app, root, runtime, configuration, tracking):
     pins = json.loads((root / "tools/package-dependencies.json").read_bytes())
-    files = inventory(app, MANIFEST_EXCLUSIONS)
     resources = "Contents/Resources"
-    helper = "Contents/XPCServices/AnalysisHost.xpc"
-    helper_executable = f"{helper}/Contents/MacOS/AnalysisHost"
-    helper_resources = f"{helper}/Contents/Resources"
-    python = f"{helper_resources}/Python"
-    python_executable = f"{python}/bin/python3.11"
-    dependencies = f"{helper_resources}/AnalysisDependencies"
+    python = f"{ANALYSIS_RESOURCES}/Python"
     sample = f"{resources}/Fixtures/tagged_srgb_2x2.png"
     build = json.loads((app / resources / "BuildInfo.json").read_bytes())
     capabilities_file = f"{resources}/NativeCapabilities.json"
@@ -275,6 +309,21 @@ def embedded_manifest(app, root, runtime, configuration, tracking):
         raise ValueError("The staged app lacks the pinned coordinator SQLite symbols")
     if pins["sqlite"]["sourceID"].encode() not in (app / MAIN_EXECUTABLE).read_bytes():
         raise ValueError("The staged app lacks the pinned coordinator SQLite source ID")
+
+    if not tracking and ((app / ANALYSIS_DEPENDENCIES / "cv2").exists()
+                         or any((app / ANALYSIS_DEPENDENCIES).glob("opencv_python*.dist-info"))):
+        raise ValueError("OpenCV was staged for the core packaging profile")
+    lock = locked_distributions(root / "tools/dev-requirements.lock")
+    installed_wheels = ("numpy", "cv2") if tracking else ("numpy",)
+    wheel_inputs = {
+        name: wheel_evidence(app / ANALYSIS_DEPENDENCIES, name, pins["wheels"][name], lock, downloads)
+        for name in installed_wheels
+    }
+    # Verify pristine wheel bytes before sealing the nested helper and inventorying the signed package.
+    leaf_signing = sign_missing_leaf_signatures(app, inventory(app, MANIFEST_EXCLUSIONS), wheel_inputs)
+    seal_analysis_host(app, root)
+    files = inventory(app, MANIFEST_EXCLUSIONS)
+
     project_notice = "Project owner release terms are pending."
     first_party = {"sourceCommit": build["commit"], "sourceTreeDirty": build["sourceTreeDirty"]}
     parts = {
@@ -284,11 +333,11 @@ def embedded_manifest(app, root, runtime, configuration, tracking):
                                  capabilities_file], "pending", [], first_party, project_notice),
         "analysis-host": component("worker", "Sandboxed XPC bridge for Python analysis", "ThemeGrade",
                                    "repository:apps/macos/AnalysisHost", build["commit"],
-                                   [helper_executable, f"{helper}/Contents/Info.plist"],
+                                   [ANALYSIS_EXECUTABLE, f"{ANALYSIS_HOST}/Contents/Info.plist"],
                                    "pending", [], first_party, project_notice),
         "themegrade-worker": component("worker", "Bundled analysis worker source", "ThemeGrade",
                                        "repository:services/analysis/themegrade_worker", build["workerVersion"],
-                                       [f"{helper_resources}/Analysis/themegrade_worker"], "pending", [],
+                                       [WORKER_PACKAGE_PATH], "pending", [],
                                        first_party, project_notice),
         "sqlite": component("native", "SQLite statically linked into the native coordinator", "SQLite project",
                             "https://sqlite.org/", pins["sqlite"]["version"], [MAIN_EXECUTABLE],
@@ -332,7 +381,7 @@ def embedded_manifest(app, root, runtime, configuration, tracking):
          "archive": {"url": python_pin["url"], "sha256": sha256(cpython_archive(root, python_pin)),
                      "status": "verified-retained-archive"},
          "archiveExecutableSHA256": sha256(runtime_bin), "archiveLibrarySHA256": library_digest,
-         "packagedExecutableSHA256": files[python_executable]["sha256"], "localRuntime": observed,
+         "packagedExecutableSHA256": files[ANALYSIS_PYTHON]["sha256"], "localRuntime": observed,
          "sourceURL": f"https://github.com/python/cpython/tree/v{python_pin['version']}"},
         "Full runtime component terms are pending.",
         ["bytecode cache removal", "ad-hoc signing of python3.11 with inherited sandbox entitlements"])
@@ -348,12 +397,9 @@ def embedded_manifest(app, root, runtime, configuration, tracking):
             metadata.get("License-Expression", "pending"), license_paths(files, paths[0]),
             {"parentComponent": "cpython"}, "Review of bundled installer and vendored components is pending.")
 
-    lock = locked_distributions(root / "tools/dev-requirements.lock")
-    installed_wheels = ["numpy", "cv2"] if tracking else ["numpy"]
-    for name in installed_wheels:
+    for name, (evidence, dist_info) in wheel_inputs.items():
         pin = pins["wheels"][name]
-        evidence, dist_info = wheel_evidence(app / dependencies, name, pin, lock, downloads)
-        paths = [f"{dependencies}/{name}", f"{dependencies}/{dist_info}"]
+        paths = [f"{ANALYSIS_DEPENDENCIES}/{name}", f"{ANALYSIS_DEPENDENCIES}/{dist_info}"]
         notices = [notice for path in paths for notice in license_paths(files, path)]
         if name == "numpy":
             upstream = "https://github.com/numpy/numpy"
@@ -373,13 +419,7 @@ def embedded_manifest(app, root, runtime, configuration, tracking):
         for path in part["bundlePaths"] + part["licencePaths"]:
             if path != MAIN_EXECUTABLE and path not in files:
                 raise ValueError(f"Declared package path missing from staged inventory: {path}")
-    if not tracking and ((app / dependencies / "cv2").exists()
-                         or any((app / dependencies).glob("opencv_python*.dist-info"))):
-        raise ValueError("OpenCV was staged for the core packaging profile")
-
-    mach_o = [MAIN_EXECUTABLE, helper_executable, python_executable]
-    mach_o.extend(name for name, item in files.items()
-                  if item["kind"] == "file" and Path(name).suffix in (".so", ".dylib"))
+    mach_o = [MAIN_EXECUTABLE, *mach_o_files(app, files)]
     native_loads = {path: linked_libraries(app, path) for path in mach_o}
     return {
         "format": "themegrade-development-package-1",
@@ -394,6 +434,7 @@ def embedded_manifest(app, root, runtime, configuration, tracking):
                       "swiftPackageManifestSHA256": sha256(root / "Package.swift"),
                       "developmentLockSHA256": sha256(root / "tools/dev-requirements.lock")},
         "signing": {"type": "ad-hoc-development",
+                    "nativeLeafSigning": leaf_signing,
                     "analysisHostEntitlementsSHA256": sha256(root / "apps/macos/AnalysisHost/AnalysisHost.entitlements"),
                     "pythonEntitlementsSHA256": sha256(root / "apps/macos/AnalysisHost/Python.entitlements")},
         "build": build,
@@ -605,22 +646,21 @@ def verify_native_capabilities(app, manifest, info):
 def distribution_audit(app, catalog):
     manifest = verify_manifest(app)
     files, catalogue_digest = verify_checksums(app, catalog)
-    codesign = "/usr/bin/codesign"
-    subprocess.run([codesign, "--verify", "--deep", "--strict", str(app)], check=True)
-    helper = app / "Contents/XPCServices/AnalysisHost.xpc"
-    interpreter = helper / "Contents/Resources/Python/bin/python3.11"
+    subprocess.run([CODESIGN, "--verify", "--deep", "--strict", str(app)], check=True)
+    helper = app / ANALYSIS_HOST
+    interpreter = app / ANALYSIS_PYTHON
     sandbox = "com.apple.security.app-sandbox"
     inherit = "com.apple.security.inherit"
     expected_entitlements = {"helper": {sandbox: True}, "python": {sandbox: True, inherit: True}}
     signatures = {}
     for label, target in (("app", app), ("helper", helper), ("python", interpreter)):
-        details = subprocess.run([codesign, "--display", "--verbose=4", str(target)],
+        details = subprocess.run([CODESIGN, "--display", "--verbose=4", str(target)],
                                  check=True, capture_output=True, text=True).stderr
         lines = details.splitlines()
         fields = dict(line.split("=", 1) for line in lines if "=" in line)
         flags = next((line.partition(" flags=")[2].split(" hashes=", 1)[0]
                       for line in lines if line.startswith("CodeDirectory ")), "")
-        entitlements = subprocess.run([codesign, "--display", "--entitlements", "-", "--xml", str(target)],
+        entitlements = subprocess.run([CODESIGN, "--display", "--entitlements", "-", "--xml", str(target)],
                                       check=True, capture_output=True).stdout
         actual = plistlib.loads(entitlements) if entitlements else {}
         required = expected_entitlements.get(label)
@@ -651,10 +691,24 @@ def distribution_audit(app, catalog):
             build = re.search(r"(?m)^\s+version (\d+(?:\.\d+)+)$", load)
         if not build:
             raise ValueError(f"The arm64 Mach-O macOS deployment target is unavailable: {path}")
-        return path, build[1]
+        return path, build[1], strict_native_signature(app / path)
 
     with ThreadPoolExecutor(max_workers=6) as pool:
-        targets = dict(pool.map(inspect, sorted(native_linkage)))
+        inspected = list(pool.map(inspect, sorted(native_linkage)))
+    targets = {path: target for path, target, _ in inspected}
+    native_signatures = {path: verified for path, _, verified in inspected}
+    failed_signatures = [path for path, verified in native_signatures.items() if not verified]
+    changed = manifest["signing"].get("nativeLeafSigning")
+    if changed is not None:
+        if failed_signatures:
+            raise ValueError(f"Strict native signature verification failed: {failed_signatures[0]}")
+        for path, digests in changed.items():
+            if (path not in native_signatures or not path.startswith(ANALYSIS_DEPENDENCIES + "/")
+                    or digests["packagedSHA256"] != files[path]["sha256"]
+                    or not re.fullmatch("[0-9a-f]{64}", digests["inputSHA256"])
+                    or digests["inputSHA256"] == digests["packagedSHA256"]):
+                raise ValueError(f"The signed native leaf differs from the sealed signing record: {path}")
+
     def version_key(version):
         parts = tuple(int(part) for part in version.split("."))
         return parts + (0,) * (3 - len(parts))
@@ -667,6 +721,8 @@ def distribution_audit(app, catalog):
         "format": "themegrade-static-distribution-audit-1", "build": manifest["build"],
         "catalogueSHA256": catalogue_digest, "strictSignatureAndInventoryVerified": True,
         "signatures": signatures, "declaredMinimumMacOS": declared, "arm64MachOTargets": targets,
+        "strictNativeSignatures": native_signatures, "strictEveryNativeSignatureVerified": not failed_signatures,
+        "nativeLeafSigning": changed,
         "bundledNativeLoads": bundled_native_loads(app, native_linkage, files),
         "componentNotices": component_notice_evidence(manifest["components"], files),
         "capabilitySnapshot": capability_snapshot,

@@ -86,11 +86,6 @@ case "${1:-}" in
     done
     find "$analysis/Python" "$analysis/Analysis" -type d -name __pycache__ -prune -exec rm -rf {} +
     "$python" "$provenance" prune-wheel-bytecode "$analysis/AnalysisDependencies"
-    # The worker inherits the XPC service sandbox. Seal nested code before its enclosing bundle.
-    codesign --force --sign - --entitlements apps/macos/AnalysisHost/Python.entitlements "$analysis/Python/bin/python3.11"
-    codesign --force --sign - --entitlements apps/macos/AnalysisHost/AnalysisHost.entitlements "$helper"
-    codesign --verify --strict "$analysis/Python/bin/python3.11"
-    codesign --verify --strict "$helper"
     "$python" tools/stage-sample.py .build/fixtures "$app/Contents/Resources/Fixtures/tagged_srgb_2x2.png"
     "$python" - "$binary" "$(git rev-parse HEAD)" > "$app/Contents/Resources/BuildInfo.json" <<'PY'
 import hashlib
@@ -109,6 +104,7 @@ print(json.dumps({"buildID": hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexd
 PY
     "$app/Contents/MacOS/ThemeGrade" --probe-capabilities "$root/.build/evidence/native-capabilities.json"
     install -m 644 .build/evidence/native-capabilities.json "$app/Contents/Resources/NativeCapabilities.json"
+    # Verify upstream inputs and seal native leaves, interpreter and helper before signing the app.
     "$python" "$provenance" manifest "$app" "$root" "$runtime" "$configuration" "$tracking"
     codesign --force --sign - "$app"
     codesign --verify --deep --strict "$app"
