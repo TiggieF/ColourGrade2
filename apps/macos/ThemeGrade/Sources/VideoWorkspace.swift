@@ -213,8 +213,8 @@ struct VideoWorkspace: View {
             }
             Divider()
             HStack {
-                if video.operation != nil { WorkspaceActivityIndicator() }
-                Text(video.status).foregroundStyle(.secondary)
+                if video.operation != nil || video.studio.isRelinkingCurrentSource { WorkspaceActivityIndicator() }
+                Text(video.studio.isRelinkingCurrentSource ? "Verifying original…" : video.status).foregroundStyle(.secondary)
                 Spacer()
                 if video.operation != nil { Button("Cancel") { video.cancel() } }
                 if !video.diagnostics.isEmpty { Text(video.diagnostics).monospacedDigit() }
@@ -243,7 +243,7 @@ struct VideoWorkspace: View {
     private var locateOriginal: some View {
         Button("Locate Original…") {
             model.studio.relink { model.reopenSelected() }
-        }.buttonStyle(.borderedProminent)
+        }.buttonStyle(.borderedProminent).disabled(model.studio.linkingExternalOriginal)
     }
 
     @ViewBuilder

@@ -46,6 +46,7 @@ final class Studio {
     var viewerMode: ViewerMode = .result
     var status = ""
     var linkingExternalOriginal = false
+    private var activeRelinkTarget: RelinkTarget?
     var error: String?
     var currentOperation: Task<Void, Never>?
     var operationID: UUID?
@@ -307,18 +308,102 @@ final class Studio {
     }
 
     func relink(onCompletion: @escaping @MainActor () -> Void = {}) {
-        guard let project, let asset, let clip else { return }
+        guard !linkingExternalOriginal, let target = relinkTarget else { return }
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = asset.mediaKind == .video ? [.movie] : [.png, .jpeg, .tiff]
+        panel.allowedContentTypes = target.mediaKind == .video ? [.movie] : [.png, .jpeg, .tiff]
         panel.message = "Locate the original file. Its full content hash must match."
         panel.chooseWorkspaceURL { [weak self] url in
-            guard let self, self.project?.id == project.id, self.clip?.id == clip.id else { return }
-            perform {
-                _ = try $0.relinkAsset(projectID: project.id, expectedRevision: project.revision, assetID: asset.id, url: url)
-                photo = nil
-                try refreshProject(choose: clip.id)
-                status = "Source relinked"
-                onCompletion()
+            self?.relink(to: url, target: target, onCompletion: onCompletion)
+        }
+    }
+
+    var isRelinkingCurrentSource: Bool {
+        guard let activeRelinkTarget else { return false }
+        return activeRelinkTarget == relinkTarget
+    }
+
+    @discardableResult
+    func relink(to url: URL, onCompletion: @escaping @MainActor () -> Void = {}) -> Task<Void, Never>? {
+        guard let target = relinkTarget else { return nil }
+        return relink(to: url, target: target, onCompletion: onCompletion)
+    }
+
+    fileprivate struct RelinkTarget: Equatable, Sendable {
+        let projectID: UUID
+        let revision: Int64
+        let clipID: UUID
+        let assetID: UUID
+        let mediaKind: MediaKind
+    }
+
+    private var relinkTarget: RelinkTarget? {
+        guard let project, let clip, let asset, clip.sourceAssetID == asset.id else { return nil }
+        return RelinkTarget(projectID: project.id, revision: project.revision, clipID: clip.id,
+                            assetID: asset.id, mediaKind: asset.mediaKind)
+    }
+
+    // The original coordinator serializes source lookup and relink publication under its library maintenance lock.
+    struct SourceLibrary: @unchecked Sendable {
+        private let coordinator: ProjectCoordinator
+
+        init(_ coordinator: ProjectCoordinator) { self.coordinator = coordinator }
+
+        func inspectVideo(assetID: UUID, expectedDigest: String) async throws -> VideoSource {
+            let url = try coordinator.sourceURL(assetID: assetID)
+            return try await VideoMedia.inspect(url, expectedManagedDigest: expectedDigest)
+        }
+
+        func freezeLocalGrade(gradeID: UUID, sourceRange: RationalRange) throws -> FrozenLocalGrade {
+            try coordinator.freezeLocalGrade(gradeID: gradeID, sourceRange: sourceRange)
+        }
+
+        func savedPreviewMaxEdge(digest: String) throws -> Int {
+            let preview = try StillMedia.open(coordinator.artifact(digest: digest))
+            return max(preview.width, preview.height)
+        }
+
+        fileprivate func relink(to url: URL, target: RelinkTarget) throws -> Result<(photo: StillImage, preview: StillImage)?, Error> {
+            _ = try coordinator.relinkAsset(projectID: target.projectID, expectedRevision: target.revision,
+                                            assetID: target.assetID, url: url)
+            guard target.mediaKind == .still else { return .success(nil) }
+            return Result {
+                let still = try StillMedia.open(coordinator.sourceData(assetID: target.assetID), declareSRGB: true)
+                return (still, still.preview())
+            }
+        }
+    }
+
+    @discardableResult
+    private func relink(to url: URL, target: RelinkTarget, onCompletion: @escaping @MainActor () -> Void)
+        -> Task<Void, Never>? {
+        guard !linkingExternalOriginal, relinkTarget == target, let coordinator else { return nil }
+        let library = SourceLibrary(coordinator)
+        activeRelinkTarget = target
+        linkingExternalOriginal = true
+        error = nil
+        return Task { [weak self] in
+            defer {
+                self?.activeRelinkTarget = nil
+                self?.linkingExternalOriginal = false
+            }
+            let work = Task.detached(priority: .userInitiated) { try library.relink(to: url, target: target) }
+            do {
+                let reopened = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+                guard let self, self.relinkTarget == target, !Task.isCancelled else { return }
+                do {
+                    if let still = try reopened.get() {
+                        self.photo = still.photo
+                        self.preview = still.preview
+                    }
+                    try self.refreshProject(choose: target.clipID)
+                    self.status = "Source relinked"
+                    onCompletion()
+                } catch {
+                    self.error = "The source was relinked. The workspace could not reopen it. \(error.localizedDescription)"
+                }
+            } catch {
+                guard let self, self.relinkTarget == target, !Task.isCancelled else { return }
+                self.error = error.localizedDescription
             }
         }
     }

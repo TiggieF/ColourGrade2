@@ -12,11 +12,6 @@ struct ApprovedVideoFrame: Sendable {
     let approved: CGImage
 }
 
-// The replay task only reads through maintenance-locked coordinator APIs.
-private struct ApprovedVideoLibrary: @unchecked Sendable {
-    let state: ProjectCoordinator
-}
-
 extension Studio {
     func replayApprovedVideoFrame(_ example: ApprovedExampleRecord) async throws -> ApprovedVideoFrame {
         guard let state = coordinator, let renderer, let project,
@@ -38,10 +33,9 @@ extension Studio {
         let recipe = try state.recipe(gradeID: grade.id)
         let lut = try lut(for: recipe)
 
-        let library = ApprovedVideoLibrary(state: state)
+        let library = SourceLibrary(state)
         let work = Task.detached(priority: .userInitiated) {
-            let url = try library.state.sourceURL(assetID: asset.id)
-            let source = try await VideoMedia.inspect(url, expectedManagedDigest: asset.sha256)
+            let source = try await library.inspectVideo(assetID: asset.id, expectedDigest: asset.sha256)
             guard source.sha256 == asset.sha256, source.byteLength == asset.byteLength else {
                 throw VideoMediaError.sourceChanged
             }
@@ -51,10 +45,10 @@ extension Studio {
                 throw ContractError.invalid("The recorded frame no longer matches the saved video index.")
             }
             let range = try RationalRange(start: frame.pts, end: RationalTime(frame.time + frame.length))
-            let plan = try recipe.hasSpatialEdits ? library.state.freezeLocalGrade(gradeID: grade.id, sourceRange: range) : nil
+            let plan = try recipe.hasSpatialEdits ? library.freezeLocalGrade(gradeID: grade.id, sourceRange: range) : nil
             try plan?.validateExport(recipe: recipe, sourceDigest: asset.sha256, frameIndexDigest: indexDigest,
                                      sourceRange: range)
-            let saved = try StillMedia.open(library.state.artifact(digest: example.sourcePreviewDigest))
+            let maxEdge = try library.savedPreviewMaxEdge(digest: example.sourcePreviewDigest)
             var verifier = VideoPreviewSourceVerifier()
             let sourceVersion = try verifier.verify(source)
             let decoder = try await VideoMedia.openFrameSource(source, startingAt: frame.time)
@@ -64,7 +58,7 @@ extension Studio {
                 guard decoded.pts == frame.time else { break }
                 let replay = try VideoStudio.renderPreview(decoded.rgba, source: source,
                     recipe: recipe.resolved(at: frame.pts), renderer: renderer, lut: lut, frame: frame, localGrade: plan,
-                    maxEdge: max(saved.width, saved.height))
+                    maxEdge: maxEdge)
                 try sourceVersion.checkCurrent()
                 return (ApprovedVideoFrame(assetName: asset.name, gradeLabel: grade.label, sample: frame,
                                            original: replay.original, approved: replay.graded), sourceVersion)
