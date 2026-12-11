@@ -56,6 +56,74 @@ class PropagationFixtures(unittest.TestCase):
 
 
 class SequenceFixtures(unittest.TestCase):
+    def test_inverse_fractional_motion_limits_exterior_spill_and_core_loss(self):
+        coverage = np.zeros((20, 28), dtype="<u2")
+        coverage[6:14, 8:20] = 65535
+        coverage[6:14, 7] = 16_384
+        coverage[6:14, 20] = 49_151
+        frames = [SourceFrame(index, Fraction(index, 24), Fraction(1, 24)) for index in range(81)]
+
+        def read_gray(frame):
+            return np.full(coverage.shape, 100 + frame.sample_index % 2, dtype=np.uint8)
+
+        def flow(previous, current):
+            vectors = np.zeros((*coverage.shape, 2))
+            vectors[:, :, 0] = 0.5 * (int(current[0, 0]) - int(previous[0, 0]))
+            return vectors
+
+        with TemporaryFile() as scratch:
+            result = list(track_sequence(frames, {0: Anchor(coverage)}, {}, read_gray, flow, scratch, lambda: None))
+        self.assertTrue(all(mask.visibility == "visible" for mask in result))
+        for mask in result[::2]:
+            plane = np.frombuffer(mask.coverage, dtype="<u2").reshape(coverage.shape) / 65535
+            self.assertGreaterEqual(plane[6:14, 12:16].min(), 0.98)
+            self.assertLessEqual(plane[:, :5].max(), 0.07)
+            self.assertLessEqual(plane[:, 23:].max(), 0.07)
+            np.testing.assert_array_equal(plane >= 0.5, coverage >= 32768)
+
+    def test_return_from_frame_edge_does_not_restore_cropped_coverage(self):
+        coverage = np.zeros((10, 12), dtype="<u2")
+        coverage[2:8, :5] = 65535
+        frames = [SourceFrame(index, Fraction(index, 24), Fraction(1, 24)) for index in range(3)]
+
+        def read_gray(frame):
+            return np.full(coverage.shape, 100 - frame.sample_index % 2, dtype=np.uint8)
+
+        def flow(previous, current):
+            vectors = np.zeros((*coverage.shape, 2))
+            vectors[:, :, 0] = 2 * (int(current[0, 0]) - int(previous[0, 0]))
+            return vectors
+
+        with TemporaryFile() as scratch:
+            result = list(track_sequence(frames, {0: Anchor(coverage)}, {}, read_gray, flow, scratch, lambda: None))
+        expected = coverage.copy()
+        expected[:, :2] = 0
+        self.assertEqual(result[-1].coverage, expected.tobytes())
+
+    def test_cumulative_fractional_cropping_limits_coverage_on_return(self):
+        coverage = np.zeros((12, 24), dtype="<u2")
+        coverage[3:9, :12] = 65535
+        frames = [SourceFrame(index, Fraction(index, 24), Fraction(1, 24)) for index in range(21)]
+
+        def read_gray(frame):
+            offset = min(frame.sample_index, 20 - frame.sample_index)
+            return np.full(coverage.shape, 100 - offset, dtype=np.uint8)
+
+        def flow(previous, current):
+            vectors = np.zeros((*coverage.shape, 2))
+            vectors[:, :, 0] = 0.4 * (int(current[0, 0]) - int(previous[0, 0]))
+            return vectors
+
+        with TemporaryFile() as scratch:
+            result = list(track_sequence(frames, {0: Anchor(coverage)}, {}, read_gray, flow, scratch, lambda: None))
+        plane = np.frombuffer(result[-1].coverage, dtype="<u2").reshape(coverage.shape) / 65535
+        self.assertEqual(plane[:, :3].max(), 0)
+        self.assertLessEqual(plane[:, 3].max(), 0.2)
+        self.assertGreaterEqual(plane[3:9, 7:10].min(), 0.97)
+        expected = coverage >= 32768
+        expected[:, :4] = False
+        np.testing.assert_array_equal(plane >= 0.5, expected)
+
     def test_cached_boundary_keeps_confidence_and_approved_anchor_checkpoint_distance(self):
         coverage = np.zeros((8, 8), dtype="<u2")
         coverage[2:6, 2:6] = 65535

@@ -38,6 +38,30 @@ def _covered_extent(support):
     return x.size, (float(x.mean()), float(y.mean()))
 
 
+class _BilinearSample:
+    def __init__(self, x, y, shape):
+        height, width = shape
+        self.valid = (x >= 0) & (x <= width - 1) & (y >= 0) & (y <= height - 1)
+        x = np.clip(x, 0, width - 1)
+        y = np.clip(y, 0, height - 1)
+        self.x0 = np.floor(x).astype(np.intp)
+        self.y0 = np.floor(y).astype(np.intp)
+        self.x1 = np.minimum(self.x0 + 1, width - 1)
+        self.y1 = np.minimum(self.y0 + 1, height - 1)
+        self.wx = x - self.x0
+        self.wy = y - self.y0
+
+    def __call__(self, plane):
+        top = (1 - self.wx) * plane[self.y0, self.x0] + self.wx * plane[self.y0, self.x1]
+        bottom = (1 - self.wx) * plane[self.y1, self.x0] + self.wx * plane[self.y1, self.x1]
+        return np.where(self.valid, (1 - self.wy) * top + self.wy * bottom, 0)
+
+    def donor_bounds(self, plane):
+        corners = (plane[self.y0, self.x0], plane[self.y0, self.x1],
+                   plane[self.y1, self.x0], plane[self.y1, self.x1])
+        return np.minimum.reduce(corners), np.maximum.reduce(corners)
+
+
 def propagate_pair(previous_coverage, previous_gray, current_gray, forward, backward):
     """Warp raw coverage into the current frame and diagnose the match independently."""
     shape = previous_coverage.shape
@@ -55,24 +79,19 @@ def propagate_pair(previous_coverage, previous_gray, current_gray, forward, back
 
     height, width = shape
     y, x = np.indices(shape, dtype=np.float64)
-    px = x + backward[:, :, 0]
-    py = y + backward[:, :, 1]
-    valid = (px >= 0) & (px <= width - 1) & (py >= 0) & (py <= height - 1)
-    px = np.where(valid, px, 0)
-    py = np.where(valid, py, 0)
-    x0 = np.floor(px).astype(np.intp)
-    y0 = np.floor(py).astype(np.intp)
-    x1 = np.minimum(x0 + 1, width - 1)
-    y1 = np.minimum(y0 + 1, height - 1)
-    wx = px - x0
-    wy = py - y0
-
-    def sample(plane):
-        top = (1 - wx) * plane[y0, x0] + wx * plane[y0, x1]
-        bottom = (1 - wx) * plane[y1, x0] + wx * plane[y1, x1]
-        return (1 - wy) * top + wy * bottom
-
-    coverage = np.where(valid, sample(previous_coverage), 0).clip(0, 1)
+    sample = _BilinearSample(x + backward[:, :, 0], y + backward[:, :, 1], shape)
+    valid = sample.valid
+    reverse = _BilinearSample(x + forward[:, :, 0], y + forward[:, :, 1], shape)
+    provisional = sample(previous_coverage)
+    recovered = reverse(provisional)
+    # Estimate the resampling loss by transporting the provisional mask back.
+    correction = np.where(reverse.valid, 0.5 * (previous_coverage - recovered), 0)
+    corrected = sample(previous_coverage + correction)
+    lower, upper = sample.donor_bounds(previous_coverage)
+    # Integer correspondences already copy exact coverage without resampling.
+    fractional = (sample.wx != 0) | (sample.wy != 0)
+    # The original donor range prevents overshoot around coverage edges.
+    coverage = np.where(valid & fractional, np.clip(corrected, lower, upper), provisional)
     flow_error = np.hypot(
         np.where(valid, backward[:, :, 0], 0) + sample(forward[:, :, 0]),
         np.where(valid, backward[:, :, 1], 0) + sample(forward[:, :, 1]),

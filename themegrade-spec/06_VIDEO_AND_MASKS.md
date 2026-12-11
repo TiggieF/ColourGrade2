@@ -156,7 +156,7 @@ The worker MUST record the actual OpenCV version, CPU backend and build digest. 
 
 Flow images use the mask raster dimensions. Derive uint8 grayscale as floor(255*encode_srgb(clamp(Y,0,1))+0.5), with Y from working-linear RGB. Compute forward flow F from previous to current and backward flow B from current to previous.
 
-At a current pixel x, let p=x+B(x). The propagated raw mask is a bilinear sample of the previous raw mask at p, or zero when p is outside the previous image. Compute:
+At a current pixel x, let p=x+B(x). Compute the reliability of this frame pair as follows.
 
 ~~~
 e_flow = length(B(x) + bilinear(F,p))
@@ -165,6 +165,8 @@ q = exp(-(e_flow/1.5)**2) * exp(-(e_photo/0.08)**2)
 ~~~
 
 Out-of-bounds correspondences have q=0. q is a heuristic reliability score, not a calibrated probability. Do not multiply the mask or the intended grading opacity by q: that would introduce unrequested fading/flicker.
+
+Tracker creation version `tg-farneback-2` uses back and forth error compensation and correction to limit resampling blur during propagation. Sample the previous coverage with B, then sample the provisional result back into the previous frame with F. Add half the round-trip difference to the previous coverage where the forward correspondence is in bounds. Sample the corrected coverage with B and clamp it to the minimum and maximum of the four original donor texels. Use the original coverage for integer backward correspondences and zero coverage for out-of-bounds correspondences. Creation version `tg-farneback-1` sampled the previous raw coverage once at each frame. Both versions retain their saved coverage planes and adapter provenance for replay. [Kim et al., Advections with Significantly Reduced Dissipation and Diffusion](https://pubmed.ncbi.nlm.nih.gov/17093342/)
 
 Use the median q over propagated coverage >=0.5 as frame_confidence. If no such pixels remain, set frame_confidence=0 and mark visibility unknown. Mark needs_review when confidence<0.80, covered area changes by more than a factor of two in one frame, or centroid moves more than 0.15 of the image diagonal in one frame. Mark a periodic review checkpoint every 150 propagated frames from the latest approved anchor. These thresholds are product defaults to evaluate, not claimed accuracy guarantees.
 

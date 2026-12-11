@@ -18,7 +18,7 @@ from .tracking import (
 )
 
 ADAPTER = "farneback_v1"
-CREATION_VERSION = "tg-farneback-1"
+CREATION_VERSION = "tg-farneback-2"
 DISTRIBUTION = "opencv-python-headless"
 DIST_VERSION = "4.10.0.84"
 OPEN_CV_VERSION = "4.10.0"
