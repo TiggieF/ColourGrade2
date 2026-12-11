@@ -2,6 +2,29 @@ import Accessibility
 import SwiftUI
 import ThemeGradePersistence
 
+struct VideoWorkspaceSpokenContext: Equatable {
+    let clipID: UUID
+    let gradeID: UUID
+    let message: String
+}
+
+extension VideoStudio {
+    var workspaceClipName: String? {
+        guard let asset = studio.asset, asset.mediaKind == .video,
+              studio.clip?.sourceAssetID == asset.id else { return nil }
+        return asset.name
+    }
+
+    var workspaceSpokenContext: VideoWorkspaceSpokenContext? {
+        guard !playing, !hasDraftControls, !preparingPreview, !showingPreviousPreview,
+              selectionMatches, source != nil, let name = workspaceClipName, let clip else { return nil }
+        let savedGrade = studio.versions.first { $0.id == clip.workingGradeID }?.label ?? "Current grade"
+        let message = "\(name). Frame \(sample + 1) of \(frameCount). " +
+            "Source time \(currentTimeLabel). Saved grade \(savedGrade). Scope \(scope.rawValue)."
+        return VideoWorkspaceSpokenContext(clipID: clip.id, gradeID: clip.workingGradeID, message: message)
+    }
+}
+
 struct VideoWorkspace: View {
     @Environment(\.displayScale) private var displayScale
     let model: VideoStudio
@@ -20,20 +43,6 @@ struct VideoWorkspace: View {
         return maskEditor.selectedMask.flatMap(VideoLocalGradeMask.init)
     }
 
-    private struct SpokenContext: Equatable {
-        let clipID: UUID
-        let gradeID: UUID
-        let message: String
-    }
-
-    private var spokenContext: SpokenContext? {
-        guard !model.playing, !model.hasDraftControls, !model.preparingPreview, !model.showingPreviousPreview,
-              model.selectionMatches, let source = model.source, let clip = model.clip else { return nil }
-        let savedGrade = model.studio.versions.first { $0.id == clip.workingGradeID }?.label ?? "Current grade"
-        let message = "\(source.url.lastPathComponent). Frame \(model.sample + 1) of \(model.frameCount). " +
-            "Source time \(model.currentTimeLabel). Saved grade \(savedGrade). Scope \(model.scope.rawValue)."
-        return SpokenContext(clipID: clip.id, gradeID: clip.workingGradeID, message: message)
-    }
     #if THEMEGRADE_PROVIDER_UI
     let cloud: CloudSettingsModel
 
@@ -41,12 +50,12 @@ struct VideoWorkspace: View {
 
     var body: some View {
         @Bindable var video = model
-        let announcement = spokenContext
+        let announcement = video.workspaceSpokenContext
         VStack(spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Video Grading").font(.headline)
-                    Text(video.source?.url.lastPathComponent ?? "SDR Rec.709").font(.caption).foregroundStyle(.secondary)
+                    Text(video.workspaceClipName ?? "SDR Rec.709").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 if video.source != nil && video.selectionMatches {
