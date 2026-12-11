@@ -144,6 +144,7 @@ struct VideoOfflineControls: View {
     }
 
     private func fit(_ target: StillImage, referenceID: UUID, label: String, version: ReferenceFitVersion = .baseline) {
+        error = nil
         do {
             draft = nil
             try video.fitOfflineReference(target, referenceID: referenceID, label: label, version: version) { draft = $0 }
@@ -219,6 +220,14 @@ extension VideoStudio {
         }
         let range = try currentShot(source)
         let resolved = recipe.resolved(at: frame.pts)
+        // A shot-wide replacement writes every global control. Even controls
+        // the fit leaves alone must be steady throughout the target shot.
+        guard recipe.globalKeyframes.isEmpty || source.frameIndex.samples.lazy
+            .drop(while: { $0.pts < range.start })
+            .prefix(while: { $0.pts < range.end })
+            .allSatisfy({ recipe.resolved(at: $0.pts).globalOps == resolved.globalOps }) else {
+            throw ContractError.invalid("This shot's grade changes over time. Choose a shot with a steady grade or adjust this shot manually.")
+        }
         let facets = studio.facets
         let version: ReferenceFitVersion = facets.contains(.shadowColour) || recipe.hasSpatialEdits ? .enhanced : requested
         let spatial = try recipe.hasSpatialEdits ? state.freezeLocalGrade(gradeID: clip.workingGradeID, sourceRange: range) : nil

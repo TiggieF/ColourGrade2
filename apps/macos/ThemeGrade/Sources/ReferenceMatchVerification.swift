@@ -99,26 +99,52 @@ enum ReferenceMatchVerification {
         let details: JSONValue
         let gradeID: UUID
         if let movie {
+            var animatedShotStart: Int?
             if multipleShots {
-                let count = movie.frameIndex.samples.count
-                guard count >= 9, let revision = studio.project?.revision else {
+                let samples = movie.frameIndex.samples
+                let count = samples.count
+                guard count >= 9, let revision = studio.project?.revision, var authored = studio.recipe else {
                     throw ContractError.invalid("The shot match needs at least nine source frames.")
                 }
-                _ = try state.setShotMap(projectID: project.id, expectedRevision: revision, clipID: clip.id,
-                                         cutSamples: [count / 3, 2 * count / 3])
+                let first = count / 3
+                let end = 2 * count / 3
+                var graded = authored.globalOps
+                graded.highlightRGB = [0.08, 0, 0]
+                authored.globalKeyframes = [
+                    GradeKeyframe(sourceTime: samples[first].pts, ops: authored.globalOps, interpolation: .linear),
+                    GradeKeyframe(sourceTime: samples[end - 1].pts, ops: graded, interpolation: .hold),
+                    GradeKeyframe(sourceTime: samples[end].pts, ops: authored.globalOps, interpolation: .hold)
+                ]
+                let commit = try state.commitManualGrade(projectID: project.id, expectedRevision: revision,
+                    clipID: clip.id, baseGradeID: clip.workingGradeID, recipe: authored, label: "Authored highlight ramp")
+                guard let rampRevision = commit.afterRevision else {
+                    throw ContractError.invalid("The authored highlight ramp did not save.")
+                }
+                _ = try state.setShotMap(projectID: project.id, expectedRevision: rampRevision, clipID: clip.id,
+                                         cutSamples: [first, end])
                 try studio.refreshProject(choose: clip.id)
+                animatedShotStart = first
             }
             let video = VideoStudio(studio: studio)
             defer { video.close() }
             video.reopenSelected()
             await video.operation?.value
-            let deadline = ContinuousClock.now + .seconds(10)
-            while video.sourcePreview == nil || video.showingPreviousPreview || video.preparingPreview {
-                guard video.issue == nil, ContinuousClock.now < deadline else {
-                    throw ContractError.invalid(video.issue ?? "The exact source preview timed out.")
-                }
-                try await Task.sleep(for: .milliseconds(10))
+            guard let baseGrade = video.clip?.workingGradeID else {
+                throw ContractError.invalid(video.issue ?? "The current video grade could not be reopened.")
             }
+            if let animatedShotStart {
+                video.seek(animatedShotStart)
+                try await waitForVideoPreview(video)
+                do {
+                    try video.fitOfflineReference(target, referenceID: selected.id, label: "Animated shot", version: version) { _ in }
+                    throw ContractError.invalid("Reference matching accepted an animated shot.")
+                } catch ContractError.invalid(let reason) where reason.contains("steady grade") {}
+                guard video.operation == nil, try state.clip(id: clip.id).workingGradeID == baseGrade else {
+                    throw ContractError.invalid("Refusing the animated shot started a fit or changed the grade.")
+                }
+                video.seek(0)
+            }
+            try await waitForVideoPreview(video)
             var pending: VideoReferenceMatch?
             var shotSelection: VideoShotReferenceSelection?
             if multipleShots {
@@ -134,14 +160,14 @@ enum ReferenceMatchVerification {
                 }
             }
             await video.operation?.value
-            guard let pending, try state.clip(id: clip.id).workingGradeID == clip.workingGradeID else {
+            guard let pending, try state.clip(id: clip.id).workingGradeID == baseGrade else {
                 throw ContractError.invalid(video.issue ?? "The fit did not propose an unapplied video grade. \(video.status)")
             }
             try video.applyOfflineReference(pending)
             gradeID = pending.gradeID
             if let shotSelection {
                 let recipe = try state.recipe(gradeID: gradeID)
-                let base = try state.recipe(gradeID: clip.workingGradeID)
+                let base = try state.recipe(gradeID: baseGrade)
                 let times = movie.frameIndex.samples.map(\.pts)
                 for (index, shot) in shotSelection.shots.enumerated() {
                     let steady = recipe.resolved(at: times[shot.lowerBound]).globalOps
@@ -150,6 +176,7 @@ enum ReferenceMatchVerification {
                             (shotSelection.selected.contains(index) ? steady : base.resolved(at: time).globalOps)
                     }) else { throw ContractError.invalid("The match changed excluded video or animated a selected shot.") }
                 }
+                print("Verified the authored highlight ramp survives refusal and the match of adjacent steady shots.")
             }
             destination = root.appending(path: "matched.mov")
             video.preserveAudio = movie.audio?.supported == true
@@ -205,5 +232,15 @@ enum ReferenceMatchVerification {
         ]))
         try evidence.write(to: root.appending(path: "evidence.json"))
         print("Verified \(root.lastPathComponent) with \(version.rawValue)")
+    }
+
+    private static func waitForVideoPreview(_ video: VideoStudio) async throws {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while video.sourcePreview == nil || video.showingPreviousPreview || video.preparingPreview {
+            guard video.issue == nil, ContinuousClock.now < deadline else {
+                throw ContractError.invalid(video.issue ?? "The exact source preview timed out.")
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
     }
 }
