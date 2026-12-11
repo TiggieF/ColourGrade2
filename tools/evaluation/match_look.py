@@ -9,6 +9,8 @@ from pathlib import Path
 import re
 import sys
 
+from match_look_statistics import METHOD
+
 
 VERSIONS = {"baseline": "deterministic_reference_fit_v1", "enhanced": "deterministic_reference_fit_v2"}
 MEDIA = {"photo": ("matched.png", "full_resolution_still"), "video": ("matched.mov", "full_at_source_cadence")}
@@ -84,6 +86,18 @@ def check_conditions(conditions):
         share = rule.get("minimum_preference_share")
         require(type(share) in (int, float) and 0.5 < share <= 1,
                 f"{medium} minimum preference share must be above 0.5 and at most 1.")
+        if "preference_analysis" in rule:
+            plan = rule["preference_analysis"]
+            fields = {"method", "confidence_level", "resamples", "seed", "minimum_media_clusters", "maximum_empty_fraction"}
+            require(isinstance(plan, dict) and plan.keys() == fields and plan["method"] == METHOD,
+                    f"{medium} requires a complete {METHOD} preference analysis plan.")
+            require(type(plan["seed"]) is int and plan["seed"] >= 0 and
+                    type(plan["resamples"]) is int and 1000 <= plan["resamples"] <= 50000 and
+                    type(plan["minimum_media_clusters"]) is int and plan["minimum_media_clusters"] >= 2,
+                    f"{medium} preference analysis needs a nonnegative seed, 1,000–50,000 draws and at least two media clusters.")
+            require(type(plan["confidence_level"]) in (int, float) and 0 < plan["confidence_level"] < 1 and
+                    type(plan["maximum_empty_fraction"]) in (int, float) and 0 <= plan["maximum_empty_fraction"] < 1,
+                    f"{medium} confidence level or empty-resample fraction is out of range.")
 
 
 def reference_time(value, kind):
@@ -130,8 +144,15 @@ def verify_candidate(directory, version, source_kind, reference_kind, source_dig
     require(export_digest == digest_field(evidence, "export_sha256"), f"{export_path}: export digest mismatch.")
     recipe, recipe_digest = read_json(directory / "recipe.json")
     require(recipe_digest == digest_field(evidence, "recipe_sha256"), f"{directory}: recipe digest mismatch.")
+    build = evidence.get("build_info")
+    if build is not None:
+        require(isinstance(build, dict) and type(build.get("sourceTreeDirty")) is bool and
+                re.fullmatch(r"(?:[a-f0-9]{40}|[a-f0-9]{64})", text_field(build, "commit")),
+                f"{directory}: invalid packaged build metadata.")
+        for name in ("buildID", "workerVersion"):
+            digest_field(build, name)
     conditions = {"recipe_profiles": {key: text_field(recipe, key) for key in PROFILE_FIELDS},
-                  "native_output": output_shape(evidence, source_kind, export_digest)}
+                  "native_output": output_shape(evidence, source_kind, export_digest), "build_info": build}
     artifact = {"fitter": version, "grade_id": text_field(evidence, "grade"),
                 "evidence_path": str(directory / "evidence.json"), "evidence_sha256": evidence_digest,
                 "recipe_path": str(directory / "recipe.json"), "recipe_sha256": recipe_digest,
@@ -153,6 +174,7 @@ def prepare(manifest, destination):
     task_ids, partitions, source_groups = set(), {}, {}
     counts = {kind: {"development": 0, "held_out": 0} for kind in MEDIA}
     audit, sheet = [], []
+    evaluation_build = None
     for case in cases:
         require(isinstance(case, dict), "Each case must be a JSON object.")
         task = text_field(case, "task_id")
@@ -173,19 +195,28 @@ def prepare(manifest, destination):
         kinds = (text_field(case, "source_kind"), text_field(case, "reference_kind"))
         require(all(kind in MEDIA for kind in kinds), f"{task}: unsupported source/reference media kind.")
         source_kind, reference_kind = kinds
+        scene_type = text_field(case, "scene_type") if "scene_type" in case else None
         brief = case.get("brief")
         require(isinstance(brief, dict), f"{task}: missing comparison brief.")
         brief = {key: text_field(brief, key) for key in ("match", "preserve")}
         source = input_path(manifest.parent, case, "source")
         reference = input_path(manifest.parent, case, "reference")
         source_digest, reference_digest = hash_file(source), hash_file(reference)
-        require(source_groups.setdefault(source_digest, group) == group, f"{task}: source bytes assigned to multiple groups.")
+        source_group = (group, creator, session)
+        require(source_groups.setdefault(source_digest, source_group) == source_group,
+                f"{task}: identical source bytes assigned to different source groups, creators or sessions.")
         pair = [
             verify_candidate(input_path(manifest.parent, case, method), version, *kinds, source_digest, reference_digest)
             for method, version in VERSIONS.items()
         ]
         require(pair[0][0] == pair[1][0], f"{task}: candidates use different reference frames or times.")
-        require(pair[0][1] == pair[1][1], f"{task}: candidates have different recorded profiles or output conditions.")
+        require(pair[0][1] == pair[1][1], f"{task}: candidates have different recorded build, profiles or output conditions.")
+        if partition == "held_out" and "preference_analysis" in conditions[source_kind]:
+            build = pair[0][1]["build_info"]
+            require(build and not build["sourceTreeDirty"], f"{task}: held-out preference analysis requires a clean packaged build.")
+            if evaluation_build is None:
+                evaluation_build = build
+            require(evaluation_build == build, f"{task}: the held-out analysis must use the same packaged build.")
 
         randomization = sha256(json.dumps([seed, task], ensure_ascii=False).encode()).hexdigest()
         pair_id = randomization[:24]
@@ -195,7 +226,7 @@ def prepare(manifest, destination):
         counts[source_kind][partition] += 1
         sheet.append({"pair_id": pair_id, "source_kind": source_kind, "reference_kind": reference_kind,
                       "brief": brief, **sides})
-        audit.append({"pair_id": pair_id, "task_id": task, "source_group": group, "session_id": session,
+        audit.append({"pair_id": pair_id, "task_id": task, "source_group": group, "session_id": session, "scene_type": scene_type,
                       "creator_id": creator, "partition": partition, "source_path": str(source), "source_sha256": source_digest,
                       "reference_path": str(reference), "reference_sha256": reference_digest,
                       "reference_sample": pair[0][0], "candidate_conditions": pair[0][1],
@@ -203,7 +234,7 @@ def prepare(manifest, destination):
                       "candidate_key": {candidate_id: item[2] for candidate_id, item in zip(sides.values(), pair)}})
     report = {"version": 1, "study_id": study_id, "input_manifest_sha256": request_digest, "holdout_unit": holdout_unit,
               "conditions": conditions, "pair_counts": counts, "judgment_count": 0, "acceptance": "unmeasured",
-              "pairs": sorted(audit, key=lambda row: row["pair_id"])}
+              "evaluation_build": evaluation_build, "pairs": sorted(audit, key=lambda row: row["pair_id"])}
     presentation = {kind: {key: rule[key] for key in ("display_conditions", "presentation_mode")}
                     for kind, rule in conditions.items()}
     destination.mkdir()

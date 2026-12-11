@@ -11,6 +11,12 @@ import unittest
 
 from match_look import MEDIA, VERSIONS, prepare
 from match_look_review import pack_review, score_review
+from match_look_statistics import METHOD, analyze
+
+
+PLAN = {"method": METHOD, "confidence_level": 0.95, "resamples": 2000, "seed": 17,
+        "minimum_media_clusters": 2, "maximum_empty_fraction": 0.05}
+BUILD = {"commit": "a" * 40, "buildID": "b" * 64, "workerVersion": "c" * 64, "sourceTreeDirty": False}
 
 
 def write_json(path, value):
@@ -134,6 +140,8 @@ class MatchLookPreparationTests(unittest.TestCase):
                 evidence_path = folder / "evidence.json"
                 evidence = json.loads(evidence_path.read_bytes())
                 evidence["reference_frame_sha256"] = frame
+                if held_out:
+                    evidence["build_info"] = BUILD
                 write_json(evidence_path, evidence)
                 store = folder / "Library" / "objects" / "sha256" / frame[:2] / frame[2:4]
                 store.mkdir(parents=True)
@@ -170,6 +178,8 @@ class MatchLookPreparationTests(unittest.TestCase):
         self.assertFalse((review_root / "private-audit.json").exists())
 
     def test_score_handles_actual_display_order_medians_and_no_synthetic_acceptance(self):
+        self.study["cases"][0]["scene_type"] = "portrait"
+        self.study["conditions"]["photo"]["preference_analysis"] = PLAN
         self.prepare_pack_fixture(held_out=True)
         pack_review(self.manifest, self.output, "held_out")
         private, public, template = self.review_data()
@@ -199,10 +209,14 @@ class MatchLookPreparationTests(unittest.TestCase):
         self.assertEqual(score, score_review(self.output, list(reversed(responses))))
         self.assertEqual(score["observation_count"], 4)
         self.assertEqual(score["acceptance"], "unmeasured")
+        self.assertEqual(score["evaluation_build"], BUILD)
         photo, video = (score["media"][medium] for medium in ("photo", "video"))
         self.assertEqual(photo["comparison"]["enhanced_preference_share"], 0.75)
         self.assertEqual(photo["participants"], 2)
         self.assertEqual(photo["recording_sessions"], 1)
+        self.assertEqual(photo["preference_analysis"]["interval_status"], "insufficient_clusters")
+        self.assertEqual(photo["scene_outcomes"], [{"scene_type": "portrait", "packed_pairs": 1, "rated_pairs": 1,
+                         "observations": 2, "neither": 0, "unusable": {"baseline": 0, "enhanced": 0}}])
         self.assertEqual(photo["edit_follow_up"]["enhanced"]["approved_revisions"]["median"], 2)
         self.assertEqual(photo["edit_follow_up"]["enhanced"]["unfinished_elapsed_seconds"], [60])
         self.assertEqual(video["comparison"]["enhanced_preference_share"], 0)
@@ -227,6 +241,89 @@ class MatchLookPreparationTests(unittest.TestCase):
         file.write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "Review media changed"):
             score_review(self.output, [path])
+
+    def test_score_binds_private_threshold_and_method_before_review(self):
+        rule = self.study["conditions"]["photo"]
+        rule["preference_analysis"] = {**PLAN, "seed": True}
+        self.prepare_pack_fixture()
+        with self.assertRaisesRegex(ValueError, "nonnegative seed"):
+            pack_review(self.manifest, self.output, "development")
+        rule["preference_analysis"] = PLAN
+        write_json(self.manifest, self.study)
+        pack_review(self.manifest, self.output, "development")
+        private, public, response = self.review_data()
+        self.assertEqual(public["version"], 2)
+        self.assertNotIn("review_nonce", public)
+        self.assertNotIn("preference_analysis", public["conditions"]["photo"])
+        response.update(participant_id="synthetic-a", data_kind="synthetic")
+        path = self.root / "response.json"
+        write_json(path, response)
+        self.assertEqual(score_review(self.output, [path])["observation_count"], 0)
+        private["conditions"]["photo"]["minimum_preference_share"] = 0.99
+        write_json(self.output / "private-audit.json", private)
+        with self.assertRaisesRegex(ValueError, "Private analysis plan or candidate mapping changed"):
+            score_review(self.output, [path])
+
+    def test_held_out_analysis_requires_matching_clean_candidate_builds(self):
+        self.study["conditions"]["photo"]["preference_analysis"] = PLAN
+        self.prepare_pack_fixture(held_out=True)
+        path = self.root / "photo-enhanced" / "evidence.json"
+        evidence = json.loads(path.read_bytes())
+        write_json(path, {**evidence, "build_info": {**BUILD, "buildID": "d" * 64}})
+        with self.assertRaisesRegex(ValueError, "different recorded build"):
+            pack_review(self.manifest, self.output, "held_out")
+        write_json(path, {**evidence, "build_info": None})
+        baseline = self.root / "photo-baseline" / "evidence.json"
+        baseline_evidence = json.loads(baseline.read_bytes())
+        write_json(baseline, {**baseline_evidence, "build_info": None})
+        with self.assertRaisesRegex(ValueError, "requires a clean packaged build"):
+            pack_review(self.manifest, self.output, "held_out")
+        write_json(path, evidence)
+        write_json(baseline, baseline_evidence)
+        self.assertEqual(pack_review(self.manifest, self.output, "held_out"), 2)
+
+
+class MatchLookStatisticsTests(unittest.TestCase):
+    def setUp(self):
+        self.conditions = {"preference_analysis": PLAN, "held_out_case_target": 3,
+                           "participant_target": 3, "minimum_preference_share": 0.55}
+        self.private = {str(index): {"creator_id": f"creator-{index // 2}", "session_id": f"session-{index}"}
+                        for index in range(6)}
+
+    def row(self, participant, pair_id, choice):
+        return {"participant": str(participant), "pair_id": str(pair_id), "choice": choice,
+                "method": {"left": "enhanced", "right": "baseline"}}
+
+    def test_predeclared_interval_groups_repeated_raters_and_creator_sessions(self):
+        rows = [self.row(participant, pair, "tie" if (participant, pair) == (0, 0) else "left")
+                for participant in range(6) for pair in range(6)]
+        rows.append(self.row(20, 0, "neither"))
+        result = analyze(rows, self.private, self.conditions, "creator", True)
+        self.assertEqual(result, analyze(list(reversed(rows)), self.private, self.conditions, "creator", True))
+        self.assertEqual(result["media_clusters_contributing"], 3)
+        self.assertEqual(result["pairs_contributing"], 6)
+        self.assertEqual(result["participants_contributing"], 6)
+        self.assertEqual(result["occupied_cells"], 18)
+        self.assertEqual(result["nonempty_resamples"], PLAN["resamples"])
+        self.assertEqual(result["interval_status"], "estimated")
+        self.assertEqual(result["preference_criterion"], "met")
+        self.assertGreaterEqual(result["percentile_interval"][0], 0.55)
+        self.assertEqual(result["percentile_interval"][1], 1)
+        rehearsal = analyze(rows, self.private, self.conditions, "creator", False)
+        self.assertEqual(rehearsal["percentile_interval"], result["percentile_interval"])
+        self.assertEqual(rehearsal["preference_criterion"], "unmeasured")
+        self.assertEqual(analyze(rows, self.private, self.conditions, "source_group", False)["media_clusters_contributing"], 6)
+
+    def test_withholds_criterion_for_missing_overlap_and_degenerate_interval(self):
+        rows = [self.row(0, 0, "left"), self.row(1, 2, "right")]
+        sparse = analyze(rows, self.private, self.conditions, "creator", True)
+        self.assertEqual(sparse["interval_status"], "sparse_overlap")
+        self.assertIsNone(sparse["percentile_interval"])
+        self.assertGreater(sparse["empty_resamples"], PLAN["maximum_empty_fraction"] * PLAN["resamples"])
+        agreement = [self.row(participant, pair, "left") for participant in range(4) for pair in range(6)]
+        degenerate = analyze(agreement, self.private, self.conditions, "creator", True)
+        self.assertEqual(degenerate["interval_status"], "degenerate")
+        self.assertEqual(degenerate["preference_criterion"], "unmeasured")
 
 
 if __name__ == "__main__":

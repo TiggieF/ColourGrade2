@@ -93,7 +93,11 @@ Use the packaged `tools/themegrade smoke-reference` workflow with the same four 
       "participant_target": 6,
       "edit_budget_seconds": 90,
       "minimum_preference_share": 0.55,
-      "uncertainty_rule": "Paired interval by creator and recording session",
+      "uncertainty_rule": "Compare the lower endpoint with the declared useful preference share",
+      "preference_analysis": {
+        "method": "pigeonhole_percentile_v1", "confidence_level": 0.95,
+        "resamples": 10000, "seed": 184, "minimum_media_clusters": 6, "maximum_empty_fraction": 0.05
+      },
       "exclusion_rule": "List missing exports and technical failures by task"
     },
     "video": {
@@ -103,7 +107,11 @@ Use the packaged `tools/themegrade smoke-reference` workflow with the same four 
       "participant_target": 6,
       "edit_budget_seconds": 120,
       "minimum_preference_share": 0.55,
-      "uncertainty_rule": "Paired interval by creator and recording session",
+      "uncertainty_rule": "Compare the lower endpoint with the declared useful preference share",
+      "preference_analysis": {
+        "method": "pigeonhole_percentile_v1", "confidence_level": 0.95,
+        "resamples": 10000, "seed": 273, "minimum_media_clusters": 6, "maximum_empty_fraction": 0.05
+      },
       "exclusion_rule": "List missing exports and technical failures by task"
     }
   },
@@ -113,6 +121,7 @@ Use the packaged `tools/themegrade smoke-reference` workflow with the same four 
       "source_group": "interior-capture-group",
       "creator_id": "creator-01",
       "session_id": "capture-01",
+      "scene_type": "interior",
       "partition": "development",
       "source_kind": "photo",
       "reference_kind": "video",
@@ -126,7 +135,7 @@ Use the packaged `tools/themegrade smoke-reference` workflow with the same four 
 }
 ```
 
-Use study-specific targets and rules in place of the example. Paths are relative to the manifest or absolute. A `held_out` case needs `rights_cleared: true` to record the study owner's clearance declaration. Keep near-duplicates together in `source_group`, give each recording session one `session_id` within the creator, and use `creator` for new-creator evaluation or `source_group` otherwise. Archived smoke inputs belong to `development`.
+Use study-specific targets and rules in place of the example. Paths are relative to the manifest or absolute. A `held_out` case needs `rights_cleared: true` to record the study owner's clearance declaration. Keep near-duplicates together in `source_group`, give each recording session one `session_id` within the creator, and use `creator` for new-creator evaluation or `source_group` otherwise. Held-out cases using `preference_analysis` must come from a single clean package whose smoke receipts identify the build, commit and worker. Archived smoke inputs belong to `development`.
 
 ```sh
 .build/venv/bin/python tools/evaluation/match_look.py study.json --out .build/match-look-study
@@ -146,7 +155,11 @@ Keep each candidate's `Library` next to its `evidence.json` so the packer can re
 
 Share only `review/`. It contains the signed-off brief, original source, exact reference frame, both anonymous full exports and a response template. The presentation order in `review.json` is the starting order. Counterbalance it across participants and record the candidate ID each participant actually sees on each side. Use a pseudonym per participant. Record the preference, active comparison time and usability of both outputs. Leave the choice and associated fields blank for an unrated pair. Optional `follow_up` records the chosen `candidate_id`, `status` (`approved`, `abandoned`, `timeout` or `crash`), `elapsed_seconds` and `revisions` within the declared edit budget.
 
-The scorer verifies the hashes of the review manifest and every packaged asset before reading the observations. It summarizes preference, usability, participation and edit follow-up separately for photos and clips. Synthetic and human responses go into separate score files. Apply the predeclared uncertainty rule and coverage requirements to the actual held-out judgments before making a customer acceptance claim.
+The scorer verifies the hashes of the review manifest and every packaged asset before reading observations. A version 2 review manifest also commits to the private analysis settings and candidate mapping. It summarizes preference, usability, participation and edit follow-up separately for photos and clips, including `neither` and unusable counts per declared `scene_type`. Synthetic and human responses go into separate score files.
+
+The optional `preference_analysis` plan freezes a two-way percentile bootstrap. Each draw resamples participants independently of the media clusters and weights an observation by both multiplicities. For a creator holdout, all recording sessions from that creator belong to the same cluster. For a source-group holdout, each recorded creator/session pair forms a cluster. Each draw computes the existing conditional preference share with ties worth half and `neither` counted separately. The scorer records contributing cases, people and clusters and retains the count of empty draws. It withholds the interval when either dimension has fewer than two clusters or the empty fraction exceeds the declared maximum. [Owen's two-way bootstrap](https://projecteuclid.org/journals/annals-of-applied-statistics/volume-1/issue-2/The-pigeonhole-bootstrap/10.1214/07-AOAS122.pdf#page=1)
+
+A nondegenerate interval can satisfy the numeric preference criterion when its lower endpoint reaches the declared useful share and actual held-out human observations meet the predeclared case, participant and media-cluster targets. Synthetic and development scores leave the criterion unmeasured. Review the study design, missing and unusable results, and the media-reproduction evidence before making a customer acceptance claim. Keep the media plan, packed review and prospective thresholds with the eventual report.
 
 ## 6. Workflow and preference metrics
 

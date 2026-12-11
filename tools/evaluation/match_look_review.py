@@ -7,10 +7,12 @@ from hashlib import sha256
 import json
 import math
 from pathlib import Path
+from secrets import token_hex
 import shutil
 from tempfile import TemporaryDirectory
 
 from match_look import MEDIA, VERSIONS, digest_field, hash_file, prepare, read_json, require, text_field
+from match_look_statistics import analyze
 from metrics import distribution, pairwise
 
 
@@ -73,8 +75,10 @@ def pack_review(manifest, destination, partition):
                 copy_verified(Path(candidate["export_path"]), target / names[side], digest_field(candidate, "export_sha256"))
             cases.append({**pair, "files": {role: (relative / name).as_posix() for role, name in names.items()},
                           "reference_time": row["reference_sample"]["time"]})
-        review_manifest = {"version": 1, "study_id": audit["study_id"], "partition": partition,
-                           "conditions": sheet["conditions"], "pairs": cases}
+        audit["review_nonce"] = token_hex(32)
+        review_manifest = {"version": 2, "study_id": audit["study_id"], "partition": partition,
+                           "conditions": sheet["conditions"], "pairs": cases,
+                           "private_plan_sha256": sha256(json_bytes(audit)).hexdigest()}
         document = json_bytes(review_manifest)
         commitment = sha256(document).hexdigest()
         (review / "review.json").write_bytes(document)
@@ -102,9 +106,16 @@ def checked_review(study):
     review_dir = (study / "review").resolve()
     review, commitment = read_json(review_dir / "review.json")
     frozen = audit["review_pack"]
-    require(type(review.get("version")) is int and review["version"] == 1 and review["study_id"] == audit["study_id"] and
+    require(type(review.get("version")) is int and review["version"] in (1, 2) and review["study_id"] == audit["study_id"] and
             review["partition"] == frozen["partition"] and commitment == digest_field(frozen, "review_sha256"),
             "Review manifest does not match the frozen study.")
+    if review["version"] == 2:
+        plan = {key: value for key, value in audit.items() if key != "review_pack"}
+        require(sha256(json_bytes(plan)).hexdigest() == digest_field(review, "private_plan_sha256"),
+                "Private analysis plan or candidate mapping changed after the review was packed.")
+    else:
+        require(all("preference_analysis" not in rule for rule in audit["conditions"].values()),
+                "Preference analysis must be frozen in a version 2 review pack.")
     private = {row["pair_id"]: row for row in audit["pairs"] if row["partition"] == review["partition"]}
     pairs = {row["pair_id"]: row for row in review["pairs"]}
     require(len(pairs) == len(review["pairs"]) and pairs.keys() == private.keys(), "Review pack has different pairs.")
@@ -177,7 +188,24 @@ def read_observations(paths, study_id, commitment, pairs, private, conditions):
     return records, sorted(file_digests), kinds.pop()
 
 
-def summarize_medium(rows, packed_count, private, conditions):
+def summarize_scenes(rows, medium_pair_ids, private):
+    packed = Counter(private[pair_id].get("scene_type") for pair_id in medium_pair_ids)
+    rated = defaultdict(set)
+    observations, neither, unusable = Counter(), Counter(), Counter()
+    for row in rows:
+        pair_id = row["pair_id"]
+        scene = private[pair_id].get("scene_type")
+        rated[scene].add(pair_id)
+        observations[scene] += 1
+        neither[scene] += row["choice"] == "neither"
+        unusable.update((scene, row["method"][side]) for side in SIDES if not row["usable"][side])
+    return [{"scene_type": scene, "packed_pairs": packed[scene], "rated_pairs": len(rated[scene]),
+             "observations": observations[scene], "neither": neither[scene],
+             "unusable": {method: unusable[scene, method] for method in METHODS}}
+            for scene in sorted(packed, key=lambda name: name or "")]
+
+
+def summarize_medium(rows, medium_pair_ids, private, conditions, holdout_unit, held_out_human):
     pairs = pairwise([{"choice": row["choice"], "left_method": "A" if row["method"]["left"] == "enhanced" else "B"}
                       for row in rows])
     pairs["enhanced_wins"] = pairs.pop("A_wins")
@@ -197,7 +225,7 @@ def summarize_medium(rows, packed_count, private, conditions):
                          "approved_revisions": distribution([item["revisions"] for item in approved]),
                          "unfinished_elapsed_seconds": [item["elapsed_seconds"] for item in items if item["status"] != "approved"]}
     pair_ids = {row["pair_id"] for row in rows}
-    return {"packed_pairs": packed_count, "rated_pairs": len(pair_ids),
+    result = {"packed_pairs": len(medium_pair_ids), "rated_pairs": len(pair_ids),
             "participants": len({row["participant"] for row in rows}),
             "recording_sessions": len({(private[key]["creator_id"], private[key]["session_id"]) for key in pair_ids}),
             "held_out_case_target": conditions["held_out_case_target"], "participant_target": conditions["participant_target"],
@@ -205,7 +233,10 @@ def summarize_medium(rows, packed_count, private, conditions):
             "uncertainty_rule": conditions["uncertainty_rule"], "comparison": pairs,
             "active_seconds": distribution([row["active_seconds"] for row in rows]),
             "usability": {method: {"usable": usable[method], "reviewed": len(rows)} for method in METHODS},
-            "edit_follow_up": edits}
+            "edit_follow_up": edits, "scene_outcomes": summarize_scenes(rows, medium_pair_ids, private)}
+    if "preference_analysis" in conditions:
+        result["preference_analysis"] = analyze(rows, private, conditions, holdout_unit, held_out_human)
+    return result
 
 
 def score_review(study, paths):
@@ -215,12 +246,18 @@ def score_review(study, paths):
     by_kind = defaultdict(list)
     for row in rows:
         by_kind[row["medium"]].append(row)
+    held_out_human = bool(rows) and kind == "human" and review["partition"] == "held_out"
+    acceptance = "unmeasured"
+    if held_out_human:
+        acceptance = ("pending_customer_acceptance" if any("preference_analysis" in rule for rule in conditions.values())
+                      else "pending_uncertainty_analysis")
     return {"version": 1, "study_id": audit["study_id"], "review_sha256": commitment,
             "private_audit_sha256": audit_digest, "response_sha256": digests, "partition": review["partition"],
-            "data_kind": kind, "observation_count": len(rows),
-            "acceptance": "pending_uncertainty_analysis" if rows and kind == "human" and review["partition"] == "held_out" else "unmeasured",
-            "media": {medium: summarize_medium(by_kind[medium], sum(pair["source_kind"] == medium for pair in pairs.values()),
-                                               private, conditions[medium]) for medium in MEDIA}}
+            "data_kind": kind, "observation_count": len(rows), "evaluation_build": audit.get("evaluation_build"),
+            "acceptance": acceptance,
+            "media": {medium: summarize_medium(by_kind[medium], {key for key, pair in pairs.items() if pair["source_kind"] == medium},
+                                               private, conditions[medium], audit["holdout_unit"], held_out_human)
+                      for medium in MEDIA}}
 
 
 def main():

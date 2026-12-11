@@ -21,6 +21,9 @@ enum ReferenceMatchVerification {
                     throw ContractError.invalid("Use an empty output folder.")
                 }
                 let version: ReferenceFitVersion = args.count == 8 ? .enhanced : .baseline
+                let buildInfo = try Bundle.main.url(forResource: "BuildInfo", withExtension: "json").map {
+                    try CanonicalJSON.decode(JSONValue.self, from: Data(contentsOf: $0))
+                } ?? .null
                 let sources = [("photo", URL(fileURLWithPath: args[3])), ("video", URL(fileURLWithPath: args[5]))]
                 let references = [("photo", URL(fileURLWithPath: args[4])), ("video", URL(fileURLWithPath: args[6]))]
                 for (sourceKind, source) in sources {
@@ -28,14 +31,15 @@ enum ReferenceMatchVerification {
                         let caseRoot = root.appending(path: "\(sourceKind)-with-\(referenceKind)")
                         try FileManager.default.createDirectory(at: caseRoot, withIntermediateDirectories: false)
                         try await verify(root: caseRoot, source: source, isVideo: sourceKind == "video",
-                                         reference: reference, videoReference: referenceKind == "video", version: version)
+                                         reference: reference, videoReference: referenceKind == "video",
+                                         version: version, buildInfo: buildInfo)
                     }
                 }
                 if version == .enhanced {
                     let shots = root.appending(path: "video-selected-shots")
                     try FileManager.default.createDirectory(at: shots, withIntermediateDirectories: false)
                     try await verify(root: shots, source: sources[1].1, isVideo: true, reference: references[0].1,
-                                     videoReference: false, version: version, multipleShots: true)
+                                     videoReference: false, version: version, buildInfo: buildInfo, multipleShots: true)
                 }
                 print("Verified four reference match exports at \(root.path)")
                 exit(EXIT_SUCCESS)
@@ -49,7 +53,8 @@ enum ReferenceMatchVerification {
     }
 
     private static func verify(root: URL, source: URL, isVideo: Bool, reference: URL,
-                               videoReference: Bool, version: ReferenceFitVersion, multipleShots: Bool = false) async throws {
+                               videoReference: Bool, version: ReferenceFitVersion, buildInfo: JSONValue,
+                               multipleShots: Bool = false) async throws {
         let sourceDigest = try VideoMedia.sourceIdentity(source).digest
         let referenceDigest = try VideoMedia.sourceIdentity(reference).digest
         let library = root.appending(path: "Library")
@@ -243,7 +248,7 @@ enum ReferenceMatchVerification {
         }
         try recipeData.write(to: root.appending(path: "recipe.json"))
         let evidence = try CanonicalJSON.encode(JSONValue.object([
-            "fit_version": .string(version.rawValue), "source_sha256": .string(sourceDigest),
+            "build_info": buildInfo, "fit_version": .string(version.rawValue), "source_sha256": .string(sourceDigest),
             "reference_sha256": .string(referenceDigest), "reference_frame_sha256": .string(selected.imageDigest),
             "reference_time": try CanonicalJSON.value(referenceTime),
             "grade": .uuid(gradeID), "recipe_sha256": .string(ContentDigest.sha256(recipeData)),
