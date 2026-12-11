@@ -1,6 +1,6 @@
 # TG-071 release readiness audit
 
-**G-P4 remains open.** This is the preparation record for TG-071. The source audit starts at integration commit `3a0cc91`. This audit includes clean ad hoc development builds through `6933212`, tested on the M2 Pro Mac14,9 with 16 GiB, macOS 27.0.1 (26A434). Release acceptance requires the environments and evidence in the [test catalogue](spec/14_QUALITY_AND_TEST_PLAN.md) and [gate definitions](spec/23_RELEASE_GATES.md).
+**G-P4 remains open.** This is the preparation record for TG-071. The source audit starts at integration commit `3a0cc91`. This audit includes clean ad hoc development builds through `946b38e`, tested on the M2 Pro Mac14,9 with 16 GiB, macOS 27.0.1 (26A434). Release acceptance requires the environments and evidence in the [test catalogue](spec/14_QUALITY_AND_TEST_PLAN.md) and [gate definitions](spec/23_RELEASE_GATES.md).
 
 The latest clean package passed automated bundle transfer, PNG16 regional replay, editor interchange, LUT and distribution inventory checks. The earlier Match Look and LUT recovery checkpoint records the publication fault results. [Clean-package checkpoint](development-evidence.md#clean-package-automated-release-checkpoint) · [Match Look and LUT recovery](development-evidence.md#automated-match-look-and-lut-recovery-on-11-december-2026)
 
@@ -21,6 +21,7 @@ The raw paths are relative to the primary integration checkout `.worktrees/colou
 | I | Integration at `9cd09f1`. 116 selected Swift cases and 40 worker tests passed. The tracking-enabled ad hoc package passed strict signature and detached integrity checks, still replay, diagnostics and rotated VFR tracking through final export. The isolated native window verified theme detail/filtering and project removal confirmation. [Integrated checkpoint](development-evidence.md#integrated-preview-reuse-and-confirmed-project-removal) |
 | J | Clean integration at `6f9a2af`. 151 XCTest, 49 Swift Testing and 53 worker tests passed. All four Match Look pairings, same-host bundle relocation, stand-alone ProRes, the returned Final Cut XML, independent LUT evaluation and package integrity passed. [Automated checkpoint](development-evidence.md#clean-package-automated-release-checkpoint) |
 | K | Clean integration at `6933212`. The native pressure check reduced Fit and playback resolution, stopped optional shot detection and produced the same full-size ProRes frames and timing under both policies. The shot matcher preserved an authored animation. Static audits verified exact local load and notice bytes for both development packaging profiles. [Automated pressure and matching checkpoint](development-evidence.md#automated-memory-pressure-and-animated-shot-protection) |
+| L | Clean integration at `946b38e`. Two fresh runs verified recovery from metadata changes during paused decode, exact saved pixels and rejection of changed source bytes. The same package passed the pressure and static distribution checks and all 200 native tests. [Linked-video recovery evidence](development-evidence.md#verified-linked-video-recovery-after-metadata-changes) |
 
 ## Functional requirements
 
