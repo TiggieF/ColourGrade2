@@ -126,7 +126,9 @@ def verify(app, fixture, trial):
     subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True, timeout=60)
     original_app_digest = digest(executable(app))
     build = json.loads((app / "Contents/Resources/BuildInfo.json").read_bytes())
-    require(build["buildID"] == original_app_digest, "The sender executable differs from its recorded build.")
+    provenance = Path(__file__).resolve().with_name("package-provenance.py")
+    catalogue = trial / "package-checksums.json"
+    subprocess.run([sys.executable, provenance, "checksums", app, catalogue], check=True, timeout=60)
     prepared = trial / "Rotated Source With PCM.mov"
     subprocess.run([
         "ffmpeg", "-nostdin", "-v", "error", "-i", str(fixture), "-f", "lavfi", "-i",
@@ -146,12 +148,13 @@ def verify(app, fixture, trial):
     copied_app = receiver / "ThemeGrade.app"
     subprocess.run(["ditto", "--norsrc", "--noextattr", app, copied_app], check=True, timeout=120)
     subprocess.run(["codesign", "--verify", "--deep", "--strict", copied_app], check=True, timeout=60)
-    require(digest(executable(copied_app)) == original_app_digest, "The relocated executable differs from the sender.")
+    subprocess.run([sys.executable, provenance, "verify-bytes", copied_app, catalogue], check=True, timeout=60)
     invoke(copied_app, trial, "receiver", "--verify-video-tracking", receiver, "--replay-portable-video-transfer")
     require(digest(original) == digest(prepared), "The recipient modified the relocated source.")
 
     return {"test_id": "T-DATA-07", "scope": "same-host tracked video transfer", "build": build,
-            "executable_sha256": original_app_digest, "linked_relink": "wrong digest refused; relocated original accepted",
+            "executable_sha256": original_app_digest, "package_catalogue_sha256": digest(catalogue),
+            "linked_relink": "wrong digest refused; relocated original accepted",
             **compare(original, [sender / "Author.mov", receiver / "Included.mov", receiver / "Linked.mov"])}
 
 
