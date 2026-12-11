@@ -185,6 +185,89 @@ class PackageProvenanceTests(unittest.TestCase):
             self.assertEqual(signed.read_bytes(), original)
             self.assertEqual(bytecode.read_bytes(), b"\xA7\x0D\x0D\x0A" + bytes(16))
 
+    def test_release_preflight_checks_clean_source_and_exact_installed_identity(self):
+        root = Path("/source")
+        with self.assertRaisesRegex(ValueError, "Developer ID Application certificate"):
+            PROVENANCE.developer_id("Developer ID Application", "THEME12345")
+        identity = PROVENANCE.developer_id("a" * 40, "THEME12345")
+        install = f'  1) {"A" * 40} "Developer ID Application: Example Team (THEME12345)"\n  1 valid identities found'
+        with patch.object(PROVENANCE, "tool_output", side_effect=["", "b" * 40, install]) as command:
+            self.assertEqual(PROVENANCE.release_preflight(root, "release", identity), "b" * 40)
+            self.assertEqual(command.call_args.args, ("/usr/bin/security", "find-identity", "-p", "codesigning", "-v"))
+        for wrong in (install.replace("THEME12345", "THEME67890"),
+                      install.replace("Developer ID Application", "Apple Development"),
+                      install.replace("A" * 40, "C" * 40)):
+            with self.subTest(wrong=wrong), patch.object(PROVENANCE, "tool_output", side_effect=["", "b" * 40, wrong]):
+                with self.assertRaisesRegex(ValueError, "identity for that Team ID is unavailable"):
+                    PROVENANCE.release_preflight(root, "release", identity)
+        with patch.object(PROVENANCE, "tool_output", return_value=" M Package.swift") as command:
+            with self.assertRaisesRegex(ValueError, "clean source checkout"):
+                PROVENANCE.release_preflight(root, "release", identity)
+            self.assertEqual(command.call_count, 1)
+        with self.assertRaisesRegex(ValueError, "release build configuration"):
+            PROVENANCE.release_preflight(root, "debug", identity)
+        with patch.object(PROVENANCE, "tool_output", side_effect=["", "b" * 40]):
+            with self.assertRaisesRegex(ValueError, "source commit changed"):
+                PROVENANCE.clean_release_head(root, "release", "c" * 40)
+
+    def test_developer_id_signing_uses_timestamp_and_executable_entitlements_only(self):
+        identity = PROVENANCE.developer_id("a" * 40, "THEME12345")
+        with patch.object(PROVENANCE.subprocess, "run") as command:
+            PROVENANCE.sign_developer_code(Path("/app/leaf.dylib"), identity, identifier="test.leaf")
+            self.assertEqual(command.call_args.args[0], [PROVENANCE.CODESIGN, "--force", "--sign", "A" * 40,
+                             "--timestamp", "--identifier", "test.leaf", "/app/leaf.dylib"])
+            PROVENANCE.sign_developer_code(Path("/app/python"), identity, executable=True,
+                                          entitlements=Path("/repo/Python.entitlements"), identifier="test.python")
+            self.assertEqual(command.call_args.args[0], [PROVENANCE.CODESIGN, "--force", "--sign", "A" * 40,
+                             "--timestamp", "--options", "runtime", "--entitlements", "/repo/Python.entitlements",
+                             "--identifier", "test.python", "/app/python"])
+
+    def test_release_verification_requires_trust_and_checks_every_signed_slice(self):
+        identity = PROVENANCE.developer_id("a" * 40, "THEME12345")
+        good = {"adHoc": False, "developerID": True, "teamID": "THEME12345", "secureTimestampListed": True,
+                "hardenedRuntime": True}
+        target = Path("/app/python")
+        for alternative in ({"teamID": "THEME67890"}, {"secureTimestampListed": False},
+                            {"hardenedRuntime": False}, {"developerID": False}, {"adHoc": True}):
+            with self.subTest(alternative=alternative), patch.object(PROVENANCE.subprocess, "run") as required, \
+                    patch.object(PROVENANCE, "tool_output", return_value="arm64 x86_64"), \
+                    patch.object(PROVENANCE, "mach_o_types", return_value={"EXECUTE"}), \
+                    patch.object(PROVENANCE, "read_code_signature",
+                                 side_effect=[(good, {}), ({**good, **alternative}, {})]) as displayed:
+                with self.assertRaisesRegex(ValueError, "x86_64"):
+                    PROVENANCE.verify_developer_code(target, identity, {}, executable=True)
+                self.assertEqual([call.args for call in displayed.call_args_list], [(target, "arm64"), (target, "x86_64")])
+                invocation = required.call_args.args[0]
+                self.assertIn("--all-architectures", invocation)
+                requirement = invocation[invocation.index("--test-requirement") + 1]
+                for term in ("anchor apple generic", "100.6.2.6", "100.6.1.13", "THEME12345", "A" * 40):
+                    self.assertIn(term, requirement)
+        with patch.object(PROVENANCE.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "codesign")), \
+                patch.object(PROVENANCE, "read_code_signature") as displayed:
+            with self.assertRaises(subprocess.CalledProcessError):
+                PROVENANCE.verify_developer_code(target, identity, {}, executable=True)
+            displayed.assert_not_called()
+
+    def test_release_manifest_and_explicit_identity_are_bound(self):
+        identity = PROVENANCE.developer_id("a" * 40, "THEME12345")
+        manifest = {
+            "format": "themegrade-release-package-1", "toolchain": {"configuration": "release"},
+            "build": {"sourceTreeDirty": False},
+            "signing": {"type": PROVENANCE.DEVELOPER_ID_PROFILE, "certificateSHA1": "A" * 40, "teamID": "THEME12345"},
+        }
+        self.assertEqual(PROVENANCE.manifest_developer_id(manifest), identity)
+        with patch.object(PROVENANCE, "verify_manifest", return_value=manifest), \
+                patch.object(PROVENANCE, "sign_developer_code") as signer:
+            other = PROVENANCE.developer_id("b" * 40, "THEME12345")
+            with self.assertRaisesRegex(ValueError, "differs from the staged release manifest"):
+                PROVENANCE.sign_release_app(Path("/app"), other)
+            with self.assertRaisesRegex(ValueError, "detached checksum catalogue"):
+                PROVENANCE.verify_package(Path("/app"), None)
+            signer.assert_not_called()
+        manifest["build"]["sourceTreeDirty"] = True
+        with self.assertRaisesRegex(ValueError, "clean Developer ID release"):
+            PROVENANCE.manifest_developer_id(manifest)
+
     def test_sbom_verifies_catalogue_bound_components_and_native_files(self):
         main = PROVENANCE.MAIN_EXECUTABLE
         numpy = "Contents/Resources/numpy"

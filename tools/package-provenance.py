@@ -5,6 +5,7 @@ import csv
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import email
+from graphlib import CycleError, TopologicalSorter
 import hashlib
 import importlib.metadata
 import json
@@ -17,6 +18,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from typing import NamedTuple
 from urllib.parse import quote
 from uuid import NAMESPACE_URL, uuid5
 import zipfile
@@ -28,7 +30,8 @@ CAPABILITY_PATH = "Contents/Resources/NativeCapabilities.json"
 ANALYSIS_HOST = "Contents/XPCServices/AnalysisHost.xpc"
 ANALYSIS_RESOURCES = f"{ANALYSIS_HOST}/Contents/Resources"
 ANALYSIS_EXECUTABLE = f"{ANALYSIS_HOST}/Contents/MacOS/AnalysisHost"
-ANALYSIS_PYTHON = f"{ANALYSIS_RESOURCES}/Python/bin/python3.11"
+PYTHON_RUNTIME = f"{ANALYSIS_RESOURCES}/Python"
+ANALYSIS_PYTHON = f"{PYTHON_RUNTIME}/bin/python3.11"
 ANALYSIS_DEPENDENCIES = f"{ANALYSIS_RESOURCES}/AnalysisDependencies"
 WORKER_PACKAGE_PATH = f"{ANALYSIS_RESOURCES}/Analysis/themegrade_worker"
 WORKER_SOURCE_PATH = "services/analysis/themegrade_worker"
@@ -38,6 +41,40 @@ MACH_O_MAGIC = {bytes.fromhex(value) for value in (
     "feedface", "cefaedfe", "feedfacf", "cffaedfe", "cafebabe", "bebafeca", "cafebabf", "bfbafeca",
 )}
 CODESIGN = "/usr/bin/codesign"
+ENTRY_POINTS = {MAIN_EXECUTABLE, ANALYSIS_EXECUTABLE, ANALYSIS_PYTHON}
+DEVELOPER_ID_PROFILE = "developer-id-application"
+
+
+class DeveloperID(NamedTuple):
+    certificate_sha1: str
+    team_id: str
+
+
+def developer_id(certificate_sha1, team_id):
+    if not re.fullmatch("[A-Fa-f0-9]{40}", certificate_sha1) or not re.fullmatch("[A-Z0-9]{10}", team_id):
+        raise ValueError("Supply the Developer ID Application certificate's 40-digit SHA-1 and 10-character Team ID")
+    return DeveloperID(certificate_sha1.upper(), team_id)
+
+
+def clean_release_head(root, configuration, expected=None):
+    if configuration != "release":
+        raise ValueError("Developer ID packaging requires the release build configuration")
+    if tool_output("git", "-C", str(root), "status", "--porcelain", "--untracked-files=all"):
+        raise ValueError("Developer ID packaging requires a clean source checkout")
+    commit = tool_output("git", "-C", str(root), "rev-parse", "HEAD")
+    if expected is not None and commit != expected:
+        raise ValueError("The source commit changed during Developer ID packaging")
+    return commit
+
+
+def release_preflight(root, configuration, identity):
+    commit = clean_release_head(root, configuration)
+    identities = tool_output("/usr/bin/security", "find-identity", "-p", "codesigning", "-v")
+    found = re.findall(r'^\s*\d+\)\s+([A-Fa-f0-9]{40})\s+"Developer ID Application: .+ \(([A-Z0-9]{10})\)"\s*$',
+                       identities, re.M)
+    if (identity.certificate_sha1, identity.team_id) not in {(value.upper(), team) for value, team in found}:
+        raise ValueError("The requested valid Developer ID Application identity for that Team ID is unavailable")
+    return commit
 
 
 def sha256(path):
@@ -247,17 +284,32 @@ def linked_libraries(app, path):
     return [line.strip() for line in output.splitlines()[first_load:]]
 
 
+def mach_o_types(path):
+    header = tool_output("/usr/bin/otool", "-arch", "all", "-hv", str(path))
+    return set(re.findall(r"(?m)^MH_MAGIC\S*\s+\S+\s+\S+\s+\S+\s+(\S+)", header))
+
+
 def strict_native_signature(path):
     result = subprocess.run([CODESIGN, "--verify", "--strict", "--all-architectures", str(path)],
                             check=False, capture_output=True)
     return result.returncode == 0
 
 
+def sign_developer_code(path, identity, *, executable=False, entitlements=None, identifier=None):
+    arguments = [CODESIGN, "--force", "--sign", identity.certificate_sha1, "--timestamp"]
+    if executable:
+        arguments.extend(["--options", "runtime"])
+    if entitlements is not None:
+        arguments.extend(["--entitlements", str(entitlements)])
+    if identifier is not None:
+        arguments.extend(["--identifier", identifier])
+    subprocess.run([*arguments, str(path)], check=True)
+
+
 def sign_missing_leaf_signatures(app, files, verified_wheels):
     roots = tuple(f"{ANALYSIS_DEPENDENCIES}/{name}/" for name in verified_wheels)
-    entry_points = {MAIN_EXECUTABLE, ANALYSIS_EXECUTABLE, ANALYSIS_PYTHON}
     changed = {}
-    for relative in sorted(set(mach_o_files(app, files)) - entry_points):
+    for relative in sorted(set(mach_o_files(app, files)) - ENTRY_POINTS):
         path = app / relative
         if strict_native_signature(path):
             continue
@@ -270,13 +322,46 @@ def sign_missing_leaf_signatures(app, files, verified_wheels):
     return changed
 
 
-def seal_analysis_host(app, root):
+def sign_release_leaves(app, files, runtime, verified_wheels, identity):
+    leaves = sorted(set(mach_o_files(app, files)) - ENTRY_POINTS)
+    wheel_roots = tuple(f"{ANALYSIS_DEPENDENCIES}/{name}/" for name in verified_wheels)
+    for relative in leaves:
+        if relative.startswith(PYTHON_RUNTIME + "/"):
+            original = runtime / relative.removeprefix(PYTHON_RUNTIME + "/")
+            if sha256(original) != files[relative]["sha256"]:
+                raise ValueError(f"Staged CPython code differs from the pinned runtime: {relative}")
+        elif not relative.startswith(wheel_roots):
+            raise ValueError(f"Unrecorded nested release code: {relative}")
+        types = mach_o_types(app / relative)
+        if not types or types - {"DYLIB", "BUNDLE"}:
+            raise ValueError(f"Unexpected nested release executable: {relative}")
+    loads = bundled_native_loads(app, {path: linked_libraries(app, path) for path in leaves}, files)
+    graph = {path: sorted({entry["path"] for entry in loads.get(path, {}).values()}) for path in leaves}
+    try:
+        ordered = list(TopologicalSorter(graph).static_order())
+    except CycleError as error:
+        raise ValueError("The native library dependency graph has a signing-order cycle") from error
+    changed = {}
+    for relative in ordered:
+        path = app / relative
+        identifier = hashlib.sha256(relative.encode()).hexdigest()[:24]
+        sign_developer_code(path, identity, identifier=f"local.themegrade.library.{identifier}")
+        changed[relative] = {"inputSHA256": files[relative]["sha256"], "packagedSHA256": sha256(path)}
+    return changed
+
+
+def seal_analysis_host(app, root, identity=None):
     entitlements = root / "apps/macos/AnalysisHost"
     for relative, profile in ((ANALYSIS_PYTHON, "Python.entitlements"),
                               (ANALYSIS_HOST, "AnalysisHost.entitlements")):
         path = app / relative
-        subprocess.run([CODESIGN, "--force", "--sign", "-", "--entitlements", str(entitlements / profile),
-                        str(path)], check=True)
+        if identity is None:
+            subprocess.run([CODESIGN, "--force", "--sign", "-", "--entitlements", str(entitlements / profile),
+                            str(path)], check=True)
+        else:
+            identifier = "local.themegrade.AnalysisHost.python" if relative == ANALYSIS_PYTHON else None
+            sign_developer_code(path, identity, executable=True, entitlements=entitlements / profile,
+                                identifier=identifier)
         if not strict_native_signature(path):
             raise ValueError(f"Strict nested signature verification failed: {relative}")
 
@@ -290,10 +375,10 @@ def component(category, role, owner, upstream, version, paths, license_id, notic
             "redistribution": {"status": "pending", "reason": pending}, "provenance": provenance}
 
 
-def embedded_manifest(app, root, runtime, configuration, tracking):
+def embedded_manifest(app, root, runtime, configuration, tracking, identity=None):
     pins = json.loads((root / "tools/package-dependencies.json").read_bytes())
     resources = "Contents/Resources"
-    python = f"{ANALYSIS_RESOURCES}/Python"
+    python = PYTHON_RUNTIME
     sample = f"{resources}/Fixtures/tagged_srgb_2x2.png"
     build = json.loads((app / resources / "BuildInfo.json").read_bytes())
     capabilities_file = f"{resources}/NativeCapabilities.json"
@@ -301,6 +386,10 @@ def embedded_manifest(app, root, runtime, configuration, tracking):
     if (capabilities["buildID"] != build["buildID"] or capabilities["commit"] != build["commit"]
             or sha256(app / MAIN_EXECUTABLE) != build["buildID"]):
         raise ValueError("Capability snapshot differs from the staged native build")
+    if identity is not None:
+        clean_release_head(root, configuration, build["commit"])
+        if build["sourceTreeDirty"]:
+            raise ValueError("The staged build was made from a dirty source checkout")
 
     downloads = root / ".build/downloads"
     archive = sqlite_inputs(root, pins["sqlite"])
@@ -319,9 +408,24 @@ def embedded_manifest(app, root, runtime, configuration, tracking):
         name: wheel_evidence(app / ANALYSIS_DEPENDENCIES, name, pins["wheels"][name], lock, downloads)
         for name in installed_wheels
     }
+    python_pin = pins["cpython"]
+    runtime_bin = runtime / "bin/python3.11"
+    runtime_library = "lib/libpython3.11.dylib"
+    unpacked = inventory(app, MANIFEST_EXCLUSIONS)
+    archive_executable = sha256(runtime_bin)
+    archive_library = sha256(runtime / runtime_library)
+    runtime_archive = cpython_archive(root, python_pin)
+    if (archive_executable != python_pin["archiveExecutableSHA256"]
+            or unpacked[ANALYSIS_PYTHON]["sha256"] != archive_executable
+            or archive_library != python_pin["archiveLibrarySHA256"]
+            or unpacked[f"{python}/{runtime_library}"]["sha256"] != archive_library):
+        raise ValueError("Staged or bundled CPython code differs from the pinned archive members")
     # Verify pristine wheel bytes before sealing the nested helper and inventorying the signed package.
-    leaf_signing = sign_missing_leaf_signatures(app, inventory(app, MANIFEST_EXCLUSIONS), wheel_inputs)
-    seal_analysis_host(app, root)
+    if identity is None:
+        leaf_signing = sign_missing_leaf_signatures(app, unpacked, wheel_inputs)
+    else:
+        leaf_signing = sign_release_leaves(app, unpacked, runtime, wheel_inputs, identity)
+    seal_analysis_host(app, root, identity)
     files = inventory(app, MANIFEST_EXCLUSIONS)
 
     project_notice = "Project owner release terms are pending."
@@ -355,15 +459,6 @@ def embedded_manifest(app, root, runtime, configuration, tracking):
                                        "Owner permission for redistributing the generated sample is pending."),
     }
 
-    python_pin = pins["cpython"]
-    runtime_bin = runtime / "bin/python3.11"
-    runtime_library = "lib/libpython3.11.dylib"
-    if sha256(runtime_bin) != python_pin["archiveExecutableSHA256"]:
-        raise ValueError("Staged CPython executable differs from the pinned archive member")
-    library_digest = sha256(runtime / runtime_library)
-    if (library_digest != python_pin["archiveLibrarySHA256"]
-            or files[f"{python}/{runtime_library}"]["sha256"] != library_digest):
-        raise ValueError("Staged or bundled CPython library differs from the pinned archive member")
     runtime_probe = tool_output(str(runtime_bin), "-I", "-B", "-c",
                                 "import json, platform, pyexpat, sqlite3, ssl, sys, zlib; "
                                 "print(json.dumps(dict(version=platform.python_version(), build=sys.version, "
@@ -378,13 +473,16 @@ def embedded_manifest(app, root, runtime, configuration, tracking):
         "https://github.com/astral-sh/python-build-standalone", python_pin["version"], [python],
         "PSF-2.0 with additional component terms", license_paths(files, python),
         {"revision": python_pin["revision"],
-         "archive": {"url": python_pin["url"], "sha256": sha256(cpython_archive(root, python_pin)),
+         "archive": {"url": python_pin["url"], "sha256": sha256(runtime_archive),
                      "status": "verified-retained-archive"},
-         "archiveExecutableSHA256": sha256(runtime_bin), "archiveLibrarySHA256": library_digest,
-         "packagedExecutableSHA256": files[ANALYSIS_PYTHON]["sha256"], "localRuntime": observed,
+         "archiveExecutableSHA256": archive_executable, "archiveLibrarySHA256": archive_library,
+         "packagedExecutableSHA256": files[ANALYSIS_PYTHON]["sha256"],
+         "packagedLibrarySHA256": files[f"{python}/{runtime_library}"]["sha256"], "localRuntime": observed,
          "sourceURL": f"https://github.com/python/cpython/tree/v{python_pin['version']}"},
         "Full runtime component terms are pending.",
-        ["bytecode cache removal", "ad-hoc signing of python3.11 with inherited sandbox entitlements"])
+        ["bytecode cache removal",
+         ("ad-hoc" if identity is None else "Developer ID Application")
+         + " signing of python3.11 with inherited sandbox entitlements"])
     std_site = app / python / "lib/python3.11/site-packages"
     for dist in sorted(std_site.glob("*.dist-info")):
         metadata = email.message_from_bytes((dist / "METADATA").read_bytes())
@@ -421,9 +519,16 @@ def embedded_manifest(app, root, runtime, configuration, tracking):
                 raise ValueError(f"Declared package path missing from staged inventory: {path}")
     mach_o = [MAIN_EXECUTABLE, *mach_o_files(app, files)]
     native_loads = {path: linked_libraries(app, path) for path in mach_o}
+    signing = {"type": "ad-hoc-development", "nativeLeafSigning": leaf_signing,
+               "analysisHostEntitlementsSHA256": sha256(root / "apps/macos/AnalysisHost/AnalysisHost.entitlements"),
+               "pythonEntitlementsSHA256": sha256(root / "apps/macos/AnalysisHost/Python.entitlements")}
+    stage = "development"
+    if identity is not None:
+        stage = "release"
+        signing.update(type=DEVELOPER_ID_PROFILE, certificateSHA1=identity.certificate_sha1, teamID=identity.team_id)
     return {
-        "format": "themegrade-development-package-1",
-        "profile": "development-tracking" if tracking else "development-core",
+        "format": f"themegrade-{stage}-package-1",
+        "profile": f"{stage}-{'tracking' if tracking else 'core'}",
         "generatedUTC": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "target": {"architecture": "arm64", "minimumMacOS": os.environ["MACOSX_DEPLOYMENT_TARGET"]},
         "toolchain": {"configuration": configuration, "Xcode": tool_output("xcodebuild", "-version"),
@@ -433,10 +538,7 @@ def embedded_manifest(app, root, runtime, configuration, tracking):
                       "buildOS": tool_output("sw_vers"),
                       "swiftPackageManifestSHA256": sha256(root / "Package.swift"),
                       "developmentLockSHA256": sha256(root / "tools/dev-requirements.lock")},
-        "signing": {"type": "ad-hoc-development",
-                    "nativeLeafSigning": leaf_signing,
-                    "analysisHostEntitlementsSHA256": sha256(root / "apps/macos/AnalysisHost/AnalysisHost.entitlements"),
-                    "pythonEntitlementsSHA256": sha256(root / "apps/macos/AnalysisHost/Python.entitlements")},
+        "signing": signing,
         "build": build,
         "capabilities": {"path": capabilities_file, "schemaVersions": capabilities["schemaVersions"],
                          "databaseSchemaVersion": capabilities["databaseSchemaVersion"],
@@ -459,10 +561,29 @@ def embedded_manifest(app, root, runtime, configuration, tracking):
 
 def verify_manifest(app):
     manifest = json.loads((app / MANIFEST_PATH).read_bytes())
-    if manifest["format"] != "themegrade-development-package-1":
+    if manifest["format"] not in {"themegrade-development-package-1", "themegrade-release-package-1"}:
         raise ValueError("Unsupported package manifest format")
+    manifest_developer_id(manifest)
     compare_files(inventory(app, MANIFEST_EXCLUSIONS), manifest["bundleFiles"])
     return manifest
+
+
+def manifest_developer_id(manifest):
+    signing = manifest["signing"]
+    if manifest["format"] == "themegrade-development-package-1":
+        if signing["type"] != "ad-hoc-development":
+            raise ValueError("Unexpected signing profile for a development package")
+        return None
+    if (manifest["format"] != "themegrade-release-package-1" or signing["type"] != DEVELOPER_ID_PROFILE
+            or manifest["toolchain"]["configuration"] != "release" or manifest["build"]["sourceTreeDirty"] is not False):
+        raise ValueError("Expected a clean Developer ID release package manifest")
+    return developer_id(signing["certificateSHA1"], signing["teamID"])
+
+
+def sign_release_app(app, identity):
+    if manifest_developer_id(verify_manifest(app)) != identity:
+        raise ValueError("The requested identity differs from the staged release manifest")
+    sign_developer_code(app, identity, executable=True)
 
 
 def mach_o_files(app, files):
@@ -643,35 +764,67 @@ def verify_native_capabilities(app, manifest, info):
             **declarations}
 
 
+def read_code_signature(path, architecture=None):
+    selection = [] if architecture is None else ["--architecture", architecture]
+    details = subprocess.run([CODESIGN, "--display", *selection, "--verbose=4", str(path)],
+                             check=True, capture_output=True, text=True).stderr
+    lines = details.splitlines()
+    fields = dict(line.split("=", 1) for line in lines if "=" in line)
+    flags = next((re.search(r"flags=\w+\(([^)]*)\)", line) for line in lines
+                  if line.startswith("CodeDirectory ")), None)
+    entitlements = subprocess.run([CODESIGN, "--display", *selection, "--entitlements", "-", "--xml", str(path)],
+                                  check=True, capture_output=True).stdout
+    return ({
+        "identifier": fields["Identifier"], "adHoc": fields.get("Signature") == "adhoc",
+        "developerID": any(line.startswith("Authority=Developer ID Application:") for line in lines),
+        "hardenedRuntime": flags is not None and "runtime" in flags[1].split(","),
+        "secureTimestampListed": bool(fields.get("Timestamp")), "teamID": fields.get("TeamIdentifier"),
+    }, plistlib.loads(entitlements) if entitlements else {})
+
+
+def developer_id_requirement(identity):
+    return ("=anchor apple generic"
+            " and certificate 1[field.1.2.840.113635.100.6.2.6] exists"
+            " and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+            f' and certificate leaf[subject.OU] = "{identity.team_id}"'
+            f' and certificate leaf = H"{identity.certificate_sha1}"')
+
+
+def verify_developer_code(path, identity, required_entitlements, *, executable):
+    subprocess.run([CODESIGN, "--verify", "--strict", "--all-architectures",
+                    "--test-requirement", developer_id_requirement(identity), str(path)], check=True)
+    architectures = tool_output("/usr/bin/lipo", "-archs", str(path)).split()
+    if not architectures or len(set(architectures)) != len(architectures):
+        raise ValueError(f"Unavailable Mach-O architectures for {path.name}")
+    types = mach_o_types(path)
+    if not types or types - ({"EXECUTE"} if executable else {"DYLIB", "BUNDLE"}):
+        raise ValueError(f"Unexpected release Mach-O file type for {path.name}")
+    for architecture in architectures:
+        signature, actual = read_code_signature(path, architecture)
+        if (signature["adHoc"] or not signature["developerID"] or signature["teamID"] != identity.team_id
+                or not signature["secureTimestampListed"] or (executable and not signature["hardenedRuntime"])
+                or actual != required_entitlements):
+            raise ValueError(f"Developer ID signature requirements failed for {path.name} ({architecture})")
+    return architectures
+
+
 def distribution_audit(app, catalog):
     manifest = verify_manifest(app)
+    identity = manifest_developer_id(manifest)
     files, catalogue_digest = verify_checksums(app, catalog)
     subprocess.run([CODESIGN, "--verify", "--deep", "--strict", str(app)], check=True)
     helper = app / ANALYSIS_HOST
     interpreter = app / ANALYSIS_PYTHON
     sandbox = "com.apple.security.app-sandbox"
     inherit = "com.apple.security.inherit"
-    expected_entitlements = {"helper": {sandbox: True}, "python": {sandbox: True, inherit: True}}
+    allowed_entitlements = {ANALYSIS_EXECUTABLE: {sandbox: True}, ANALYSIS_PYTHON: {sandbox: True, inherit: True}}
     signatures = {}
-    for label, target in (("app", app), ("helper", helper), ("python", interpreter)):
-        details = subprocess.run([CODESIGN, "--display", "--verbose=4", str(target)],
-                                 check=True, capture_output=True, text=True).stderr
-        lines = details.splitlines()
-        fields = dict(line.split("=", 1) for line in lines if "=" in line)
-        flags = next((line.partition(" flags=")[2].split(" hashes=", 1)[0]
-                      for line in lines if line.startswith("CodeDirectory ")), "")
-        entitlements = subprocess.run([CODESIGN, "--display", "--entitlements", "-", "--xml", str(target)],
-                                      check=True, capture_output=True).stdout
-        actual = plistlib.loads(entitlements) if entitlements else {}
-        required = expected_entitlements.get(label)
-        if required is not None and actual != required:
+    for label, target, executable in (("app", app, MAIN_EXECUTABLE), ("helper", helper, ANALYSIS_EXECUTABLE),
+                                      ("python", interpreter, ANALYSIS_PYTHON)):
+        record, actual = read_code_signature(target)
+        if (executable != MAIN_EXECUTABLE or identity is not None) and actual != allowed_entitlements.get(executable, {}):
             raise ValueError(f"The {label} entitlements differ from the audited sandbox profile")
-        signatures[label] = {
-            "identifier": fields["Identifier"], "adHoc": fields.get("Signature") == "adhoc",
-            "developerID": any(line.startswith("Authority=Developer ID Application:") for line in lines),
-            "hardenedRuntime": "runtime" in flags,
-            "secureTimestampListed": "Timestamp" in fields, "entitlementKeys": sorted(actual),
-        }
+        signatures[label] = {**record, "entitlementKeys": sorted(actual)}
 
     info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
     declared = info["LSMinimumSystemVersion"]
@@ -691,19 +844,26 @@ def distribution_audit(app, catalog):
             build = re.search(r"(?m)^\s+version (\d+(?:\.\d+)+)$", load)
         if not build:
             raise ValueError(f"The arm64 Mach-O macOS deployment target is unavailable: {path}")
-        return path, build[1], strict_native_signature(app / path)
+        if identity is None:
+            return path, build[1], strict_native_signature(app / path), None
+        architectures = verify_developer_code(app / path, identity, allowed_entitlements.get(path, {}),
+                                              executable=path in ENTRY_POINTS)
+        return path, build[1], True, architectures
 
     with ThreadPoolExecutor(max_workers=6) as pool:
         inspected = list(pool.map(inspect, sorted(native_linkage)))
-    targets = {path: target for path, target, _ in inspected}
-    native_signatures = {path: verified for path, _, verified in inspected}
+    targets = {path: target for path, target, _, _ in inspected}
+    native_signatures = {path: verified for path, _, verified, _ in inspected}
     failed_signatures = [path for path, verified in native_signatures.items() if not verified]
     changed = manifest["signing"].get("nativeLeafSigning")
+    if identity is not None and (changed is None or set(changed) != set(native_linkage) - ENTRY_POINTS):
+        raise ValueError("Developer ID package lacks the signing record for every nested library")
     if changed is not None:
         if failed_signatures:
             raise ValueError(f"Strict native signature verification failed: {failed_signatures[0]}")
         for path, digests in changed.items():
-            if (path not in native_signatures or not path.startswith(ANALYSIS_DEPENDENCIES + "/")
+            prefixes = (ANALYSIS_DEPENDENCIES + "/",) if identity is None else (ANALYSIS_DEPENDENCIES + "/", PYTHON_RUNTIME + "/")
+            if (path not in native_signatures or not path.startswith(prefixes)
                     or digests["packagedSHA256"] != files[path]["sha256"]
                     or not re.fullmatch("[0-9a-f]{64}", digests["inputSHA256"])
                     or digests["inputSHA256"] == digests["packagedSHA256"]):
@@ -728,12 +888,27 @@ def distribution_audit(app, catalog):
         "capabilitySnapshot": capability_snapshot,
         "componentRedistributionReviewPending": pending, "recordedReleaseChecks": manifest["releaseChecks"],
     }
+    if identity is not None:
+        audit["developerIDSigning"] = {"teamID": identity.team_id, "certificateSHA1": identity.certificate_sha1,
+                                        "verifiedMachOArchitectures": {path: arches for path, _, _, arches in inspected}}
     return manifest, files, audit
 
 
 def audit_distribution(app, catalog, report):
     _, _, audit = distribution_audit(app, catalog)
     write_bytes(report, json_bytes(audit))
+
+
+def verify_package(app, catalog):
+    manifest = verify_manifest(app)
+    if manifest_developer_id(manifest) is not None:
+        if catalog is None:
+            raise ValueError("Developer ID package verification requires its detached checksum catalogue")
+        distribution_audit(app, catalog)
+    else:
+        if catalog is not None:
+            verify_checksums(app, catalog)
+        subprocess.run([CODESIGN, "--verify", "--deep", "--strict", str(app)], check=True)
 
 
 def sbom_property(name, value):
@@ -745,12 +920,19 @@ def sbom_sha256(digest):
 
 
 def cyclonedx_sbom(manifest, files, audit):
-    if set(audit["signatures"]) != {"app", "helper", "python"} or not all(
-            record["adHoc"] for record in audit["signatures"].values()):
+    release = manifest["signing"]["type"] == DEVELOPER_ID_PROFILE
+    if set(audit["signatures"]) != {"app", "helper", "python"}:
+        raise ValueError("The signed app, helper and interpreter are required for the SBOM")
+    if release:
+        proof = audit.get("developerIDSigning")
+        if not proof or not audit["strictEveryNativeSignatureVerified"]:
+            raise ValueError("Developer ID SBOM requires a verified release signing audit")
+    elif not all(record["adHoc"] for record in audit["signatures"].values()):
         raise ValueError("Expected an ad-hoc signed development app, helper and interpreter")
     packages = manifest["components"]
     tracking = "opencv-python-headless" in packages
-    if manifest["profile"] != ("development-tracking" if tracking else "development-core"):
+    profile = f"{'release' if release else 'development'}-{'tracking' if tracking else 'core'}"
+    if manifest["profile"] != profile:
         raise ValueError("Package profile differs from the staged OpenCV component")
     package_refs = {name: f"package:{name}" for name in packages}
     package_components = {}
@@ -830,7 +1012,7 @@ def write_sbom(app, catalog, destination):
 
 def verify_sbom(app, catalog, document):
     if document.read_bytes() != sbom_document(app, catalog):
-        raise ValueError("SBOM differs from the document derived from the verified signed development bundle")
+        raise ValueError("SBOM differs from the document derived from the verified signed bundle")
 
 
 def development_inventory(root, site, tracking):
@@ -851,9 +1033,23 @@ def archive_evidence(app, evidence, root, site, tracking):
     document = json_bytes({"format": "themegrade-package-checksums-1", "files": inventory(app)})
     digest = hashlib.sha256(document).hexdigest()
     output = evidence / f"package-checksums-{digest}.json"
+    manifest = json.loads((app / MANIFEST_PATH).read_bytes())
+    if manifest_developer_id(manifest) is not None:
+        with tempfile.TemporaryDirectory(dir=evidence) as temporary:
+            pending = Path(temporary) / output.name
+            write_bytes(pending, document)
+            verified, files, audit = distribution_audit(app, pending)
+            sbom = json_bytes(cyclonedx_sbom(verified, files, audit))
+        audit_path = evidence / f"package-distribution-{digest}.json"
+        sbom_path = evidence / f"package-sbom-{digest}.cdx.json"
+        write_bytes(audit_path, json_bytes(audit))
+        write_bytes(sbom_path, sbom)
+        print(f"Developer ID signature audit: {audit_path}", file=sys.stderr)
+        print(f"Signed package SBOM: {sbom_path}", file=sys.stderr)
     write_bytes(output, document)
     development = evidence / f"package-development-{digest}.json"
     write_bytes(development, json_bytes(development_inventory(root, site, tracking)))
+    write_bytes(evidence / "native-capabilities.json", (app / CAPABILITY_PATH).read_bytes())
     print(f"Package checksums: {output}", file=sys.stderr)
     print(f"Development environment: {development}", file=sys.stderr)
 
@@ -872,6 +1068,9 @@ def main():
     stage_python.add_argument("root", type=Path)
     stage_python.add_argument("destination", type=Path)
     commands.add_parser("verify-manifest").add_argument("app", type=Path)
+    package = commands.add_parser("verify-package")
+    package.add_argument("app", type=Path)
+    package.add_argument("catalog", nargs="?", type=Path)
     audit = commands.add_parser("audit-distribution")
     audit.add_argument("app", type=Path)
     audit.add_argument("catalog", type=Path)
@@ -887,6 +1086,20 @@ def main():
     manifest.add_argument("runtime", type=Path)
     manifest.add_argument("configuration")
     manifest.add_argument("tracking", choices=("0", "1"))
+    manifest.add_argument("--developer-id", nargs=2, metavar=("CERTIFICATE_SHA1", "TEAM_ID"))
+    preflight = commands.add_parser("release-preflight")
+    preflight.add_argument("root", type=Path)
+    preflight.add_argument("configuration")
+    preflight.add_argument("certificate_sha1")
+    preflight.add_argument("team_id")
+    release_source = commands.add_parser("check-release-source")
+    release_source.add_argument("root", type=Path)
+    release_source.add_argument("configuration")
+    release_source.add_argument("commit")
+    outer = commands.add_parser("sign-release-app")
+    outer.add_argument("app", type=Path)
+    outer.add_argument("certificate_sha1")
+    outer.add_argument("team_id")
     evidence = commands.add_parser("archive-evidence")
     evidence.add_argument("app", type=Path)
     evidence.add_argument("destination", type=Path)
@@ -900,6 +1113,8 @@ def main():
         verify_checksums(args.app, args.catalog)
     elif args.command == "verify-manifest":
         verify_manifest(args.app)
+    elif args.command == "verify-package":
+        verify_package(args.app, args.catalog)
     elif args.command == "audit-distribution":
         audit_distribution(args.app, args.catalog, args.report)
     elif args.command == "sbom":
@@ -918,8 +1133,15 @@ def main():
             with tarfile.open(archive, "r:gz") as pinned:
                 pinned.extractall(args.destination, filter="data")
     elif args.command == "manifest":
-        manifest = embedded_manifest(args.app, args.root, args.runtime, args.configuration, args.tracking == "1")
+        identity = developer_id(*args.developer_id) if args.developer_id is not None else None
+        manifest = embedded_manifest(args.app, args.root, args.runtime, args.configuration, args.tracking == "1", identity)
         write_bytes(args.app / MANIFEST_PATH, json_bytes(manifest))
+    elif args.command == "release-preflight":
+        print(release_preflight(args.root, args.configuration, developer_id(args.certificate_sha1, args.team_id)))
+    elif args.command == "check-release-source":
+        clean_release_head(args.root, args.configuration, args.commit)
+    elif args.command == "sign-release-app":
+        sign_release_app(args.app, developer_id(args.certificate_sha1, args.team_id))
     elif args.command == "archive-evidence":
         archive_evidence(args.app, args.destination, args.root, args.site, args.tracking == "1")
 
