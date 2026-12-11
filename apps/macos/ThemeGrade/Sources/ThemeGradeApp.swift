@@ -524,7 +524,9 @@ struct Workspace: View {
         HStack(spacing: 10) {
             Picker("Viewer", selection: $studio.viewerMode) {
                 ForEach(Studio.ViewerMode.allCases) { mode in
-                    Text(mode.rawValue).tag(mode).disabled(mode == .reference && studio.referenceImage == nil)
+                    if mode != .approvedExample || studio.approvedExampleImage != nil {
+                        Text(mode.rawValue).tag(mode).disabled(mode == .reference && studio.referenceImage == nil)
+                    }
                 }
             }.labelsHidden().pickerStyle(.segmented).fixedSize()
             Spacer()
@@ -540,11 +542,13 @@ struct Workspace: View {
         GeometryReader { canvas in
             ZStack {
                 Color(nsColor: .black)
-                if studio.resultImage != nil || studio.referenceImage != nil {
+                if studio.resultImage != nil || studio.referenceImage != nil ||
+                    (studio.viewerMode == .approvedExample && studio.approvedExampleImage != nil) {
                     switch studio.viewerMode {
                     case .original: viewerPhoto(studio.originalImage)
                     case .result: viewerPhoto(studio.resultImage)
                     case .reference: viewerPhoto(studio.referenceImage)
+                    case .approvedExample: viewerPhoto(studio.approvedExampleImage)
                     case .split:
                         if let original = studio.originalImage, let result = studio.resultImage {
                             viewerPhoto(result, comparison: .init(original: original, fraction: studio.comparisonPosition))
@@ -828,25 +832,27 @@ extension Studio {
     }
 
     func replayExample(_ example: ApprovedExampleRecord) {
-        perform {
-            guard let project, try $0.approvedExamples(projectID: project.id).contains(example),
-                  try $0.asset(id: example.sourceAssetID).mediaKind == .still else {
+        perform { state in
+            guard let project, try state.approvedExamples(projectID: project.id).contains(example),
+                  try state.asset(id: example.sourceAssetID).mediaKind == .still else {
                 throw ContractError.unsupported("Replay needs an approved still in the pinned theme.")
             }
-            let grade = try $0.grade(id: example.gradeID)
+            let grade = try state.grade(id: example.gradeID)
             if let ownClip = clips.first(where: { $0.id == grade.clipID }) {
                 selectClip(ownClip.id)
+                clearApprovedExampleReplay()
                 viewerMode = .result
                 previewVersion(example.gradeID)
             } else {
-                let replay = try $0.recipe(gradeID: example.gradeID)
-                let source = try StillMedia.open($0.sourceData(assetID: example.sourceAssetID), declareSRGB: true).preview()
+                let replay = try state.recipe(gradeID: example.gradeID)
+                let source = try StillMedia.open(state.sourceData(assetID: grade.sourceAssetID), declareSRGB: true).preview()
                 guard let renderer else { throw WorkerError.unavailable }
-                let frame = try renderer.render(source.rgba, width: source.width, height: source.height,
-                                                recipe: replay, lut: lut(for: replay), viewProfile: .sRGB)
-                referenceImage = try StillMedia.displayImage(frame.rgba, width: source.width, height: source.height)
-                viewerMode = .reference
-                status = "Replaying the approved grade on its original still"
+                let plan = try replay.hasSpatialEdits ? StillGradeFramePlan.load(recipe: replay, gradeID: grade.id, state: state) : nil
+                let frame = try StillGradeFramePlan.render(source, recipe: replay, lut: lut(for: replay),
+                                                           renderer: renderer, plan: plan)
+                approvedExampleImage = try StillMedia.displayImage(frame.rgba, width: source.width, height: source.height)
+                viewerMode = .approvedExample
+                status = "Approved example replayed from its original still"
             }
         }
     }

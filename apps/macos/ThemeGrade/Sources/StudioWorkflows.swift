@@ -226,6 +226,7 @@ extension Studio {
     }
 
     func refreshExamples() {
+        clearApprovedExampleReplay()
         relevantOutcomeIDs = nil
         approvedOutcomes = []
         guard let project else { return }

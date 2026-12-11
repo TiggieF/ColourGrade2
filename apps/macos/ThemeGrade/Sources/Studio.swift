@@ -36,6 +36,7 @@ final class Studio {
     var originalImage: CGImage?
     var resultImage: CGImage?
     var referenceImage: CGImage?
+    var approvedExampleImage: CGImage?
     var reference: StillImage?
     var selectedReferences: [SelectedReferenceRecord] = []
     var primaryReference: SelectedReferenceRecord? { selectedReferences.first }
@@ -70,6 +71,7 @@ final class Studio {
 
     enum ViewerMode: String, CaseIterable, Identifiable {
         case result = "Result", original = "Original", split = "Split", reference = "Reference"
+        case approvedExample = "Approved Example"
         var id: String { rawValue }
     }
 
@@ -158,6 +160,7 @@ final class Studio {
         versions = []
         originalImage = nil
         resultImage = nil
+        clearApprovedExampleReplay()
         activeCandidate = nil
         resetComparison()
     }
@@ -186,6 +189,7 @@ final class Studio {
         guard let coordinator else { return }
         let changed = item.id != clip?.id
         if changed {
+            clearApprovedExampleReplay()
             viewerMode = .result
             stillPreviewGrade = nil
             stagedStillRegionFit = nil
@@ -327,7 +331,7 @@ final class Studio {
             draft = next
             bypass = false
             activeCandidate = nil
-            if viewerMode == .original || viewerMode == .reference { viewerMode = .result }
+            if viewerMode == .original || viewerMode == .reference || viewerMode == .approvedExample { viewerMode = .result }
             try renderViewer()
         } catch { self.error = error.localizedDescription }
     }
@@ -541,6 +545,11 @@ final class Studio {
         reference = nil
         referenceImage = nil
         selectedReferences = []
+    }
+
+    func clearApprovedExampleReplay() {
+        approvedExampleImage = nil
+        if viewerMode == .approvedExample { viewerMode = .result }
     }
 }
 

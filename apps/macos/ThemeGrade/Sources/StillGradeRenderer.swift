@@ -8,6 +8,14 @@ struct StillGradeFramePlan: Sendable {
     let grade: FrozenLocalGrade
     let time: RationalTime
 
+    static func load(recipe: RecipeV1, gradeID: UUID, state: ProjectCoordinator,
+                     cached: FrozenLocalGrade? = nil) throws -> StillGradeFramePlan {
+        let frame = try state.stillMaskFrame(clipID: recipe.clipInstanceID)
+        let plan = try cached ?? state.previewLocalGrade(gradeID: gradeID)
+        try plan.validatePreview(recipe: recipe, sourceDigest: frame.sourceMediaDigest, frameIndexDigest: frame.frameIndexDigest)
+        return StillGradeFramePlan(grade: plan, time: frame.pts)
+    }
+
     static func render(
         _ image: StillImage, recipe: RecipeV1, lut: CubeLUT?, renderer: ColorRenderer,
         plan: StillGradeFramePlan?, preClampWorkingLinear: Bool = false
@@ -35,15 +43,9 @@ extension Studio {
         guard let coordinator, let clip, clip.id == recipe.clipInstanceID else {
             throw ContractError.invalid("The still grade is outside the current photograph.")
         }
-        let frame = try coordinator.stillMaskFrame(clipID: clip.id)
-        let plan: FrozenLocalGrade
-        if let stillPreviewGrade, stillPreviewGrade.id == gradeID {
-            plan = stillPreviewGrade.plan
-        } else {
-            plan = try coordinator.previewLocalGrade(gradeID: gradeID)
-        }
-        try plan.validatePreview(recipe: recipe, sourceDigest: frame.sourceMediaDigest, frameIndexDigest: frame.frameIndexDigest)
-        stillPreviewGrade = (gradeID, plan)
-        return StillGradeFramePlan(grade: plan, time: frame.pts)
+        let cached = stillPreviewGrade.flatMap { $0.id == gradeID ? $0.plan : nil }
+        let plan = try StillGradeFramePlan.load(recipe: recipe, gradeID: gradeID, state: coordinator, cached: cached)
+        stillPreviewGrade = (gradeID, plan.grade)
+        return plan
     }
 }
