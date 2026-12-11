@@ -10,6 +10,7 @@ struct VideoOfflineControls: View {
     let video: VideoStudio
     let reviewedMask: VideoLocalGradeMask?
     @State private var draft: VideoReferenceMatch?
+    @State private var reviewing: VideoReferenceMatch?
     @State private var shotSelection: VideoShotReferenceSelection?
     @State private var referencePicker: ReferencePick?
     @State private var referenceRegion: StillReferenceRectangle?
@@ -63,8 +64,11 @@ struct VideoOfflineControls: View {
                 }
                 if let draft {
                     Text(draft.label).font(.caption)
-                    Button("Apply Reference Match") { apply(draft) }
-                    Button("Dismiss") { self.draft = nil }
+                    Button("Review Reference Match…") {
+                        video.stop()
+                        reviewing = draft
+                    }.disabled(!video.referenceMatchIsCurrent(draft) || video.operation != nil)
+                    Button("Discard Match") { discardMatch() }
                 }
                 DisclosureGroup("Approved Examples") {
                     ApprovedOutcomesView(studio: video.studio, outcomes: video.studio.approvedOutcomes,
@@ -82,15 +86,25 @@ struct VideoOfflineControls: View {
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
         .onChange(of: video.clip?.id) {
-            draft = nil
+            discardMatch()
             referenceRegion = nil
         }
         .onChange(of: video.studio.primaryReference?.id) {
-            draft = nil
+            discardMatch()
             referenceRegion = nil
         }
-        .onChange(of: video.project?.activeReferenceSelectionID) { draft = nil }
-        .onChange(of: reviewedMask?.manifestDigest) { draft = nil }
+        .onChange(of: video.project?.revision) { discardMatch() }
+        .onChange(of: reviewedMask?.manifestDigest) { discardMatch() }
+        .onChange(of: video.source?.sha256) { discardMatch() }
+        .onChange(of: video.sourceNeedsRelink) {
+            if video.sourceNeedsRelink { discardMatch() }
+        }
+        .sheet(item: $reviewing) { match in
+            VideoReferenceReviewSheet(video: video, match: match) { preview in
+                try video.applyOfflineReference(match, reviewed: preview)
+                discardMatch()
+            }
+        }
         .sheet(item: $referencePicker) { selection in
             StillReferenceRegionPicker(image: selection.picture, title: "Reference Region",
                                        protecting: false, initial: referenceRegion) { rect in
@@ -151,11 +165,9 @@ struct VideoOfflineControls: View {
         } catch { self.error = error.localizedDescription }
     }
 
-    private func apply(_ pending: VideoReferenceMatch) {
-        do {
-            try video.applyOfflineReference(pending)
-            draft = nil
-        } catch { self.error = error.localizedDescription }
+    private func discardMatch() {
+        draft = nil
+        reviewing = nil
     }
 
     private func remember() {
@@ -200,11 +212,14 @@ struct VideoOfflineControls: View {
     }
 }
 
-struct VideoReferenceMatch {
+struct VideoReferenceMatch: Identifiable, Sendable {
+    var id: UUID { gradeID }
     let project: ProjectRecord
     let clip: ClipRecord
     let gradeID: UUID
     let label: String
+    let sourceDigest: String
+    let reviewSample: Int
 }
 
 extension VideoStudio {
@@ -253,22 +268,10 @@ extension VideoStudio {
                 clipID: clip.id, baseGradeID: clip.workingGradeID, candidates: [proposed],
                 provenance: version.rawValue, referenceFacetsByCandidate: [proposed.id: facets])
             guard let gradeID = receipt.candidateGrades[proposed.id] else { throw WorkerError.protocolFailure }
-            onReady(VideoReferenceMatch(project: project, clip: clip, gradeID: gradeID, label: label))
+            onReady(VideoReferenceMatch(project: project, clip: clip, gradeID: gradeID, label: label,
+                                        sourceDigest: source.sha256, reviewSample: frame.sampleIndex))
             model.status = "Reference match ready for review"
         }
-    }
-
-    func applyOfflineReference(_ pending: VideoReferenceMatch) throws {
-        guard clip?.id == pending.clip.id, let state = studio.coordinator, canUseSource else {
-            throw ContractError.invalid("This reference match belongs to an earlier edit.")
-        }
-        _ = try state.applyCandidate(projectID: pending.project.id, expectedRevision: pending.project.revision,
-                                     clipID: pending.clip.id, baseGradeID: pending.clip.workingGradeID, gradeID: pending.gradeID)
-        try studio.refreshProject(choose: pending.clip.id)
-        clip = studio.clip
-        recipe = studio.recipe
-        seek(sample)
-        status = "Applied the scoped reference match"
     }
 
     func currentFrame(_ source: VideoSource) -> VideoFrameSample? {

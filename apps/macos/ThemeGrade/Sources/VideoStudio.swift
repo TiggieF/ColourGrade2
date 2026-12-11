@@ -99,7 +99,7 @@ final class VideoStudio {
         }
     }
 
-    private var previewMaxEdge: Int { reducesPreviewForMemoryPressure ? 640 : 1280 }
+    var previewMaxEdge: Int { reducesPreviewForMemoryPressure ? 640 : 1280 }
 
     func clearPreviewCache() {
         viewportDecoder.clearPreviewCache()

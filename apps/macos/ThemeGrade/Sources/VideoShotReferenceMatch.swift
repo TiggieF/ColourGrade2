@@ -120,6 +120,7 @@ extension VideoStudio {
             var output = recipe
             var report: [JSONValue] = []
             var matched = 0
+            var reviewSample: Int?
             for index in selected {
                 try model.checkOperation(generation)
                 guard model.selectionMatches, try state.project(id: project.id).revision == project.revision else {
@@ -160,6 +161,7 @@ extension VideoStudio {
                 let fitted = ReferenceShotSamples.representativeGrade(usable, requested: indices.count)
                 if let fitted, fitted != base.globalOps {
                     output = try output.replacing(range, with: fitted, sampleTimes: times)
+                    if reviewSample == nil { reviewSample = indices[indices.count / 2] }
                     matched += 1
                 }
                 report.append(.object(["shot": .number(Double(index)),
@@ -170,14 +172,15 @@ extension VideoStudio {
             let evidence = try CanonicalJSON.encode(JSONValue.array(report))
             guard try state.finishJob(ticket, output: evidence) == .succeeded else { return }
             let summary = "Matched \(matched) of \(selected.count) selected shots"
-            guard matched > 0 else { model.status = summary + ". Existing grades were retained."; return }
+            guard let reviewSample else { model.status = summary + ". Existing grades were retained."; return }
             let proposed = ProposedGrade(recipe: output, label: "Match look across shots")
             let receipt = try state.materializeCandidates(projectID: project.id, expectedRevision: project.revision,
                 clipID: clip.id, baseGradeID: clip.workingGradeID, candidates: [proposed],
                 provenance: ReferenceFitVersion.enhanced.rawValue, referenceFacetsByCandidate: [proposed.id: facets])
             guard let gradeID = receipt.candidateGrades[proposed.id] else { throw WorkerError.protocolFailure }
-            onReady(VideoReferenceMatch(project: project, clip: clip, gradeID: gradeID, label: summary))
-            model.status = summary + ". Apply to save."
+            onReady(VideoReferenceMatch(project: project, clip: clip, gradeID: gradeID, label: summary,
+                                        sourceDigest: source.sha256, reviewSample: reviewSample))
+            model.status = summary + ". Review the match before applying it."
         }
     }
 

@@ -171,7 +171,8 @@ enum AppearanceLockVerification {
         guard let pending, try state.clip(id: clipID).workingGradeID == clip.workingGradeID else {
             throw ContractError.invalid(video.issue ?? "The protected fit did not produce an unapplied candidate. \(video.status)")
         }
-        try video.applyOfflineReference(pending)
+        let review = try await video.reviewOfflineReference(pending)
+        try video.applyOfflineReference(pending, reviewed: review)
         let reopened = try ProjectCoordinator(root: root)
         let grade = try reopened.recipe(gradeID: pending.gradeID)
         guard grade.appearanceLocks == locked.appearanceLocks, grade.localLayers == locked.localLayers,
@@ -246,7 +247,8 @@ enum AppearanceLockVerification {
         guard let pending, try state.clip(id: clipID).workingGradeID == clip.workingGradeID else {
             throw ContractError.invalid(video.issue ?? "The paired fit did not produce an unapplied candidate. \(video.status)")
         }
-        try video.applyOfflineReference(pending)
+        let review = try await video.reviewOfflineReference(pending)
+        try video.applyOfflineReference(pending, reviewed: review)
         let reopened = try ProjectCoordinator(root: root)
         let grade = try reopened.recipe(gradeID: pending.gradeID)
         guard grade.appearanceLocks == base.appearanceLocks, grade.globalOps == base.globalOps,

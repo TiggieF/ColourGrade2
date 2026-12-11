@@ -79,7 +79,8 @@ extension VideoStudio {
             let receipt = try state.materializeRegionCandidates(scope: regionalScope, candidates: [candidate],
                                                                 provenance: ReferenceFitVersion.enhanced.rawValue)
             guard let gradeID = receipt.candidateGrades[candidateID] else { throw WorkerError.protocolFailure }
-            onReady(VideoReferenceMatch(project: project, clip: clip, gradeID: gradeID, label: "Match for \(selected.label)"))
+            onReady(VideoReferenceMatch(project: project, clip: clip, gradeID: gradeID, label: "Match for \(selected.label)",
+                                        sourceDigest: source.sha256, reviewSample: frame.sampleIndex))
             model.status = "Regional reference match ready. Apply to save it."
         }
     }

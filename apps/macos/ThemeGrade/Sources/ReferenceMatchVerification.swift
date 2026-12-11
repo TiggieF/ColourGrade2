@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreGraphics
 import Darwin
 import Foundation
 import ThemeGradeContracts
@@ -163,7 +164,25 @@ enum ReferenceMatchVerification {
             guard let pending, try state.clip(id: clip.id).workingGradeID == baseGrade else {
                 throw ContractError.invalid(video.issue ?? "The fit did not propose an unapplied video grade. \(video.status)")
             }
-            try video.applyOfflineReference(pending)
+            video.seek(pending.reviewSample)
+            try await waitForVideoPreview(video)
+            let savedPreview = try previewDigest(video.image)
+            let reviewStart = ContinuousClock.now
+            let review = try await video.reviewOfflineReference(pending)
+            let reviewTime = reviewStart.duration(to: .now)
+            let candidatePreview = try previewDigest(review.after)
+            guard try previewDigest(review.before) == savedPreview,
+                  candidatePreview != savedPreview, try previewDigest(video.image) == savedPreview,
+                  max(review.after.width, review.after.height) <= video.previewMaxEdge,
+                  try state.clip(id: clip.id).workingGradeID == baseGrade else {
+                throw ContractError.invalid("The reference review did not show a bounded candidate over the exact saved frame.")
+            }
+            try video.applyOfflineReference(pending, reviewed: review)
+            try await waitForVideoPreview(video)
+            guard try previewDigest(video.image) == candidatePreview, !video.referenceMatchIsCurrent(pending) else {
+                throw ContractError.invalid("The applied video grade did not reproduce its review or invalidate the old candidate.")
+            }
+            print("Verified before/apply review on frame \(pending.reviewSample + 1), \(review.after.width) × \(review.after.height), \(reviewTime).")
             gradeID = pending.gradeID
             if let shotSelection {
                 let recipe = try state.recipe(gradeID: gradeID)
@@ -242,5 +261,12 @@ enum ReferenceMatchVerification {
             }
             try await Task.sleep(for: .milliseconds(10))
         }
+    }
+
+    private static func previewDigest(_ image: CGImage?) throws -> String {
+        guard let data = image?.dataProvider?.data else {
+            throw ContractError.invalid("The reference review has no preview pixels.")
+        }
+        return ContentDigest.sha256(data as Data)
     }
 }
