@@ -74,6 +74,18 @@ mkdir -p "$CASE_OUTPUT"
 
 Start with an empty output directory. In the study manifest, point the baseline and enhanced fields to the corresponding subdirectories. Keep the shared `case-request.json` in their parent directory. The app writes it after both exports finish and their media identities agree. Each receipt binds the settings, chosen samples and saved worker result. A completed fit that kept its starting grade still supplies an export for review. Add the brief, rights clearance and session grouping through the study protocol. [Study preparation and scoring](spec/15_EVALUATION_AND_BENCHMARKS.md#51-preparing-paired-match-look-exports)
 
+### Prepare an editable follow-up
+
+Set `editable_follow_up` to `true` in the single-case request to keep a native project for each method. The app reopens each project with included media and checks the exact working grade and selected reference. It verifies the reopened PNG16 or the video timing and selected decoded frame. The blind review folder still contains the first-pass media and response files. The editable projects and method mapping stay private during that review.
+
+After receiving the first-pass response, prepare only the participant's chosen starter. Open the supplied `starter.themegrade` for the measured edit and include the contents of `starter-receipt.json` as `follow_up.starter_receipt` when reporting the outcome. The scorer checks the receipt against the original judgment, candidate, starting project and edit budget.
+
+```sh
+.build/venv/bin/python tools/evaluation/match_look_review.py prepare-follow-up \
+  "$STUDY_PACK" "$FIRST_PASS_JSON" --pair-id "$PAIR_ID" --candidate-id "$CANDIDATE_ID" \
+  --out "$FOLLOW_UP_FOLDER"
+```
+
 ## Verified development formats
 
 The `7199511` package ran both fitters on all four combinations below. Each receipt recorded the same clean package build and worker. The still fixtures were tagged sRGB JPEGs. The clips were progressive SDR Rec.709 video. The detailed media contract describes the validated input constraints. [Development evidence](development-evidence.md#saved-video-examples-and-match-look-study-analysis) · [Media formats and limits](spec/10_MEDIA_AND_EXPORT.md)

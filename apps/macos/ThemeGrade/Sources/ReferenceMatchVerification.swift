@@ -35,10 +35,12 @@ enum ReferenceMatchVerification {
         let reference: Media
         let allowedFacets: [String]
         let strength: Double
+        let editableFollowUp: Bool?
 
         enum CodingKeys: String, CodingKey {
             case version, source, reference, strength
             case allowedFacets = "allowed_facets"
+            case editableFollowUp = "editable_follow_up"
         }
 
         func validate() throws {
@@ -412,10 +414,92 @@ enum ReferenceMatchVerification {
                 "worker_result_sha256": .string(ContentDigest.sha256(studyFit.bytes))
             ])
             try studyFit.bytes.write(to: root.appending(path: "fit-result.json"))
+            if study.editableFollowUp == true {
+                evidence["editable_starter"] = try await verifyEditableStarter(state: reopened, projectID: project.id,
+                    clip: clip, reference: selected, gradeID: gradeID, recipe: savedRecipe, author: destination,
+                    output: details, media: study.source, root: root)
+            }
         }
         try CanonicalJSON.encode(JSONValue.object(evidence)).write(to: root.appending(path: "evidence.json"))
         print("Verified \(root.lastPathComponent) with \(version.rawValue)")
         return evidence
+    }
+
+    private static func verifyEditableStarter(
+        state: ProjectCoordinator, projectID: UUID, clip: ClipRecord, reference: SelectedReferenceRecord,
+        gradeID: UUID, recipe: RecipeV1, author: URL, output: JSONValue, media: StudyCase.Media, root: URL
+    ) async throws -> JSONValue {
+        let bundle = root.appending(path: "starter.themegrade")
+        _ = try state.exportProjectBundle(projectID: projectID, to: bundle, mediaPolicy: .includeSources)
+        let files = FileManager.default
+        let scratch = root.appending(path: ".starter-verification", directoryHint: .isDirectory)
+        try files.createDirectory(at: scratch, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: scratch) }
+        let library = scratch.appending(path: "Library", directoryHint: .isDirectory)
+        let recipient = try ProjectCoordinator(root: library)
+        let imported = try recipient.importBundle(from: bundle)
+        let current = try recipient.clip(id: clip.id)
+        guard imported.projectID == projectID, imported.linkedAssetIDs.isEmpty, current.workingGradeID == gradeID,
+              current.acceptedGradeID == (try state.clip(id: clip.id)).acceptedGradeID,
+              try recipient.recipe(gradeID: gradeID) == recipe,
+              try recipient.referenceSelection(projectID: projectID).first == reference,
+              try recipient.approvedExamples(projectID: projectID).isEmpty else {
+            throw ContractError.invalid("The editable starter did not reopen the exact working grade and reference selection.")
+        }
+        for id in Set([clip.sourceAssetID, reference.sourceAssetID]) {
+            let expected = try state.asset(id: id)
+            let managed = try recipient.sourceURL(assetID: id)
+            let original = try VideoMedia.sourceIdentity(managed)
+            let contentRoot = library.resolvingSymlinksInPath().path + "/objects/"
+            guard managed.resolvingSymlinksInPath().path.hasPrefix(contentRoot),
+                  original.digest == expected.sha256, original.length == expected.byteLength else {
+                throw ContractError.invalid("The editable starter used a different source or an outside media locator.")
+            }
+        }
+        let replay = scratch.appending(path: "replay." + author.pathExtension)
+        if let index = media.sampleIndex {
+            let managed = try recipient.sourceURL(assetID: clip.sourceAssetID)
+            let source = try await VideoMedia.inspect(managed, expectedManagedDigest: recipient.asset(id: clip.sourceAssetID).sha256)
+            let geometry = try VideoOutputGeometry(sourceWidth: source.orientedWidth, sourceHeight: source.orientedHeight, review: false)
+            let rate = VideoStudio.exactEncoderRate(source)
+            let options = VideoEncodeOptions(width: geometry.width, height: geometry.height, range: source.frameIndex.coverage,
+                preset: .masterProRes422HQ, preserveAudio: source.audio?.supported == true,
+                expectedFrameRateNumerator: rate.0, expectedFrameRateDenominator: rate.1,
+                sourcePixelFormat: source.decoderPixelFormat)
+            let result = try VideoStudio.encodeVideo(source: source, recipe: recipe, renderer: ColorRenderer(backend: .cpu),
+                lut: nil, destination: replay, options: options, geometry: geometry)
+            let first = try await VideoMedia.inspect(author)
+            let second = try await VideoMedia.inspect(replay)
+            let replayAudio: JSONValue = result.audio.map { .string(String($0.samplesAppended)) } ?? .null
+            guard first.frameIndex == second.frameIndex, first.codec == second.codec, first.bitDepth == second.bitDepth,
+                  first.width == second.width, first.height == second.height, replayAudio == output["audio_samples"],
+                  first.frameIndex.samples.indices.contains(index),
+                  try await renderedStudyFrame(first, index) == renderedStudyFrame(second, index) else {
+                throw ContractError.invalid("The editable starter's ProRes replay changed the typed output or selected frame.")
+            }
+        } else {
+            let studio = Studio(root: library) { try ColorRenderer(backend: .cpu) }
+            studio.exportStill(.png, to: replay)
+            await studio.currentOperation?.value
+            guard studio.error == nil, try VideoMedia.sourceIdentity(author).digest == VideoMedia.sourceIdentity(replay).digest else {
+                throw ContractError.invalid("The editable starter did not reproduce the exact PNG16 export.")
+            }
+        }
+        try recipient.verifyIntegrity()
+        return .object([
+            "checksums_sha256": .string(ContentDigest.sha256(try Data(contentsOf: bundle.appending(path: "checksums.json")))),
+            "replay_export_sha256": .string(try VideoMedia.sourceIdentity(replay).digest)
+        ])
+    }
+
+    private static func renderedStudyFrame(_ video: VideoSource, _ index: Int) async throws -> [Float] {
+        let sample = video.frameIndex.samples[index]
+        let reader = try await VideoMedia.openFrameSource(video, startingAt: sample.time)
+        while let frame = try reader.frame() {
+            if frame.pts == sample.time { return frame.rgba }
+            if frame.pts > sample.time { break }
+        }
+        throw ContractError.invalid("The selected editable starter output frame could not be decoded.")
     }
 
     private static func verifyVideoReview(_ video: VideoStudio, state: ProjectCoordinator, clipID: UUID,

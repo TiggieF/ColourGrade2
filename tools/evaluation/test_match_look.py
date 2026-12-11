@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from match_look import MEDIA, VERSIONS, prepare
-from match_look_review import pack_review, score_review, summarize_medium
+from match_look_review import pack_review, prepare_follow_up, score_review, summarize_medium
 from match_look_statistics import METHOD, analyze
 
 
@@ -233,6 +233,102 @@ class MatchLookPreparationTests(unittest.TestCase):
         self.assertNotIn(b"baseline", public_data)
         self.assertNotIn(b"enhanced", public_data)
         self.assertFalse((review_root / "private-audit.json").exists())
+
+    def editable_fixture(self):
+        self.prepare_pack_fixture()
+        case = self.study["cases"][0]
+        self.study["cases"] = [case]
+        options = {"allowed_facets": ["exposure"], "strength": 1}
+        request = {"version": 1, **options, "editable_follow_up": True,
+                   "source": {"kind": "photo", "path": case["source"]},
+                   "reference": {"kind": "video", "path": case["reference"], "sample_index": 7}}
+        case_digest = write_json(self.root / "case-request.json", request)
+        for method, version in VERSIONS.items():
+            directory = self.root / case[method]
+            evidence_path = directory / "evidence.json"
+            evidence = json.loads(evidence_path.read_bytes())
+            time = {"ticks": "0", "timescale": 1}
+            status = "matched" if method == "enhanced" else None
+            result = {"source_sha256": evidence["source_sha256"], "source_time": time, "options": options,
+                      "changed_parameter_paths": ["/global_ops/0/params/ev"]}
+            if status is not None:
+                result.update(fit_version=version, fit_status=status)
+            evidence["study_fit"] = {"case_sha256": case_digest, "source_time": time, "options": options,
+                                     "source_sample_index": None, "reference_sample_index": 7,
+                                     "outcome": "applied", "worker_fit_status": status,
+                                     "worker_result_sha256": write_json(directory / "fit-result.json", result)}
+            bundle = directory / "starter.themegrade"
+            bundle.mkdir()
+            members, originals = {}, []
+            for identity, path in (("source", self.root / case["source"]),
+                                   ("reference", self.root / case["reference"]), ("recipe", directory / "recipe.json")):
+                data = path.read_bytes()
+                digest = sha256(data).hexdigest()
+                member = f"objects/sha256/{digest[:2]}/{digest[2:4]}/{digest}"
+                (bundle / member).parent.mkdir(parents=True, exist_ok=True)
+                (bundle / member).write_bytes(data)
+                members[member] = digest
+                if identity != "recipe":
+                    originals.append({"asset_id": identity, "sha256": digest})
+            members["manifest.json"] = write_json(bundle / "manifest.json", {"kind": "project",
+                "media_policy": "include_sources", "originals": originals,
+                "selected_clip_ids": ["clip"], "object_digests": sorted(members.values())})
+            members["entities.json"] = write_json(bundle / "entities.json", {"tables": {
+                "clip_instances": [{"id": "clip", "working_grade_version_id": evidence["grade"], "source_asset_id": "source"}],
+                "grade_versions": [{"id": evidence["grade"], "recipe_sha256": evidence["recipe_sha256"]}],
+            }})
+            evidence["editable_starter"] = {"checksums_sha256": write_json(bundle / "checksums.json",
+                {"schema_version": "1.0.0", "files": members}), "replay_export_sha256": evidence["export_sha256"]}
+            write_json(evidence_path, evidence)
+        write_json(self.manifest, self.study)
+
+    def test_editable_follow_up_is_private_and_bound_to_first_pass_candidate_and_budget(self):
+        self.editable_fixture()
+        self.assertEqual(pack_review(self.manifest, self.output, "development"), 1)
+        private, review, response = self.review_data()
+        pair, = review["pairs"]
+        paired, = private["pairs"]
+        candidate = pair["left"]
+        packed = self.output / paired["candidate_key"][candidate]["editable_starter"]["packed_path"]
+        self.assertFalse(list((self.output / "review").rglob("*.themegrade")))
+        self.assertNotIn("editable_starter", json.dumps(review))
+        response.update(participant_id="fixture-reviewer", data_kind="synthetic")
+        response_path = self.root / "first-pass.json"
+        write_json(response_path, response)
+        delivery = self.root / "delivery"
+        with self.assertRaisesRegex(ValueError, "Complete the frozen first-pass judgment"):
+            prepare_follow_up(self.output, response_path, pair["pair_id"], candidate, delivery)
+        self.assertFalse(delivery.exists())
+        item, = response["observations"]
+        item.update(choice="left", active_seconds=4, left_usable=True, right_usable=True)
+        write_json(response_path, response)
+        with self.assertRaisesRegex(ValueError, "outside the first-pass review folder"):
+            prepare_follow_up(self.output, response_path, pair["pair_id"], candidate, self.output / "review/delivery")
+        content = next(packed.glob("objects/sha256/*/*/*"))
+        original = content.read_bytes()
+        content.write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "Editable starter member changed"):
+            prepare_follow_up(self.output, response_path, pair["pair_id"], candidate, delivery)
+        self.assertFalse(delivery.exists())
+        content.write_bytes(original)
+        prepare_follow_up(self.output, response_path, pair["pair_id"], candidate, delivery)
+        self.assertEqual({item.name for item in delivery.iterdir()}, {"starter.themegrade", "starter-receipt.json"})
+        receipt = json.loads((delivery / "starter-receipt.json").read_bytes())
+        self.assertEqual(receipt["candidate_id"], candidate)
+        self.assertEqual(receipt["edit_budget_seconds"], self.study["conditions"]["photo"]["edit_budget_seconds"])
+        item["follow_up"] = {"candidate_id": candidate, "status": "approved", "elapsed_seconds": 2, "revisions": 1}
+        write_json(response_path, response)
+        with self.assertRaisesRegex(ValueError, "not bound to the frozen first pass and starter"):
+            score_review(self.output, [response_path])
+        item["follow_up"]["starter_receipt"] = receipt
+        write_json(response_path, response)
+        scored = score_review(self.output, [response_path])
+        self.assertEqual(scored["acceptance"], "unmeasured")
+        self.assertEqual(sum(method["approved"] for method in scored["media"]["photo"]["edit_follow_up"].values()), 1)
+        for changed in ({"choice": "tie"}, {"active_seconds": 5}):
+            write_json(response_path, {**response, "observations": [{**item, **changed}]})
+            with self.assertRaisesRegex(ValueError, "not bound to the frozen first pass and starter"):
+                score_review(self.output, [response_path])
 
     def test_score_handles_actual_display_order_medians_and_no_synthetic_acceptance(self):
         self.study["cases"][0]["scene_type"] = "portrait"

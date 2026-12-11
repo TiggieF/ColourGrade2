@@ -4,6 +4,7 @@ import argparse
 from collections import Counter, defaultdict
 from contextlib import suppress
 from hashlib import sha256
+from hmac import digest as hmac_digest
 import json
 import math
 from pathlib import Path
@@ -11,7 +12,8 @@ from secrets import token_hex
 import shutil
 from tempfile import TemporaryDirectory
 
-from match_look import MEDIA, VERSIONS, digest_field, hash_file, prepare, read_json, require, text_field
+from match_look import (MEDIA, STARTER_NAME, VERSIONS, digest_field, hash_file, prepare, read_json, require,
+                        text_field, verify_editable_starter)
 from match_look_statistics import analyze
 from metrics import distribution, pairwise
 
@@ -32,6 +34,22 @@ def json_bytes(document):
 def copy_verified(source, destination, expected):
     shutil.copyfile(source, destination)
     require(hash_file(destination) == expected, f"Media changed while preparing {destination.name}.")
+
+
+def copy_starter(source, destination, binding, case):
+    shutil.copytree(source, destination, symlinks=True)
+    verify_editable_starter(destination, binding, case["source_sha256"], case["reference_sha256"])
+
+
+def publish_directory(stage, destination):
+    # Reserve the destination and replace only the empty directory created here.
+    destination.mkdir()
+    try:
+        stage.rename(destination)
+    except OSError:
+        with suppress(OSError):
+            destination.rmdir()
+        raise
 
 
 def reference_object(candidate, digest):
@@ -118,6 +136,12 @@ def pack_review(manifest, destination, partition, roster=None):
                 candidate = row["candidate_key"][pair[side]]
                 names[side] = side + candidate_extension
                 copy_verified(Path(candidate["export_path"]), target / names[side], digest_field(candidate, "export_sha256"))
+                if starter := candidate.get("editable_starter"):
+                    relative_starter = Path("private-starters") / pair[side] / STARTER_NAME
+                    starter_destination = stage / relative_starter
+                    starter_destination.parent.mkdir(parents=True)
+                    copy_starter(Path(starter["path"]), starter_destination, starter, row)
+                    starter["packed_path"] = relative_starter.as_posix()
             cases.append({**pair, "files": {role: (relative / name).as_posix() for role, name in names.items()},
                           "reference_time": row["reference_sample"]["time"]})
         audit["review_nonce"] = token_hex(32)
@@ -140,14 +164,7 @@ def pack_review(manifest, destination, partition, roster=None):
                 (folder / "responses-template.json").write_bytes(json_bytes(template))
         audit["review_pack"] = {"partition": partition, "review_sha256": commitment}
         (stage / "private-audit.json").write_bytes(json_bytes(audit))
-        # Reserve the destination and replace only the empty directory created here.
-        destination.mkdir()
-        try:
-            stage.rename(destination)
-        except OSError:
-            with suppress(OSError):
-                destination.rmdir()
-            raise
+        publish_directory(stage, destination)
     return len(cases)
 
 
@@ -169,6 +186,8 @@ def checked_review(study):
         require(not audit.get("unavailable_cases")
                 and all("maximum_unavailable_fraction" not in rule for rule in audit["conditions"].values()),
                 "Enrollment and technical exclusions must be frozen in a version 2 review pack.")
+        require(not any("editable_starter" in candidate for row in audit["pairs"] for candidate in row["candidate_key"].values()),
+                "Editable starter assignments must be frozen in a version 2 review pack.")
     private = {row["pair_id"]: row for row in audit["pairs"] if row["partition"] == review["partition"]}
     pairs = {row["pair_id"]: row for row in review["pairs"]}
     require(len(pairs) == len(review["pairs"]) and pairs.keys() == private.keys(), "Review pack has different pairs.")
@@ -191,7 +210,23 @@ def seconds(value):
     return type(value) in (int, float) and 0 <= value < math.inf
 
 
-def read_observations(paths, study_id, commitment, pairs, private, conditions, presentations):
+def first_pass_digest(response):
+    items = [{key: value for key, value in item.items() if key != "follow_up"} for item in response["observations"]]
+    return sha256(json_bytes({**response, "observations": items})).hexdigest()
+
+
+def starter_receipt(nonce, commitment, first_pass, participant, pair_id, candidate_id, binding, budget):
+    body = {"version": 1, "review_sha256": commitment, "first_pass_sha256": first_pass, "participant_id": participant,
+            "pair_id": pair_id, "candidate_id": candidate_id, "starter_checksums_sha256": binding["checksums_sha256"],
+            "edit_budget_seconds": budget}
+    require(isinstance(nonce, str), "The review does not have a frozen starter authorization key.")
+    key = bytes.fromhex(nonce)
+    require(len(key) == 32, "The review starter authorization key is invalid.")
+    return {**body, "authorization": hmac_digest(key, json_bytes(body), "sha256").hex()}
+
+
+def read_observations(paths, study_id, commitment, pairs, private, conditions, presentations, nonce=None,
+                      first_pass_only=False):
     records, file_digests, seen = [], [], set()
     kinds = set()
     methods = {version: method for method, version in VERSIONS.items()}
@@ -210,9 +245,10 @@ def read_observations(paths, study_id, commitment, pairs, private, conditions, p
         kinds.add(kind)
         file_digests.append(digest)
         items = response.get("observations")
-        require(isinstance(items, list), f"{path}: observations must be a list.")
+        require(isinstance(items, list) and all(isinstance(item, dict) for item in items),
+                f"{path}: observations must be a list of objects.")
+        first_pass = first_pass_digest(response)
         for item in items:
-            require(isinstance(item, dict), f"{path}: invalid observation.")
             pair_id = text_field(item, "pair_id")
             require(pair_id in pairs and (participant, pair_id) not in seen, f"{path}: unknown or duplicate observation for {pair_id}.")
             seen.add((participant, pair_id))
@@ -222,6 +258,7 @@ def read_observations(paths, study_id, commitment, pairs, private, conditions, p
             if assignment is not None:
                 require(order == assignment[1][pair_id], f"{path}: submitted sides differ from the frozen presentation for {pair_id}.")
             choice, follow_up = item.get("choice"), item.get("follow_up")
+            require(not first_pass_only or follow_up is None, f"{path}: use the response captured before editing.")
             if choice is None:
                 require(all(item.get(key) is None for key in ("active_seconds", "left_usable", "right_usable", "follow_up")),
                         f"{path}: fill in the choice for the partially recorded {pair_id}.")
@@ -237,6 +274,11 @@ def read_observations(paths, study_id, commitment, pairs, private, conditions, p
                 require(picked in candidates and follow_up.get("status") in ("approved", "crash", "abandoned", "timeout") and
                         seconds(elapsed) and elapsed <= conditions[medium]["edit_budget_seconds"] and
                         type(revisions) is int and revisions >= 0, f"{path}: invalid follow-up for {pair_id}.")
+                if starter := candidates[picked].get("editable_starter"):
+                    expected = starter_receipt(nonce, commitment, first_pass, participant, pair_id, picked,
+                                               starter, conditions[medium]["edit_budget_seconds"])
+                    require(follow_up.get("starter_receipt") == expected,
+                            f"{path}: editable follow-up is not bound to the frozen first pass and starter for {pair_id}.")
                 follow_up = {"method": methods[candidates[picked]["fitter"]], "status": follow_up["status"],
                              "elapsed_seconds": elapsed, "revisions": revisions}
             records.append({"pair_id": pair_id, "participant": participant, "medium": medium,
@@ -319,26 +361,63 @@ def summarize_medium(rows, medium_pair_ids, private, conditions, holdout_unit, h
     return result
 
 
+def verified_presentations(study, audit, review, pairs):
+    if "presentations" not in audit:
+        return None
+    require(review["version"] == 2, "Counterbalanced orders need a version 2 review pack.")
+    presentations = {}
+    review_dir = (study / "review").resolve()
+    for participant, info in audit["presentations"].items():
+        path = (review_dir / info["folder"] / "presentation.json").resolve(strict=True)
+        require(path.is_relative_to(review_dir), f"Frozen presentation is outside the review pack for {participant}.")
+        document, digest = read_json(path)
+        require(digest == digest_field(info, "sha256") and document["participant_id"] == participant,
+                f"Frozen presentation changed for {participant}.")
+        order = {trial["pair_id"]: {side: trial[side] for side in SIDES} for trial in document["trials"]}
+        require(order.keys() == pairs.keys(), f"Frozen presentation has different pairs for {participant}.")
+        presentations[participant] = digest, order
+    return presentations
+
+
+def prepare_follow_up(study, response_path, pair_id, candidate_id, destination):
+    audit, _, review, commitment, private, pairs = checked_review(study)
+    require(not destination.resolve().is_relative_to((study / "review").resolve()),
+            "Keep editable follow-up artifacts outside the first-pass review folder.")
+    presentations = verified_presentations(study, audit, review, pairs)
+    rows, file_digests, kind = read_observations([response_path], audit["study_id"], commitment, pairs, private,
+                                                 audit["conditions"], presentations, first_pass_only=True)
+    require(kind == "human" or review["partition"] == "development",
+            "An editable held-out follow-up requires a human first-pass response.")
+    row = next((item for item in rows if item["pair_id"] == pair_id), None)
+    require(row is not None, "Complete the frozen first-pass judgment for the selected pair.")
+    case = private[pair_id]
+    candidate = case["candidate_key"].get(candidate_id)
+    require(candidate is not None and "editable_starter" in candidate,
+            "The selected candidate has no editable starter in this review.")
+    binding = candidate["editable_starter"]
+    packed_root = (study / "private-starters").resolve(strict=True)
+    source = study / text_field(binding, "packed_path")
+    require(source.resolve(strict=True).is_relative_to(packed_root), "The editable starter is outside the private pack.")
+    response, digest = read_json(response_path)
+    require(file_digests == [digest], "The first-pass response changed while preparing the follow-up.")
+    receipt = starter_receipt(audit.get("review_nonce"), commitment, first_pass_digest(response), row["participant"], pair_id,
+                              candidate_id, binding, audit["conditions"][row["medium"]]["edit_budget_seconds"])
+    with TemporaryDirectory(prefix=".match-look-follow-up-", dir=destination.parent) as temporary:
+        stage = Path(temporary) / "follow-up"
+        stage.mkdir()
+        copy_starter(source, stage / STARTER_NAME, binding, case)
+        (stage / "starter-receipt.json").write_bytes(json_bytes(receipt))
+        publish_directory(stage, destination)
+
+
 def score_review(study, paths):
     audit, audit_digest, review, commitment, private, pairs = checked_review(study)
     conditions = audit["conditions"]
     unavailable = [row for row in audit.get("unavailable_cases", []) if row["partition"] == review["partition"]]
-    presentations = None
-    if "presentations" in audit:
-        require(review["version"] == 2, "Counterbalanced orders need a version 2 review pack.")
-        presentations = {}
-        review_dir = (study / "review").resolve()
-        for participant, info in audit["presentations"].items():
-            path = (review_dir / info["folder"] / "presentation.json").resolve(strict=True)
-            require(path.is_relative_to(review_dir), f"Frozen presentation is outside the review pack for {participant}.")
-            document, digest = read_json(path)
-            require(digest == digest_field(info, "sha256") and document["participant_id"] == participant,
-                    f"Frozen presentation changed for {participant}.")
-            order = {trial["pair_id"]: {side: trial[side] for side in SIDES} for trial in document["trials"]}
-            require(order.keys() == pairs.keys(), f"Frozen presentation has different pairs for {participant}.")
-            presentations[participant] = digest, order
+    presentations = verified_presentations(study, audit, review, pairs)
     if paths:
-        rows, digests, kind = read_observations(paths, audit["study_id"], commitment, pairs, private, conditions, presentations)
+        rows, digests, kind = read_observations(paths, audit["study_id"], commitment, pairs, private, conditions,
+                                               presentations, nonce=audit.get("review_nonce"))
     else:
         require(not pairs and unavailable, "Response files are required for a study with reviewable pairs.")
         rows, digests, kind = [], [], None
@@ -373,6 +452,12 @@ def main():
     pack.add_argument("--partition", choices=("development", "held_out"), required=True)
     pack.add_argument("--out", type=Path, required=True, help="new study output directory")
     pack.add_argument("--roster", type=Path, help="freeze counterbalanced trial orders using a seed and participant pseudonyms")
+    follow_up = modes.add_parser("prepare-follow-up", help="deliver one editable candidate after verifying the first pass")
+    follow_up.add_argument("study", type=Path)
+    follow_up.add_argument("first_pass", type=Path)
+    follow_up.add_argument("--pair-id", required=True)
+    follow_up.add_argument("--candidate-id", required=True)
+    follow_up.add_argument("--out", type=Path, required=True, help="new follow-up folder outside the first-pass review")
     score = modes.add_parser("score", help="verify submitted observations and report descriptive metrics")
     score.add_argument("study", type=Path)
     score.add_argument("responses", type=Path, nargs="*", help="response files for reviewable pairs")
@@ -388,6 +473,10 @@ def main():
             else:
                 details = "Share only the review folder."
             print(f"Prepared {count} blinded pairs. {details}")
+        elif args.command == "prepare-follow-up":
+            prepare_follow_up(args.study.resolve(strict=True), args.first_pass, args.pair_id, args.candidate_id,
+                              args.out.resolve())
+            print("Prepared the assigned editable starter and its receipt.")
         else:
             report = score_review(args.study.resolve(strict=True), args.responses)
             with args.out.open("xb") as output:

@@ -16,6 +16,7 @@ VERSIONS = {"baseline": "deterministic_reference_fit_v1", "enhanced": "determini
 MEDIA = {"photo": ("matched.png", "full_resolution_still"), "video": ("matched.mov", "full_at_source_cadence")}
 PROFILE_FIELDS = ("engine_version", "input_profile_id", "working_space_id", "output_profile_id")
 COMMON_FACETS = {"exposure", "palette", "contrast", "shadow_depth", "highlight_softness", "saturation"}
+STARTER_NAME = "starter.themegrade"
 
 
 def require(condition, message):
@@ -69,6 +70,46 @@ def hash_file(path):
     require(path.is_file(), f"Expected a file: {path}.")
     with path.open("rb") as stream:
         return file_digest(stream, "sha256").hexdigest()
+
+
+def verify_editable_starter(bundle, binding, source_digest, reference_digest):
+    require(bundle.is_dir() and not bundle.is_symlink(), "Missing editable starter bundle.")
+    paths, directories = set(), set()
+    for path in bundle.rglob("*"):
+        require(not path.is_symlink() and (path.is_file() or path.is_dir()),
+                f"Unsupported editable starter member: {path.name}.")
+        collection = paths if path.is_file() else directories
+        collection.add(path.relative_to(bundle).as_posix())
+    checksums, digest = read_json(bundle / "checksums.json")
+    require(digest == digest_field(binding, "checksums_sha256"), "Editable starter checksum catalogue changed.")
+    members = checksums.get("files")
+    require(checksums.get("schema_version") == "1.0.0" and isinstance(members, dict)
+            and {"manifest.json", "entities.json"} <= members.keys() and paths == members.keys() | {"checksums.json"},
+            "Editable starter contents differ from its checksum catalogue.")
+    expected_dirs = {parent.as_posix() for name in members for parent in Path(name).parents}
+    require(directories <= expected_dirs, "The editable starter contains an unlisted directory.")
+    for name in sorted(members):
+        expected = digest_field(members, name)
+        object_path = f"objects/sha256/{expected[:2]}/{expected[2:4]}/{expected}"
+        require(name in {"manifest.json", "entities.json", object_path} and hash_file(bundle / name) == expected,
+                f"Editable starter member changed: {name}.")
+    manifest, manifest_digest = read_json(bundle / "manifest.json")
+    entities, entities_digest = read_json(bundle / "entities.json")
+    require(manifest_digest == members["manifest.json"] and entities_digest == members["entities.json"],
+            "Editable starter metadata changed during verification.")
+    originals = {item["asset_id"]: item["sha256"] for item in manifest["originals"]}
+    recipe_digest = digest_field(binding, "recipe_sha256")
+    object_digests = set(manifest["object_digests"])
+    require(manifest["kind"] == "project" and manifest["media_policy"] == "include_sources"
+            and set(originals.values()) == {source_digest, reference_digest}
+            and {source_digest, reference_digest, recipe_digest} <= object_digests <= set(members.values()),
+            "Editable starter does not include the frozen media and recipe.")
+    tables = entities["tables"]
+    clips = [clip for clip in tables["clip_instances"] if clip["id"] in manifest["selected_clip_ids"]]
+    grades = [grade for grade in tables["grade_versions"] if grade["id"] == binding["grade_id"]]
+    require(len(clips) == len(grades) == 1 and clips[0]["working_grade_version_id"] == binding["grade_id"]
+            and originals.get(clips[0]["source_asset_id"]) == source_digest and grades[0]["recipe_sha256"] == recipe_digest,
+            "Editable starter working grade differs from the frozen candidate.")
 
 
 def check_conditions(conditions):
@@ -147,6 +188,8 @@ def verify_study_fit(directory, evidence, version, source_kind, reference_kind, 
     case, case_digest = read_json(case_path)
     require(type(case.get("version")) is int and case["version"] == 1
             and case_digest == digest_field(study, "case_sha256"), f"{directory}: study request digest mismatch.")
+    editable = case.get("editable_follow_up", False)
+    require(type(editable) is bool, f"{directory}: editable_follow_up must be a Boolean.")
     samples = {}
     for role, kind in (("source", source_kind), ("reference", reference_kind)):
         media = case.get(role)
@@ -184,7 +227,8 @@ def verify_study_fit(directory, evidence, version, source_kind, reference_kind, 
                                                             "kept_base_no_improvement"})),
             f"{directory}: fit result does not support the recorded outcome.")
     return (
-        {"case_sha256": case_digest, "options": options, "source_time": source_time, **samples},
+        {"case_sha256": case_digest, "options": options, "source_time": source_time,
+         "editable_follow_up": editable, **samples},
         {"case_path": str(case_path), "result_path": str(result_path), "result_sha256": result_digest,
          "outcome": outcome, "status": status},
     )
@@ -220,6 +264,18 @@ def verify_candidate(directory, version, source_kind, reference_kind, source_dig
         study, study_artifact = verify_study_fit(directory, evidence, version, source_kind, reference_kind, source_digest)
         conditions["study_fit"] = study
         artifact["study_fit"] = study_artifact
+        starter = evidence.get("editable_starter")
+        require(isinstance(starter, dict) if study["editable_follow_up"] else starter is None,
+                f"{directory}: unexpected or missing editable starter receipt.")
+        if starter is not None:
+            bundle = directory / STARTER_NAME
+            binding = {"grade_id": artifact["grade_id"], "recipe_sha256": recipe_digest,
+                       "checksums_sha256": digest_field(starter, "checksums_sha256"),
+                       "replay_export_sha256": digest_field(starter, "replay_export_sha256")}
+            if source_kind == "photo":
+                require(binding["replay_export_sha256"] == export_digest, f"{directory}: editable PNG16 replay differs.")
+            verify_editable_starter(bundle, binding, source_digest, reference_digest)
+            artifact["editable_starter"] = {"path": str(bundle), **binding}
     return fixed_reference, conditions, artifact
 
 
