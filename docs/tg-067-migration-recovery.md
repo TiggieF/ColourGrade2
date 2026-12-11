@@ -29,3 +29,17 @@ The library records whether it was created on schema 3 or migrated. Migration pr
 The packaged `20933bc` app wrote and reopened a schema-2 still library. The packaged `f147790` app migrated its disposable copy to schema 3 and reproduced the same recipe and render hashes. The older app replayed those exact hashes from the restored schema-2 backup. It rejected the upgraded database and an independent comparison verified the database bytes remained unchanged. The backup database and all 72 recorded object hashes and lengths were verified. The migrated library passed SQLite integrity and foreign-key checks.
 
 The source proof is at `.build/evidence/p4-schema3-verified/migration.vYXVqv/independent-migration-report.json` in the integration checkout. The capability manifest reported schema 3. The focused backend merge independently passed 54 Swift tests, including the migration, retirements and IPC regressions. Production-signed replacement and mixed-version physical retirement remain open.
+
+## Repeat the packaged upgrade and rollback
+
+Use a bootstrapped integration checkout and the detached checksum catalogue from each exact package.
+
+```sh
+THEMEGRADE_APP_BUNDLE="/path/to/candidate/ThemeGrade.app" \
+  tools/themegrade verify-migration "/path/to/archived/ThemeGrade.app" \
+  "/path/to/archived-checksums.json" "/path/to/candidate-checksums.json"
+```
+
+The command creates a disposable still library with the archived app and runs all replay processes from the evidence directory with a private home and temporary directory. It verifies both packages before and after execution, compares the saved source, recipe and render through upgrade and rollback, and checks SQLite integrity and foreign keys. It independently verifies the archived objects in the original, upgraded and restored copies and in the published backup. The older app must reject the upgraded schema and leave its database and any nonempty WAL byte-identical. The printed evidence directory contains the command logs and a `report.json` on success.
+
+The local development check verified 48 objects per library for schema 1 at `f791516` and 72 for schema 2 at `20933bc` against the clean schema-3 package at `946b38e`. The reports are `.build/evidence/package-migration.Eam538/report.json` and `.build/evidence/package-migration.fH6WNo/report.json`. Release-signed replacement and verification on a second supported Mac remain open.
