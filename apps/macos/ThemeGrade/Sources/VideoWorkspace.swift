@@ -50,7 +50,8 @@ struct VideoWorkspace: View {
                 }
                 Spacer()
                 if video.source != nil && video.selectionMatches {
-                    Button("Detect Shots") { video.analyze() }.disabled(!video.canUseSource || video.operation != nil)
+                    Button("Detect Shots") { video.analyze() }
+                        .disabled(!video.canUseSource || video.operation != nil || video.reducesPreviewForMemoryPressure)
                 }
             }.padding(14)
             if video.sourceNeedsRelink {
@@ -121,10 +122,14 @@ struct VideoWorkspace: View {
                             }
                             .pickerStyle(.segmented)
                             .fixedSize()
-                            .disabled(!video.canUseSource || video.playing || maskMode)
+                            .disabled(!video.canUseSource || video.playing || maskMode || video.reducesPreviewForMemoryPressure)
                             if let image = video.previewing {
                                 let scaled = image.width != source.orientedWidth || image.height != source.orientedHeight
                                 Text("\(scaled ? "Proxy" : "Source") · \(image.width) × \(image.height)")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            if video.reducesPreviewForMemoryPressure {
+                                Text("Reduced preview · memory pressure")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()

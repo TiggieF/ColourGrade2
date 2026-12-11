@@ -9,6 +9,8 @@ import ThemeGradePersistence
 
 @MainActor
 enum SpatialVideoBenchmark {
+    enum Mode { case timing, cache, pressure }
+
     private struct PreviewSample: Encodable {
         let requestToSourceReadyMS: Double
         let sourceReadyToImageReadyMS: Double
@@ -69,7 +71,7 @@ enum SpatialVideoBenchmark {
         let exports: [String: [ExportRun]]
     }
 
-    static func run(cacheOnly: Bool = false) -> Never {
+    static func run(mode: Mode = .timing) -> Never {
         let args = ProcessInfo.processInfo.arguments
         Task {
             do {
@@ -84,15 +86,17 @@ enum SpatialVideoBenchmark {
                 try FileManager.default.createDirectory(at: fixtureDirectory, withIntermediateDirectories: false)
                 let fixture = fixtureDirectory.appendingPathComponent(input.lastPathComponent)
                 try FileManager.default.copyItem(at: input, to: fixture)
-                if cacheOnly {
+                if mode == .cache {
                     // Seed a valid padding box so a replacement can retain the exact byte length and track.
                     let handle = try FileHandle(forWritingTo: fixture)
                     defer { try? handle.close() }
                     _ = try handle.seekToEnd()
                     try handle.write(contentsOf: Data([0, 0, 0, 9, 102, 114, 101, 101, 0]))
                 }
-                guard let report = try await exercise(fixture, root: root, cacheOnly: cacheOnly) else {
-                    print("Verified preview cache isolation, linked source recovery controls, and exact saved spatial replay.")
+                guard let report = try await exercise(fixture, root: root, mode: mode) else {
+                    if mode == .cache {
+                        print("Verified preview cache isolation, linked source recovery controls, and exact saved spatial replay.")
+                    }
                     exit(EXIT_SUCCESS)
                 }
                 let encoder = JSONEncoder()
@@ -112,7 +116,7 @@ enum SpatialVideoBenchmark {
         fatalError("Spatial video benchmark run loop exited.")
     }
 
-    private static func exercise(_ url: URL, root: URL, cacheOnly: Bool) async throws -> Report? {
+    private static func exercise(_ url: URL, root: URL, mode: Mode) async throws -> Report? {
         let source = try await VideoMedia.inspect(url)
         let samples = source.frameIndex.samples
         guard source.orientedWidth == 1600, source.orientedHeight == 960, samples.count == 6 else {
@@ -145,7 +149,7 @@ enum SpatialVideoBenchmark {
         guard let frame = video.manualMaskFrame else { throw ContractError.invalid("The exact mask frame is unavailable.") }
         let layers = try approveLayers(state, projectID: project.id, frame: frame, source: source)
         try app.refreshProject(choose: inputs.clipID)
-        if !cacheOnly { _ = try await NativeCapabilities.current() }
+        if mode == .timing { _ = try await NativeCapabilities.current() }
 
         guard let originalGrade = app.clip?.workingGradeID else {
             throw ContractError.invalid("The initial saved grade is missing.")
@@ -156,12 +160,12 @@ enum SpatialVideoBenchmark {
             clipID: inputs.clipID, baseGradeID: originalGrade, recipe: localRecipe, label: "Four approved benchmark layers")
         try app.refreshProject(choose: inputs.clipID)
         let localFirst = try await measurePreview(video, sample: target) { video.synchronizeGrade() }
-        if cacheOnly {
+        if mode == .cache {
             try await verifyPreviewCacheClear(video, sample: target)
             try await verifyChangedLinkedPreview(video, sample: target, fixture: url)
         }
-        let local = cacheOnly ? nil : try await measureDrafts(video, first: localFirst, sample: target)
-        let localExports = cacheOnly ? [] : try await repeatedExports(video, source: source, root: root, name: "local")
+        let local = mode == .timing ? try await measureDrafts(video, first: localFirst, sample: target) : nil
+        let localExports = mode == .timing ? try await repeatedExports(video, source: source, root: root, name: "local") : []
         guard let baseline = app.clip?.workingGradeID else {
             throw ContractError.invalid("The spatial benchmark baseline is missing.")
         }
@@ -177,7 +181,11 @@ enum SpatialVideoBenchmark {
             label: "Darken the frame around the pinned region")
         try app.refreshProject(choose: inputs.clipID)
         let lockedFirst = try await measurePreview(video, sample: target) { video.synchronizeGrade() }
-        if cacheOnly {
+        if mode == .pressure {
+            try await verifyPreviewMemoryPressure(video, sample: target, source: source, root: root)
+            return nil
+        }
+        if mode == .cache {
             try await verifyPreviewCacheClear(video, sample: target)
             try await verifyLockedPreviewIsolation(video, sample: target, fixture: url)
             try await verifyReopenedPreview(video, library: library, projectID: project.id, sample: target)
@@ -343,6 +351,66 @@ enum SpatialVideoBenchmark {
         guard !afterDecode.reusedProxy else {
             throw ContractError.invalid("A preview in flight during clear warmed the new cache.")
         }
+    }
+
+    private static func verifyPreviewMemoryPressure(
+        _ video: VideoStudio, sample: Int, source: VideoSource, root: URL
+    ) async throws {
+        guard let state = video.studio.coordinator, let gradeID = video.clip?.workingGradeID else {
+            throw ContractError.invalid("The memory pressure check requires a saved spatial grade.")
+        }
+        let normalPixels = try imageDigest(video.image)
+        let normalExport = try await export(video, source: source, root: root, name: "pressure-normal", mode: "normal_preview")
+        let originalCuts = video.cuts
+        _ = try await measurePreview(video, sample: sample) { video.setSourceInspection(true) }
+        guard video.displayedSourcePixels else {
+            throw ContractError.invalid("The full-size inspection did not arrive before memory pressure.")
+        }
+
+        video.analyze()
+        guard let analysis = video.operation, let ticket = video.operationJob, ticket.method == "analysis.shots" else {
+            throw ContractError.invalid("The optional shot detector did not reserve an operation.")
+        }
+        let reduced = try await measurePreview(video, sample: sample) { video.updatePreviewMemoryPressure(true) }
+        await analysis.value
+        guard video.reducesPreviewForMemoryPressure, !video.inspectSourcePixels, !video.displayedSourcePixels,
+              !reduced.reusedProxy, video.previewCacheBufferBytes == 0,
+              video.image?.width == 640, video.image?.height == 384,
+              video.sourceFrameImage?.width == 640, video.sourceFrameImage?.height == 384,
+              video.clip?.workingGradeID == gradeID, video.cuts == originalCuts, try state.jobState(ticket) == .cancelled else {
+            throw ContractError.invalid("Memory pressure did not shed full-size inputs or safely settle optional shot detection.")
+        }
+        video.setSourceInspection(true)
+        video.analyze()
+        guard !video.inspectSourcePixels, video.operation == nil else {
+            throw ContractError.invalid("Full-size inspection or optional shot detection started during memory pressure.")
+        }
+        let pressuredExport = try await export(video, source: source, root: root, name: "pressure-reduced", mode: "reduced_preview")
+        guard normalExport.packedFrameCount == pressuredExport.packedFrameCount,
+              video.clip?.workingGradeID == gradeID else {
+            throw ContractError.invalid("Export or the saved grade changed during memory pressure.")
+        }
+
+        var reducedSamples: [Int] = []
+        var fullSizePlayback = false
+        video.observePlayback = { [weak video] sampleIndex, _ in
+            reducedSamples.append(sampleIndex)
+            if video?.image?.width != 640 || video?.image?.height != 384 { fullSizePlayback = true }
+        }
+        defer { video.observePlayback = nil }
+        video.play()
+        try await wait("finish reduced playback", video: video) { !video.playing }
+        guard reducedSamples == Array(sample..<source.frameIndex.samples.count), !fullSizePlayback else {
+            throw ContractError.invalid("Reduced playback changed presentation samples or used the normal preview size.")
+        }
+        _ = try await measurePreview(video, sample: sample) { video.seek(sample) }
+        let restored = try await measurePreview(video, sample: sample) { video.updatePreviewMemoryPressure(false) }
+        guard !video.reducesPreviewForMemoryPressure, !restored.reusedProxy,
+              video.image?.width == 1280, video.image?.height == 768,
+              try imageDigest(video.image) == normalPixels, video.clip?.workingGradeID == gradeID else {
+            throw ContractError.invalid("Normal preview did not resume with the original spatial grade.")
+        }
+        print("Memory pressure switched locked preview from 1280 × 768 to 640 × 384, stopped shot detection, and restored identical normal pixels.")
     }
 
     private static func verifyChangedLinkedPreview(_ video: VideoStudio, sample: Int, fixture: URL) async throws {

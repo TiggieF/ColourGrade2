@@ -52,7 +52,10 @@ struct ThemeGradeApp: App {
             VideoWorkflowVerification.run()
         }
         if ProcessInfo.processInfo.arguments.contains("--verify-preview-cache") {
-            SpatialVideoBenchmark.run(cacheOnly: true)
+            SpatialVideoBenchmark.run(mode: .cache)
+        }
+        if ProcessInfo.processInfo.arguments.contains("--verify-preview-pressure") {
+            SpatialVideoBenchmark.run(mode: .pressure)
         }
         if ProcessInfo.processInfo.arguments.contains("--benchmark-video-spatial") {
             SpatialVideoBenchmark.run()

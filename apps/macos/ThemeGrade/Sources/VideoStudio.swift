@@ -60,6 +60,7 @@ final class VideoStudio {
     private var pendingPreview: PreviewRequest?
     private let viewportDecoder = VideoViewportDecoder()
     @ObservationIgnored private let previewMemoryPressure: any DispatchSourceMemoryPressure
+    private(set) var reducesPreviewForMemoryPressure = false
     private(set) var previewCacheBufferBytes = 0
     @ObservationIgnored var observePreview: ((UUID, Int, PreviewRenderTiming, ContinuousClock.Instant) -> Void)?
     @ObservationIgnored var observePreviewDecoded: (@MainActor @Sendable () -> Void)?
@@ -69,13 +70,36 @@ final class VideoStudio {
 
     init(studio: Studio) {
         self.studio = studio
-        let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: .main)
         previewMemoryPressure = pressure
         pressure.setEventHandler { [weak self] in
-            Task { @MainActor in self?.clearPreviewCache() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let event = self.previewMemoryPressure.data
+                self.updatePreviewMemoryPressure(!event.intersection([.warning, .critical]).isEmpty)
+            }
         }
         pressure.activate()
     }
+
+    func updatePreviewMemoryPressure(_ isUnderPressure: Bool) {
+        guard isUnderPressure != reducesPreviewForMemoryPressure else { return }
+        reducesPreviewForMemoryPressure = isUnderPressure
+        clearPreviewCache()
+        if isUnderPressure {
+            inspectSourcePixels = false
+            if let job = operationJob, job.method == "analysis.shots" {
+                _ = try? studio.coordinator?.cancelJob(job)
+                operation?.cancel()
+                status = "Shot detection stopped due to memory pressure."
+            }
+        }
+        if canUseSource, !playing {
+            seek(sample, restoreSavedControls: false)
+        }
+    }
+
+    private var previewMaxEdge: Int { reducesPreviewForMemoryPressure ? 640 : 1280 }
 
     func clearPreviewCache() {
         viewportDecoder.clearPreviewCache()
@@ -277,6 +301,7 @@ final class VideoStudio {
                 frameIndexDigest: sourceFrameIndexDigest, frame: frame,
                 recipe: draft, renderer: renderer, lut: studio.lut(for: recipe),
                 localGrade: previewLocalGrade(for: recipe), sourcePixels: inspectSourcePixels,
+                maxEdge: previewMaxEdge, allowsLockedInputCache: !reducesPreviewForMemoryPressure,
                 measure: observePreview != nil, observeDecoded: observePreviewDecoded)
             preparingPreview = true
             drainPreviews(after: previousPlayback)
@@ -300,7 +325,7 @@ final class VideoStudio {
     }
 
     func setSourceInspection(_ enabled: Bool) {
-        guard canUseSource, inspectSourcePixels != enabled else { return }
+        guard canUseSource, inspectSourcePixels != enabled, !enabled || !reducesPreviewForMemoryPressure else { return }
         inspectSourcePixels = enabled
         seek(sample, restoreSavedControls: false)
     }
@@ -372,7 +397,8 @@ final class VideoStudio {
                 self.previewCacheBufferBytes = self.viewportDecoder.cacheBufferBytes
                 let start = ContinuousClock.now
                 while let frame = try await self.viewportDecoder.nextPlayback(generation, recipe: recipe, renderer: renderer,
-                                                                              lut: lut, localGrade: localGrade) {
+                                                                              lut: lut, localGrade: localGrade,
+                                                                              maxEdge: self.previewMaxEdge) {
                     try Task.checkCancellation()
                     let position = CMTimeGetSeconds(CMTimeSubtract(frame.sample.time, from.time))
                     try await ContinuousClock().sleep(until: start + .milliseconds(Int(position * 1000)))
@@ -485,7 +511,7 @@ final class VideoStudio {
     }
 
     func analyze() {
-        guard canUseSource, let source, let clip, let project,
+        guard !reducesPreviewForMemoryPressure, canUseSource, let source, let clip, let project,
               let state = studio.coordinator, let worker = studio.worker else { return }
         stop()
         do {
@@ -638,9 +664,10 @@ final class VideoStudio {
 
     nonisolated static func renderPreview(
         _ rgba: [Float], source: VideoSource, recipe: RecipeV1, renderer: ColorRenderer, lut: CubeLUT?,
-        sourcePixels: Bool = false, frame: VideoFrameSample? = nil, localGrade: FrozenLocalGrade? = nil
+        sourcePixels: Bool = false, frame: VideoFrameSample? = nil, localGrade: FrozenLocalGrade? = nil,
+        maxEdge: Int = 1280
     ) throws -> RenderedPreview {
-        let proxy = VideoMedia.preview(rgba, source: source)
+        let proxy = VideoMedia.preview(rgba, source: source, maxEdge: maxEdge)
         return try renderPreview(proxy: proxy, recipe: recipe, renderer: renderer, lut: lut,
             inspection: sourcePixels ? (rgba, source.orientedWidth, source.orientedHeight) : nil,
             frame: frame, localGrade: localGrade,
@@ -673,7 +700,8 @@ final class VideoStudio {
             let source = lockedSource.source
             new = try renderGradedVideoFrame(lockedSource.pixels, width: source.orientedWidth, height: source.orientedHeight,
                 recipe: recipe, renderer: renderer, lut: lut, frame: frame, localGrade: localGrade, viewProfile: .sRGB)
-            displayPixels = VideoMedia.preview(new.rgba, source: source, profile: .sRGB).rgba
+            displayPixels = VideoMedia.preview(new.rgba, source: source,
+                maxEdge: max(proxy.width, proxy.height), profile: .sRGB).rgba
         } else {
             new = try renderGradedVideoFrame(pixels, width: width, height: height, recipe: recipe,
                 renderer: renderer, lut: lut, frame: frame, localGrade: localGrade, viewProfile: .sRGB)
@@ -744,6 +772,8 @@ private struct PreviewRequest: Sendable {
     let lut: CubeLUT?
     let localGrade: FrozenLocalGrade?
     let sourcePixels: Bool
+    let maxEdge: Int
+    let allowsLockedInputCache: Bool
     let measure: Bool
     let observeDecoded: (@MainActor @Sendable () -> Void)?
 }
@@ -826,7 +856,7 @@ private actor VideoViewportDecoder {
             return (preview, ready.map { PreviewRenderTiming(sourceReady: $0, imageReady: .now, reusedProxy: reusedProxy) }, version)
         }
 
-        let lockedKey = !request.sourcePixels && !request.recipe.appearanceLocks.isEmpty
+        let lockedKey = request.allowsLockedInputCache && !request.sourcePixels && !request.recipe.appearanceLocks.isEmpty
             && version.matchesInspection ? LockedInput.Key(request) : nil
         let inputs: (locked: LockedInput?, recent: RecentProxy?) = cache.withLock { current in
             guard current.generation == request.cacheGeneration else {
@@ -867,7 +897,7 @@ private actor VideoViewportDecoder {
             let result = try run(reusedProxy: false) {
                 try VideoStudio.renderPreview(frame.rgba, source: request.source, recipe: request.recipe,
                     renderer: request.renderer, lut: request.lut, sourcePixels: request.sourcePixels,
-                    frame: request.frame, localGrade: request.localGrade)
+                    frame: request.frame, localGrade: request.localGrade, maxEdge: request.maxEdge)
             }
             try Task.checkCancellation()
             let canCacheLocked = lockedKey != nil
@@ -897,7 +927,7 @@ private actor VideoViewportDecoder {
     }
 
     func nextPlayback(_ generation: UUID, recipe: RecipeV1, renderer: ColorRenderer,
-                      lut: CubeLUT?, localGrade: FrozenLocalGrade?)
+                      lut: CubeLUT?, localGrade: FrozenLocalGrade?, maxEdge: Int)
         throws -> (sample: VideoFrameSample, preview: VideoStudio.RenderedPreview, version: VideoSourceVersion)? {
         try Task.checkCancellation()
         guard let active = playback, active.generation == generation else { return nil }
@@ -910,7 +940,8 @@ private actor VideoViewportDecoder {
             throw VideoMediaError.read("Playback decode differs from the presentation index.")
         }
         let result = try VideoStudio.renderPreview(frame.rgba, source: source, recipe: recipe.resolved(at: entry.pts),
-                                                   renderer: renderer, lut: lut, frame: entry, localGrade: localGrade)
+                                                   renderer: renderer, lut: lut, frame: entry, localGrade: localGrade,
+                                                   maxEdge: maxEdge)
         return (entry, result, active.version)
     }
 
