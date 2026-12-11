@@ -141,3 +141,23 @@ The synthetic two-second workload covers continuous regional grading and
 export/playback overlap at UHD resolution. Sustained spatial throughput,
 editor integration under load, representative customer footage and physical
 display presentation still need separate evidence.
+
+### Six-second tracked mask assembly
+
+```sh
+python3 tools/verify-spatial-uhd.py /path/to/ThemeGrade.app .build/spatial-uhd-extended --extended
+```
+
+The six-second fixture has 144 samples at UHD/24. The four regions change
+direction at different samples and stay in view. Each region is tracked in
+three chunks that share source samples 63 and 126. The benchmark uses the
+production review and assembly methods to produce one full-range mask per
+region, then seeks to each boundary and its neighboring samples. It runs the
+same repeated exports, playback overlap and cancellation as the short check.
+
+The independent verifier checks every frame interval and two exterior luma
+probes on opposite sides of each moving region, in addition to its center
+and the fixed background probe. Each master must satisfy 576 moving-center
+and 1,296 exterior probes with the same tolerances as the two-second test.
+This measures continuous grading through mask handoffs. The 60-second spatial
+and 15-minute thermal workloads still need separate evidence.
