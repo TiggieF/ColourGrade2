@@ -393,6 +393,19 @@ For M03, the identity exports of tagged full-range and limited-range bars differ
 For M09, the tagged limited-range `apch`/`yuv422p10le` master met 0.003 mean and 0.02 peak limits against the independent clamped RGB′ reference, measuring 0.000342 mean and 0.001220 peak. The 51,840 in-gamut channel samples matched exactly. Full-coded-plane PSNR/SSIM were 35.83 dB/0.9669 over six bar frames and 31.45 dB/0.9623 over 12 moving-pattern frames. These figures include chroma resampling and clipping. Representative human review remains open. The app emitted the completion summary for each workflow and the independent file oracle passed. The replay shell did not independently capture the original app exit codes. See integration `.build/evidence/p2-packaged-media-08f0abd/independent-media.json` and `replay.md`.
 
 
+### Exact VFR to CFR review picture selection
+
+Run from the integration checkout with FFmpeg, FFprobe and a packaged ThemeGrade app. Choose a new evidence directory.
+
+```sh
+python3 tools/verify-review-sample-hold.py \
+    .build/evidence/video-decode-throughput/clean/ThemeGrade.app \
+    .build/evidence/review-sample-hold-local
+```
+
+The verifier generates 20 distinct picture markers at irregular source intervals, supplies a private library to the packaged video workflow, and independently decodes the source, ProRes master and H.264 review. It checks the source marker at each of the 24 exact CFR frame starts. The fixture repeats nine output pictures, drops five source pictures and distinguishes midpoint sampling at 11 frame starts. A re-encoded negative control keeps all review intervals and shifts the pictures one frame early. The verifier requires that control to fail the picture check. `report.json` records exact intervals, markers, the app build and media digests.
+
+
 ### Native theme evidence revocation, rollback and pinning
 
 The clean `a912bef` app opened a clone of the generated-still library. The theme inspector showed version 2 as both the default and the project pin. Its evidence detail displayed Theme scope, the source range and the approved +1 EV grade. In the disposable library, a confirmed reasoned revocation created version 3 as the current default and that version showed no approved examples. Version 2 remained the project pin and retained its historical example.
