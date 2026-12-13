@@ -157,7 +157,7 @@ extension VideoStudio {
         let render = Task.detached(priority: .userInitiated) {
             let access = stage.parent.startAccessingSecurityScopedResource()
             defer { if access { stage.parent.stopAccessingSecurityScopedResource() } }
-            let output = try Self.encodeVideo(source: source, recipe: recipe, renderer: renderer, lut: lut,
+            let output = try await Self.encodeVideo(source: source, recipe: recipe, renderer: renderer, lut: lut,
                                         destination: stage.output, options: options, geometry: geometry,
                                         localGrade: localGrade, progress: { [weak self] processed, total in
                 Task { @MainActor [weak self] in
@@ -203,7 +203,7 @@ extension VideoStudio {
         source: VideoSource, recipe: RecipeV1, renderer: ColorRenderer, lut: CubeLUT?,
         destination: URL, options: VideoEncodeOptions, geometry: VideoOutputGeometry, localGrade: FrozenLocalGrade? = nil,
         progress: (@Sendable (Int, Int) -> Void)? = nil, frameProcessed: (@Sendable (Int) -> Void)? = nil
-    ) throws -> VideoEncodingResult {
+    ) async throws -> VideoEncodingResult {
         let scoped = source.url.startAccessingSecurityScopedResource()
         defer { if scoped { source.url.stopAccessingSecurityScopedResource() } }
         guard try VideoMedia.sourceIdentity(source.url).digest == source.sha256 else {
@@ -221,7 +221,7 @@ extension VideoStudio {
         let covered = source.frameIndex.samples.filter { options.range.containsTime($0.time) }.count
         var rendered = 0
         var lastReported = 0.0
-        return try VideoEncoder.encode(source: source.url, destination: destination, options: options) { sample in
+        return try await VideoEncoder.encode(source: source.url, destination: destination, options: options) { sample in
             try Task.checkCancellation()
             guard let pixel = sample.imageBuffer,
                   let frame = source.frameIndex.containing(sample.presentationTimeStamp),

@@ -23,7 +23,7 @@ struct ReferenceDriftTests {
         try await Task.detached {
             let pixels = Array(repeating: [0.18, 0.18, 0.18, 1] as [Float], count: 96 * 64).flatMap { $0 }
             let geometry = try VideoOutputGeometry(sourceWidth: 96, sourceHeight: 64, review: false)
-            _ = try VideoEncoder.encode(source: clock, destination: movie, options: options) { _ in
+            _ = try await VideoEncoder.encode(source: clock, destination: movie, options: options) { _ in
                 try VideoOutputPixels.pack(pixels, sourceWidth: 96, sourceHeight: 64, geometry: geometry,
                                            format: options.preset.outputPixelFormat)
             }

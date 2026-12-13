@@ -123,7 +123,7 @@ struct MultiFrameCalibrationTests {
         let options = VideoEncodeOptions(width: geometry.width, height: geometry.height, range: source.frameIndex.coverage,
             preset: .masterProRes422HQ, preserveAudio: false, sourcePixelFormat: source.decoderPixelFormat)
         let result = try await Task.detached {
-            try VideoStudio.encodeVideo(source: source, recipe: replay, renderer: renderer, lut: cube,
+            try await VideoStudio.encodeVideo(source: source, recipe: replay, renderer: renderer, lut: cube,
                                         destination: destination, options: options, geometry: geometry)
         }.value
         #expect(result.frameCount == samples.count)
@@ -153,7 +153,7 @@ struct MultiFrameCalibrationTests {
         let options = VideoEncodeOptions(width: geometry.width, height: geometry.height, range: source.frameIndex.coverage,
             preset: .masterProRes422HQ, preserveAudio: false, sourcePixelFormat: source.decoderPixelFormat)
         try await Task.detached {
-            _ = try VideoEncoder.encode(source: clock, destination: movie, options: options) { sample in
+            _ = try await VideoEncoder.encode(source: clock, destination: movie, options: options) { sample in
                 let t = Float(CMSampleBufferGetPresentationTimeStamp(sample).seconds)
                 let gain = exp2f(0.65 * t)
                 let warmth = exp2f(0.12 * t)

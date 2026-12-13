@@ -467,7 +467,7 @@ enum ReferenceMatchVerification {
                 preset: .masterProRes422HQ, preserveAudio: source.audio?.supported == true,
                 expectedFrameRateNumerator: rate.0, expectedFrameRateDenominator: rate.1,
                 sourcePixelFormat: source.decoderPixelFormat)
-            let result = try VideoStudio.encodeVideo(source: source, recipe: recipe, renderer: ColorRenderer(backend: .cpu),
+            let result = try await VideoStudio.encodeVideo(source: source, recipe: recipe, renderer: ColorRenderer(backend: .cpu),
                 lut: nil, destination: replay, options: options, geometry: geometry)
             let first = try await VideoMedia.inspect(author)
             let second = try await VideoMedia.inspect(replay)

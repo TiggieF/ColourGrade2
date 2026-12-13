@@ -41,7 +41,7 @@ enum ConcurrentVideoVerification {
             let thermalStart = ProcessInfo.processInfo.thermalState.rawValue
             let started = ContinuousClock.now
             let result = try await Task.detached(priority: .userInitiated) {
-                try VideoStudio.encodeVideo(source: source, recipe: recipe, renderer: renderer, lut: nil,
+                try await VideoStudio.encodeVideo(source: source, recipe: recipe, renderer: renderer, lut: nil,
                                             destination: final, options: options, geometry: geometry)
             }.value
             let elapsed = started.duration(to: .now).components
@@ -63,7 +63,7 @@ enum ConcurrentVideoVerification {
         let trace = FrameOverlap()
         let started = ContinuousClock.now
         let exporting = Task.detached(priority: .userInitiated) {
-            try VideoStudio.encodeVideo(source: source, recipe: recipe, renderer: renderer, lut: nil,
+            try await VideoStudio.encodeVideo(source: source, recipe: recipe, renderer: renderer, lut: nil,
                                         destination: final, options: options, geometry: geometry) { count, _ in
                 trace.advancedExport(to: count)
             }
@@ -97,7 +97,7 @@ enum ConcurrentVideoVerification {
 
         let cancelledURL = root.appendingPathComponent("cancelled.mov")
         let cancelling = Task.detached(priority: .userInitiated) {
-            try VideoStudio.encodeVideo(source: source, recipe: recipe, renderer: renderer, lut: nil,
+            try await VideoStudio.encodeVideo(source: source, recipe: recipe, renderer: renderer, lut: nil,
                                         destination: cancelledURL, options: options, geometry: geometry) { count, _ in
                 trace.advancedCancellation(to: count)
             }

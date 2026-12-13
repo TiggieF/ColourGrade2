@@ -312,7 +312,7 @@ enum VideoTrackingVerification {
         ]
         for (name, gradeRecipe, frozen) in outputs {
             let destination = root.appending(path: name + ".mov")
-            let result = try VideoStudio.encodeVideo(source: managed, recipe: gradeRecipe, renderer: renderer, lut: nil,
+            let result = try await VideoStudio.encodeVideo(source: managed, recipe: gradeRecipe, renderer: renderer, lut: nil,
                 destination: destination, options: options, geometry: geometry, localGrade: frozen)
             let output = try await VideoMedia.inspect(destination)
             guard result.frameCount == 20, output.frameIndex.samples.map(\.duration) == frames[7..<27].map(\.duration) else {
@@ -383,7 +383,7 @@ enum VideoTrackingVerification {
         let options = VideoEncodeOptions(width: geometry.width, height: geometry.height,
             range: CMTimeRange(start: frames[2].time, end: frames[7].time), preset: .masterProRes422HQ, preserveAudio: false,
             expectedFrameRateNumerator: rate.0, expectedFrameRateDenominator: rate.1, sourcePixelFormat: source.decoderPixelFormat)
-        let result = try VideoStudio.encodeVideo(source: source, recipe: recipe, renderer: ColorRenderer(backend: .cpu), lut: nil,
+        let result = try await VideoStudio.encodeVideo(source: source, recipe: recipe, renderer: ColorRenderer(backend: .cpu), lut: nil,
             destination: destination, options: options, geometry: geometry, localGrade: plan)
         let mastered = try await VideoMedia.inspect(destination)
         guard result.frameCount == 5, mastered.sha256 == result.outputSHA256,

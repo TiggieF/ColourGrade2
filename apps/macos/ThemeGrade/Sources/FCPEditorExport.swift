@@ -98,7 +98,7 @@ struct FrozenEditorExport: Sendable {
             progress?(index + 1, occurrences.count)
             let name = "\(index + 1)-\(input.binding.clipInstanceID.uuidString.lowercased()).mov"
             let target = stage.mediaDirectory.appendingPathComponent(name)
-            let output = try VideoStudio.encodeVideo(source: input.source, recipe: input.recipe, renderer: renderer, lut: input.lut,
+            let output = try await VideoStudio.encodeVideo(source: input.source, recipe: input.recipe, renderer: renderer, lut: input.lut,
                 destination: target, options: input.options, geometry: input.geometry, localGrade: input.localGrade)
             let audio = try output.audio.map { programme in
                 try FCPXMLReplacementAudio(sampleRate: Int(programme.sampleRate), channels: Int(programme.channels),

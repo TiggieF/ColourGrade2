@@ -93,7 +93,7 @@ struct VideoLookCalibrationTests {
         let options = VideoEncodeOptions(width: geometry.width, height: geometry.height, range: source.frameIndex.coverage,
             preset: .masterProRes422HQ, preserveAudio: false, sourcePixelFormat: source.decoderPixelFormat)
         let result = try await Task.detached {
-            try VideoStudio.encodeVideo(source: source, recipe: replay, renderer: renderer, lut: cube,
+            try await VideoStudio.encodeVideo(source: source, recipe: replay, renderer: renderer, lut: cube,
                                         destination: destination, options: options, geometry: geometry)
         }.value
         #expect(result.frameCount == samples.count)
@@ -129,7 +129,7 @@ struct VideoLookCalibrationTests {
                     ramp += [value, value, value, 1]
                 }
             }
-            _ = try VideoEncoder.encode(source: clock, destination: movie, options: options) { _ in
+            _ = try await VideoEncoder.encode(source: clock, destination: movie, options: options) { _ in
                 try VideoOutputPixels.pack(ramp, sourceWidth: geometry.width, sourceHeight: geometry.height,
                     geometry: geometry, format: options.preset.outputPixelFormat)
             }
