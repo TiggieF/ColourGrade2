@@ -375,7 +375,8 @@ extension TrackedMaskCaptureTests {
             let receipt = try state.reviewMaskRevision(projectID: projectID, expectedRevision: 3, frame: frame,
                 regionID: regionID, priorManifestDigest: chunk.manifestDigest, sourceRange: selected, markInvisible: invisible)
             let revisions = try state.trackedMasks(projectID: projectID, frame: frame)
-            return try XCTUnwrap(revisions.first { $0.id == receipt.maskRevisionID }).manifestDigest
+            let revision = try XCTUnwrap(revisions.first { $0.id == receipt.maskRevisionID })
+            return revision.manifestDigest
         }
         let approvedLeft = try approve(left, start, left.sourceRange)
         let trimmedLeft = try approve(left, start, RationalRange(start: range.start, end: RationalTime(ticks: 23, timescale: 1000)))

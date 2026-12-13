@@ -154,7 +154,7 @@ extension VideoStudio {
     ) {
         bindReservedExport(job)
         status = "Rendering frozen \(options.preset == .masterProRes422HQ ? "master" : "review") export…"
-        let render = Task.detached(priority: .userInitiated) {
+        let render = Task.detached(priority: .userInitiated) { [weak self] in
             let access = stage.parent.startAccessingSecurityScopedResource()
             defer { if access { stage.parent.stopAccessingSecurityScopedResource() } }
             let output = try await Self.encodeVideo(source: source, recipe: recipe, renderer: renderer, lut: lut,

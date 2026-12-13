@@ -50,7 +50,7 @@ extension VideoStudio {
                     let job = try state.beginFCPXMLReturnExport(projectID: current.id, expectedRevision: current.revision,
                         plan: frozen.plan, stage: stage, dependencies: frozen.dependencyDigests)
                     video.operationJob = job
-                    let render = Task.detached(priority: .userInitiated) {
+                    let render = Task.detached(priority: .userInitiated) { [weak video] in
                         try await frozen.render(in: stage, renderer: renderer, validatingWith: dtd) { [weak video] index, total in
                             Task { @MainActor [weak video] in
                                 guard let video, video.operationJob?.jobID == job.jobID else { return }

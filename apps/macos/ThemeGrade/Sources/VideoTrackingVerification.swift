@@ -197,7 +197,7 @@ enum VideoTrackingVerification {
         let fullRange = try RationalRange(start: RationalTime(source.frameIndex.coverage.start),
                                           end: RationalTime(source.frameIndex.coverage.end))
         let index = try CanonicalJSON.encode(source.frameIndex)
-        let input = try VideoAssetInput(url: source.url, width: source.orientedWidth, height: source.orientedHeight,
+        let input = VideoAssetInput(url: source.url, width: source.orientedWidth, height: source.orientedHeight,
             sourceStart: fullRange.start, sourceEnd: fullRange.end, frameIndex: index, codec: source.codec,
             bitDepth: source.bitDepth, orientation: source.orientation, expectedSourceDigest: source.sha256,
             expectedByteLength: source.byteLength)

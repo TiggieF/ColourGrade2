@@ -22,7 +22,7 @@ enum StillWorkflowVerification {
             let sourceURL = real ? URL(fileURLWithPath: arguments[3]) : sample
             let originalHash = ContentDigest.sha256(try Data(contentsOf: sourceURL))
             app.importStill(sourceURL, declareSRGB: false)
-            guard app.profileRequest == nil, let still = app.photo, let preview = app.preview, let original = app.recipe else {
+            guard app.profileRequest == nil, let still = app.photo, let preview = app.preview, app.recipe != nil else {
                 throw ContractError.invalid(app.error ?? "App still import did not produce a declared image.")
             }
             let warmStart = ProcessInfo.processInfo.systemUptime
