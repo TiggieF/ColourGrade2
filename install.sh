@@ -1,14 +1,14 @@
 #!/bin/bash
 # Install the latest ThemeGrade development build from GitHub Releases.
 #
-#   curl -fsSL https://raw.githubusercontent.com/TiggieF/ColourGrade/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/TiggieF/ColourGrade2/main/install.sh | bash
 #
 # Optional settings:
 #   THEMEGRADE_INSTALL_DIR  folder to install into (default /Applications, else ~/Applications)
 #   THEMEGRADE_NO_OPEN=1    do not open the app after installing
 set -euo pipefail
 
-repo="TiggieF/ColourGrade"
+repo="TiggieF/ColourGrade2"
 asset="ThemeGrade-macos-arm64.zip"
 base="${THEMEGRADE_DOWNLOAD_URL:-https://github.com/$repo/releases/latest/download}"
 

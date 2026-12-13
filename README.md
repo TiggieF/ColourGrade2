@@ -9,12 +9,12 @@
 On an Apple Silicon Mac with macOS 14 or later, paste this into Terminal:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/TiggieF/ColourGrade/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/TiggieF/ColourGrade2/main/install.sh | bash
 ```
 
 The [installer](install.sh) downloads the latest release, checks its SHA-256 checksum, installs `ThemeGrade.app` into `/Applications` (or `~/Applications` if you can't write there) and opens it. A previous copy goes to the Trash. Read the script first if you prefer; it is short.
 
-**Manual install.** Download `ThemeGrade-macos-arm64.zip` from the [latest release](https://github.com/TiggieF/ColourGrade/releases/latest), unzip it and drag **ThemeGrade** into Applications. This is a development build with an ad hoc signature, not a notarized one, so macOS blocks the first launch from a browser download. Open it once, then choose **System Settings → Privacy & Security → Open Anyway**. The one-line installer downloads with `curl`, which macOS does not quarantine, so it skips this step.
+**Manual install.** Download `ThemeGrade-macos-arm64.zip` from the [latest release](https://github.com/TiggieF/ColourGrade2/releases/latest), unzip it and drag **ThemeGrade** into Applications. This is a development build with an ad hoc signature, not a notarized one, so macOS blocks the first launch from a browser download. Open it once, then choose **System Settings → Privacy & Security → Open Anyway**. The one-line installer downloads with `curl`, which macOS does not quarantine, so it skips this step.
 
 ## What it does
 
@@ -55,8 +55,8 @@ This is an early development build (version 0.1.0).
 You need Xcode on an Apple Silicon Mac and [`uv`](https://docs.astral.sh/uv/). FFmpeg is optional, for test fixtures.
 
 ```bash
-git clone https://github.com/TiggieF/ColourGrade.git
-cd ColourGrade
+git clone https://github.com/TiggieF/ColourGrade2.git
+cd ColourGrade2
 tools/themegrade bootstrap
 tools/themegrade test-native
 tools/themegrade package
