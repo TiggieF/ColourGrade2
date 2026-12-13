@@ -70,8 +70,18 @@ struct VideoWorkspace: View {
     @State private var maskMode = false
     @State private var resolveDraft = false
     @State private var section = ToolPage.match
-    @State private var showScopes = false
-    @State private var pair = false
+    @Environment(WorkspaceUI.self) private var ui
+    @AppStorage(Preference.experimental) private var experimental = false
+
+    private var showScopes: Bool {
+        get { ui.videoScopes }
+        nonmutating set { ui.videoScopes = newValue }
+    }
+
+    private var pair: Bool {
+        get { ui.videoPair }
+        nonmutating set { ui.videoPair = newValue }
+    }
     @State private var maskEditor = VideoMaskEditor()
     @State private var trackedEditor = VideoTrackedMaskEditor()
 
@@ -100,13 +110,13 @@ struct VideoWorkspace: View {
                     HStack(spacing: 8) {
                         Picker("Video comparison", selection: $video.previewMode) {
                             Text("Original").tag(VideoStudio.PreviewMode.original)
-                            Text("Split").tag(VideoStudio.PreviewMode.split).disabled(maskMode)
+                            Text("Before / After").tag(VideoStudio.PreviewMode.split).disabled(maskMode)
                             Text("Result").tag(VideoStudio.PreviewMode.result)
                         }.pickerStyle(.segmented).labelsHidden().fixedSize()
                             .accessibilityLabel("Video comparison")
                             .disabled(pair)
                         if video.studio.referenceImage != nil {
-                            Button("Pair") {
+                            Button("Side by Side") {
                                 pair.toggle()
                                 if pair { video.previewMode = .result; video.setSourceInspection(false) }
                             }.buttonStyle(DeskButton(selected: pair))
@@ -116,10 +126,10 @@ struct VideoWorkspace: View {
                         Spacer(minLength: 0)
                         Button { showScopes.toggle() } label: { Image(systemName: "chart.bar.xaxis") }
                             .buttonStyle(DeskButton(selected: showScopes)).disabled(video.playing)
-                            .help("Show RGB scopes while paused").accessibilityLabel("Toggle colour scopes")
+                            .help("Show the colour readout while paused").accessibilityLabel("Colour readout")
                         Menu(video.inspectSourcePixels ? "100%" : "Fit") {
-                            Button("Fit Preview") { video.setSourceInspection(false) }
-                            Button("Inspect Source Pixels") { video.setSourceInspection(true) }
+                            Button("Fit to Window") { video.setSourceInspection(false) }
+                            Button("Actual Pixels (100%)") { video.setSourceInspection(true) }
                         }.menuStyle(.borderlessButton).fixedSize()
                             .disabled(!video.canUseSource || video.playing || maskMode || pair || video.reducesPreviewForMemoryPressure)
                     }.padding(.horizontal, 13).frame(height: 48)
@@ -208,11 +218,11 @@ struct VideoWorkspace: View {
                             if let image = video.previewing {
                                 let scaled = image.width != source.orientedWidth || image.height != source.orientedHeight
                                 Text("\(scaled ? "Proxy" : "Source") · \(image.width) × \(image.height)")
-                                    .font(.caption).foregroundStyle(.secondary)
+                                    .font(.caption).foregroundStyle(Desk.muted)
                             }
                             if video.reducesPreviewForMemoryPressure {
                                 Text("Reduced preview · memory pressure")
-                                    .font(.caption).foregroundStyle(.secondary)
+                                    .font(.caption).foregroundStyle(Desk.muted)
                             }
                             Spacer()
                         }.padding(.horizontal, 12).padding(.bottom, 8)
@@ -228,12 +238,12 @@ struct VideoWorkspace: View {
             Divider()
             HStack {
                 if video.operation != nil || video.studio.isRelinkingCurrentSource { WorkspaceActivityIndicator() }
-                Text(video.studio.isRelinkingCurrentSource ? "Verifying original…" : video.status).foregroundStyle(.secondary)
+                Text(video.studio.isRelinkingCurrentSource ? "Verifying original…" : video.status).foregroundStyle(Desk.muted)
                 Spacer()
                 if video.operation != nil { Button("Cancel") { video.cancel() } }
                 if !video.diagnostics.isEmpty { Text(video.diagnostics).monospacedDigit() }
                 if video.frameCount > 0 {
-                    Text("Frame \(video.sample + 1) of \(video.frameCount)").monospacedDigit().foregroundStyle(.secondary)
+                    Text("Frame \(video.sample + 1) of \(video.frameCount)").monospacedDigit().foregroundStyle(Desk.muted)
                 }
             }.font(.caption).padding(.vertical, 8).padding(.horizontal, 14).background(Desk.panel)
         }
@@ -291,28 +301,19 @@ struct VideoWorkspace: View {
                         if section == .match {
                             ReferenceControls(studio: video.studio, targetScope: "Current shot", video: video)
                                 .disabled(video.hasDraftControls || video.operation != nil)
-                            if video.studio.reference != nil {
-                                MultiFrameCalibrationButton(video: video, reviewedMask: localGradeMask)
-                                    .disabled(maskEditor.hasDrawing || video.hasDraftControls || video.operation != nil)
-                                ReferenceDriftButton(video: video)
-                                    .disabled(maskEditor.hasDrawing || video.hasDraftControls || video.operation != nil)
-                            }
-                            Button { section = .protect; transport.masksBinding($maskMode).wrappedValue = true } label: {
-                                HStack {
-                                    Label("Protect colours", systemImage: "shield")
-                                    Spacer()
-                                    Text("\(video.recipe?.appearanceLocks.count ?? 0) / 4").font(Desk.mono)
-                                }
-                            }.buttonStyle(DeskButton())
                         }
                         // Keep review and direction drafts alive when inspecting another tab.
                         VStack(alignment: .leading, spacing: 14) {
                             VideoOfflineControls(video: video, reviewedMask: localGradeMask)
-                            VideoLightingControls(video: video, reviewedMask: localGradeMask, openTracking: {
-                                video.stop()
-                                section = .protect
-                                transport.masksBinding($maskMode).wrappedValue = true
-                            })
+                            ReferenceOptions(studio: video.studio)
+                                .disabled(video.hasDraftControls || video.operation != nil)
+                            if experimental || video.recipe?.globalKeyframes.isEmpty == false {
+                                VideoLightingControls(video: video, reviewedMask: localGradeMask, openTracking: {
+                                    video.stop()
+                                    section = .protect
+                                    transport.masksBinding($maskMode).wrappedValue = true
+                                })
+                            }
                             #if THEMEGRADE_PROVIDER_UI
                             VideoDirectionControls(video: video, cloud: cloud, region: localGradeMask)
                             #endif
@@ -333,17 +334,19 @@ struct VideoWorkspace: View {
 
     @ViewBuilder private var protectionControls: some View {
         let video = model
-        DeskHeader("Protect colours", "shield")
-        Text("Draw around skin, a logo or another detail. Save and approve the mask, then pin its saved colours. Review tracking before protecting a moving subject.")
-            .font(.callout).foregroundStyle(Desk.muted)
+        HStack {
+            DeskHeader("Protect colours", "shield")
+            Spacer()
+            HelpLink(.protect)
+        }
+        DeskHint("Draw around skin, a logo or another detail. Save and approve the mask, then pin its colours. Review the tracking before protecting a moving subject.")
         if maskMode {
             if trackedEditor.selected == nil || maskEditor.correction != nil {
                 VideoMaskControls(editor: maskEditor, tracked: trackedEditor, video: video).disabled(!video.canUseSource)
             }
             VideoTrackedMaskControls(editor: trackedEditor, drawing: maskEditor, video: video).disabled(!video.canUseSource)
         } else {
-            Text("Pause playback and turn on Masks under the viewer to start drawing.")
-                .font(.callout).foregroundStyle(Desk.muted)
+            DeskHint("Pause playback and turn on Masks under the viewer to start drawing.")
         }
         VideoAppearanceLockControls(video: video, mask: localGradeMask)
         VideoLocalGradeControls(video: video, mask: localGradeMask)
@@ -354,7 +357,12 @@ struct VideoWorkspace: View {
 
     @ViewBuilder private var adjustControls: some View {
         @Bindable var video = model
-        DeskHeader("Adjustments", "slider.horizontal.3")
+        HStack {
+            DeskHeader("Adjustments", "slider.horizontal.3")
+            Spacer()
+            HelpLink(.video)
+        }
+        DeskHint("Choose what the change covers: this shot, the whole clip or a range.")
         Picker("Adjustment scope", selection: $video.scope) {
             ForEach(VideoStudio.VideoEditScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
         }.pickerStyle(.segmented).labelsHidden().disabled(video.hasDraftControls)
@@ -379,10 +387,10 @@ struct VideoWorkspace: View {
         LabeledContent("Saturation", value: video.saturation.formatted(.number.precision(.fractionLength(2))))
         Slider(value: Binding(get: { video.saturation }, set: { video.previewDraft(saturation: $0) }),
                in: 0...2).accessibilityLabel("Video saturation")
-        Button("Save Scoped Grade") { video.applyGrade() }.buttonStyle(DeskButton(primary: true))
-            .disabled(!video.hasDraftControls)
+        Button("Save Adjustment") { video.applyGrade() }.buttonStyle(DeskButton(primary: true))
+            .disabled(!video.hasDraftControls).help("Save these changes as a new version (⌘S)")
         if video.hasDraftControls {
-            Button("Discard Draft") { video.discardControlDraft() }
+            Button("Discard Changes") { video.discardControlDraft() }
         }
     }
 
@@ -406,12 +414,12 @@ struct VideoWorkspace: View {
         Divider()
         DeskHeader("Export options", "square.and.arrow.up")
         if video.source?.audio == nil {
-            Text("No source audio").font(.caption).foregroundStyle(.secondary)
+            Text("No source audio").font(.caption).foregroundStyle(Desk.muted)
         } else {
             Toggle("Preserve source audio", isOn: $video.preserveAudio)
         }
         Toggle("Review copy at 24 fps CFR", isOn: $video.reviewCFR)
-        if video.reviewCFR { Text("Review export may repeat or drop frames.").font(.caption).foregroundStyle(.secondary) }
+        if video.reviewCFR { Text("Review export may repeat or drop frames.").font(.caption).foregroundStyle(Desk.muted) }
         VideoExportRecoveryView(video: video)
     }
 

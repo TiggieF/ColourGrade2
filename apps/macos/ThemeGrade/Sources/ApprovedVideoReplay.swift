@@ -16,7 +16,7 @@ extension Studio {
     func replayApprovedVideoFrame(_ example: ApprovedExampleRecord) async throws -> ApprovedVideoFrame {
         guard let state = coordinator, let renderer, let project,
               try state.approvedExamples(projectID: project.id).contains(example) else {
-            throw ContractError.invalid("Choose an approved video from the pinned theme.")
+            throw ContractError.invalid("Choose an approved video from the current theme.")
         }
         let grade = try state.grade(id: example.gradeID)
         let asset = try state.asset(id: example.sourceAssetID)
@@ -69,7 +69,7 @@ extension Studio {
         try Task.checkCancellation()
         guard self.project?.id == project.id, self.project?.themeVersionID == project.themeVersionID,
               try state.approvedExamples(projectID: project.id).contains(example) else {
-            throw ContractError.invalid("The pinned theme changed while replaying this video.")
+            throw ContractError.invalid("The current theme changed while replaying this video.")
         }
         try sourceVersion.checkCurrent()
         return frame
@@ -88,7 +88,7 @@ struct ApprovedVideoReplaySheet: View {
             if let frame {
                 Text(frame.assetName).font(.headline)
                 Text("Frame \(frame.sample.sampleIndex + 1) · \(String(format: "%.3f s", CMTimeGetSeconds(frame.sample.time)))")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Desk.muted)
                 HStack(alignment: .top, spacing: 12) {
                     comparison(frame.original, title: "Original")
                     comparison(frame.approved, title: frame.gradeLabel)

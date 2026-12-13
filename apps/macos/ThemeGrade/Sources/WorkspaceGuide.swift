@@ -1,82 +1,196 @@
 import SwiftUI
 import ThemeGradeMedia
 
-struct WorkspaceGuide: View {
-    @Binding var isExpanded: Bool
-    let capabilities: CapabilityManifest?
+/// The ThemeGrade Guide window: topics on the left, a short article on the right.
+struct GuideView: View {
+    @Environment(WorkspaceUI.self) private var ui
+    @State private var search = ""
+
+    private var topics: [GuideTopic] {
+        guard !search.isEmpty else { return GuideTopic.allCases }
+        return GuideTopic.allCases.filter { topic in
+            topic.rawValue.localizedCaseInsensitiveContains(search)
+                || GuideContent.article(topic).contains { $0.heading.localizedCaseInsensitiveContains(search) || $0.text.localizedCaseInsensitiveContains(search) }
+        }
+    }
 
     var body: some View {
-        Section {
-            DisclosureGroup("ThemeGrade Guide", isExpanded: $isExpanded) {
-                VStack(alignment: .leading, spacing: 12) {
-                    instructions("Start grading",
-                                 "Choose File → Open Sample to try a still. See Media Capabilities for the SDR formats this Mac checked. Select a clip in Projects. Save video adjustments with Save Scoped Grade.")
-                    instructions("Choose a look",
-                                 "In Match, choose a photo or a video frame. Choose Full look, Colour or Tone, then refine the individual controls. Use Pair to compare the result with the reference. Use Split to compare the original with the result.")
-                    instructions("Calibrate a photo or paused frame",
-                                 "Choose Match → Calibrate Look. Check the proposed full look beside the active reference. For a different scene, try Tonal palette. Add up to four colour guides by sampling the LUT input and the target. Pin a region if the same shade needs two treatments.")
-                    instructions("Match texture",
-                                 "Local contrast starts off. Match uses detail from aligned areas. Manual adjusts shadows, midtones and highlights separately. A spatial adjustment requires a rendered photo or movie. Choose Remove local contrast before exporting a .cube.")
-                    instructions("Check a changing shot",
-                                 "Choose Calibrate Across Frames or select an approved track and calibrate on that subject. Check two to five frames from a single shot. For white balance, use a neutral surface. The look covers the whole clip and the lighting adjustment runs from the first to the last selected frame.")
-                    instructions("Compare references",
-                                 "Save up to three photos or frames and choose one to drive the match. Try Subtle, Balanced or Strong. The four similarity readings compare sampled previews. Check faces, shadows and logos yourself before applying.")
-                    instructions("Keep a look as the light changes",
-                                 "Save the match. In Match → Adaptive lighting, choose a frame with the lighting you want to keep. Mark a stable patch or measure an approved track. Choose Correct subject separately to adjust it before the look. For Also adapt background, mark a separate patch the subject never crosses. Review skipped frames and intentional light changes before applying.")
-                    instructions("Check the saved video grade",
-                                 "Pause with a reference open and choose Match → Check colour drift. Pick a reference, paused frame or stable patch and choose Check every frame. Inspect flagged frames. Unverified means there was too little reliable evidence to judge.")
-                    instructions("Develop camera media",
-                                 "Open Import → Develop Camera Media for either input. For Log, confirm curve, gamut, range and the matching technical cube. Try Highlight roll-off or Shadow lift before grading. Clipped detail cannot be restored. Choose Match → Inspect Match Inputs to check both SDR files, development settings and the selected frame.")
-                    instructions("Read colours",
-                                 "Toggle the chart in the viewer toolbar. The histogram shows the result. Swatches span six brightness ranges. Hex values average opaque sRGB preview samples. On photos, mark corresponding regions to compare their means. These values can change with preview resolution.")
-                    instructions("Protect saved colours",
-                                 "Before matching, open Protect. On a still, mark skin, a brand colour or another area. A box freezes every colour inside it. A target hex value only checks the current sample. Apply a grade before approving or remembering it.")
-                    instructions("Review local masks",
-                                 "Pause video and open Protect. Choose Find faces and people or draw a mask. Check the edges, save, approve and choose Track Frames. Review the track before grading. Pin only areas you want to keep unchanged. Assemble approved chunks when one local grade needs to span several chunks.")
-                    instructions("Move a project",
-                                 "Save a ThemeGrade bundle with linked originals for a smaller copy. Include Original Sources when the destination Mac needs its own copy.")
-                    if let capabilities {
-                        if !capabilities.supportedExportPresets.contains(where: { capabilities.supports(preset: $0) }) {
-                            Text("No export presets passed this build’s local media checks.")
-                        } else {
-                            exportInstructions(capabilities)
-                        }
-                    } else {
-                        Text("Export availability appears after the local media checks.")
-                    }
+        NavigationSplitView {
+            List(selection: Binding(get: { ui.helpTopic }, set: { if let topic = $0 { ui.helpTopic = topic } })) {
+                ForEach(topics) { topic in
+                    Label(topic.rawValue, systemImage: topic.symbol).tag(topic)
                 }
-                .padding(.vertical, 8)
+            }
+            .searchable(text: $search, placement: .sidebar, prompt: "Search the guide")
+            .navigationSplitViewColumnWidth(min: 220, ideal: 240)
+        } detail: {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    Label(ui.helpTopic.rawValue, systemImage: ui.helpTopic.symbol)
+                        .font(.system(size: 22, weight: .semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(GuideContent.article(ui.helpTopic), id: \.heading) { section in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(section.heading).font(.system(size: 14, weight: .semibold))
+                                .accessibilityAddTraits(.isHeader)
+                            Text(section.text).font(.system(size: 13)).foregroundStyle(Color(white: 0.85))
+                                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                        }
+                    }
+                    if ui.helpTopic == .shortcuts { ShortcutTable() }
+                }
+                .frame(maxWidth: 560, alignment: .leading)
+                .padding(28)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .background(Desk.panel)
+        }
+        .preferredColorScheme(.dark)
+        .tint(Desk.accent)
+        .frame(minWidth: 640, minHeight: 460)
+    }
+}
+
+enum GuideContent {
+    struct Section { let heading: String; let text: String }
+
+    static func article(_ topic: GuideTopic) -> [Section] {
+        switch topic {
+        case .start: [
+            .init(heading: "What ThemeGrade does",
+                  text: "ThemeGrade gives your photo or video the colours of a reference you choose. Everything runs on this Mac."),
+            .init(heading: "1. Import",
+                  text: "Choose File → Import Photo (⌘O) or Import Video (⇧⌘O). You can choose several photos at once. JPEG, PNG, TIFF, HEIC, AVIF, WebP and other common formats work, and photos in Display P3, Adobe RGB, ProPhoto RGB and other profiles are converted to sRGB. To look around first, choose Try the sample on the start screen."),
+            .init(heading: "2. Choose a reference",
+                  text: "In the Match panel, choose Photo… or Video Frame… and pick an image with the colours and light you want."),
+            .init(heading: "3. Match",
+                  text: "Set the strength, then choose Match to Reference (⇧⌘M). The match appears next to your current version; choose Use This under the one you prefer. Side by Side (⌘5) compares the result with the reference."),
+            .init(heading: "4. Fine-tune",
+                  text: "Open Adjust to change exposure, warmth, contrast and saturation by hand."),
+            .init(heading: "5. Export",
+                  text: "Choose Export in the toolbar. The step bar above the viewer shows where you are and offers the next step.")
+        ]
+        case .match: [
+            .init(heading: "Strength",
+                  text: "Strength sets how far your photo moves towards the reference. Subtle, Balanced and Strong are quick presets."),
+            .init(heading: "Other ways to match",
+                  text: "Full Look Match opens a review where you can compare before saving. Choose Palette only when the reference shows a different kind of scene. Try Three Strengths previews 40%, 70% and 100% side by side."),
+            .init(heading: "More options",
+                  text: "Choose what to borrow from the reference: the full look, only colour, or only tone. Untick an item to leave it as it is. Check Reference Details shows exactly which files and settings are used."),
+            .init(heading: "Match a region",
+                  text: "Under More options, mark an area in your photo and the matching area in the reference. Only that part of the photo changes."),
+            .init(heading: "Several references",
+                  text: "Keep up to three references. Click a thumbnail to choose which one drives the match. Each keeps its own strength and settings."),
+            .init(heading: "One reference for many photos",
+                  text: "References belong to the project. Import more photos into the same project and match each one to the same reference without choosing it again."),
+            .init(heading: "Colour readout",
+                  text: "The strip under the viewer shows a histogram, colour swatches and how close the result is to the reference. A high score can't check faces, logos or every frame of a video, so always look for yourself.")
+        ]
+        case .adjust: [
+            .init(heading: "Sliders",
+                  text: "Exposure, warmth, tint, contrast and saturation change the whole photo. Each change is saved as a version when you let go of the slider."),
+            .init(heading: "Tone Curve and Split Tone",
+                  text: "The tone curve shapes brightness from shadows to highlights. Split tone adds colour to the shadows and highlights separately."),
+            .init(heading: "LUT files",
+                  text: "Apply a LUT File applies a .cube 3D LUT. Use LUT Strength to blend it."),
+            .init(heading: "Compare and undo",
+                  text: "Hide Grade shows the original while you hold the grade aside. Undo (⌘Z) and Redo (⇧⌘Z) step through your changes. Reset removes all adjustments.")
+        ]
+        case .protect: [
+            .init(heading: "Photos",
+                  text: "Open Protect before matching. Mark skin, a brand colour or another area. Colours inside a protected box stay the same when the grade changes. You can keep up to four."),
+            .init(heading: "Video",
+                  text: "Pause, open Protect and choose Find faces and people, or draw a mask. Save and approve the mask, then track it through the shot. Review the tracking before you protect a moving subject.")
+        ]
+        case .decisions: [
+            .init(heading: "Versions",
+                  text: "Every change is kept as a version. History lists them. Preview a version, then choose Use to make it current."),
+            .init(heading: "Approve",
+                  text: "Approve marks the current version as final for this photo or clip. Saving or exporting never approves anything."),
+            .init(heading: "Teach This Theme",
+                  text: "Teach This Theme adds the photo and its result to the current theme as an example for future matches. ThemeGrade only learns when you choose this."),
+            .init(heading: "Export",
+                  text: "Export writes a file from the current version. It doesn't approve the grade or teach the theme.")
+        ]
+        case .themes: [
+            .init(heading: "What a theme is",
+                  text: "A theme is a collection of looks you have taught it. Each project uses one current theme, shown at the bottom of the library."),
+            .init(heading: "Switch or create",
+                  text: "Open Themes in the library to choose another theme or create a new one. The ⋯ menu renames, archives or duplicates a theme."),
+            .init(heading: "Use examples",
+                  text: "In History, Theme examples lists the photos you taught. Find Similar puts the closest ones first. Adapt gives your photo the same look.")
+        ]
+        case .video: [
+            .init(heading: "Play and scrub",
+                  text: "Use the controls under the viewer. Shots splits the video at cuts and sets the range you work on."),
+            .init(heading: "Match",
+                  text: "Choose a reference, then Match to Reference. Review the match before you apply it. Other ways to match include Full Look Match for the whole clip, matching across several frames, and Check Colour Drift."),
+            .init(heading: "Adjust",
+                  text: "Change exposure and saturation for the shot, the clip or a range, then choose Save Adjustment."),
+            .init(heading: "Final Cut Pro",
+                  text: "Import a Final Cut timeline to grade its clips. Return Graded Timeline sends the result back.")
+        ]
+        case .export: [
+            .init(heading: "Photos",
+                  text: "PNG, 16-bit keeps every detail. JPEG makes a smaller file. JPEG with Background fills transparent areas. Look as 3D LUT saves the grade as a .cube for other apps when it uses no local edits."),
+            .init(heading: "Video",
+                  text: "ProRes 422 HQ Master keeps full quality for editing. H.264 Review Copy makes a smaller file for sharing."),
+            .init(heading: "Before exporting",
+                  text: "Export uses the current version. Finish or discard any preview, region match or unsaved change first.")
+        ]
+        case .projects: [
+            .init(heading: "Save a bundle",
+                  text: "File → Save Project Bundle. Linked Originals makes a smaller bundle; the other Mac needs its own copy of the original files. Include Original Sources copies them in."),
+            .init(heading: "Open a bundle",
+                  text: "File → Open ThemeGrade Bundle opens a bundle as a project on this Mac.")
+        ]
+        case .experimental: [
+            .init(heading: "Turning them on",
+                  text: "Settings → General → Show experimental tools. These tools are still being checked, and their results can change between versions."),
+            .init(heading: "What they add",
+                  text: "Look Match and shadow colour in matching, adaptive lighting that keeps exposure and white balance steady as the light changes, matching across shots, and Develop Camera Media for Log, DNG and CinemaDNG files.")
+        ]
+        case .shortcuts: [
+            .init(heading: "Keyboard shortcuts",
+                  text: "The most useful shortcuts are listed below. Help → Keyboard Shortcuts shows them in a separate window.")
+        ]
+        }
+    }
+}
+
+enum ShortcutList {
+    static let items: [(keys: String, action: String)] = [
+        ("⌘O", "Import photo"), ("⇧⌘O", "Import video"), ("⌘S", "Save version"), ("⌘E", "Export PNG or ProRes master"),
+        ("⌘Z / ⇧⌘Z", "Undo / redo"), ("⇧⌘M", "Match to reference"), ("⇧⌘R", "Choose or add a reference photo"),
+        ("⌘1 – ⌘5", "Original, Before / After, Result, Reference, Side by Side"),
+        ("⌥⌘1 / ⌥⌘2", "Show or hide the library / inspector"), ("⌥⌘3", "Show or hide the colour readout"),
+        ("⌘0 / ⌥⌘0", "Fit to window / actual pixels"), ("⌃⌘1 – ⌃⌘4", "Match, Adjust, Protect, History panels"),
+        ("⌘] / ⌘[", "Next / previous photo or clip"), ("⌘,", "Settings"), ("⌘?", "ThemeGrade Guide"),
+        ("Esc", "Discard an unsaved photo change")
+    ]
+}
+
+struct ShortcutTable: View {
+    var body: some View {
+        Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 8) {
+            ForEach(ShortcutList.items, id: \.action) { item in
+                GridRow {
+                    Text(item.keys).font(Desk.mono).foregroundStyle(Desk.accent)
+                    Text(item.action).font(.system(size: 13))
+                }
             }
         }
     }
+}
 
-    @ViewBuilder
-    private func exportInstructions(_ manifest: CapabilityManifest) -> some View {
-        if manifest.supports(preset: VideoEncodePreset.masterProRes422HQ.rawValue) {
-            instructions("ProRes 422 HQ Master",
-                         "Use for full-resolution, tagged Rec.709 SDR video. Save the scoped grade and choose the source range before exporting.")
+struct ShortcutsView: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            DeskHeader("Keyboard Shortcuts", "command")
+            ShortcutTable()
         }
-        if manifest.supports(preset: VideoEncodePreset.reviewH264.rawValue) {
-            instructions("H.264 Review Copy",
-                         "Use for a smaller Rec.709 SDR review file. The selected review timing and audio settings apply.")
-        }
-        if manifest.supports(preset: StillExportPreset.png.rawValue) {
-            instructions("16-bit sRGB PNG", "Use when you need a lossless still with transparency.")
-        }
-        if manifest.supports(preset: StillExportPreset.jpeg.rawValue) {
-            instructions("sRGB JPEG", "Use for a compact still. Choose a background if the still has transparency.")
-        }
-        if manifest.supports(preset: "lut_cube_global") {
-            instructions("3D LUT and Manifest",
-                         "Use for a static global still grade. For a grade with local masks, an appearance lock or time-varying settings, export rendered media.")
-        }
-    }
-
-    private func instructions(_ heading: String, _ description: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(heading).font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
-            Text(description).fixedSize(horizontal: false, vertical: true)
-        }
+        .padding(24).frame(minWidth: 460, alignment: .leading)
+        .background(Desk.panel).preferredColorScheme(.dark)
     }
 }
 
@@ -98,7 +212,7 @@ struct WorkspaceMediaCapabilities: View {
             Text(status).font(.caption)
             if let manifest {
                 row("Still import · SDR sRGB", value: supported(stills, by: manifest))
-                Text("Use tagged PNG or single-image TIFF (uncompressed or LZW). For an untagged RGB JPEG, explicitly declare sRGB. Supported Display P3 and iPhone HEIC photos are converted to SDR sRGB on import.")
+                Text("sRGB PNG, JPEG and TIFF (uncompressed or LZW) are read directly. HEIC, HEIF, AVIF, WebP, GIF, BMP, JPEG 2000 and Photoshop files, and photos in Display P3, Adobe RGB, ProPhoto RGB, Rec. 2020, greyscale, CMYK or other profiles, are converted to a verified 16-bit sRGB copy. A photo without a profile needs an sRGB choice.")
                     .font(.caption)
                 row("Video import · SDR Rec.709", value: supported(videos, by: manifest))
                 Text("Use progressive MOV or MP4 with mono or stereo AAC or PCM at 44.1 or 48 kHz. HDR video import is unavailable.")

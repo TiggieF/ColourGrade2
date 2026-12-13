@@ -30,10 +30,12 @@ The [installer](install.sh) downloads the latest release, checks its SHA-256 che
 
 ## Quick start
 
-1. Choose **Import still** or **Import video**, or **Open sample** to explore.
-2. In **Match**, choose **Photo…** or **Video…** to pick the look you want.
-3. Press **Match Reference**, review the preview in **Pair** or **Split**, then **Apply**.
+1. Choose **Import Photo** or **Import Video**, or **Try the sample** to explore.
+2. In **Match**, choose **Photo…** or **Video Frame…** to pick the look you want.
+3. Choose **Match to Reference** and compare in **Side by Side** or **Before / After**.
 4. Fine-tune in **Adjust**, protect areas in **Protect**, and choose **Export**.
+
+The step bar above the viewer walks through these steps, and **Help → ThemeGrade Guide** explains each one.
 
 The [user guide](docs/user-guide.md) covers calibration, regions, lighting changes and camera media in detail.
 

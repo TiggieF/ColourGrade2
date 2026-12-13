@@ -20,7 +20,7 @@ struct VideoAppearanceLockControls: View {
                     .disabled(locks.count >= 4 || video.hasDraftControls)
                 } else if locks.isEmpty {
                     Text("Select a reviewed mask to pin a saved appearance.")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Desk.muted)
                 }
                 ForEach(Array(locks.enumerated()), id: \.element.id) { index, lock in
                     HStack {

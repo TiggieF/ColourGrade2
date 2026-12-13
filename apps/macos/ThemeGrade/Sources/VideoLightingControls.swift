@@ -162,7 +162,7 @@ private struct LightingReviewSheet: View {
             DeskHeader("Review lighting · Experimental", "sun.horizon")
             if settings.separateBackground {
                 HStack {
-                    Text("Both lights applied · Pins stay fixed").foregroundStyle(.secondary)
+                    Text("Both lights applied · Pins stay fixed").foregroundStyle(Desk.muted)
                     Spacer()
                     Picker("Timeline", selection: $showBackground) {
                         Text("Subject").tag(false)
@@ -171,7 +171,7 @@ private struct LightingReviewSheet: View {
                 }
             } else {
                 Text("Measure \(mask?.label ?? "marked patch")    ·    Correct \(settings.subjectOnly ? "subject only" : "whole frame")    ·    Pins stay fixed")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Desk.muted)
             }
             HStack {
                 if let reviewed {
@@ -203,7 +203,7 @@ private struct LightingReviewSheet: View {
                 Button("Reject", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
                 if review.proposal.recipe == review.proposal.analysis.base {
-                    Text("No correction to apply").foregroundStyle(.secondary)
+                    Text("No correction to apply").foregroundStyle(Desk.muted)
                 } else if !review.proposal.changesFrame(at: offset) {
                     Button("Review a changed frame") {
                         if let next = corrections.indices.first(where: { review.proposal.changesFrame(at: $0) }) {

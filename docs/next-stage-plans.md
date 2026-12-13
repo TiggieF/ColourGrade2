@@ -31,7 +31,21 @@ Colour profiles, Log, RAW and HDR stay on the existing [lighting and camera road
 | [N8](#n8--suggested-protection-areas) | The app proposes skin and logo areas to protect. | N4 | N9 spike |
 | [N9](#n9--apple-photos-editing-extension) | Saved looks can be applied from Apple Photos. | N1, spike | — |
 
-States follow the project convention: not started → implementing → validating → complete. All stages start as **not started**.
+States follow the project convention: not started → implementing → validating → complete.
+
+**Current state, 13 December 2026.**
+
+* **N1 and N2: implementing,** each on its own branch.
+* **N3, N4 and N5: validating.** The changes are in place. Native tests pass, apart from a timing flake in two video-mask tests that only fails under heavy parallel load. An on-screen walkthrough of the sample (import, match, Use This, Adjust, History, Settings, Guide and the menu commands) found no blocking issues.
+* **Checks that need people:** N3-T01 and N4-T05 are timed sessions with new users, and N5-T04 is a VoiceOver pass. They stay open until those sessions run.
+* **N6–N9: not started.**
+
+**Added: wider photo import.**
+
+* **What converts.** Photos in Display P3, Adobe RGB (1998), ProPhoto RGB, Rec. 2020, greyscale, CMYK or another embedded profile are converted to a verified 16-bit sRGB copy. So are HEIC, HEIF, AVIF, WebP, GIF, BMP, JPEG 2000 and Photoshop files. This is the same colour-managed route iPhone photos use: the original is kept and the conversion is recorded.
+* **Photos without a profile** still ask before being treated as sRGB. **Always Treat as sRGB** and a Settings switch stop the question.
+* **Several photos at once.** **Import Photo** accepts several files. References belong to the project, so every imported photo can use the same reference.
+* **Tests.** `ColourProfileImportTests` checks Adobe RGB numerically and checks ProPhoto, Rec. 2020, greyscale, CMYK, untagged GIF and animated-GIF refusal.
 
 ## Usability review
 

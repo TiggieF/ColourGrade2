@@ -315,7 +315,7 @@ private struct MultiFrameSamplePool {
         let data: Data
         if canAlign {
             guard let fit = try CalibratedLUT.fit(samples: samples, validation: validation) else {
-                throw ContractError.invalid("No reliable improvement across the aligned frames. Choose different frames or try Tonal palette.")
+                throw ContractError.invalid("No reliable improvement across the aligned frames. Choose different frames or try Palette only.")
             }
             data = fit.data
         } else {

@@ -34,7 +34,7 @@ struct ProjectBatchReview: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Review project scope").font(.headline)
             Text("Choose the shots that will receive the proposed control changes.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Desk.muted)
             List(targets) { target in
                 Toggle(target.name, isOn: Binding(
                     get: { selected.contains(target.id) },

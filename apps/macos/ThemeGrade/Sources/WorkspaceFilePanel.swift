@@ -20,3 +20,17 @@ extension NSSavePanel {
         }
     }
 }
+
+extension NSOpenPanel {
+    /// Several files chosen in one sheet, in the order the panel returns them.
+    @MainActor
+    func chooseWorkspaceURLs(_ completion: @escaping @MainActor ([URL]) -> Void) {
+        guard let parent = NSApp.keyWindow ?? NSApp.mainWindow else {
+            completion([])
+            return
+        }
+        beginSheetModal(for: parent) { [weak self] response in
+            completion(response == .OK ? (self?.urls ?? []) : [])
+        }
+    }
+}

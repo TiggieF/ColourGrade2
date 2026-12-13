@@ -1,0 +1,175 @@
+import SwiftUI
+import ThemeGradeContracts
+import ThemeGradeMedia
+
+/// Menu bar commands. Every main action in the panels also has a menu item here.
+struct ThemeGradeCommands: Commands {
+    let studio: Studio
+    let video: VideoStudio
+    let ui: WorkspaceUI
+
+    private var isVideo: Bool { studio.asset?.mediaKind == .video }
+    private var isStill: Bool { studio.asset?.mediaKind == .still }
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("Import Photo…") { studio.pickStill() }.keyboardShortcut("o")
+                .disabled(video.drawingMask || studio.importing != nil)
+            Button("Import Video…") { video.pick() }.keyboardShortcut("o", modifiers: [.command, .shift])
+                .disabled(video.operation != nil || video.drawingMask)
+            Button("Import Final Cut Timeline…") { video.pickFinalCutTimeline() }
+                .disabled(video.operation != nil || video.drawingMask)
+            ExperimentalImportItem(studio: studio, video: video, ui: ui)
+            Divider()
+            Button("Open Sample") { studio.openSample() }.disabled(video.drawingMask || studio.importing != nil)
+            Button("Open ThemeGrade Bundle…") { studio.importProjectBundle() }.disabled(video.drawingMask)
+            Menu("Save Project Bundle") {
+                Button("Linked Originals…") { studio.exportProjectBundle(includingSources: false) }
+                Button("Include Original Sources…") { studio.exportProjectBundle(includingSources: true) }
+            }.disabled(studio.project == nil || video.projectHasDraft)
+        }
+        CommandGroup(after: .saveItem) {
+            Button("Save Version") {
+                if isVideo { video.applyGrade() } else { studio.commitDraft() }
+            }
+            .keyboardShortcut("s")
+            .disabled(studio.clip == nil || (isVideo && video.activeDraft == nil))
+            Divider()
+            if isVideo {
+                Button("Export ProRes Master…") { video.exportVideo(.masterProRes422HQ) }
+                    .keyboardShortcut("e")
+                    .disabled(!video.canExportVideo || ui.capabilities?.supports(preset: VideoEncodePreset.masterProRes422HQ.rawValue) != true)
+                Menu("Export") { VideoExportItems(video: video, capabilities: ui.capabilities) }
+                    .disabled(!video.canExportVideo)
+            } else {
+                Button("Export PNG…") { studio.exportStill(.png) }
+                    .keyboardShortcut("e")
+                    .disabled(!studio.canExportStill || ui.capabilities?.supports(preset: StillExportPreset.png.rawValue) != true)
+                Menu("Export") { StillExportItems(studio: studio, capabilities: ui.capabilities) }
+                    .disabled(!studio.canExportStill)
+            }
+        }
+        CommandGroup(replacing: .undoRedo) {
+            Button("Undo") { studio.history(redo: false) }.keyboardShortcut("z")
+                .disabled(studio.clip == nil || video.drawingMask || video.activeDraft != nil)
+            Button("Redo") { studio.history(redo: true) }.keyboardShortcut("z", modifiers: [.command, .shift])
+                .disabled(studio.clip == nil || video.drawingMask || video.activeDraft != nil)
+        }
+        CommandGroup(before: .toolbar) {
+            viewerMode("Original", key: "1", still: .original, video: .original)
+            viewerMode("Before / After", key: "2", still: .split, video: .split)
+            viewerMode("Result", key: "3", still: .result, video: .result)
+            Button("Reference") { ui.sideBySide = false; studio.viewerMode = .reference }
+                .keyboardShortcut("4").disabled(!isStill || studio.referenceImage == nil)
+            Button("Side by Side") {
+                if isVideo { ui.videoPair = true; video.previewMode = .result }
+                else { studio.viewerMode = .result; ui.sideBySide = true }
+            }.keyboardShortcut("5").disabled(studio.referenceImage == nil || studio.asset == nil)
+            Divider()
+            Button(ui.showsLibrary ? "Hide Library" : "Show Library") { ui.showsLibrary.toggle() }
+                .keyboardShortcut("1", modifiers: [.command, .option])
+            Button(ui.showsInspector ? "Hide Inspector" : "Show Inspector") { ui.showsInspector.toggle() }
+                .keyboardShortcut("2", modifiers: [.command, .option])
+            Button(scopesShown ? "Hide Colour Readout" : "Show Colour Readout") {
+                if isVideo { ui.videoScopes.toggle() } else { ui.stillScopes.toggle() }
+            }.keyboardShortcut("3", modifiers: [.command, .option]).disabled(studio.asset == nil)
+            Divider()
+            Button("Fit to Window") {
+                if isVideo { video.setSourceInspection(false) } else { studio.showPixels(false) }
+            }.keyboardShortcut("0").disabled(studio.asset == nil)
+            Button("Actual Pixels (100%)") {
+                if isVideo { video.setSourceInspection(true) }
+                else { ui.sideBySide = false; studio.showPixels(true) }
+            }.keyboardShortcut("0", modifiers: [.command, .option]).disabled(studio.asset == nil || (isVideo && video.playing))
+            Divider()
+        }
+        CommandMenu("Grade") {
+            Button("Match to Reference") { ui.stillPage = .match; studio.fitSelectedReference() }
+                .keyboardShortcut("m", modifiers: [.command, .shift])
+                .disabled(!isStill || studio.reference == nil || !studio.canFitStillReference)
+            Button(studio.primaryReference == nil ? "Choose Reference Photo…" : "Add Reference Photo…") {
+                studio.pickStill(asReference: true, appendReference: studio.primaryReference != nil)
+            }
+            .keyboardShortcut("r", modifiers: [.command, .shift])
+            .disabled(studio.project == nil || studio.importing != nil || studio.selectedReferences.count >= 3)
+            Divider()
+            Button("Reset Adjustments") { studio.reset() }.disabled(!isStill || studio.recipe == nil)
+            Divider()
+            Button("Approve") { studio.approveWorking() }
+                .disabled(!isStill || !studio.canReviewStillGrade)
+            Button("Teach This Theme…") { ui.stillPage = .history; ui.confirmTeach = true }
+                .disabled(!isStill || studio.isBusy || !studio.canReviewStillGrade)
+            Divider()
+            panel("Match Panel", .match, key: "1")
+            panel("Adjust Panel", .adjust, key: "2")
+            panel("Protect Panel", .protect, key: "3")
+            panel("History Panel", .history, key: "4")
+        }
+        CommandMenu("Go") {
+            Button("Next Photo or Clip") { move(1) }.keyboardShortcut("]")
+                .disabled(studio.adjacentClipID(1) == nil || video.drawingMask)
+            Button("Previous Photo or Clip") { move(-1) }.keyboardShortcut("[")
+                .disabled(studio.adjacentClipID(-1) == nil || video.drawingMask)
+        }
+        CommandGroup(replacing: .help) { HelpMenuItems(ui: ui) }
+    }
+
+    private var scopesShown: Bool { isVideo ? ui.videoScopes : ui.stillScopes }
+
+    private func viewerMode(_ title: String, key: KeyEquivalent, still: Studio.ViewerMode,
+                            video mode: VideoStudio.PreviewMode) -> some View {
+        Button(title) {
+            if isVideo { ui.videoPair = false; video.previewMode = mode }
+            else { ui.sideBySide = false; studio.viewerMode = still }
+        }.keyboardShortcut(key).disabled(studio.asset == nil)
+    }
+
+    private func panel(_ title: String, _ page: ToolPage, key: KeyEquivalent) -> some View {
+        Button(title) { ui.showsInspector = true; ui.stillPage = page }
+            .keyboardShortcut(key, modifiers: [.command, .control]).disabled(!isStill)
+    }
+
+    private func move(_ offset: Int) {
+        if let id = studio.adjacentClipID(offset) { studio.selectClip(id) }
+    }
+}
+
+private struct ExperimentalImportItem: View {
+    let studio: Studio
+    let video: VideoStudio
+    let ui: WorkspaceUI
+    @AppStorage(Preference.experimental) private var experimental = false
+
+    var body: some View {
+        if experimental {
+            Button("Develop Camera Media (Experimental)…") {
+                video.stop()
+                ui.showsCameraDevelopment = true
+            }.disabled(video.operation != nil || studio.importing != nil || studio.isBusy || video.drawingMask)
+        }
+    }
+}
+
+private struct HelpMenuItems: View {
+    let ui: WorkspaceUI
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("ThemeGrade Guide") { ui.helpTopic = .start; openWindow(id: "guide") }
+            .keyboardShortcut("?", modifiers: .command)
+        Button("Keyboard Shortcuts") { openWindow(id: "shortcuts") }
+            .keyboardShortcut("/", modifiers: [.command, .option])
+    }
+}
+
+extension Studio {
+    /// The neighbouring photo or clip in the project's media order.
+    func adjacentClipID(_ offset: Int) -> UUID? {
+        guard !clips.isEmpty else { return nil }
+        guard let current = clip, let index = clips.firstIndex(where: { $0.id == current.id }) else {
+            return offset > 0 ? clips.first?.id : nil
+        }
+        let next = index + offset
+        return clips.indices.contains(next) ? clips[next].id : nil
+    }
+}

@@ -49,8 +49,9 @@ struct PhoneStillImportTests {
         #expect(try StillMedia.phoneRendition(heic)?.input.contains("HEIC · sRGB") == true)
         let p3JPEG = try photo(.jpeg, space: CGColorSpace.displayP3, orientation: 1)
         #expect(try StillMedia.phoneRendition(p3JPEG)?.input.contains("JPEG · Display P3") == true)
+        // Adobe RGB is converted on import; the direct still route still refuses it.
         let adobe = try photo(.jpeg, space: CGColorSpace.adobeRGB1998, orientation: 1)
-        #expect(try StillMedia.phoneRendition(adobe) == nil)
+        #expect(try StillMedia.phoneRendition(adobe)?.input.contains("JPEG · Adobe RGB (1998)") == true)
         #expect(throws: StillMediaError.self) { try StillMedia.open(adobe) }
     }
 

@@ -15,19 +15,18 @@ struct CalibrateLookButton: View {
                 snapshot = try LookCalibration.capture(studio, video: video)
             } catch { failure = error.localizedDescription }
         } label: {
-            Label("Calibrate Look…", systemImage: "eyedropper.halffull").frame(maxWidth: .infinity)
+            Label("Full Look Match…", systemImage: "eyedropper.halffull").frame(maxWidth: .infinity)
         }
-        .buttonStyle(DeskButton(primary: true))
+        .buttonStyle(DeskButton())
         .disabled(studio.isBusy || studio.importing != nil ||
                   !(video?.canFitCurrentFrame ?? (studio.canFitStillReference && studio.activeCandidate == nil)))
         .sheet(item: $snapshot) { request in
             LookCalibrationSheet(request: request, studio: studio, video: video)
         }
         if let failure { Text(failure).font(.callout).foregroundStyle(.orange) }
-        Text(video == nil
-             ? "Learn a full look from the selected reference, with separate colour and tone controls."
-             : "Learn one look from this frame for the whole clip. Existing lighting keys stay in place.")
-            .font(.caption).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
+        DeskHint(video == nil
+                 ? "A more thorough match you can review, with separate colour and tone controls."
+                 : "Learn one look from this frame for the whole clip. Existing lighting changes stay.")
     }
 }
 
@@ -54,14 +53,14 @@ struct LookCalibrationSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                DeskHeader("Calibrate Look", "eyedropper.halffull")
+                DeskHeader("Full Look Match", "eyedropper.halffull")
                 if let movie = request.movie {
                     Text("Frame \(movie.frame.sampleIndex + 1) → Whole clip").foregroundStyle(Desk.muted)
                 }
                 Spacer()
                 Picker("Method", selection: $paletteOnly) {
                     Text("Automatic").tag(false)
-                    Text("Tonal palette").tag(true)
+                    Text("Palette only").tag(true)
                 }.pickerStyle(.segmented).labelsHidden().frame(width: 235)
             }
             if let fit, fitMode == paletteOnly {

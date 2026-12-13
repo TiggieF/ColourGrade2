@@ -1,0 +1,9 @@
+ThemeGrade sample images
+
+sample-photo.jpg: "The Blue Marble" from Apollo 17, NASA. Downscaled to 1400 pixels.
+https://science.nasa.gov/earth/earth-observatory/the-blue-marble-from-apollo-17-1133/
+
+sample-reference.jpg: "Blue Marble 2002", NASA.
+https://science.nasa.gov/resource/blue-marble-2002/
+
+Both are NASA public-domain images. Their use does not imply endorsement by NASA.

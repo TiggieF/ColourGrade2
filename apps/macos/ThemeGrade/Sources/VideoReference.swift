@@ -9,11 +9,12 @@ import ThemeGradePersistence
 struct MatchGuide: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            DeskCaption("Reference workflow")
-            step("rectangle.on.rectangle", "Choose a reference", "Use a photo or pick a frame from a video.")
-            step("shield", "Protect key colours", "Mark skin, a logo or another area to keep its saved appearance.")
-            step("slider.horizontal.3", "Choose what to match", "Set the strength and choose which colours and tones to borrow.")
-            step("rectangle.split.2x1", "Review the result", "Compare the proposed look with your reference before applying it.")
+            DeskCaption("How matching works")
+            step("rectangle.on.rectangle", "Choose a reference", "Pick a photo or a video frame with the colours you want.")
+            step("wand.and.stars", "Match to the reference", "Set the strength, then choose Match to Reference.")
+            step("slider.horizontal.3", "Fine-tune", "Adjust exposure, warmth and contrast by hand if you need to.")
+            step("shield", "Protect what matters", "Keep skin, logos or other areas exactly as they are.")
+            step("square.and.arrow.up", "Export", "Save the finished photo, video or a LUT.")
         }.padding(.top, 4)
     }
 
@@ -22,19 +23,27 @@ struct MatchGuide: View {
             Image(systemName: icon).foregroundStyle(Desk.accent).frame(width: 22, height: 18)
             VStack(alignment: .leading, spacing: 5) {
                 Text(title).font(.headline)
-                Text(subtitle).font(.callout).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
+                DeskHint(subtitle)
             }
         }
     }
 }
 
-struct ReferenceControls: View {
+/// The reference set, match strength and the caller's match buttons.
+struct ReferenceControls<Actions: View>: View {
     @Bindable var studio: Studio
     let targetScope: String
-    var video: VideoStudio? = nil
+    var video: VideoStudio?
+    let actions: Actions
     @State private var pickerProject: ProjectRecord?
     @State private var appendFrame = false
-    @State private var showingInputs = false
+
+    init(studio: Studio, targetScope: String, video: VideoStudio? = nil, @ViewBuilder actions: () -> Actions) {
+        self.studio = studio
+        self.targetScope = targetScope
+        self.video = video
+        self.actions = actions()
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -49,21 +58,22 @@ struct ReferenceControls: View {
                             .disabled(studio.selectedReferences.count >= 3)
                         Divider()
                         Button("Replace All with Photo…") { studio.pickStill(asReference: true) }
-                        Button("Replace All with Video…") { chooseVideo(appending: false) }
+                        Button("Replace All with Video Frame…") { chooseVideo(appending: false) }
                         Divider()
                         if studio.selectedReferences.count > 1 {
                             Button("Remove Selected") { studio.removeSelectedReference() }
                         }
-                        Button("Clear All") { studio.removeReference() }
-                    } label: { Label("Edit set", systemImage: "photo.stack") }
+                        Button("Remove All") { studio.removeReference() }
+                    } label: { Label("Change", systemImage: "photo.stack") }
                         .menuStyle(.borderlessButton).fixedSize()
+                        .accessibilityLabel("Change references")
                 }
+                HelpLink(.match)
             }
             if studio.hasLocalContrast {
                 VStack(alignment: .leading, spacing: 7) {
                     Label("Local contrast applied", systemImage: "circle.lefthalf.filled").font(.headline)
-                    Text("Remove it to use selective matching. This keeps the colour table, strength and protected areas.")
-                        .font(.caption).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
+                    DeskHint("Remove it to change what is matched. The colour table, strength and protected areas stay.")
                     Button("Remove local contrast") { studio.removeLocalContrast(video: video) }
                         .buttonStyle(DeskButton())
                         .disabled(!studio.canRemoveLocalContrast(video: video))
@@ -84,36 +94,22 @@ struct ReferenceControls: View {
                         } label: { Image(systemName: "plus.circle").font(.title3) }
                             .menuStyle(.borderlessButton).fixedSize()
                             .accessibilityLabel("Add reference")
+                            .help("Add another reference (up to three)")
                     }
                     Spacer(minLength: 0)
                 }
-                let selected = primary.sampleIndex.map { "Frame \($0 + 1)" } ?? "Photo"
-                Text("\(selected) → \(targetScope) · \(studio.selectedReferences.count) of 3 saved")
-                    .font(.caption).foregroundStyle(Desk.muted)
-                Text("Select a thumbnail to compare. Offline matching uses only the selected reference. Each keeps its own settings.")
-                    .font(.caption).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
-                if let asset = studio.asset, let state = studio.coordinator {
-                    Button { showingInputs = true } label: {
-                        Label("Inspect Match Inputs…", systemImage: "info.circle")
-                    }.buttonStyle(DeskButton())
-                        .sheet(isPresented: $showingInputs) {
-                            MatchInputSheet(library: state, source: asset, reference: primary)
-                                .id([asset.id, primary.id])
-                        }
-                }
-                Divider()
-                CalibrateLookButton(studio: studio, video: video)
-                Divider()
-                DeskCaption("Selective match")
+                DeskHint(studio.selectedReferences.count > 1
+                         ? "Matching the highlighted reference. Click another to switch. References stay with this project, so every photo and clip in it can use them."
+                         : "This reference stays with the project, so every photo and clip you add can be matched to it.")
                 let strength = studio.strength.formatted(.percent.precision(.fractionLength(0)))
                 HStack {
-                    Text("Match strength").fontWeight(.medium)
+                    Text("Strength").fontWeight(.medium)
                     Spacer()
                     Text(strength).font(Desk.mono).foregroundStyle(Desk.accent)
                 }
                 Slider(value: $studio.strength, in: 0...1, onEditingChanged: { editing in
                     if !editing { studio.perform { _ in try studio.saveReferenceOptions() } }
-                }).accessibilityLabel("Reference strength").accessibilityValue(strength)
+                }).accessibilityLabel("Match strength").accessibilityValue(strength)
                 HStack(spacing: 5) {
                     ForEach(MatchIntensity.allCases) { intensity in
                         let selected = studio.strength == intensity.strength
@@ -124,17 +120,7 @@ struct ReferenceControls: View {
                             .help("Set match strength to \(intensity.strength.formatted(.percent))")
                     }
                 }
-                HStack(spacing: 5) {
-                    preset("Full look", [.palette, .contrast, .saturation, .exposure, .shadowDepth, .highlightSoftness])
-                    preset("Colour", [.palette, .saturation])
-                    preset("Tone", [.exposure, .contrast, .shadowDepth, .highlightSoftness])
-                }
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 12) {
-                    ForEach(ReferenceFacet.allCases.filter { $0 != .shadowColour }) { facet in facetToggle(facet) }
-                }
-                facetToggle(.shadowColour)
-                Text("Unselected controls stay fixed. Colour shifts can still change perceived brightness and contrast.")
-                    .font(.caption).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
+                actions
             } else {
                 VStack(spacing: 13) {
                     Image(systemName: "photo.on.rectangle.angled").font(.system(size: 28, weight: .light))
@@ -143,15 +129,14 @@ struct ReferenceControls: View {
                     HStack(spacing: 8) {
                         Button { studio.pickStill(asReference: true) } label: { Label("Photo…", systemImage: "photo") }
                             .buttonStyle(DeskButton(primary: true))
-                        Button { chooseVideo(appending: false) } label: { Label("Video…", systemImage: "film") }
+                        Button { chooseVideo(appending: false) } label: { Label("Video Frame…", systemImage: "film") }
                             .buttonStyle(DeskButton())
                     }
                 }
                 .padding(.vertical, 22).frame(maxWidth: .infinity)
                 .background(Desk.raised, in: RoundedRectangle(cornerRadius: 8))
                 .disabled(studio.project == nil)
-                Text("Pick a photo or a frame with the colour and lighting you want. You can match the full scene or two selected areas.")
-                    .font(.callout).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
+                DeskHint("Pick a photo or a video frame with the colours and lighting you want. ThemeGrade matches your \(targetScope.lowercased()) to it.")
             }
         }.disabled(studio.isBusy)
         .sheet(item: $pickerProject) { project in
@@ -162,6 +147,60 @@ struct ReferenceControls: View {
     private func chooseVideo(appending: Bool) {
         appendFrame = appending
         pickerProject = studio.project
+    }
+}
+
+extension ReferenceControls where Actions == EmptyView {
+    init(studio: Studio, targetScope: String, video: VideoStudio? = nil) {
+        self.init(studio: studio, targetScope: targetScope, video: video) { EmptyView() }
+    }
+}
+
+/// Less common match settings, closed by default.
+struct ReferenceOptions<Extra: View>: View {
+    @Bindable var studio: Studio
+    let extra: Extra
+    @State private var showingInputs = false
+    @AppStorage("referenceOptionsExpanded") private var expanded = false
+    @AppStorage(Preference.experimental) private var experimental = false
+
+    init(studio: Studio, @ViewBuilder extra: () -> Extra) {
+        self.studio = studio
+        self.extra = extra()
+    }
+
+    var body: some View {
+        if let primary = studio.primaryReference {
+            DisclosureGroup(isExpanded: $expanded) {
+                VStack(alignment: .leading, spacing: 12) {
+                    DeskCaption("What to match")
+                    HStack(spacing: 5) {
+                        preset("Full look", [.palette, .contrast, .saturation, .exposure, .shadowDepth, .highlightSoftness])
+                        preset("Colour", [.palette, .saturation])
+                        preset("Tone", [.exposure, .contrast, .shadowDepth, .highlightSoftness])
+                    }
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 12) {
+                        ForEach(ReferenceFacet.allCases.filter { $0 != .shadowColour }) { facet in facetToggle(facet) }
+                    }
+                    if experimental || studio.facets.contains(.shadowColour) { facetToggle(.shadowColour) }
+                    DeskHint("Unticked items stay as they are. Colour changes can still shift brightness a little.")
+                    if let asset = studio.asset, let state = studio.coordinator {
+                        Button { showingInputs = true } label: {
+                            Label("Check Reference Details…", systemImage: "info.circle")
+                        }.buttonStyle(DeskButton())
+                            .help("See the exact files, colour settings and frame used for matching")
+                            .sheet(isPresented: $showingInputs) {
+                                MatchInputSheet(library: state, source: asset, reference: primary)
+                                    .id([asset.id, primary.id])
+                            }
+                    }
+                    extra
+                }.padding(.top, 10)
+            } label: {
+                Text("More options").font(.system(size: 13, weight: .semibold))
+            }
+            .disabled(studio.isBusy)
+        }
     }
 
     private func facetToggle(_ facet: ReferenceFacet) -> some View {
@@ -179,6 +218,10 @@ struct ReferenceControls: View {
             .buttonStyle(DeskButton(selected: studio.facets == facets))
             .accessibilityAddTraits(studio.facets == facets ? .isSelected : [])
     }
+}
+
+extension ReferenceOptions where Extra == EmptyView {
+    init(studio: Studio) { self.init(studio: studio) { EmptyView() } }
 }
 
 private struct ReferenceTile: View {
@@ -316,7 +359,7 @@ private struct VideoReferencePicker: View {
                         }
                     }
                     Text("Offline matching uses this frame. The planner can use all sampled frames.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(Desk.muted)
                 }
             }
         }

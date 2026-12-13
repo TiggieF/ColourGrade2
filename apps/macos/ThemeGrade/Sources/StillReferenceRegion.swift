@@ -91,8 +91,7 @@ struct StillReferenceRegionControls: View {
                 protectionControls
             } else {
                 DeskHeader("Match a region", "viewfinder")
-                Text("Mark corresponding areas to adjust only that part of the photo. The full photo match uses the entire frame.")
-                    .font(.callout).foregroundStyle(Desk.muted)
+                DeskHint("Mark an area in your photo and the matching area in the reference. Only that part of the photo changes.")
                 HStack {
                     Button(studio.stillSourceRegion == nil ? "Select Source Region…" : "Edit Source Region…") {
                         open(.matchSource, picture: studio.originalImage, initial: studio.stillSourceRegion)
@@ -129,12 +128,12 @@ struct StillReferenceRegionControls: View {
                         }
                     }
                 }
-                Button("Match Selected Regions") { studio.fitSelectedStillRegions() }
+                Button("Match Selected Areas") { studio.fitSelectedStillRegions() }
                     .disabled(studio.stillSourceRegion == nil || studio.stillReferenceRegion == nil
                               || studio.isBusy || studio.draft != nil)
                 if studio.pendingStillRegionFit != nil {
                     HStack {
-                        Button("Apply Region Match") {
+                        Button("Use Region Match") {
                             do { try studio.applyStillRegionFit() }
                             catch { studio.error = error.localizedDescription }
                         }.buttonStyle(.borderedProminent)
@@ -155,9 +154,12 @@ struct StillReferenceRegionControls: View {
 
     @ViewBuilder private var protectionControls: some View {
         let locks = studio.recipe?.appearanceLocks ?? []
-        DeskHeader("Protect colours", "shield")
-        Text("Draw a box around skin, a logo or any detail. The whole box keeps its currently saved appearance as you grade.")
-            .font(.callout).foregroundStyle(Desk.muted)
+        HStack {
+            DeskHeader("Protect colours", "shield")
+            Spacer()
+            HelpLink(.protect)
+        }
+        DeskHint("Draw a box around skin, a logo or any detail. Everything inside keeps its current colours as you grade.")
         ForEach(ProtectionSubject.allCases, id: \.self) { subject in
             Button {
                 open(.protect(subject), picture: studio.resultImage)
@@ -170,25 +172,23 @@ struct StillReferenceRegionControls: View {
             }.buttonStyle(DeskButton()).disabled(!studio.canProtectStill)
         }
         if !studio.canProtectStill && locks.count < 4 {
-            Text("Return to a saved grade and wait for its preview to finish before adding a lock.")
-                .foregroundStyle(Desk.muted).font(.caption)
+            DeskHint("Go back to the current version and let its preview finish before protecting an area.")
         }
         Divider()
-        DeskCaption("Saved locks   \(locks.count) / 4")
+        DeskCaption("Protected areas   \(locks.count) / 4")
         ForEach(Array(locks.enumerated()), id: \.element.id) { index, lock in
             let label = studio.protectionLabels[lock.id] ?? "Region"
             HStack {
                 Image(systemName: "lock.fill").foregroundStyle(Desk.accent)
                 Text("\(index + 1) · \(label)")
                 Spacer()
-                Button("Unlock") {
+                Button("Remove") {
                     do { try studio.removeStillProtection(lock.id) }
                     catch { studio.error = error.localizedDescription }
-                }.accessibilityLabel("Unlock \(label) \(index + 1)")
+                }.accessibilityLabel("Remove protection \(label) \(index + 1)")
             }.disabled(studio.isBusy || studio.draft != nil || studio.activeCandidate != nil || studio.pendingStillRegionFit != nil)
         }
-        Text("All three choices use manual masks. Keep the box tight to avoid freezing neighbouring colours.")
-            .font(.caption).foregroundStyle(Desk.muted)
+        DeskHint("Keep each box tight so nearby colours can still change.")
     }
 
     private func open(_ action: Action, picture: CGImage?, initial: StillReferenceRectangle? = nil) {
@@ -253,7 +253,7 @@ struct StillReferenceRegionPicker: View {
             Text(title).font(.headline)
             Text(protecting ? "Choose the part of the photo that will keep its currently saved appearance."
                             : "Drag a rectangle on the image or adjust its edges below.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Desk.muted)
             GeometryReader { layout in
                 let viewport = MaskViewRect(x: 0, y: 0, width: layout.size.width, height: layout.size.height)
                 if let mapping = try? MaskPreviewMapping(aspectFitIn: viewport, orientedSourceWidth: image.width,
@@ -321,7 +321,7 @@ struct StillReferenceRegionPicker: View {
             if !region.isValid {
                 Text("Keep the right and bottom edges beyond the left and top edges.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Desk.muted)
             }
             if let issue { Text(issue).foregroundStyle(.red) }
             HStack {

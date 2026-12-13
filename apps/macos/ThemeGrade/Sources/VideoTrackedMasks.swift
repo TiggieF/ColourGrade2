@@ -220,7 +220,7 @@ struct VideoTrackedMaskControls: View {
         DisclosureGroup("Assemble Approved Chunks") {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Select reviewed chunks that share one matching frame at each boundary.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(Desk.muted)
                 ForEach(editor.assemblyCandidates) { chunk in
                     Toggle(isOn: Binding(get: { editor.assemblySelection.contains(chunk.id) },
                                          set: { editor.selectChunk(chunk.id, included: $0) })) {
@@ -244,7 +244,7 @@ struct VideoTrackedMaskControls: View {
             Text("Frame \(sample.sampleIndex + 1) · \(sample.visibility.rawValue.capitalized) · Confidence \(confidence)")
                 .font(.caption)
         } else {
-            Text("Playhead outside this tracked interval").font(.caption).foregroundStyle(.secondary)
+            Text("Playhead outside this tracked interval").font(.caption).foregroundStyle(Desk.muted)
         }
         if revision.frameRange.count >= 2 {
             Button("Draw Correction Anchor") {
@@ -268,7 +268,7 @@ struct VideoTrackedMaskControls: View {
                 Button("Set Review Out") { editor.setOut(at: video.sample) }
             }.disabled(!ready)
             if !revision.canApprove(selection) {
-                Text("This selection contains unknown visibility.").font(.caption).foregroundStyle(.secondary)
+                Text("This selection contains unknown visibility.").font(.caption).foregroundStyle(Desk.muted)
             }
             Button("Approve \(VideoTrackedMaskEditor.frameLabel(selection))") { editor.approve(in: video) }
                 .disabled(!ready || !revision.canApprove(selection))
@@ -292,7 +292,7 @@ struct VideoTrackedMaskControls: View {
             Button("Select Marker \(VideoTrackedMaskEditor.frameLabel(current.frames))") { editor.selectSpan(current, in: video) }
                 .disabled(video.operation != nil || drawing.hasDrawing)
             Text(current.reasons.map { $0.replacingOccurrences(of: "_", with: " ") }.joined(separator: ", "))
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(Desk.muted)
             if let reliable = current.lastReliableSampleIndices.first {
                 Button("Last Reliable Frame \(reliable + 1)") { video.seek(reliable) }
                     .disabled(video.operation != nil || drawing.hasDrawing)

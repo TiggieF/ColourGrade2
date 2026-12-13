@@ -463,6 +463,14 @@ def embedded_manifest(app, root, runtime, configuration, tracking, identity=None
                                         "generatorSHA256": sha256(root / "fixtures/generate_fixture_inputs.py"),
                                         "namedInput": "source_b", "sha256": files[sample]["sha256"]},
                                        "Owner permission for redistributing the generated sample is pending."),
+        "nasa-sample": component("sample-media", "Sample photo and reference for first use", "NASA",
+                                 "https://science.nasa.gov/earth/earth-observatory/the-blue-marble-from-apollo-17-1133/",
+                                 "2026-12-13", [f"{resources}/Sample/sample-photo.jpg", f"{resources}/Sample/sample-reference.jpg"],
+                                 "NASA public-domain imagery", [f"{resources}/Notices/Sample images.txt"],
+                                 {**first_party, "acquisition": "NASA Apollo 17 Blue Marble (downscaled) and Blue Marble 2002",
+                                  "sha256": {name: files[f"{resources}/Sample/{name}"]["sha256"]
+                                             for name in ("sample-photo.jpg", "sample-reference.jpg")}},
+                                 "Review of NASA media guidelines for redistribution is pending."),
     }
 
     runtime_probe = tool_output(str(runtime_bin), "-I", "-B", "-c",

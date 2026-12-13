@@ -64,7 +64,7 @@ struct VideoDirectionControls: View {
                             .disabled(task != nil)
                         if authorizeAppearanceLock {
                             Text("An appearance lock preserves this region’s full colour from the saved grade.")
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.caption).foregroundStyle(Desk.muted)
                         }
                     } else if clarification == nil {
                         Button("Choose Reviewed Region…") { showRegionOptions() }.disabled(task != nil)
@@ -85,11 +85,11 @@ struct VideoDirectionControls: View {
                 if let project = video.project, cloud.canPropose(project: project.id) {
                     Text("Generate sends your instruction, scoped grade and selected proxy frames, references and relevant theme examples to Anthropic.")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Desk.muted)
                 } else {
                     Text("Enable and verify a model in Settings to generate live proposals. The recorded demo works offline.")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Desk.muted)
                 }
                 HStack {
                     Button("Generate") { launch(live: true) }
@@ -113,7 +113,7 @@ struct VideoDirectionControls: View {
                 DisclosureGroup("Previous comparisons") {
                     ForEach(retained) { proposal in
                         if proposal.baseGradeID != video.clip?.workingGradeID {
-                            Text("Based on an earlier edit").font(.caption).foregroundStyle(.secondary)
+                            Text("Based on an earlier edit").font(.caption).foregroundStyle(Desk.muted)
                         }
                         ForEach(proposal.grades, id: \.id) { entry in
                             Button(entry.label + " · View separately") { previewRetained(entry) }
@@ -125,11 +125,11 @@ struct VideoDirectionControls: View {
                     let span = "frames \(draft.seed.first + 1)–\(draft.seed.end)"
                     Text(draft.seed.region.map { "\($0.target.label) · \(span)" } ?? "Proposal interval: \(span)")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Desk.muted)
                     ForEach(draft.candidates) { candidate in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(candidate.label).font(.subheadline.weight(.medium))
-                            Text(candidate.summary).font(.caption).foregroundStyle(.secondary)
+                            Text(candidate.summary).font(.caption).foregroundStyle(Desk.muted)
                             HStack {
                                 Button(displayedGrade == candidate.gradeID ? "Show Working" : "Preview") {
                                     preview(candidate.gradeID, in: draft)

@@ -307,19 +307,38 @@ final class Studio {
         }
     }
 
+    static let sampleProjectName = "Sample — match a look"
+
+    /// Opens a sample project: a photo to grade and a reference with the look to match.
     func openSample() {
-        guard let sample = Bundle.main.url(forResource: "tagged_srgb_2x2", withExtension: "png", subdirectory: "Fixtures")
-                ?? Bundle.main.url(forResource: "sample", withExtension: "png") else {
-            error = "The bundled sample is unavailable."
+        guard let photo = Bundle.main.url(forResource: "sample-photo", withExtension: "jpg", subdirectory: "Sample"),
+              let look = Bundle.main.url(forResource: "sample-reference", withExtension: "jpg", subdirectory: "Sample") else {
+            guard let sample = Bundle.main.url(forResource: "tagged_srgb_2x2", withExtension: "png", subdirectory: "Fixtures") else {
+                error = "The bundled sample is unavailable."
+                return
+            }
+            startStillImport(sample)
             return
         }
-        startStillImport(sample)
+        if let existing = projects.first(where: { $0.name == Self.sampleProjectName }) {
+            selectProject(existing.id)
+            if !clips.isEmpty { return }
+        } else {
+            createProject(Self.sampleProjectName)
+        }
+        guard project?.name == Self.sampleProjectName, let task = startStillImport(photo) else { return }
+        Task { [weak self] in
+            await task.value
+            guard let self, self.error == nil, self.project?.name == Self.sampleProjectName,
+                  self.clip != nil, self.primaryReference == nil else { return }
+            self.startStillImport(look, asReference: true)
+        }
     }
 
     func relink(onCompletion: @escaping @MainActor () -> Void = {}) {
         guard !linkingExternalOriginal, let target = relinkTarget else { return }
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = target.mediaKind == .video ? [.movie] : [.png, .jpeg, .tiff]
+        panel.allowedContentTypes = target.mediaKind == .video ? [.movie] : StillMedia.importTypes
         panel.message = "Locate the original file. Its full content hash must match."
         panel.chooseWorkspaceURL { [weak self] url in
             self?.relink(to: url, target: target, onCompletion: onCompletion)

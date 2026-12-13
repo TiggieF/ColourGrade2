@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import ThemeGradeMedia
 import ThemeGradePersistence
 import UniformTypeIdentifiers
 
@@ -26,7 +27,7 @@ struct ManagedCopySettings: View {
     var body: some View {
         Section("Managed Source Copies") {
             Text("Link an external original from the still viewer before removing its project.")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(Desk.muted)
             if let projects, !projects.isEmpty {
                 Picker("Removed Project", selection: $selectedProjectID) {
                     Text("Choose a project").tag(Optional<UUID>.none)
@@ -151,7 +152,7 @@ extension Studio {
     func linkExternalStillOriginal() {
         guard !linkingExternalOriginal, let project, let asset, let clip, asset.mediaKind == .still else { return }
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.png, .jpeg, .tiff]
+        panel.allowedContentTypes = StillMedia.importTypes
         panel.allowsMultipleSelection = false
         panel.message = "Choose the original still outside the ThemeGrade library. Its bytes must exactly match the imported source."
         panel.chooseWorkspaceURL { [weak self] url in

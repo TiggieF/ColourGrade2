@@ -14,7 +14,7 @@ public enum StillMediaError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case let .unsupported(detail), let .exportFailed(detail): detail
-        case .needsProfile: "Choose the source colour profile before grading. This image has no verified colour tag."
+        case .needsProfile: "This photo has no colour profile. Choose whether to treat it as sRGB."
         case .decodeFailed: "The image could not be decoded."
         }
     }
@@ -114,7 +114,7 @@ public enum StillMedia {
               let identifier = CGImageSourceGetType(source) as String?,
               [UTType.png.identifier, UTType.jpeg.identifier, UTType.tiff.identifier].contains(identifier),
               let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any] else {
-            throw StillMediaError.unsupported("Import a single PNG, RGB JPEG or supported TIFF still.")
+            throw StillMediaError.unsupported("ThemeGrade can't read this file. Use a single JPEG, PNG, TIFF, HEIC, AVIF, WebP or another common photo format.")
         }
         guard let width = props[kCGImagePropertyPixelWidth as String] as? Int,
               let height = props[kCGImagePropertyPixelHeight as String] as? Int,
@@ -152,9 +152,6 @@ public enum StillMedia {
         let isTagged = identifier == UTType.jpeg.identifier
             ? recognized && (explicitJPEG || jpegHasICC(bytes)) : explicitSRGB || recognized
         if !isTagged {
-            guard identifier == UTType.jpeg.identifier else {
-                throw StillMediaError.unsupported("Use a tagged sRGB PNG or TIFF.")
-            }
             guard declareSRGB else { throw StillMediaError.needsProfile }
         }
         let orientation = props[kCGImagePropertyOrientation as String] as? Int ?? 1
@@ -168,13 +165,60 @@ public enum StillMedia {
         )
     }
 
-    /// Import a supported phone photo into the existing SDR grading space.
-    /// The caller stores the resulting PNG16, so replay never invokes ImageIO's HDR conversion.
-    package static func phoneRendition(_ bytes: Data) throws -> (photo: StillImage, input: String, treatment: String)? {
+    /// Still file types ThemeGrade can import. PNG, JPEG and LZW or uncompressed TIFF that are
+    /// already sRGB keep their normal route; the others are converted to a verified sRGB PNG16.
+    public static let importTypes: [UTType] = {
+        var types: [UTType] = [.png, .jpeg, .tiff, .heic, .heif, .webP, .bmp, .gif]
+        for identifier in ["public.avif", "public.jpeg-2000", "com.adobe.photoshop-image"] {
+            if let type = UTType(identifier) { types.append(type) }
+        }
+        return types
+    }()
+
+    private static func containerName(_ identifier: String) -> String? {
+        switch identifier {
+        case UTType.jpeg.identifier: "JPEG"
+        case UTType.png.identifier: "PNG"
+        case UTType.tiff.identifier: "TIFF"
+        case UTType.heic.identifier: "HEIC"
+        case UTType.heif.identifier: "HEIF"
+        case UTType.webP.identifier: "WebP"
+        case UTType.bmp.identifier: "BMP"
+        case UTType.gif.identifier: "GIF"
+        case "public.avif": "AVIF"
+        case "public.jpeg-2000": "JPEG 2000"
+        case "com.adobe.photoshop-image": "Photoshop"
+        default: nil
+        }
+    }
+
+    /// A readable name for a common colour profile, matched on the decoded colour space.
+    package static func profileName(_ space: CGColorSpace?) -> String? {
+        guard let decoded = space?.model == .indexed ? space?.baseColorSpace : space else { return nil }
+        let known: [(CFString, String)] = [
+            (CGColorSpace.sRGB, "sRGB"), (CGColorSpace.displayP3, "Display P3"),
+            (CGColorSpace.adobeRGB1998, "Adobe RGB (1998)"), (CGColorSpace.rommrgb, "ProPhoto RGB"),
+            (CGColorSpace.itur_2020, "Rec. 2020"), (CGColorSpace.itur_709, "Rec. 709"),
+            (CGColorSpace.dcip3, "DCI-P3"), (CGColorSpace.linearSRGB, "Linear sRGB"),
+            (CGColorSpace.genericRGBLinear, "Generic linear RGB"), (CGColorSpace.genericGrayGamma2_2, "Grey, gamma 2.2"),
+            (CGColorSpace.linearGray, "Linear grey"), (CGColorSpace.genericCMYK, "Generic CMYK")
+        ]
+        for (name, title) in known where CGColorSpace(name: name) == decoded { return title }
+        return nil
+    }
+
+    /// Convert a photo that is not plain sRGB into the SDR sRGB grading space: HDR and gain-map photos,
+    /// other colour profiles (Display P3, Adobe RGB, ProPhoto RGB, Rec. 2020, greyscale, CMYK and
+    /// custom ICC profiles) and containers such as HEIC, AVIF and WebP.
+    /// Returns nil for an sRGB or untagged PNG, JPEG or TIFF, which keep their normal route.
+    /// The caller stores the resulting PNG16, so replay never repeats ImageIO's conversion.
+    package static func phoneRendition(_ bytes: Data, declareSRGB: Bool = false) throws -> (photo: StillImage, input: String, treatment: String)? {
         guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
               let identifier = CGImageSourceGetType(source) as String? else { return nil }
-        let heic = identifier == UTType.heic.identifier
-        guard heic || [UTType.jpeg.identifier, UTType.png.identifier, UTType.tiff.identifier].contains(identifier),
+        if let type = UTType(identifier), type.conforms(to: .rawImage) {
+            throw StillMediaError.unsupported("Camera RAW files need Develop Camera Media. Turn on experimental tools in Settings to use it.")
+        }
+        guard let container = containerName(identifier),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any] else { return nil }
 
         var gainMap = CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeHDRGainMap) != nil
@@ -184,32 +228,36 @@ public enum StillMedia {
         let tag = properties[kCGImagePropertyProfileName as String] as? String
         let headroom = (properties["Headroom"] as? NSNumber)?.doubleValue
             ?? (properties["Headroom"] as? String).flatMap(Double.init) ?? 1
-        let taggedP3 = tag?.localizedCaseInsensitiveContains("display p3") == true
         let taggedHDR = tag?.localizedCaseInsensitiveContains("PQ") == true
             || tag?.localizedCaseInsensitiveContains("HLG") == true
-        guard heic || gainMap || taggedP3 || taggedHDR || headroom > 1 else { return nil }
+        let tiffCompression = (properties[kCGImagePropertyTIFFDictionary as String] as? [String: Any])?[kCGImagePropertyTIFFCompression as String] as? Int
+        let direct = [UTType.jpeg.identifier, UTType.png.identifier].contains(identifier)
+            || (identifier == UTType.tiff.identifier && [1, 5].contains(tiffCompression ?? 1))
+        let options = [kCGImageSourceShouldCache: false] as [CFString: Any]
+        // ImageIO decodes lazily, so this reads the colour space without decoding pixels.
+        guard let base = CGImageSourceCreateImageAtIndex(source, 0, options as CFDictionary),
+              let space = base.colorSpace else { throw StillMediaError.decodeFailed }
+        let named = profileName(space)
+        let hdrCandidate = gainMap || taggedHDR || headroom > 1
+        let plainSRGB = tag == nil || tag?.localizedCaseInsensitiveContains("srgb") == true || named == "sRGB"
+        if direct && space.model == .rgb && !hdrCandidate && plainSRGB { return nil }
+
         guard CGImageSourceGetCount(source) == 1 else {
-            throw StillMediaError.unsupported("Choose a single photo. Bursts and image sequences are unsupported.")
+            throw StillMediaError.unsupported("Choose a single photo. Animated images, bursts and image sequences are unsupported.")
         }
         guard let width = properties[kCGImagePropertyPixelWidth as String] as? Int,
               let height = properties[kCGImagePropertyPixelHeight as String] as? Int,
               (1...32_768).contains(width), (1...32_768).contains(height), width * height <= 100_000_000,
               let depth = properties[kCGImagePropertyDepth as String] as? Int,
-              (heic ? [8, 10, 12, 16] : [8, 16]).contains(depth),
+              [1, 2, 4, 8, 10, 12, 16].contains(depth),
               identifier != UTType.jpeg.identifier || depth == 8 else {
-            throw StillMediaError.unsupported("The photo dimensions or sample depth exceed still import support.")
-        }
-        if identifier == UTType.tiff.identifier,
-           let tiff = properties[kCGImagePropertyTIFFDictionary as String] as? [String: Any],
-           let compression = tiff[kCGImagePropertyTIFFCompression as String] as? Int,
-           ![1, 5].contains(compression) {
-            throw StillMediaError.unsupported("Use an uncompressed or LZW TIFF.")
+            throw StillMediaError.unsupported("The photo is too large or uses an unsupported sample depth. Export a 16-bit or 8-bit copy.")
         }
         let orientation = properties[kCGImagePropertyOrientation as String] as? Int ?? 1
         guard (1...8).contains(orientation) else { throw StillMediaError.decodeFailed }
-        let options = [kCGImageSourceShouldCache: false] as [CFString: Any]
-        guard let base = CGImageSourceCreateImageAtIndex(source, 0, options as CFDictionary),
-              let space = base.colorSpace, space.model == .rgb else { throw StillMediaError.decodeFailed }
+        guard [.rgb, .monochrome, .cmyk, .indexed].contains(space.model) else {
+            throw StillMediaError.unsupported("This colour model isn't supported. Export an RGB, greyscale or CMYK copy.")
+        }
         func sdrProfile(_ space: CGColorSpace?) -> String? {
             guard let space else { return nil }
             if space == CGColorSpace(name: CGColorSpace.displayP3) { return "Display P3" }
@@ -217,7 +265,7 @@ public enum StillMedia {
             return nil
         }
 
-        let hdr = CGColorSpaceUsesITUR_2100TF(space) || taggedHDR || headroom > 1
+        let hdr = space.model == .rgb && (CGColorSpaceUsesITUR_2100TF(space) || taggedHDR || headroom > 1)
         let image: CGImage
         let toneMap: Bool
         let input: String
@@ -250,14 +298,31 @@ public enum StillMedia {
             } else {
                 throw StillMediaError.unsupported("This HDR photo needs a supported SDR base or HDR tone mapping on macOS 15 or later. You can import an sRGB copy.")
             }
-        } else {
-            guard let profile = sdrProfile(space), tag != nil else {
-                throw StillMediaError.unsupported("This photo needs a verified sRGB or Display P3 colour profile.")
-            }
+        } else if tag != nil || (named != nil && !direct) {
+            // HEIC and AVIF can describe colour in their headers instead of an ICC profile.
             image = base
             toneMap = false
-            input = profile
-            treatment = profile == "sRGB" ? "Decoded to SDR" : "Display P3 converted to sRGB"
+            let model = space.model == .monochrome ? "greyscale" : space.model == .cmyk ? "CMYK" : nil
+            input = named ?? tag ?? "Embedded profile"
+            switch input {
+            case "sRGB": treatment = "Decoded to SDR"
+            case "Display P3": treatment = "Display P3 converted to sRGB"
+            case "Adobe RGB (1998)", "ProPhoto RGB", "Rec. 2020", "DCI-P3":
+                treatment = "\(input) converted to sRGB; colours outside sRGB are clipped"
+            default: treatment = "\(input)\(model.map { " (\($0))" } ?? "") converted to sRGB"
+            }
+        } else {
+            // No colour profile: use sRGB only when the person said so.
+            guard declareSRGB else { throw StillMediaError.needsProfile }
+            let assumed: CGColorSpace? = switch space.model {
+            case .rgb: CGColorSpace(name: CGColorSpace.sRGB)
+            case .monochrome: CGColorSpace(name: CGColorSpace.genericGrayGamma2_2)
+            default: nil
+            }
+            image = assumed.flatMap { base.copy(colorSpace: $0) } ?? base
+            toneMap = false
+            input = "No colour profile"
+            treatment = "Treated as sRGB as you chose"
         }
         guard image.width == width, image.height == height else { throw StillMediaError.decodeFailed }
         try Task.checkCancellation()
@@ -266,7 +331,6 @@ public enum StillMedia {
                                orientation: orientation, sourceDigest: ContentDigest.sha256(bytes),
                                profileWasDeclared: false,
                                rgba: orient(pixels, width: width, height: height, orientation: orientation))
-        let container = heic ? "HEIC" : identifier == UTType.jpeg.identifier ? "JPEG" : identifier == UTType.png.identifier ? "PNG" : "TIFF"
         return (photo, "\(container) · \(input) · \(depth)-bit · orientation \(orientation)", treatment)
     }
 

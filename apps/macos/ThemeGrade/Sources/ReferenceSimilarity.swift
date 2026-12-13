@@ -97,17 +97,18 @@ struct ScopeDiagnostics: View {
             HStack(spacing: 5) {
                 if !warnings.isEmpty {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                    Text("\(warnings.count)").accessibilityLabel("\(warnings.count) preview warnings")
+                    Text(warnings.count == 1 ? "1 note" : "\(warnings.count) notes")
+                        .accessibilityLabel("\(warnings.count) preview notes")
                 }
                 if let similarity {
-                    Text("Similarity \(similarity.score)/100").monospacedDigit()
+                    Text("Close to reference: \(similarity.score)/100").monospacedDigit()
                 } else {
-                    Text(hasReference ? "Similarity —" : "Preview checks")
+                    Text(hasReference ? "Close to reference: —" : "Preview checks")
                 }
                 Image(systemName: "info.circle")
             }.font(.caption.weight(.medium)).foregroundStyle(Desk.accent)
         }.buttonStyle(.plain)
-            .help(warnings.first ?? "Review preview statistics and limitations")
+            .help(warnings.first ?? "How close the result is to the reference, and anything worth checking")
             .popover(isPresented: $showsDetails) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("\(label) · \(usesRegions ? "Selected areas" : "Full frame")").font(.headline)
@@ -129,7 +130,7 @@ struct ScopeDiagnostics: View {
                         Label(warning, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                     }
                     Text("Approximate sRGB preview. Check the image for clipping and inspect skin, logos and protected areas separately. A high score cannot verify those details or a whole video.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(Desk.muted)
                 }.frame(width: 300, alignment: .leading).fixedSize(horizontal: false, vertical: true).padding()
             }
     }

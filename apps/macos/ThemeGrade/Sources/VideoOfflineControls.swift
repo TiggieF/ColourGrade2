@@ -15,7 +15,9 @@ struct VideoOfflineControls: View {
     @State private var referencePicker: ReferencePick?
     @State private var referenceRegion: StillReferenceRectangle?
     @State private var confirmRemember = false
+    @State private var showsOtherMatches = false
     @State private var error: String?
+    @AppStorage(Preference.experimental) private var experimental = false
 
     private struct ReferencePick: Identifiable {
         let id = UUID()
@@ -25,67 +27,9 @@ struct VideoOfflineControls: View {
     }
 
     var body: some View {
-        GroupBox("Match and review") {
-            VStack(alignment: .leading, spacing: 8) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Button(usesEnhancedFit ? "Match Look (Experimental)" : "Match Selected Reference") {
-                        if let reference = video.studio.reference, let primary = video.studio.primaryReference {
-                            fit(reference, referenceID: primary.id, label: "Video reference match")
-                        }
-                    }.buttonStyle(DeskButton(primary: true)).disabled(!video.canFitCurrentFrame || video.studio.reference == nil)
-                    if !usesEnhancedFit {
-                        Button("Match Look (Experimental)") {
-                            if let reference = video.studio.reference, let primary = video.studio.primaryReference {
-                                fit(reference, referenceID: primary.id, label: "Video reference match", version: .enhanced)
-                            }
-                        }.disabled(!video.canFitCurrentFrame || video.studio.reference == nil)
-                    }
-                    if !video.cuts.isEmpty {
-                        Button("Match Look Across Shots (Experimental)…") {
-                            shotSelection = video.prepareOfflineShotMatch()
-                        }.disabled(!video.canUseSource || video.studio.primaryReference == nil || video.operation != nil)
-                    }
-                    if let reviewedMask, let picture = video.studio.referenceImage,
-                       let clip = video.clip, let reference = video.studio.primaryReference {
-                        Button(referenceRegion == nil ? "Select Reference Region…" : "Edit Reference Region…") {
-                            referencePicker = ReferencePick(clipID: clip.id, referenceID: reference.id, picture: picture)
-                        }.disabled(video.operation != nil)
-                        if let referenceRegion {
-                            Button("Fit Reviewed Region \(reviewedMask.label)") {
-                                do {
-                                    draft = nil
-                                    try video.fitReviewedRegionToReference(reviewedMask, referenceRegion: referenceRegion) {
-                                        draft = $0
-                                    }
-                                } catch { self.error = error.localizedDescription }
-                            }.disabled(!video.canFitCurrentFrame)
-                        }
-                    }
-                }
-                if let draft {
-                    Text(draft.label).font(.caption)
-                    Button("Review Reference Match…") {
-                        video.stop()
-                        reviewing = draft
-                    }.disabled(!video.referenceMatchIsCurrent(draft) || video.operation != nil)
-                    Button("Discard Match") { discardMatch() }
-                }
-                DisclosureGroup("Approved Examples") {
-                    ApprovedOutcomesView(studio: video.studio, outcomes: video.studio.approvedOutcomes,
-                            themeName: video.studio.currentTheme?.name ?? "Unavailable",
-                            emptyMessage: "No approved examples in the pinned theme.") { item, resultAvailable in
-                        Button("Adapt Approved Example") {
-                            adapt(item.example)
-                        }.disabled(!video.canFitCurrentFrame || !resultAvailable)
-                    }
-                }
-                Button("Approve Grade") { approve() }
-                Button("Remember for This Theme…") {
-                    video.stop()
-                    confirmRemember = true
-                }.disabled(!video.canRememberWorkingFrame)
-                if let error { Text(error).font(.caption).foregroundStyle(.red) }
-            }.frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: 14) {
+            if video.studio.primaryReference != nil { matchBox }
+            decisionsBox
         }
         .onChange(of: video.clip?.id) {
             discardMatch()
@@ -128,11 +72,108 @@ struct VideoOfflineControls: View {
                 } catch { self.error = error.localizedDescription }
             }
         }
-        .confirmationDialog("Add this video grade to the pinned theme?", isPresented: $confirmRemember) {
-            Button("Add to Theme") { remember() }
+        .confirmationDialog("Teach \(video.studio.currentTheme?.name ?? "this theme")?", isPresented: $confirmRemember) {
+            Button("Teach Theme") { remember() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This stores the source and saved grade at the selected presentation frame. It updates the theme for future proposals.")
+            Text("This frame and its saved grade become an example the theme uses for future matches.")
+        }
+    }
+
+    private var matchBox: some View {
+        GroupBox("Match") {
+            VStack(alignment: .leading, spacing: 8) {
+                Button {
+                    if let reference = video.studio.reference, let primary = video.studio.primaryReference {
+                        fit(reference, referenceID: primary.id, label: "Video reference match")
+                    }
+                } label: {
+                    Label("Match to Reference", systemImage: "wand.and.stars").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(DeskButton(primary: true)).disabled(!video.canFitCurrentFrame || video.studio.reference == nil)
+                .help("Match this frame's shot to the selected reference, then review it before applying")
+                if usesEnhancedFit {
+                    DeskHint("Uses the experimental look match because shadow colour or local edits are in use.")
+                }
+                if let draft {
+                    Text(draft.label).font(.caption).foregroundStyle(Desk.muted)
+                    HStack {
+                        Button("Review Match…") {
+                            video.stop()
+                            reviewing = draft
+                        }.buttonStyle(DeskButton(primary: true))
+                            .disabled(!video.referenceMatchIsCurrent(draft) || video.operation != nil)
+                        Button("Discard") { discardMatch() }.buttonStyle(DeskButton())
+                    }
+                    DeskHint("Review the match on a few frames, then apply it to save a new version.")
+                }
+                DisclosureGroup(isExpanded: $showsOtherMatches) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        CalibrateLookButton(studio: video.studio, video: video)
+                        MultiFrameCalibrationButton(video: video, reviewedMask: reviewedMask)
+                        DeskHint("Learn one look from two to five frames of this shot.")
+                        ReferenceDriftButton(video: video)
+                        DeskHint("Check the saved grade on every frame of this shot against the reference.")
+                        if experimental && !usesEnhancedFit {
+                            Button("Look Match (Experimental)") {
+                                if let reference = video.studio.reference, let primary = video.studio.primaryReference {
+                                    fit(reference, referenceID: primary.id, label: "Video reference match", version: .enhanced)
+                                }
+                            }.buttonStyle(DeskButton()).disabled(!video.canFitCurrentFrame || video.studio.reference == nil)
+                        }
+                        if experimental && !video.cuts.isEmpty {
+                            Button("Match Across Shots (Experimental)…") {
+                                shotSelection = video.prepareOfflineShotMatch()
+                            }.buttonStyle(DeskButton())
+                                .disabled(!video.canUseSource || video.studio.primaryReference == nil || video.operation != nil)
+                        }
+                        if let reviewedMask, let picture = video.studio.referenceImage,
+                           let clip = video.clip, let reference = video.studio.primaryReference {
+                            Divider()
+                            DeskCaption("Match the selected mask")
+                            Button(referenceRegion == nil ? "Select Reference Region…" : "Edit Reference Region…") {
+                                referencePicker = ReferencePick(clipID: clip.id, referenceID: reference.id, picture: picture)
+                            }.disabled(video.operation != nil)
+                            if let referenceRegion {
+                                Button("Match Mask \(reviewedMask.label) to Region") {
+                                    do {
+                                        draft = nil
+                                        try video.fitReviewedRegionToReference(reviewedMask, referenceRegion: referenceRegion) {
+                                            draft = $0
+                                        }
+                                    } catch { self.error = error.localizedDescription }
+                                }.disabled(!video.canFitCurrentFrame)
+                            }
+                        }
+                    }.padding(.top, 8).disabled(video.drawingMask || video.operation != nil)
+                } label: {
+                    Text("Other ways to match").font(.system(size: 13, weight: .semibold))
+                }
+                if let error { Text(error).font(.caption).foregroundStyle(.red) }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var decisionsBox: some View {
+        GroupBox("Approve and teach") {
+            VStack(alignment: .leading, spacing: 8) {
+                Button("Approve") { approve() }.buttonStyle(DeskButton())
+                DeskHint("Marks the saved grade as final for this shot. Saving or exporting never approves.")
+                Button("Teach This Theme…") {
+                    video.stop()
+                    confirmRemember = true
+                }.buttonStyle(DeskButton()).disabled(!video.canRememberWorkingFrame)
+                DeskHint("Adds this frame and its grade to the current theme as an example for future matches.")
+                DisclosureGroup("Theme examples") {
+                    ApprovedOutcomesView(studio: video.studio, outcomes: video.studio.approvedOutcomes,
+                            themeName: video.studio.currentTheme?.name ?? "Unavailable",
+                            emptyMessage: "No examples in this theme yet.") { item, resultAvailable in
+                        Button("Adapt to This Shot") {
+                            adapt(item.example)
+                        }.disabled(!video.canFitCurrentFrame || !resultAvailable)
+                    }
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -144,7 +185,7 @@ struct VideoOfflineControls: View {
         guard let project = video.project, let state = video.studio.coordinator else { return }
         do {
             guard try state.approvedExamples(projectID: project.id).contains(item) else {
-                throw ContractError.invalid("Choose an approved example from the pinned theme version.")
+                throw ContractError.invalid("Choose an approved example from the current theme.")
             }
             let image = try StillMedia.open(state.artifact(digest: item.resultPreviewDigest))
             fit(image, referenceID: item.id, label: "Adapt approved look to shot")

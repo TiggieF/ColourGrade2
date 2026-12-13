@@ -38,6 +38,16 @@ struct DeskCaption: View {
     }
 }
 
+/// One short line of guidance under a control, larger than a caption so it stays readable.
+struct DeskHint: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text).font(.system(size: 12)).foregroundStyle(Desk.muted)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 struct DeskButton: ButtonStyle {
     var selected = false
     var primary = false
@@ -172,21 +182,37 @@ struct StartGrading: View {
         VStack(spacing: 0) {
             SpectrumLines().frame(maxWidth: 620).frame(height: 154).padding(.bottom, 18)
             Text("Start a grade").font(.system(size: 29, weight: .semibold))
-            Text("Start with a clip, an image, or an editor timeline.")
+            Text("Import a photo or video, choose a reference with the look you want, and match it.")
                 .font(.system(size: 14)).foregroundStyle(Desk.muted).padding(.top, 9)
             HStack(spacing: 10) {
-                Button { studio.pickStill() } label: { Label("Import still", systemImage: "photo") }
+                Button { studio.pickStill() } label: { Label("Import Photo", systemImage: "photo") }
                     .buttonStyle(DeskButton(primary: true))
-                Button { video.pick() } label: { Label("Import video", systemImage: "film") }
+                Button { video.pick() } label: { Label("Import Video", systemImage: "film") }
                     .buttonStyle(DeskButton()).disabled(video.operation != nil)
-                Button { video.pickFinalCutTimeline() } label: { Label("Final Cut", systemImage: "timeline.selection") }
+                Button { video.pickFinalCutTimeline() } label: { Label("Final Cut Timeline", systemImage: "timeline.selection") }
                     .buttonStyle(DeskButton()).disabled(video.operation != nil)
             }.padding(.top, 25)
             HStack(spacing: 16) {
-                Button("Open sample") { studio.openSample() }
+                Button { studio.openSample() } label: { Label("Try the sample", systemImage: "sparkles") }
                 Button("Open project…") { studio.importProjectBundle() }
             }.buttonStyle(.plain).foregroundStyle(Desk.muted).padding(.top, 18)
+            HStack(alignment: .top, spacing: 22) {
+                startStep("1", "Import", "Add the photo or video you want to grade.")
+                startStep("2", "Reference", "Pick a photo or frame whose colours you like.")
+                startStep("3", "Match", "Match to the reference, then fine-tune.")
+                startStep("4", "Export", "Save a finished photo, video or LUT.")
+            }.frame(maxWidth: 640).padding(.top, 34)
         }.padding(.bottom, 50).multilineTextAlignment(.center)
+    }
+
+    private func startStep(_ number: String, _ title: String, _ detail: String) -> some View {
+        VStack(spacing: 6) {
+            Text(number).font(.system(size: 11, weight: .bold)).foregroundStyle(Desk.canvas)
+                .frame(width: 20, height: 20).background(Desk.accent, in: Circle())
+            Text(title).font(.system(size: 13, weight: .semibold))
+            Text(detail).font(.system(size: 12)).foregroundStyle(Desk.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }.frame(maxWidth: .infinity).accessibilityElement(children: .combine)
     }
 }
 

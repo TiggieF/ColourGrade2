@@ -87,7 +87,7 @@ struct ThemeEvidenceView: View {
                     .disabled(!canRollback)
             }
             Text("The current theme version is the default for future use. Each project keeps its own pin.")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(Desk.muted)
             if let error { Text(error).font(.callout).foregroundStyle(.red) }
             Picker("Inspect", selection: $section) {
                 ForEach(Section.allCases, id: \.self) { item in
@@ -125,7 +125,7 @@ struct ThemeEvidenceView: View {
         LazyVStack(alignment: .leading, spacing: 8) {
             Text("Confirmed Rules").font(.headline)
             if rules.isEmpty {
-                Text("No confirmed rules in this version.").font(.caption).foregroundStyle(.secondary)
+                Text("No confirmed rules in this version.").font(.caption).foregroundStyle(Desk.muted)
             }
             ForEach(rules) { rule in
                 Text(rule.input.preference).font(.callout)
@@ -137,7 +137,7 @@ struct ThemeEvidenceView: View {
             }
             Divider()
             if evidence.isEmpty {
-                Text("No feedback in this version.").font(.caption).foregroundStyle(.secondary)
+                Text("No feedback in this version.").font(.caption).foregroundStyle(Desk.muted)
             }
             ForEach(evidence) { item in
                 DisclosureGroup {
@@ -154,7 +154,7 @@ struct ThemeEvidenceView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(evidenceTitle(item.kind)).font(.callout.weight(.medium))
                         if let summary = item.source?.name ?? item.reason {
-                            Text(summary).font(.caption).foregroundStyle(.secondary)
+                            Text(summary).font(.caption).foregroundStyle(Desk.muted)
                         }
                     }
                 }.padding(.vertical, 3)

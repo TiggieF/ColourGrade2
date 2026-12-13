@@ -1,0 +1,89 @@
+import AppKit
+import SwiftUI
+
+/// The standard Settings window (⌘,). Technical checks live under Advanced.
+struct SettingsView: View {
+    let studio: Studio
+    let video: VideoStudio
+    let capabilityStatus: String
+    #if THEMEGRADE_PROVIDER_UI
+    let cloud: CloudSettingsModel
+    #endif
+    @Environment(WorkspaceUI.self) private var ui
+    @Environment(\.openWindow) private var openWindow
+    @AppStorage(Preference.experimental) private var experimental = false
+    @AppStorage(Preference.technical) private var technical = false
+    @AppStorage(Preference.assumeSRGB) private var assumeSRGB = false
+
+    var body: some View {
+        TabView {
+            general.tabItem { Label("General", systemImage: "gearshape") }
+            storage.tabItem { Label("Storage", systemImage: "internaldrive") }
+            #if THEMEGRADE_PROVIDER_UI
+            Form { CloudSettings(model: cloud) }
+                .formStyle(.grouped)
+                .tabItem { Label("Cloud Planner", systemImage: "cloud") }
+            #endif
+            advanced.tabItem { Label("Advanced", systemImage: "wrench.and.screwdriver") }
+        }
+        .frame(width: 640, height: 540)
+        .preferredColorScheme(.dark)
+        .tint(Desk.accent)
+    }
+
+    private var general: some View {
+        Form {
+            Section("Tools") {
+                Toggle("Show experimental tools", isOn: $experimental)
+                Text("Adds Look Match, shadow colour, adaptive lighting, matching across shots and camera development. Their results can change between versions, so check them carefully.")
+                    .font(.callout).foregroundStyle(Desk.muted)
+            }
+            Section("Importing photos") {
+                Toggle("Treat photos without a colour profile as sRGB", isOn: $assumeSRGB)
+                Text("Photos in Display P3, Adobe RGB, ProPhoto RGB, Rec. 2020, greyscale, CMYK and other profiles are converted to sRGB for grading; the original file is kept. Turn this on to stop being asked about photos that have no profile.")
+                    .font(.callout).foregroundStyle(Desk.muted)
+            }
+            Section("Status bar") {
+                Toggle("Show technical details", isOn: $technical)
+                Text("Shows the renderer, preview size and measurement counts at the bottom of the window.")
+                    .font(.callout).foregroundStyle(Desk.muted)
+            }
+            Section("Help") {
+                Button("Open ThemeGrade Guide") { ui.helpTopic = .start; openWindow(id: "guide") }
+                Button("Show Keyboard Shortcuts") { openWindow(id: "shortcuts") }
+            }
+        }.formStyle(.grouped)
+    }
+
+    private var storage: some View {
+        Form {
+            Section("Library") {
+                LabeledContent("Projects folder", value: studio.root.path).textSelection(.enabled)
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([studio.root]) }
+            }
+            ManagedCopySettings(studio: studio)
+            Section("Preview cache") {
+                LabeledContent("Cached video previews",
+                               value: video.previewCacheBufferBytes.formatted(.byteCount(style: .memory)))
+                Button("Clear Preview Cache") { video.clearPreviewCache() }
+                Text("Previews are kept in memory and rebuilt when needed.").font(.callout).foregroundStyle(Desk.muted)
+            }
+        }.formStyle(.grouped)
+    }
+
+    private var advanced: some View {
+        Form {
+            Section("Colour pipeline") {
+                LabeledContent("Renderer", value: studio.renderBackendLabel)
+                LabeledContent("Working space", value: "Linear Rec.709 D65")
+                LabeledContent("Photo output", value: "SDR sRGB")
+            }
+            WorkspaceMediaCapabilities(manifest: ui.capabilities, status: capabilityStatus)
+            Section("Final Cut") {
+                LabeledContent("FCPXML 1.10 schema",
+                               value: (try? FCPWorkspace.reviewedDTD()) == nil ? "Reviewed local schema required" : "Reviewed local schema verified")
+            }
+            DiagnosticsExport(capabilities: ui.capabilities)
+        }.formStyle(.grouped)
+    }
+}

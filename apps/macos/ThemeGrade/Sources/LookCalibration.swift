@@ -32,7 +32,7 @@ struct LookCalibration: Identifiable, Sendable {
         var title: String {
             switch self {
             case .aligned: "Same scene"
-            case .palette: "Tonal palette"
+            case .palette: "Palette only"
             }
         }
     }
@@ -133,7 +133,7 @@ struct LookCalibration: Identifiable, Sendable {
     }
 
     private static var stale: ContractError {
-        .invalid("The source, frame, saved grade or reference changed. Open Calibrate Look again.")
+        .invalid("The source, frame, saved grade or reference changed. Open Full Look Match again.")
     }
 
     @MainActor func check(_ studio: Studio, video: VideoStudio?) throws -> ProjectCoordinator {
@@ -195,7 +195,7 @@ struct LookCalibration: Identifiable, Sendable {
             source: source, width: sample.width, height: sample.height, reference: target.rgba,
             referenceWidth: target.width, referenceHeight: target.height) {
             guard let result = try CalibratedLUT.fit(samples: alignment.samples, validation: alignment.validation) else {
-                throw ContractError.invalid("No reliable improvement on the aligned areas. Keep your grade or try Tonal palette.")
+                throw ContractError.invalid("No reliable improvement on the aligned areas. Keep your grade or try Palette only.")
             }
             data = result.data
             viewpoint = alignment.usesHomography
@@ -264,7 +264,7 @@ struct LookCalibration: Identifiable, Sendable {
         try review.fit.sourceVersion?.checkCurrent()
         if movie == nil { _ = try state.sourceURL(assetID: clip.sourceAssetID) }
         try studio.storeLUT(review.cube, in: state)
-        let label = "Calibrate Look · " + review.fit.method.title
+        let label = "Full look match · " + review.fit.method.title
         _ = try state.commitManualGrade(projectID: project.id, expectedRevision: project.revision,
             clipID: clip.id, baseGradeID: clip.workingGradeID, recipe: review.recipe, label: label)
         studio.bypass = false

@@ -26,7 +26,7 @@ struct SceneMatchSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Match Exposure Across Shots").font(.headline)
             Text("Choose which shots share a lighting look and select one frame per shot.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Desk.muted)
             Picker("Reference shot", selection: $selection.reference) {
                 ForEach(selection.included.sorted(), id: \.self) { index in
                     Text("Shot \(index + 1)").tag(index)

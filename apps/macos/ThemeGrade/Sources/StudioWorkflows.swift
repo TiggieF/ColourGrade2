@@ -115,7 +115,7 @@ extension Studio {
         guard let project else { return }
         perform {
             guard try $0.approvedExamples(projectID: project.id).contains(example) else {
-                throw ContractError.invalid("Choose an approved example from the pinned theme version.")
+                throw ContractError.invalid("Choose an approved example from the current theme.")
             }
             let grade = try StillMedia.open($0.artifact(digest: example.resultPreviewDigest))
             fitReference(grade, id: example.id, label: "Adapt approved look", version: .baseline,
@@ -177,7 +177,7 @@ extension Studio {
                 var examplePreview: CGImage?
                 if let example {
                     guard try state.approvedExamples(projectID: scope.projectID).contains(example) else {
-                        throw ContractError.invalid("This example is no longer approved for the pinned theme.")
+                        throw ContractError.invalid("This example is no longer in the current theme.")
                     }
                     examplePreview = try StillMedia.displayImage(target.rgba, width: target.width, height: target.height)
                 }

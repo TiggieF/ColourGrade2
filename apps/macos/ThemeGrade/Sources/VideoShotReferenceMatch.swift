@@ -24,7 +24,7 @@ struct VideoShotReferenceSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Match Look Across Shots").font(.headline)
             Text("Choose which shots to fit to the selected reference. Each shot receives one steady grade.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Desk.muted)
             List(selection.shots.indices, id: \.self) { index in
                 let frames = selection.shots[index]
                 Toggle("Shot \(index + 1), frames \(frames.lowerBound + 1)–\(frames.upperBound)",

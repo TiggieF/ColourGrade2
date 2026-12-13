@@ -9,9 +9,7 @@ import ThemeGradePlanning
 struct ThemeGradeApp: App {
     @State private var studio: Studio
     @State private var video: VideoStudio
-    @State private var showingSettings = false
-    @State private var showingGuide = false
-    @State private var capabilities: CapabilityManifest?
+    @State private var ui = WorkspaceUI()
     @State private var capabilityStatus = "Checking local media capabilities…"
     #if THEMEGRADE_PROVIDER_UI
     @State private var cloud: CloudSettingsModel
@@ -94,9 +92,10 @@ struct ThemeGradeApp: App {
         Window("ThemeGrade", id: "main") {
             workspace
                 .frame(minWidth: 1024, minHeight: 700)
+                .environment(ui)
                 .task {
                     do {
-                        capabilities = try await NativeCapabilities.current()
+                        ui.capabilities = try await NativeCapabilities.current()
                         capabilityStatus = "Availability reflects this Mac’s experimental media checks."
                     } catch {
                         capabilityStatus = "Some features need a local media capability check."
@@ -104,57 +103,36 @@ struct ThemeGradeApp: App {
                 }
         }
         .defaultSize(width: 1380, height: 850)
-        .commands {
-            CommandGroup(replacing: .newItem) {
-                Button("Import Still…") { showingSettings = false; studio.pickStill() }.keyboardShortcut("o").disabled(video.drawingMask || studio.importing != nil)
-                Button("Import Video…") { showingSettings = false; video.pick() }
-                    .disabled(video.operation != nil || video.drawingMask)
-                Button("Import Final Cut Timeline…") { showingSettings = false; video.pickFinalCutTimeline() }
-                    .disabled(video.operation != nil || video.drawingMask)
-                Button("Return Graded Timeline to Final Cut…") { showingSettings = false; video.exportFinalCutTimeline() }
-                    .disabled(video.operation != nil || studio.finalCutTimeline == nil || video.projectHasDraft || video.drawingMask)
-                Button("Open Sample") { showingSettings = false; studio.openSample() }.disabled(video.drawingMask)
-                Button("Open ThemeGrade Bundle…") { showingSettings = false; studio.importProjectBundle() }.disabled(video.drawingMask)
-                Menu("Save Project Bundle") {
-                    Button("Linked Originals…") { studio.exportProjectBundle(includingSources: false) }
-                    Button("Include Original Sources…") { studio.exportProjectBundle(includingSources: true) }
-                }.disabled(studio.project == nil || video.projectHasDraft)
+        .commands { ThemeGradeCommands(studio: studio, video: video, ui: ui) }
 
-            }
-            CommandGroup(replacing: .appSettings) {
-                Button("Settings…") { showingSettings = true }.keyboardShortcut(",").disabled(video.drawingMask)
-            }
-            CommandGroup(replacing: .help) {
-                Button("ThemeGrade Guide") {
-                    showingGuide = true
-                    showingSettings = true
-                }.disabled(video.drawingMask)
-            }
-            CommandGroup(replacing: .undoRedo) {
-                Button("Undo Grade") { studio.history(redo: false) }.keyboardShortcut("z")
-                    .disabled(showingSettings || studio.clip == nil || video.drawingMask || video.activeDraft != nil)
-                Button("Redo Grade") { studio.history(redo: true) }.keyboardShortcut("z", modifiers: [.command, .shift])
-                    .disabled(showingSettings || studio.clip == nil || video.drawingMask || video.activeDraft != nil)
-            }
-            CommandGroup(after: .saveItem) {
-                Button("Save Grade") {
-                    if studio.asset?.mediaKind == .video { video.applyGrade() }
-                    else { studio.commitDraft() }
-                }
-                .keyboardShortcut("s")
-                .disabled(showingSettings || studio.clip == nil ||
-                          (studio.asset?.mediaKind == .video && video.activeDraft == nil))
-            }
+        Settings {
+            settings.environment(ui)
         }
+
+        Window("ThemeGrade Guide", id: "guide") {
+            GuideView().environment(ui)
+        }
+        .defaultSize(width: 760, height: 620)
+
+        Window("Keyboard Shortcuts", id: "shortcuts") {
+            ShortcutsView()
+        }
+        .windowResizability(.contentSize)
     }
 
     private var workspace: some View {
         #if THEMEGRADE_PROVIDER_UI
-        Workspace(studio: studio, video: video, showingSettings: $showingSettings, showingGuide: $showingGuide,
-                  capabilities: capabilities, capabilityStatus: capabilityStatus, cloud: cloud)
+        Workspace(studio: studio, video: video, cloud: cloud)
         #else
-        Workspace(studio: studio, video: video, showingSettings: $showingSettings, showingGuide: $showingGuide,
-                  capabilities: capabilities, capabilityStatus: capabilityStatus)
+        Workspace(studio: studio, video: video)
+        #endif
+    }
+
+    private var settings: some View {
+        #if THEMEGRADE_PROVIDER_UI
+        SettingsView(studio: studio, video: video, capabilityStatus: capabilityStatus, cloud: cloud)
+        #else
+        SettingsView(studio: studio, video: video, capabilityStatus: capabilityStatus)
         #endif
     }
 }
@@ -162,29 +140,25 @@ struct ThemeGradeApp: App {
 struct Workspace: View {
     @Bindable var studio: Studio
     let video: VideoStudio
-    @Binding var showingSettings: Bool
-    @Binding var showingGuide: Bool
-    let capabilities: CapabilityManifest?
-    let capabilityStatus: String
     #if THEMEGRADE_PROVIDER_UI
     let cloud: CloudSettingsModel
     #endif
+    @Environment(WorkspaceUI.self) private var ui
+    @Environment(\.openWindow) private var openWindow
+    @AppStorage(Preference.experimental) private var experimental = false
+    @AppStorage(Preference.technical) private var technical = false
     @State private var library = Library.projects
-    @State private var showingCameraDevelopment = false
     @State private var name = ""
     @State private var rename: ThemeRecord?
     @State private var inspectedTheme: ThemeRecord?
     @State private var nameAction: NameAction?
-    @State private var confirmRemember = false
     @State private var reviewRemember = false
-    @State private var showsBrowser = true
-    @State private var showsInspector = true
     @State private var search = ""
 
     enum Library: String, CaseIterable { case projects = "Projects", themes = "Themes" }
     enum NameAction: String { case project = "New Project", theme = "New Theme", rename = "Rename Theme" }
 
-    private var showsVideo: Bool { studio.asset?.mediaKind == .video && !showingSettings }
+    private var showsVideo: Bool { studio.asset?.mediaKind == .video }
     private var errorMessage: String {
         [studio.error, video.issue].compactMap { $0 }.joined(separator: "\n\n")
     }
@@ -193,18 +167,18 @@ struct Workspace: View {
         VStack(spacing: 0) {
             topBar
             Divider()
-            if let pending = studio.pendingRemember {
+            if studio.pendingRemember != nil {
                 HStack {
-                    Text("Theme update pending · step \(pending.nextStep) · current project pin \(studio.project?.themeVersionID.uuidString.prefix(8) ?? "—")")
-                        .font(.caption)
+                    Label("A theme update didn’t finish.", systemImage: "exclamationmark.circle")
+                        .font(.callout)
                     Spacer()
-                    Button("Review Update…") { reviewRemember = true }
+                    Button("Review…") { reviewRemember = true }
                     Button("Dismiss") { studio.dismissRemember() }
                 }.padding(.horizontal, 16).padding(.vertical, 9)
                 Divider()
             }
             HSplitView {
-                if showsBrowser {
+                if ui.showsLibrary {
                     sidebar.frame(minWidth: 200, idealWidth: 226, maxWidth: 246)
                 }
                 detail
@@ -217,17 +191,16 @@ struct Workspace: View {
         .onChange(of: studio.clip?.id, initial: true) { video.synchronizeSelection() }
         .onChange(of: studio.clip?.workingGradeID) { video.synchronizeGrade() }
         .onChange(of: video.operation == nil) { video.resumeDeferredSelection() }
-        .onChange(of: showingSettings) { if showingSettings { video.stop() } }
         .onDisappear { video.close() }
         .onExitCommand {
-            if showingSettings { showingSettings = false }
-            else if !showsVideo { studio.cancelDraft() }
+            if !showsVideo { studio.cancelDraft() }
         }
     }
 
     var body: some View {
+        @Bindable var ui = ui
         layout
-        .sheet(isPresented: $showingCameraDevelopment) {
+        .sheet(isPresented: $ui.showsCameraDevelopment) {
             CameraDevelopmentSheet(studio: studio, video: video)
         }
         .sheet(isPresented: Binding(get: { inspectedTheme != nil }, set: { if !$0 { inspectedTheme = nil } })) {
@@ -245,26 +218,30 @@ struct Workspace: View {
             Button("Save") { submitName() }
             Button("Cancel", role: .cancel) {}
         }
-        .alert("Choose the source colour profile before grading", isPresented: Binding(
+        .alert("Is this photo sRGB?", isPresented: Binding(
             get: { studio.profileRequest != nil }, set: { if !$0 { studio.profileRequest = nil } }
         )) {
-            Button("Declare sRGB") { studio.confirmSRGB() }
+            Button("Treat as sRGB") { studio.confirmSRGB() }
+            Button("Always Treat as sRGB") {
+                UserDefaults.standard.set(true, forKey: Preference.assumeSRGB)
+                studio.confirmSRGB()
+            }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Use this declaration only if you know the JPEG is encoded as sRGB.")
+            Text("This photo has no colour profile. Most photos without one are sRGB. You can change “Always” later in Settings.")
         }
         .confirmationDialog("Finish the theme update?", isPresented: $reviewRemember, titleVisibility: .visible) {
             Button("Finish Update") { studio.resumeRemember() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Review the current theme pin and continue from the saved evidence. Existing grades keep their saved recipes.")
+            Text("Continue adding the saved example to the current theme. Existing versions keep their settings.")
         }
-        .confirmationDialog("Add to \(studio.currentTheme?.name ?? "theme")?", isPresented: $confirmRemember,
+        .confirmationDialog("Teach \(studio.currentTheme?.name ?? "this theme")?", isPresented: $ui.confirmTeach,
                             titleVisibility: .visible) {
-            Button("Add to theme") { studio.rememberWorking() }
+            Button("Teach Theme") { studio.rememberWorking() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Save this original and result pair as explicit theme evidence for future proposals in this project. Existing grades keep their saved versions.")
+            Text("This photo and its result become an example the theme uses for future matches in this project. Existing versions don’t change.")
         }
         .alert("ThemeGrade", isPresented: Binding(
             get: { !errorMessage.isEmpty }, set: { if !$0 { studio.error = nil; video.issue = nil } }
@@ -281,59 +258,26 @@ struct Workspace: View {
 
     @ViewBuilder
     private var detail: some View {
-        if showingSettings {
-            VStack(spacing: 0) {
-                HStack {
-                    DeskHeader("Settings", "gearshape")
-                    Text("ThemeGrade  /  Development build").foregroundStyle(Desk.muted).font(.caption)
-                    Spacer()
-                    Button("Done") { showingSettings = false }
-                }.padding()
-                Divider()
-                Form {
-                    WorkspaceGuide(isExpanded: $showingGuide, capabilities: capabilities)
-                    Section("Colour pipeline") {
-                        LabeledContent("Renderer", value: studio.renderBackendLabel)
-                        LabeledContent("Working space", value: "Linear Rec.709 D65")
-                        LabeledContent("Still format", value: "SDR sRGB")
-                    }
-                    WorkspaceMediaCapabilities(manifest: capabilities, status: capabilityStatus)
-                    LabeledContent("FCPXML 1.10 schema",
-                                   value: (try? FCPWorkspace.reviewedDTD()) == nil ? "Reviewed local schema required" : "Reviewed local schema verified")
-                    LabeledContent("Projects", value: studio.root.path).textSelection(.enabled)
-                    Section("Preview Cache") {
-                        LabeledContent("Cached video buffers",
-                                       value: video.previewCacheBufferBytes.formatted(.byteCount(style: .memory)))
-                        Button("Clear Preview Cache") { video.clearPreviewCache() }
-                        Text("Preview data is stored in memory and rebuilt on demand.").font(.caption)
-                    }
-                    ManagedCopySettings(studio: studio)
-                    DiagnosticsExport(capabilities: capabilities)
-                    #if THEMEGRADE_PROVIDER_UI
-                    CloudSettings(model: cloud)
-                    #endif
-                }
-                .formStyle(.grouped).scrollContentBackground(.hidden).frame(maxWidth: 840)
-            }.frame(minWidth: 500, maxWidth: .infinity, maxHeight: .infinity)
-        } else if showsVideo {
+        if showsVideo {
             #if THEMEGRADE_PROVIDER_UI
-            VideoWorkspace(model: video, showsInspector: showsInspector, cloud: cloud)
+            VideoWorkspace(model: video, showsInspector: ui.showsInspector, cloud: cloud)
             #else
-            VideoWorkspace(model: video, showsInspector: showsInspector)
+            VideoWorkspace(model: video, showsInspector: ui.showsInspector)
             #endif
         } else {
-            StillWorkspace(studio: studio, video: video, confirmRemember: $confirmRemember, showsInspector: showsInspector)
+            StillWorkspace(studio: studio, video: video)
         }
     }
 
     private var topBar: some View {
-        HStack(spacing: 12) {
+        @Bindable var ui = ui
+        return HStack(spacing: 12) {
             StudioMark()
             Text("ThemeGrade").font(.system(size: 17, weight: .semibold)).tracking(-0.4)
             Divider().frame(height: 22).padding(.horizontal, 4)
-            Button { showsBrowser.toggle() } label: { Image(systemName: "sidebar.left") }
-                .help("Toggle library").accessibilityLabel("Toggle library")
-                .keyboardShortcut("1", modifiers: [.command, .option])
+            Button { ui.showsLibrary.toggle() } label: { Image(systemName: "sidebar.left") }
+                .help(ui.showsLibrary ? "Hide library (⌥⌘1)" : "Show library (⌥⌘1)")
+                .accessibilityLabel(ui.showsLibrary ? "Hide library" : "Show library")
             if let project = studio.project {
                 Text(project.name).lineLimit(1).fontWeight(.medium)
                 if let asset = studio.asset {
@@ -343,78 +287,55 @@ struct Workspace: View {
             }
             Spacer(minLength: 4)
             Menu {
-                Button("Import Still…") { showingSettings = false; studio.pickStill() }
-                Button("Import Video…") { showingSettings = false; video.pick() }
+                Button("Photo…") { studio.pickStill() }
+                Button("Video…") { video.pick() }
                     .disabled(video.operation != nil)
-                Button("Develop Camera Media…") {
-                    showingSettings = false
-                    video.stop()
-                    showingCameraDevelopment = true
+                Button("Final Cut Timeline…") { video.pickFinalCutTimeline() }
+                    .disabled(video.operation != nil)
+                if experimental {
+                    Divider()
+                    Button("Develop Camera Media (Experimental)…") {
+                        video.stop()
+                        ui.showsCameraDevelopment = true
+                    }
+                    .disabled(video.operation != nil || studio.importing != nil || studio.isBusy)
                 }
-                .disabled(video.operation != nil || studio.importing != nil || studio.isBusy)
-                Button("Import Final Cut Timeline…") { showingSettings = false; video.pickFinalCutTimeline() }
-                    .disabled(video.operation != nil)
             } label: { Label("Import", systemImage: "plus") }
                 .menuStyle(.borderlessButton).fixedSize().padding(.horizontal, 9).frame(height: 29)
                 .background(Desk.raised, in: RoundedRectangle(cornerRadius: 6))
                 .disabled(video.drawingMask || studio.importing != nil)
+                .help("Import a photo, video or Final Cut timeline")
             Button { studio.history(redo: false) } label: { Image(systemName: "arrow.uturn.backward") }
-                .help("Undo Grade").accessibilityLabel("Undo Grade").disabled(showingSettings || studio.clip == nil || video.drawingMask || video.activeDraft != nil)
+                .help("Undo (⌘Z)").accessibilityLabel("Undo").disabled(studio.clip == nil || video.drawingMask || video.activeDraft != nil)
             Button { studio.history(redo: true) } label: { Image(systemName: "arrow.uturn.forward") }
-                .help("Redo Grade").accessibilityLabel("Redo Grade").disabled(showingSettings || studio.clip == nil || video.drawingMask || video.activeDraft != nil)
-            if !showingSettings, studio.asset?.mediaKind == .still {
-                Menu("Source") {
+                .help("Redo (⇧⌘Z)").accessibilityLabel("Redo").disabled(studio.clip == nil || video.drawingMask || video.activeDraft != nil)
+            if studio.asset?.mediaKind == .still {
+                Menu {
                     Button("Link External Original…") { studio.linkExternalStillOriginal() }
-                }
-                .disabled(studio.isBusy || studio.linkingExternalOriginal)
+                } label: { Image(systemName: "link") }
+                    .menuStyle(.borderlessButton).fixedSize()
+                    .help("Link this photo to its original file").accessibilityLabel("Original file")
+                    .disabled(studio.isBusy || studio.linkingExternalOriginal)
             }
             if showsVideo {
-                Menu {
-                    Button("ProRes 422 HQ Master…") { video.exportVideo(.masterProRes422HQ) }
-                        .disabled(!supportsExport(VideoEncodePreset.masterProRes422HQ.rawValue))
-                    Button("H.264 Review Copy…") { video.exportVideo(.reviewH264) }
-                        .disabled(!supportsExport(VideoEncodePreset.reviewH264.rawValue))
-                    if studio.finalCutTimeline != nil {
-                        Divider()
-                        Button("Return Graded Timeline to Final Cut…") { video.exportFinalCutTimeline() }
-                            .disabled(video.projectHasDraft)
-                    }
-                } label: {
+                Menu { VideoExportItems(video: video, capabilities: ui.capabilities) } label: {
                     Label("Export", systemImage: "square.and.arrow.up")
                 }.modifier(ExportMenuStyle()).disabled(!video.canExportVideo)
-            } else if !showingSettings {
-                Menu {
-                    Button("16-bit sRGB PNG…") { studio.exportStill(.png) }
-                        .disabled(!supportsExport(StillExportPreset.png.rawValue))
-                    Button("sRGB JPEG…") { studio.exportStill(.jpeg) }
-                        .disabled(!supportsExport(StillExportPreset.jpeg.rawValue))
-                    Button("sRGB JPEG on Black…") { studio.exportStill(.jpeg, background: [0, 0, 0]) }
-                        .disabled(!supportsExport(StillExportPreset.jpeg.rawValue))
-                    Button("sRGB JPEG on White…") { studio.exportStill(.jpeg, background: [1, 1, 1]) }
-                        .disabled(!supportsExport(StillExportPreset.jpeg.rawValue))
-                    Divider()
-                    Button("3D LUT and Manifest…") { studio.exportLUT() }
-                        .disabled(!supportsExport("lut_cube_global") || studio.recipe?.hasSpatialEdits == true)
-                } label: {
+            } else {
+                Menu { StillExportItems(studio: studio, capabilities: ui.capabilities) } label: {
                     Label("Export", systemImage: "square.and.arrow.up")
                 }.modifier(ExportMenuStyle())
-                    .disabled(studio.recipe == nil || studio.photo == nil || studio.nativeExport != nil || video.operationJob?.method == "export"
-                              || studio.isBusy || studio.bypass || studio.activeCandidate != nil
-                              || studio.draft != nil || studio.pendingStillRegionFit != nil)
+                    .disabled(!studio.canExportStill || video.operationJob?.method == "export")
             }
-            if !showingSettings {
-                Button { showsInspector.toggle() } label: { Image(systemName: "sidebar.right") }
-                    .help("Toggle inspector").accessibilityLabel("Toggle inspector")
-                    .keyboardShortcut("2", modifiers: [.command, .option])
-            }
-            Button { showingSettings.toggle() } label: { Image(systemName: "gearshape") }
-                .help("Settings").accessibilityLabel("Settings").disabled(video.drawingMask)
+            Button { ui.showsInspector.toggle() } label: { Image(systemName: "sidebar.right") }
+                .help(ui.showsInspector ? "Hide inspector (⌥⌘2)" : "Show inspector (⌥⌘2)")
+                .accessibilityLabel(ui.showsInspector ? "Hide inspector" : "Show inspector")
+            Button { openWindow(id: "guide") } label: { Image(systemName: "questionmark.circle") }
+                .help("ThemeGrade Guide").accessibilityLabel("ThemeGrade Guide")
+            SettingsLink { Image(systemName: "gearshape") }
+                .help("Settings (⌘,)").accessibilityLabel("Settings").disabled(video.drawingMask)
         }
         .buttonStyle(.plain).padding(.horizontal, 18).frame(height: 56).background(Desk.panel)
-    }
-
-    private func supportsExport(_ preset: String) -> Bool {
-        capabilities?.supports(preset: preset) == true
     }
 
     private func visible(_ title: String) -> Bool {
@@ -428,7 +349,8 @@ struct Workspace: View {
             }.labelsHidden().pickerStyle(.segmented).padding(12)
             HStack {
                 Image(systemName: "magnifyingglass").foregroundStyle(Desk.muted)
-                TextField("Search library", text: $search).textFieldStyle(.plain)
+                TextField(library == .projects ? "Search projects and media" : "Search themes", text: $search)
+                    .textFieldStyle(.plain)
                 if !search.isEmpty {
                     Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain).accessibilityLabel("Clear search")
@@ -450,13 +372,13 @@ struct Workspace: View {
                     HStack(spacing: 9) {
                         Image(systemName: "swatchpalette").foregroundStyle(Desk.accent)
                         VStack(alignment: .leading, spacing: 4) {
-                            DeskCaption("Pinned theme")
+                            DeskCaption("Current theme")
                             Text(theme.name).fontWeight(.medium).lineLimit(1)
                         }
                         Spacer()
                         Image(systemName: "chevron.right").font(Desk.micro)
                     }.padding(14).contentShape(Rectangle())
-                }.buttonStyle(.plain)
+                }.buttonStyle(.plain).help("The theme this project learns from. Click to change it.")
             }
             Divider()
             Button {
@@ -476,7 +398,6 @@ struct Workspace: View {
             HStack(spacing: 4) {
                 BrowserRow(title: item.name, symbol: "folder", selected: studio.project?.id == item.id,
                            detail: video.hasDraft(in: item.id) ? "Unsaved video adjustments" : nil) {
-                    showingSettings = false
                     studio.selectProject(item.id)
                 }
                 ProjectRemovalButton(studio: studio, project: item,
@@ -485,7 +406,7 @@ struct Workspace: View {
             }
         }
         if projects.isEmpty {
-            Text(search.isEmpty ? "Import media to create your first project." : "No matching projects.")
+            Text(search.isEmpty ? "Import a photo or video to create your first project." : "No matching projects.")
                 .foregroundStyle(Desk.muted).font(.callout).padding(6)
         }
         if let timeline = studio.finalCutTimeline {
@@ -495,8 +416,7 @@ struct Workspace: View {
                 finalCutTimelineRow(item).padding(.vertical, 4)
             }
             if timeline.hasConnectedAudio {
-                Text("Preview plays the picture clip’s linked audio. Connected audio stays in the Final Cut timeline.")
-                    .font(.caption).foregroundStyle(.secondary)
+                DeskHint("Preview plays the picture clip’s own audio. Connected audio stays in the Final Cut timeline.")
                 Button("Locate Original Final Cut Bundle…") { video.chooseFinalCutAudioBundle() }
                     .disabled(video.operation != nil)
             }
@@ -511,12 +431,11 @@ struct Workspace: View {
                     let selected = studio.clip?.id == item.id
                     let movie = entry.mediaKind == .video
                     let approved = item.acceptedGradeID == item.workingGradeID
-                    let info = "\(movie ? "Video" : "Still") · \(entry.width) × \(entry.height)"
+                    let info = "\(movie ? "Video" : "Photo") · \(entry.width) × \(entry.height)"
                     let unsaved = video.controlDrafts[item.id] != nil
                     BrowserRow(title: entry.name, symbol: movie ? "film" : "photo", selected: selected,
-                               detail: unsaved ? "Unsaved adjustments" : (approved ? "Approved · \(movie ? "Video" : "Still")" : info),
+                               detail: unsaved ? "Unsaved adjustments" : (approved ? "Approved · \(movie ? "Video" : "Photo")" : info),
                                thumbnail: selected && !movie ? studio.originalImage : nil) {
-                        showingSettings = false
                         studio.selectClip(item.id)
                     }
                 }
@@ -527,21 +446,23 @@ struct Workspace: View {
             DeskCaption("Reference").padding(.leading, 5)
             Image(decorative: image, scale: 1).resizable().scaledToFit()
                 .frame(maxWidth: .infinity, maxHeight: 124).background(Desk.canvas)
-                .clipShape(RoundedRectangle(cornerRadius: 6)).accessibilityLabel("Primary reference")
+                .clipShape(RoundedRectangle(cornerRadius: 6)).accessibilityLabel("Selected reference")
         }
     }
 
     @ViewBuilder private var themeRows: some View {
         let items = studio.themes.filter { visible($0.name) }
         DeskCaption("Themes  \(items.count)").padding(.leading, 5)
+        DeskHint("A theme collects the looks you teach it. Click one to use it for this project.").padding(.horizontal, 5)
         if items.isEmpty { Text("No matching themes.").font(.callout).foregroundStyle(Desk.muted) }
         ForEach(items, id: \.id) { item in
             HStack {
                 BrowserRow(title: item.name, symbol: item.archived ? "archivebox" : "swatchpalette",
-                           selected: item.id == studio.currentTheme?.id) { studio.pinTheme(item.id) }
+                           selected: item.id == studio.currentTheme?.id,
+                           detail: item.id == studio.currentTheme?.id ? "Current theme" : nil) { studio.pinTheme(item.id) }
                     .disabled(item.archived || studio.project == nil)
                 Menu {
-                    Button("Inspect Versions and Evidence…") { inspectedTheme = item }
+                    Button("Show Versions and Examples…") { inspectedTheme = item }
                     Button("Rename…") { rename = item; name = item.name; nameAction = .rename }
                     Button(item.archived ? "Unarchive" : "Archive") { studio.archiveTheme(item) }
                     Button("Duplicate Confirmed Rules") { studio.duplicateTheme(item) }
@@ -556,7 +477,6 @@ struct Workspace: View {
     private func finalCutTimelineRow(_ item: ImportedFCPXMLTimeline.Item) -> some View {
         if let clipID = item.clipInstanceID, let clip = studio.clips.first(where: { $0.id == clipID }) {
             Button {
-                showingSettings = false
                 studio.selectClip(clipID)
             } label: {
                 VStack(alignment: .leading, spacing: 3) {
@@ -567,16 +487,16 @@ struct Workspace: View {
                         Text("Unsaved adjustments").font(.caption).foregroundStyle(Desk.accent)
                     }
                     Text("Timeline \(finalCutRange(item.timelineRange))")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(Desk.muted)
                     if let source = item.nativeSourceRange, let asset = item.xmlAssetID {
                         Text("\(asset) · Source \(finalCutRange(source))")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption).foregroundStyle(Desk.muted)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }.buttonStyle(.plain)
         } else {
             Label("Gap · \(finalCutRange(item.timelineRange))", systemImage: "rectangle.dashed")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(Desk.muted)
         }
     }
 
@@ -596,7 +516,7 @@ struct Workspace: View {
             }
             if studio.nativeExport != nil {
                 WorkspaceActivityIndicator()
-                Text("Exporting saved grade…")
+                Text("Exporting…")
                 Button("Cancel Export") { studio.cancelExport() }
             }
             if video.operation != nil && !showsVideo {
@@ -607,16 +527,21 @@ struct Workspace: View {
             if studio.isBusy || (studio.nativeExport == nil && video.operation == nil && studio.importing == nil) {
                 if studio.isBusy || studio.linkingExternalOriginal { WorkspaceActivityIndicator() }
                 Text(studio.status.isEmpty ? "Ready" : studio.status).lineLimit(1).help(studio.status)
-                if studio.isBusy { Button("Cancel Analysis") { studio.cancelAnalysis() } }
+                if studio.isBusy { Button("Cancel") { studio.cancelAnalysis() } }
             }
             Spacer()
-            if !showsVideo && !studio.diagnosticCounts.isEmpty {
-                Text(studio.diagnosticCounts).monospacedDigit()
-                Text(studio.fullResolution ? "Source pixels" : "sRGB preview")
+            if technical {
+                if !showsVideo && !studio.diagnosticCounts.isEmpty {
+                    Text(studio.diagnosticCounts).monospacedDigit()
+                    Text(studio.fullResolution ? "Source pixels" : "sRGB preview")
+                }
+                Text(studio.renderBackendLabel)
+                Circle().fill(studio.renderer == nil ? Color.orange : Desk.accent).frame(width: 6, height: 6)
+            } else if studio.renderer == nil {
+                Label("Slower preview: graphics acceleration is unavailable", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
             }
-            Text(studio.renderBackendLabel)
-            Circle().fill(studio.renderer == nil ? Color.orange : Desk.accent).frame(width: 6, height: 6)
-        }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 14).padding(.vertical, 8).background(Desk.panel)
+        }.font(.caption).foregroundStyle(Desk.muted).padding(.horizontal, 14).padding(.vertical, 8).background(Desk.panel)
     }
 
     private func submitName() {
@@ -640,7 +565,7 @@ extension Studio {
         perform { state in
             guard let project, try state.approvedExamples(projectID: project.id).contains(example),
                   try state.asset(id: example.sourceAssetID).mediaKind == .still else {
-                throw ContractError.unsupported("Replay needs an approved still in the pinned theme.")
+                throw ContractError.unsupported("Replay needs an approved photo in the current theme.")
             }
             let grade = try state.grade(id: example.gradeID)
             if let ownClip = clips.first(where: { $0.id == grade.clipID }) {

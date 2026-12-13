@@ -383,7 +383,7 @@ struct VideoMaskControls: View {
             }
             if editor.correction == nil, !editor.hasDrawing, let mask = editor.selectedMask, let frame = editor.frame {
                 let state = mask.reviewState == .approved ? "Approved" : "Proposed"
-                Text("\(state) · Frame \(frame.sampleIndex + 1)").font(.caption).foregroundStyle(.secondary)
+                Text("\(state) · Frame \(frame.sampleIndex + 1)").font(.caption).foregroundStyle(Desk.muted)
                 if mask.reviewState == .proposed {
                     Button("Approve Mask on This Frame") { editor.approve(in: video) }
                         .disabled(!video.readyForMaskDrawing || video.manualMaskFrame != frame)
@@ -406,7 +406,7 @@ struct VideoMaskControls: View {
                     .accessibilityValue("\(Int((editor.brushRadius * 100).rounded()))% radius")
             }
             if editor.tool == .polygon {
-                Text("Click the frame to place vertices.").font(.caption).foregroundStyle(.secondary)
+                Text("Click the frame to place vertices.").font(.caption).foregroundStyle(Desk.muted)
                 Button("Close Polygon") { editor.closePolygon() }
                     .disabled(editor.vertices.count < 3 || !video.readyForMaskDrawing)
             }
@@ -451,10 +451,10 @@ struct VideoMaskControls: View {
     private func trackingControls(mask: SavedManualMask, frame: ManualMaskFrame) -> some View {
         if mask.featherRadius != 0 {
             Text("Tracking requires an approved mask with zero feather.")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(Desk.muted)
         } else if video.studio.worker?.hasMaskTrackingRuntime != true {
             Text("OpenCV tracking is unavailable in this build.")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(Desk.muted)
         } else if mask.correction != nil {
             Button("Retrack Around Approved Anchor") { editor.track(in: video, tracked: tracked) }
                 .disabled(!video.readyForMaskDrawing || video.manualMaskFrame != frame)
@@ -465,11 +465,11 @@ struct VideoMaskControls: View {
                 .disabled(!video.readyForMaskDrawing || video.manualMaskFrame != frame || !includesAnchor || crossesCut)
             if !includesAnchor || crossesCut {
                 Text("Choose a range in one shot that includes the approved frame.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(Desk.muted)
             }
         } else {
             Text("Use Set In and Set Out to select at least two frames, then return to the approved frame.")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(Desk.muted)
         }
     }
 }

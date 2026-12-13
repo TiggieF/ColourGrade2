@@ -24,7 +24,7 @@ struct MultiFrameCalibrationButton: View {
             do { session = try MultiFrameCalibration.capture(video, subject: mask) }
             catch { video.issue = error.localizedDescription }
         } label: {
-            Label(mask.map { "Calibrate on \($0.label)…" } ?? "Calibrate Across Frames…",
+            Label(mask.map { "Match Across Frames on \($0.label)…" } ?? "Match Across Frames…",
                   systemImage: mask == nil ? "film.stack" : "scope").frame(maxWidth: .infinity)
         }
         .buttonStyle(DeskButton())

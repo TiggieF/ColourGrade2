@@ -48,7 +48,14 @@ struct StillIntake: Sendable {
         }
         let photo: StillImage
         let verified: PreparedStillImport
-        if development == nil, let phone = try StillMedia.phoneRendition(data) {
+        let converted: (photo: StillImage, input: String, treatment: String)?
+        do {
+            converted = development == nil ? try StillMedia.phoneRendition(data, declareSRGB: declareSRGB) : nil
+        } catch StillMediaError.needsProfile {
+            return .profile(StillProfileRequest(url: url, reference: asReference, appendReference: appendReference,
+                project: project, clipID: clipID, digest: ContentDigest.sha256(data)))
+        }
+        if let phone = converted {
             guard let manifest = NativeCapabilities.localRecord() else {
                 throw ContractError.unsupported("Wait for the local media capability check before importing.")
             }
@@ -109,12 +116,46 @@ extension Studio {
         let selected = clip?.id
         guard importing == nil, !asReference || owner != nil else { return }
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.png, .jpeg, .tiff, .heic]
-        panel.allowsMultipleSelection = false
-        panel.message = asReference ? "Choose a reference still." : "Choose a still to grade."
-        panel.chooseWorkspaceURL { [weak self] url in
-            guard let self, self.project == owner, self.clip?.id == selected else { return }
-            self.startStillImport(url, asReference: asReference, appendReference: appendReference)
+        panel.allowedContentTypes = StillMedia.importTypes
+        panel.allowsMultipleSelection = !asReference
+        panel.message = asReference ? "Choose a photo with the look you want."
+            : "Choose one or more photos to grade. They share this project's reference."
+        panel.chooseWorkspaceURLs { [weak self] urls in
+            guard let self, self.project == owner, self.clip?.id == selected, let first = urls.first else { return }
+            if asReference || urls.count == 1 {
+                self.startStillImport(first, asReference: asReference, appendReference: appendReference)
+            } else {
+                self.importStills(urls)
+            }
+        }
+    }
+
+    /// Imports several photos one after another into the current project, which keeps its references.
+    /// A file that fails is skipped and named at the end. A photo that needs a colour-profile choice
+    /// stops the run, so that question is never lost.
+    func importStills(_ urls: [URL]) {
+        Task { [weak self] in
+            var imported = 0
+            var failed: [String] = []
+            for (index, url) in urls.enumerated() {
+                guard let self else { return }
+                self.error = nil
+                guard let task = self.startStillImport(url) else { return }
+                await task.value
+                if self.profileRequest != nil {
+                    let left = urls.count - index - 1
+                    if left > 0 {
+                        self.status = "Choose a colour profile for \(url.lastPathComponent), then import the other \(left) again."
+                    }
+                    return
+                }
+                if self.error != nil { failed.append(url.lastPathComponent) } else { imported += 1 }
+            }
+            guard let self else { return }
+            self.status = "Imported \(imported) of \(urls.count) photos"
+            if !failed.isEmpty {
+                self.error = "Couldn't import \(failed.joined(separator: ", ")). \(self.error ?? "")"
+            }
         }
     }
 
@@ -142,9 +183,11 @@ extension Studio {
                           development: Data? = nil) -> Task<Void, Never>? {
         guard let coordinator else { return nil }
         cancelImport()
+        let assumeSRGB = UserDefaults.standard.bool(forKey: Preference.assumeSRGB)
         let request = StillIntake(url: url, library: SourceLibrary(coordinator),
                                   managed: url.deletingLastPathComponent() == root,
-                                  asReference: asReference, appendReference: appendReference, declareSRGB: declareSRGB,
+                                  asReference: asReference, appendReference: appendReference,
+                                  declareSRGB: declareSRGB || assumeSRGB,
                                   expectedDigest: expectedDigest, project: project, clipID: clip?.id, development: development)
         let generation = importGeneration
         let work = Task { [weak self, mediaIntake] in

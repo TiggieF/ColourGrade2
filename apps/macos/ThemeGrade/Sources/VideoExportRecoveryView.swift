@@ -15,7 +15,7 @@ struct VideoExportRecoveryView: View {
                     HStack {
                         VStack(alignment: .leading) {
                             Text(job.filename)
-                            Text(job.state.rawValue.capitalized).font(.caption).foregroundStyle(.secondary)
+                            Text(job.state.rawValue.capitalized).font(.caption).foregroundStyle(Desk.muted)
                         }
                         Spacer()
                         Button("Retry Frozen Export") { video.retryVideoExport(job.ticket) }

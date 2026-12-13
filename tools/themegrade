@@ -95,6 +95,10 @@ case "${1:-}" in
     find "$analysis/Python" "$analysis/Analysis" -type d -name __pycache__ -prune -exec rm -rf {} +
     "$python" "$provenance" prune-wheel-bytecode "$analysis/AnalysisDependencies"
     "$python" tools/stage-sample.py .build/fixtures "$app/Contents/Resources/Fixtures/tagged_srgb_2x2.png"
+    mkdir -p "$app/Contents/Resources/Sample"
+    install -m 644 apps/macos/ThemeGrade/Sample/sample-photo.jpg apps/macos/ThemeGrade/Sample/sample-reference.jpg \
+      "$app/Contents/Resources/Sample/"
+    install -m 644 apps/macos/ThemeGrade/Sample/NOTICE.txt "$app/Contents/Resources/Notices/Sample images.txt"
     "$python" - "$binary" "${source_commit:-$(git rev-parse HEAD)}" > "$app/Contents/Resources/BuildInfo.json" <<'PY'
 import hashlib
 import json

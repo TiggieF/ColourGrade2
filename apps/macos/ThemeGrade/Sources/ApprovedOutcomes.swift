@@ -24,7 +24,7 @@ struct ApprovedOutcomesView<Actions: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             LabeledContent("Theme", value: themeName)
             if outcomes.isEmpty {
-                Text(emptyMessage).font(.caption).foregroundStyle(.secondary)
+                Text(emptyMessage).font(.caption).foregroundStyle(Desk.muted)
             } else {
                 Picker("Source media", selection: $mediaKind) {
                     Text("Any").tag(nil as MediaKind?)
@@ -50,7 +50,7 @@ struct ApprovedOutcomesView<Actions: View>: View {
                     }
                 }
                 if matches.isEmpty {
-                    Text("No approved examples match these filters.").font(.caption).foregroundStyle(.secondary)
+                    Text("No approved examples match these filters.").font(.caption).foregroundStyle(Desk.muted)
                 }
                 LazyVStack(alignment: .leading, spacing: 12) {
                     ForEach(matches) { outcome in
@@ -87,9 +87,9 @@ struct ApprovedOutcomeCard<Actions: View>: View {
             if let source = outcome.source {
                 Text(source.name).font(.callout.weight(.medium))
                 Text("\(source.mediaKind.rawValue.capitalized) · \(evidenceProfileName(source.profile))")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(Desk.muted)
             } else {
-                Text("Source details unavailable").font(.caption).foregroundStyle(.secondary)
+                Text("Source details unavailable").font(.caption).foregroundStyle(Desk.muted)
             }
             LabeledContent("Luminance", value: outcome.luminance?.rawValue.capitalized ?? "Not recorded")
                 .font(.caption)
@@ -112,7 +112,7 @@ struct ApprovedOutcomeCard<Actions: View>: View {
             } else {
                 Text("Unavailable").font(.caption2)
             }
-            Text(label).font(.caption2).foregroundStyle(.secondary)
+            Text(label).font(.caption2).foregroundStyle(Desk.muted)
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)

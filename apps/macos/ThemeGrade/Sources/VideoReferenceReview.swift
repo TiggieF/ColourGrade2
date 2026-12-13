@@ -28,7 +28,7 @@ struct VideoReferenceReviewSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             DeskHeader(match.label, "rectangle.split.2x1")
-            Text("Frame \(match.reviewSample + 1)").font(.subheadline).foregroundStyle(.secondary)
+            Text("Frame \(match.reviewSample + 1)").font(.subheadline).foregroundStyle(Desk.muted)
             if let review {
                 HStack(spacing: 12) {
                     if let activeReference { comparison(activeReference, title: "Reference", sourceFrame: false) }

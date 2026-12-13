@@ -225,11 +225,11 @@ struct CloudSettings: View {
             ))
             Text("Cloud planning sends selected sRGB previews, your instruction, the scoped grade and relevant theme context to Anthropic. Requests may incur provider charges. Each project must opt in.")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Desk.muted)
             DisclosureGroup("Example request contents") {
                 Text("Selected shot previews and attached reference frames, relevant approved source/result pairs, and their grade scope. Fourteen preview images maximum; 1024 pixels on the long edge.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Desk.muted)
             }
             LabeledContent("Endpoint", value: AnthropicPlanner.endpoint.absoluteString)
                 .textSelection(.enabled)
