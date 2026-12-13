@@ -1,3 +1,4 @@
+#if THEMEGRADE_VERIFICATION
 import AVFoundation
 import Foundation
 import ThemeGradeContracts
@@ -137,3 +138,4 @@ enum VideoPortableTransferVerification {
         }
     }
 }
+#endif

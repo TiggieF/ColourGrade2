@@ -1,3 +1,4 @@
+#if THEMEGRADE_VERIFICATION
 import AVFoundation
 import CoreGraphics
 import Foundation
@@ -1235,3 +1236,4 @@ private final class PackedFrameTrace: @unchecked Sendable {
         }
     }
 }
+#endif

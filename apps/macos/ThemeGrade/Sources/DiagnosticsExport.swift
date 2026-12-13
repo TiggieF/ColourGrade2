@@ -88,6 +88,7 @@ struct DiagnosticsExport: View {
     }
 }
 
+#if THEMEGRADE_VERIFICATION
 @MainActor
 enum DiagnosticsExportVerification {
     static func run() -> Never {
@@ -123,3 +124,4 @@ enum DiagnosticsExportVerification {
         }
     }
 }
+#endif

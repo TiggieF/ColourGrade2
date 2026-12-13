@@ -1,3 +1,4 @@
+#if THEMEGRADE_VERIFICATION
 import AVFoundation
 import CoreGraphics
 import Darwin
@@ -543,3 +544,4 @@ enum ReferenceMatchVerification {
         return ContentDigest.sha256(data as Data)
     }
 }
+#endif

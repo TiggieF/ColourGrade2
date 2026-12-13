@@ -1,3 +1,4 @@
+#if THEMEGRADE_VERIFICATION
 import Darwin
 import Foundation
 import ThemeGradeContracts
@@ -236,3 +237,4 @@ enum StillExportSafetyVerification {
         }
     }
 }
+#endif

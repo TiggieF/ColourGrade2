@@ -157,6 +157,12 @@ def verify(app, fixture, trial):
             "linked_relink": "wrong digest refused; relocated original accepted",
             **compare(original, [sender / "Author.mov", receiver / "Included.mov", receiver / "Linked.mov"])}
 
+def require_verification_modes(bundle):
+    info = bundle / "Contents/Resources/BuildInfo.json"
+    if info.is_file() and json.loads(info.read_bytes()).get("verificationModes") is False:
+        raise ValueError(f"{bundle} is a public package without verification modes. "
+                         "Build a development package with tools/themegrade package.")
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -165,6 +171,7 @@ def main():
     parser.add_argument("evidence", type=Path, help="new directory for the transfer and report")
     args = parser.parse_args()
     trial = args.evidence.resolve()
+    require_verification_modes(args.app)
     report = verify(args.app.resolve(strict=True), args.fixture.resolve(strict=True), trial)
     (trial / "report.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
     print(f"Verified linked and embedded tracked-video replay, including exact PCM and timing. Evidence: {trial}")

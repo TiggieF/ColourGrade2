@@ -1,3 +1,4 @@
+#if THEMEGRADE_VERIFICATION
 import Foundation
 import ThemeGradeContracts
 import ThemeGradeCore
@@ -461,3 +462,4 @@ enum FCPEditorExportVerification {
         return sum / Double(decoded.rgba.count / 4 * 3)
     }
 }
+#endif

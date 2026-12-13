@@ -1,3 +1,4 @@
+#if THEMEGRADE_VERIFICATION
 import AVFoundation
 import Foundation
 import ThemeGradeContracts
@@ -346,3 +347,4 @@ enum AppearanceLockVerification {
         }) else { throw ContractError.invalid("The fitted master did not retain the regional treatment.") }
     }
 }
+#endif

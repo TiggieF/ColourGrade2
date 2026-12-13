@@ -498,6 +498,12 @@ def verify_thermal_soak(bundle, evidence, checkpoint):
     (evidence / "independent.json").write_text(json.dumps(result, indent=2) + "\n")
     print(f"Verified {report['elapsedSeconds']:.2f}s of continuous four-layer UHD export. Evidence: {evidence}")
 
+def require_verification_modes(bundle):
+    info = bundle / "Contents/Resources/BuildInfo.json"
+    if info.is_file() and json.loads(info.read_bytes()).get("verificationModes") is False:
+        raise ValueError(f"{bundle} is a public package without verification modes. "
+                         "Build a development package with tools/themegrade package.")
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
@@ -511,6 +517,7 @@ if __name__ == "__main__":
     arguments = parser.parse_args()
     try:
         bundle = arguments.bundle.resolve(strict=True)
+        require_verification_modes(bundle)
         evidence = arguments.evidence.resolve()
         if arguments.soak_from:
             verify_thermal_soak(bundle, evidence, arguments.soak_from.resolve(strict=True))

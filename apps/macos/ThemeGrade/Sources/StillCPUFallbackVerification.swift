@@ -1,3 +1,4 @@
+#if THEMEGRADE_VERIFICATION
 import CoreGraphics
 import Foundation
 import ThemeGradeContracts
@@ -125,3 +126,4 @@ enum StillCPUFallbackVerification {
         return frame.rgba
     }
 }
+#endif

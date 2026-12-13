@@ -1,3 +1,4 @@
+#if THEMEGRADE_VERIFICATION
 import AVFoundation
 import Foundation
 import ThemeGradeContracts
@@ -143,3 +144,4 @@ private final class FrameOverlap: @unchecked Sendable {
         lock.withLock { cancellationFrames = count }
     }
 }
+#endif

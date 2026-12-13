@@ -144,6 +144,12 @@ def verify_migration(archived, old_catalogue, candidate, new_catalogue, trial):
             "verifiedOriginalObjectsPerLibrary": len(objects), "replay": replay,
             "downgradeDatabaseDigests": upgraded_digests}
 
+def require_verification_modes(bundle):
+    info = bundle / "Contents/Resources/BuildInfo.json"
+    if info.is_file() and json.loads(info.read_bytes()).get("verificationModes") is False:
+        raise ValueError(f"{bundle} is a public package without verification modes. "
+                         "Build a development package with tools/themegrade package.")
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -151,6 +157,8 @@ def main():
         parser.add_argument(name, type=Path)
     args = parser.parse_args()
     trial = args.evidence.resolve(strict=True)
+    require_verification_modes(args.archived)
+    require_verification_modes(args.candidate)
     report = verify_migration(args.archived.resolve(strict=True), args.archived_checksums.resolve(strict=True),
                               args.candidate.resolve(strict=True), args.candidate_checksums.resolve(strict=True), trial)
     (trial / "report.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")

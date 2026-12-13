@@ -1,3 +1,4 @@
+#if THEMEGRADE_VERIFICATION
 import AppKit
 import Foundation
 import ThemeGradeContracts
@@ -301,3 +302,4 @@ enum StillWorkflowVerification {
         }
     }
 }
+#endif

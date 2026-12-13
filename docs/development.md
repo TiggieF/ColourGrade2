@@ -34,8 +34,14 @@ The full Xcode app is required to build ThemeGrade. The Command Line Tools alone
 
 `main` is the published branch. Day-to-day development happens on `p0-p4` in the `.worktrees/colourGrade-p0-p4` worktree, where the build environment and retained evidence live. Fast-forward `main` from `p0-p4` before pushing. Earlier lines of work are kept as `archive/*` tags.
 
+## Development and public builds
+
+Development builds keep the exact-package verification modes. `swift build`, `swift test` and `tools/themegrade package` define the `THEMEGRADE_VERIFICATION` compilation condition. `smoke`, `smoke-video`, the benchmarks and the scripts under `tools/` launch the packaged app in these modes.
+
+Public builds set `THEMEGRADE_PUBLIC_BUILD=1`, so `Package.swift` omits the condition. `tools/themegrade package-public` and `package-release` do this. The app then contains no `--verify-*`, `--benchmark-*` or diagnostic modes, and ignores the `THEMEGRADE_VERIFY_*` and `THEMEGRADE_FCPXML_DTD` switches. A former flag, or any long option except `--probe-capabilities`, exits with status 64 instead of opening the window. The probe remains because packaging runs it to seal the bundled capability snapshot. The packager checks that the binary matches its profile. `BuildInfo.json` records `verificationModes`, and the tools refuse a public package. Run the exact-package checks on a development package built from the same commit.
+
 ## Publishing a release
 
-1. Package with `tools/themegrade package` and confirm the bundle in `dist/ThemeGrade.app`.
-2. Archive it with `ditto -c -k --keepParent dist/ThemeGrade.app ThemeGrade-macos-arm64.zip` and write the checksum with `shasum -a 256 ThemeGrade-macos-arm64.zip > ThemeGrade-macos-arm64.zip.sha256`.
+1. Package with `tools/themegrade package-public` and confirm the bundle in `dist/public/ThemeGrade.app`.
+2. Archive it with `ditto -c -k --keepParent dist/public/ThemeGrade.app ThemeGrade-macos-arm64.zip` and write the checksum with `shasum -a 256 ThemeGrade-macos-arm64.zip > ThemeGrade-macos-arm64.zip.sha256`.
 3. Attach both files to a GitHub release. `install.sh` always downloads the assets of the latest release under these exact names.

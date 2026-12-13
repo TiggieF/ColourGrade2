@@ -1,3 +1,4 @@
+#if THEMEGRADE_VERIFICATION
 import AVFoundation
 import Foundation
 import ThemeGradeContracts
@@ -595,3 +596,4 @@ enum VideoTrackingVerification {
         throw ContractError.invalid("Tracking published an invalid request instead of rejecting it.")
     }
 }
+#endif

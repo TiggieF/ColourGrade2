@@ -60,6 +60,8 @@ These changes must keep the product rules in [02_SCOPE_AND_DECISIONS.md](../them
 
 **Design.** `tools/themegrade` and seven scripts under `tools/` launch the packaged app with these modes to check the exact binary, so the modes cannot simply be deleted. Add a `THEMEGRADE_VERIFICATION` compilation condition that the development package profiles set and the release profile does not. Wrap each mode and its environment switches in that condition. Release checks run the same verifiers against a development package built from the identical commit, and the release audit compares the shared module hashes. Replace synchronous `AVAsset` track and format queries with the async `load` APIs.
 
+**Design note, 13 December 2026.** The public GitHub zip was an ad hoc `package` build, so a new `tools/themegrade package-public` profile builds it without the modes. `package-release` also omits them. `Package.swift` drops the condition when `THEMEGRADE_PUBLIC_BUILD=1`. `--probe-capabilities` stays in public builds because packaging runs it to seal the capability snapshot that the provenance manifest and release audit verify. `BuildInfo.json` records `verificationModes`, so the tools can refuse a public package.
+
 **Increments.**
 1. Add the compilation condition to `Package.swift` and the package profiles in `tools/themegrade`.
 2. Gate the launch modes and environment switches. Update the tools to fail clearly when run against a release package.

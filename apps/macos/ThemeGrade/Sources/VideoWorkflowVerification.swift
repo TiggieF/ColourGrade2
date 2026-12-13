@@ -1,3 +1,4 @@
+#if THEMEGRADE_VERIFICATION
 import AppKit
 import AVFoundation
 import Foundation
@@ -443,3 +444,4 @@ enum VideoWorkflowVerification {
         print("\(label): \(sorted.count) measured requests, median \(median) ms, p95 \(sorted[94]) ms, p99 \(sorted[98]) ms")
     }
 }
+#endif

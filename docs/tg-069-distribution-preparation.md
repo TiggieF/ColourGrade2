@@ -36,7 +36,7 @@ Verification regenerates the document and compares the exact JSON bytes. Keep it
 
 ## Build a Developer ID candidate locally
 
-On a clean checkout with an installed Developer ID Application identity, pass its certificate SHA-1 and Team ID to the release packager. It uses the release configuration and writes to `dist/release/ThemeGrade.app` by default. Set `THEMEGRADE_PACKAGE_TRACKING=1` when preparing the tracking profile.
+On a clean checkout with an installed Developer ID Application identity, pass its certificate SHA-1 and Team ID to the release packager. It uses the release configuration, compiles out the verification modes and writes to `dist/release/ThemeGrade.app` by default. Set `THEMEGRADE_PACKAGE_TRACKING=1` when preparing the tracking profile.
 
 ```sh
 tools/themegrade package-release "$DEVELOPER_ID_CERTIFICATE_SHA1" "$APPLE_TEAM_ID"

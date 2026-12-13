@@ -1,3 +1,4 @@
+#if THEMEGRADE_VERIFICATION
 import Darwin
 import Foundation
 import ImageIO
@@ -294,3 +295,4 @@ enum PortableBundleVerification {
         return try CubeLUT.parse(Data(text.utf8), inputProfile: .sRGB, outputProfile: .sRGB)
     }
 }
+#endif
