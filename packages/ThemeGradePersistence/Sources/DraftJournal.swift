@@ -424,7 +424,9 @@ public final class DraftJournal: @unchecked Sendable {
     private func schedule() {
         guard scheduled == nil else { return }
         let due = lastWrite.map { $0 + interval } ?? .now()
-        let work = DispatchWorkItem { [self] in
+        // A released journal behaves like a session that ended: its pending change is not written.
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
             scheduled = nil
             flushPending()
         }

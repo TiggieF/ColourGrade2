@@ -19,6 +19,8 @@ struct VideoControlDraft: Sendable {
     let rangeEnd: Int?
     var exposureTrim = 0.0
     var saturationTrim = 0.0
+    /// Recorded in the draft journal. A save elsewhere in the project moves it without invalidating the draft.
+    var projectRevision: Int64 = 0
 
     func matches(_ clip: ClipRecord, indexDigest: String?) -> Bool {
         projectID == clip.projectID && clipID == clip.id && mappingID == clip.mappingID &&
@@ -109,6 +111,7 @@ extension VideoStudio {
         return VideoControlDraft(projectID: clip.projectID, clipID: clip.id, mappingID: clip.mappingID,
                                  baseGradeID: clip.workingGradeID, indexDigest: digest, scope: scope,
                                  frames: left..<right, anchor: sample, rangeStart: rangeStart,
-                                 rangeStartWasSet: rangeStartWasSet, rangeEnd: rangeEnd)
+                                 rangeStartWasSet: rangeStartWasSet, rangeEnd: rangeEnd,
+                                 projectRevision: studio.project?.revision ?? 0)
     }
 }

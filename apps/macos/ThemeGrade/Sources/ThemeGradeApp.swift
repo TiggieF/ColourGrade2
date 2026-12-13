@@ -227,6 +227,7 @@ struct Workspace: View {
 
     var body: some View {
         layout
+        .draftRecovery(studio: studio, video: video)
         .sheet(isPresented: $showingCameraDevelopment) {
             CameraDevelopmentSheet(studio: studio, video: video)
         }

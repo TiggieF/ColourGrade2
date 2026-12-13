@@ -43,7 +43,9 @@ final class VideoStudio {
     var shotMapDigest: String?
     var exposure = 0.0
     var saturation = 1.0
-    var controlDrafts: [UUID: VideoControlDraft] = [:]
+    var controlDrafts: [UUID: VideoControlDraft] = [:] { didSet { studio.drafts?.changed() } }
+    /// A restored mask drawing waits here until the mask editor opens its frame.
+    var pendingMaskDrawing: PendingMaskDrawing? { didSet { studio.drafts?.changed() } }
     var drawingMask = false
     var preserveAudio = true
     var reviewCFR = false
@@ -301,7 +303,10 @@ final class VideoStudio {
             rangeEnd = nil
         }
         status = "\(inspected.codec.uppercased()) · \(inspected.bitDepth)-bit · \(inspected.frameIndex.isVariableFrameRate ? "VFR" : "CFR")"
-        seek(recovering ? sample : (activeDraft?.anchor ?? 0))
+        let drawing = pendingMaskDrawing.flatMap { pending -> Int? in
+            pending.frame.clipID == clip?.id && pending.frame.frameIndexDigest == frameIndexDigest ? pending.frame.sampleIndex : nil
+        }
+        seek(recovering ? sample : (activeDraft?.anchor ?? drawing ?? 0))
     }
 
     func seek(_ target: Int) {

@@ -28,7 +28,9 @@ final class Studio {
     var asset: AssetRecord?
     var recipe: RecipeV1?
     private(set) var hasLocalContrast = false
-    var draft: RecipeV1?
+    var draft: RecipeV1? { didSet { drafts?.changed() } }
+    /// Mirrors unsaved drafts into the library journal once the workspace starts it.
+    @ObservationIgnored var drafts: DraftRecovery?
     var photo: StillImage?
     var preview: StillImage?
     private let previewRenderer = PreviewRenderer()
