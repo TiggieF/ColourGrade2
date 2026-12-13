@@ -95,6 +95,8 @@ These changes must keep the product rules in [02_SCOPE_AND_DECISIONS.md](../them
 
 **Exit.** N2-T01–T05 pass. The handoff records the remaining physical power-loss check under TG-067.
 
+**State.** Validating. Each session keeps its drafts in `Drafts/<session>.json` in the library and holds `Drafts/<session>.lock`. The kernel drops the lock when the process ends, so a journal with a free lock belongs to a session that ended. A second app on the same library never claims live drafts. Writes are atomic and throttled to one every two seconds. Save and Discard clear a draft at once. A draft is current while its project, occurrence, mapping, base grade and frame index are unchanged. The project revision is recorded but not compared, because saving another occurrence moves it. A damaged journal moves to `Drafts/Unreadable`. Native tests cover N2-T02–T05 and simulate N2-T01 by releasing the journal. A real `kill -9` keeps a seeded journal intact and the next launch claims it again. Setting +1 EV in the real app before `kill -9` still needs a person at the Mac.
+
 ## N3 — One clear path in plain language
 
 **Outcome.** A first-time user can import a photo, match it to a reference and export it without opening the guide.
