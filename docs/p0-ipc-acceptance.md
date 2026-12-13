@@ -52,8 +52,8 @@ outside this run.
 ## Replay
 
 After the standard development bootstrap, run from the repository root.
-Original logs are under `.build/evidence/p0-ipc/` in the IPC acceptance
-worktree.
+Original logs are under `.worktrees/colourGrade-p0-p4/.build/evidence/p0-ipc/`,
+copied from the retired IPC acceptance worktree.
 
 ```bash
 export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
