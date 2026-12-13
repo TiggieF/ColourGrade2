@@ -20,15 +20,22 @@ struct VideoReferenceReviewSheet: View {
     @State private var review: VideoReferenceReview?
     @State private var error: String?
 
+    private var activeReference: CGImage? {
+        guard video.studio.primaryReference?.id == match.referenceID, video.referenceMatchIsCurrent(match) else { return nil }
+        return video.studio.referenceImage
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(match.label).font(.headline)
+            DeskHeader(match.label, "rectangle.split.2x1")
             Text("Frame \(match.reviewSample + 1)").font(.subheadline).foregroundStyle(.secondary)
             if let review {
                 HStack(spacing: 12) {
+                    if let activeReference { comparison(activeReference, title: "Reference", sourceFrame: false) }
                     comparison(review.before, title: "Saved grade")
-                    comparison(review.after, title: "Reference match")
+                    comparison(review.after, title: "Proposed grade")
                 }
+                ScopeStrip(image: review.after, reference: activeReference, label: "Match")
             } else if error == nil {
                 WorkspaceActivityIndicator("Preparing comparison…")
                     .frame(maxWidth: .infinity, minHeight: 300)
@@ -43,7 +50,7 @@ struct VideoReferenceReviewSheet: View {
                     do { try apply(review) }
                     catch { self.error = error.localizedDescription }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(DeskButton(primary: true))
                 .disabled(review == nil || !video.referenceMatchIsCurrent(match))
             }
         }
@@ -59,7 +66,7 @@ struct VideoReferenceReviewSheet: View {
         }
     }
 
-    private func comparison(_ image: CGImage, title: String) -> some View {
+    private func comparison(_ image: CGImage, title: String, sourceFrame: Bool = true) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.caption)
             Image(decorative: image, scale: 1)
@@ -67,7 +74,7 @@ struct VideoReferenceReviewSheet: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 300)
                 .background(.black)
-                .accessibilityLabel("\(title), frame \(match.reviewSample + 1)")
+                .accessibilityLabel(sourceFrame ? "\(title), frame \(match.reviewSample + 1)" : title)
         }
     }
 }

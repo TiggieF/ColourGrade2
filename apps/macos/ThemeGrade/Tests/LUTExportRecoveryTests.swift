@@ -36,8 +36,8 @@ struct LUTExportRecoveryTests {
         let project = try #require(studio.project)
         let clip = try #require(studio.clip)
         studio.exportLUT(to: fixture.target)
-        let ticket = try #require(studio.activeJob)
-        let operation = try #require(studio.currentOperation)
+        let ticket = try #require(studio.nativeExport?.ticket)
+        let operation = try #require(studio.nativeExport?.task)
         await operation.value
 
         #expect(receiptFailed)
@@ -78,6 +78,9 @@ struct LUTExportRecoveryTests {
         let expectedCube = try Data(contentsOf: cube)
         let expectedManifest = try Data(contentsOf: manifest)
         let expectedEntries = try files.contentsOfDirectory(atPath: fixture.target.path).sorted()
+        // End the original session before simulating startup after a crash.
+        _ = consume state
+        _ = consume studio
         let reopened = try ProjectCoordinator(root: fixture.library)
         if change == .unchanged || change == .cancelledAfterRename {
             #expect(try reopened.jobState(ticket) == .succeeded)
@@ -119,13 +122,15 @@ struct LUTExportRecoveryTests {
         let state = try #require(studio.coordinator)
         let project = try #require(studio.project)
         studio.exportLUT(to: fixture.target)
-        let ticket = try #require(studio.activeJob)
-        let operation = try #require(studio.currentOperation)
+        let ticket = try #require(studio.nativeExport?.ticket)
+        let operation = try #require(studio.nativeExport?.task)
         await operation.value
         #expect(interrupted == (condition != .collisionDuringRename))
         #expect(try state.jobState(ticket) == (interrupted ? .running : .failed))
         #expect(files.fileExists(atPath: stagedURL(fixture, ticket).path) == interrupted)
 
+        _ = consume state
+        _ = consume studio
         let reopened = try ProjectCoordinator(root: fixture.library)
         #expect(try reopened.jobState(ticket) == (interrupted ? .interrupted : .failed))
         #expect(try reopened.jobOutput(ticket) == nil)
@@ -150,11 +155,11 @@ struct LUTExportRecoveryTests {
         let studio = makeStudio(fixture) { _ in }
         let state = try #require(studio.coordinator)
         studio.exportLUT(to: fixture.target)
-        let ticket = try #require(studio.activeJob)
+        let ticket = try #require(studio.nativeExport?.ticket)
         let stage = stagedURL(fixture, ticket)
         let linkedManifest = stage.appending(path: "manifest.json")
         try files.createSymbolicLink(at: linkedManifest, withDestinationURL: fixture.original)
-        let operation = try #require(studio.currentOperation)
+        let operation = try #require(studio.nativeExport?.task)
         await operation.value
 
         #expect(try state.jobState(ticket) == .failed)
@@ -178,14 +183,14 @@ struct LUTExportRecoveryTests {
         }
         let state = try #require(studio.coordinator)
         studio.exportLUT(to: fixture.target)
-        let ticket = try #require(studio.activeJob)
+        let ticket = try #require(studio.nativeExport?.ticket)
         if cancelBeforeRename {
             cancel = {
                 let cancellation = try state.cancelJob(ticket)
                 #expect(cancellation == .cancelRequested)
             }
         }
-        let operation = try #require(studio.currentOperation)
+        let operation = try #require(studio.nativeExport?.task)
         await operation.value
         if cancelBeforeRename {
             #expect(try state.jobState(ticket) == .cancelled)

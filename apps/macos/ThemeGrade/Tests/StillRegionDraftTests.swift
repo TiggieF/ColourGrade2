@@ -30,8 +30,8 @@ struct StillRegionDraftTests {
         studio.setStillReferenceRegion(StillReferenceRectangle(250_000, 0, 750_000, 1_000_000), for: .reference)
 
         studio.fitSelectedStillRegions(run: Self.fittedExposure(for: clip.workingGradeID))
-        let fitting = try #require(studio.currentOperation)
-        let ticket = try #require(studio.activeJob)
+        let fitting = try #require(studio.analysis?.task)
+        let ticket = try #require(studio.analysis?.ticket)
         // This runs on the main actor before the queued worker completion can publish a candidate.
         studio.edit { $0.exposureEV = 0.25 }
         try #require(studio.draft?.globalOps.exposureEV == 0.25)
@@ -48,14 +48,14 @@ struct StillRegionDraftTests {
         try #require(studio.draft?.globalOps.exposureEV == 0.25)
         #expect(!studio.canFitStillReference)
         studio.fitSelectedReference(version: .enhanced)
-        #expect(studio.currentOperation == nil)
+        #expect(studio.analysis?.task == nil)
 
         studio.commitDraft(label: "Save the manual adjustment")
         let adjusted = try #require(studio.clip)
         #expect(adjusted.workingGradeID != clip.workingGradeID)
         #expect(studio.recipe?.globalOps.exposureEV == 0.25)
         studio.fitSelectedStillRegions(run: Self.fittedExposure(for: adjusted.workingGradeID))
-        await studio.currentOperation?.value
+        await studio.analysis?.task.value
         let fit = try #require(studio.pendingStillRegionFit, Comment(rawValue: studio.error ?? ""))
         #expect(fit.baseGradeID == adjusted.workingGradeID)
         try studio.applyStillRegionFit()

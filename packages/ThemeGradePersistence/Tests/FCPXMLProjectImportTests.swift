@@ -111,6 +111,21 @@ final class FCPXMLProjectImportTests: XCTestCase {
         XCTAssertEqual(restored.spine[0].connectedAudio.first?.asset.originalMedia, .requiresRelink(original: "Score.wav"))
         let authorized = try await linked.rehydrateFCPXMLTimeline(projectID: project.id, validatingWith: dtd,
                                                                   authorizingOriginalBundle: editorBundle)
+        let stage = try FCPXMLReturnBundleStage(destination: folder.appendingPathComponent("Return.fcpxmld"))
+        defer { try? stage.discard() }
+        var grades = [UUID: FCPXMLReturnGrade]()
+        for clip in [first, last] {
+            let grade = try linked.grade(id: clip.workingGradeID)
+            grades[clip.id] = try FCPXMLReturnGrade(gradeID: grade.id, recipeSHA256: grade.recipeDigest,
+                                                    requestedHandles: RationalTime(ticks: 0, timescale: 1))
+        }
+        let plan = try FCPXMLReturnPlan(timeline: authorized, exportVersion: 1, grades: grades)
+        let ticket = try linked.beginFCPXMLReturnExport(projectID: project.id, expectedRevision: project.revision + 1,
+                                                       plan: plan, stage: stage)
+        XCTAssertThrowsError(try linked.finishJob(ticket, output: Data("Not a published return".utf8)))
+        XCTAssertNil(try linked.jobOutput(ticket))
+        XCTAssertEqual(try linked.jobState(ticket), .running)
+        XCTAssertEqual(try linked.finishFailedFCPXMLReturnExport(ticket, reason: "Test cleanup"), .failed)
         let originalAudioURL = audio.resolvingSymlinksInPath().standardizedFileURL
         XCTAssertEqual(authorized.spine[0].connectedAudio.first?.asset.originalMedia,
                        .authorizedLocal(original: "Score.wav", url: originalAudioURL))

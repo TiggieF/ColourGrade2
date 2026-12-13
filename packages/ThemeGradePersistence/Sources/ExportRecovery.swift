@@ -16,6 +16,67 @@ public struct ReservedVideoStage: Sendable {
     public let filename: String
 }
 
+/// Hash on the encoder task, then keep the same inode pinned through publication.
+/// Only the small journal update and final name checks require the library lock.
+public final class VerifiedExportFile: Sendable {
+    fileprivate let digest: String
+    fileprivate let metadata: stat
+    private let descriptor: Int32
+
+    public convenience init(staged: URL, expectedSHA256: String) throws {
+        guard staged.isFileURL else { throw PersistenceError.invalid("Expected a local staged export") }
+        let fd = open(staged.path, O_NOFOLLOW | O_CLOEXEC | O_RDONLY | O_NONBLOCK)
+        try self.init(owning: fd, expectedSHA256: expectedSHA256)
+    }
+
+    fileprivate init(owning fd: Int32, expectedSHA256: String) throws {
+        guard fd >= 0 else { throw PersistenceError.missing("The staged export output is unavailable") }
+        do {
+            try Task.checkCancellation()
+            var before = stat()
+            guard ContentStore.isDigest(expectedSHA256),
+                  fstat(fd, &before) == 0, before.st_mode & S_IFMT == S_IFREG,
+                  before.st_nlink == 1, before.st_size > 0 else {
+                throw PersistenceError.invalid("Expected a nonempty single-link staged export and SHA-256")
+            }
+            guard fsync(fd) == 0 else {
+                throw errno == ENOSPC ? PersistenceError.diskFull : .invalid("Could not flush the staged export")
+            }
+            let result = try ProjectCoordinator.fingerprintOpenFile(fd)
+            var after = stat()
+            guard result.digest == expectedSHA256, fstat(fd, &after) == 0, Self.unchanged(before, after) else {
+                throw PersistenceError.conflict("The staged export does not match the encoded bytes")
+            }
+            digest = result.digest
+            metadata = after
+            descriptor = fd
+        } catch {
+            close(fd)
+            throw error
+        }
+    }
+
+    deinit { close(descriptor) }
+
+    fileprivate func checkName(_ name: String, parentFD: Int32, renamed: Bool = false) throws {
+        var current = stat(), entry = stat()
+        guard fstat(descriptor, &current) == 0,
+              Self.unchanged(metadata, current, renamed: renamed),
+              fstatat(parentFD, name, &entry, AT_SYMLINK_NOFOLLOW) == 0,
+              Self.unchanged(current, entry) else {
+            throw PersistenceError.conflict("The verified export changed during publication")
+        }
+    }
+
+    fileprivate static func unchanged(_ a: stat, _ b: stat, renamed: Bool = false) -> Bool {
+        // Rename can update ctime. A change to mtime or size is never expected.
+        b.st_mode & S_IFMT == S_IFREG && b.st_nlink == 1 &&
+            a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_size == b.st_size &&
+            a.st_mtimespec.tv_sec == b.st_mtimespec.tv_sec && a.st_mtimespec.tv_nsec == b.st_mtimespec.tv_nsec &&
+            (renamed || (a.st_ctimespec.tv_sec == b.st_ctimespec.tv_sec && a.st_ctimespec.tv_nsec == b.st_ctimespec.tv_nsec))
+    }
+}
+
 private enum NativeFileExportKind {
     case video, still, lut
 
@@ -184,6 +245,7 @@ extension ProjectCoordinator {
     private func reserveExportStage(_ ticket: JobTicket, kind: NativeFileExportKind) throws
         -> (parent: URL, output: URL, filename: String) {
         try locked {
+            try requireJobAuthority(ticket)
             guard try jobState(ticket) == .running else { throw CancellationError() }
             return try withReservedExportParent(ticket, kind: kind) { parent, parentFD, name in
                 try Self.requireUnusedExportName(name, parentFD: parentFD, kind: kind)
@@ -210,20 +272,45 @@ extension ProjectCoordinator {
     }
 
     public func completeVideoExport(_ ticket: JobTicket, outputSHA256: String, receipt: Data) throws {
-        try completeNativeFileExport(ticket, kind: .video, outputSHA256: outputSHA256, receipt: receipt)
+        let verified = try verifyReservedFile(ticket, kind: .video, expectedSHA256: outputSHA256)
+        try completeVideoExport(ticket, verified: verified, receipt: receipt)
+    }
+
+    public func completeVideoExport(_ ticket: JobTicket, verified: VerifiedExportFile, receipt: Data) throws {
+        try completeNativeFileExport(ticket, kind: .video, verified: verified, receipt: receipt)
     }
 
     public func completeStillExport(_ ticket: JobTicket, outputSHA256: String) throws {
+        let verified = try verifyReservedFile(ticket, kind: .still, expectedSHA256: outputSHA256)
+        try completeStillExport(ticket, verified: verified)
+    }
+
+    public func completeStillExport(_ ticket: JobTicket, verified: VerifiedExportFile) throws {
         let preset = try reservedStillPreset(ticket)
         let receipt = try CanonicalJSON.encode(JSONValue.object([
-            "output_sha256": .string(outputSHA256), "preset_id": .string(preset)
+            "output_sha256": .string(verified.digest), "preset_id": .string(preset)
         ]))
-        try completeNativeFileExport(ticket, kind: .still, outputSHA256: outputSHA256, receipt: receipt)
+        try completeNativeFileExport(ticket, kind: .still, verified: verified, receipt: receipt)
         try? discardExportStage(ticket, kind: .still)
+    }
+
+    private func verifyReservedFile(_ ticket: JobTicket, kind: NativeFileExportKind,
+                                    expectedSHA256: String) throws -> VerifiedExportFile {
+        let fd = try locked {
+            try requireJobAuthority(ticket)
+            guard try jobState(ticket) == .running, !Task.isCancelled else { throw CancellationError() }
+            return try withReservedExportParent(ticket, kind: kind) { _, parentFD, name in
+                let stageFD = try verifiedExportStage(ticket, kind: kind, parentFD: parentFD, row: exportStage(ticket))
+                defer { close(stageFD) }
+                return openat(stageFD, name, O_NOFOLLOW | O_CLOEXEC | O_RDONLY | O_NONBLOCK)
+            }
+        }
+        return try VerifiedExportFile(owning: fd, expectedSHA256: expectedSHA256)
     }
 
     public func completeLUTExport(_ ticket: JobTicket, cube: Data, manifest: Data) throws {
         try locked {
+            try requireJobAuthority(ticket)
             guard try jobState(ticket) == .running, !Task.isCancelled else { throw CancellationError() }
             guard let cubeDigest = try Self.lutCubeDigest(manifest), !cube.isEmpty,
                   ContentDigest.sha256(cube) == cubeDigest else {
@@ -261,64 +348,60 @@ extension ProjectCoordinator {
                 }
                 guard fsync(parentFD) == 0 else { throw Self.exportFileError("Could not flush the published LUT folder") }
                 try faultInjector?(.afterLUTPublication)
-                guard try finishJob(ticket, output: manifest) == .succeeded else { throw CancellationError() }
+                try recordVerifiedPublication(ticket, receipt: manifest)
             }
             try? discardExportStage(ticket, kind: .lut)
         }
     }
 
     private func completeNativeFileExport(_ ticket: JobTicket, kind: NativeFileExportKind,
-                                          outputSHA256: String, receipt: Data) throws {
+                                          verified: VerifiedExportFile, receipt: Data) throws {
         try locked {
-            guard try jobState(ticket) == .running else { throw CancellationError() }
-            guard ContentStore.isDigest(outputSHA256), receipt.count <= 1024 * 1024 else {
-                throw PersistenceError.invalid("Invalid native file output completion record")
+            try requireJobAuthority(ticket)
+            guard try jobState(ticket) == .running, !Task.isCancelled else { throw CancellationError() }
+            guard Self.receiptBinds(receipt, digest: verified.digest) else {
+                throw PersistenceError.invalid("The export receipt must identify the verified output")
             }
             try withReservedExportParent(ticket, kind: kind) { _, parentFD, name in
                 try Self.requireUnusedExportName(name, parentFD: parentFD, kind: kind)
                 let row = try exportStage(ticket)
                 let stageFD = try verifiedExportStage(ticket, kind: kind, parentFD: parentFD, row: row)
                 defer { close(stageFD) }
-                let outputFD = openat(stageFD, name, O_NOFOLLOW | O_CLOEXEC | O_RDONLY | O_NONBLOCK)
-                guard outputFD >= 0 else { throw Self.exportFileError("The staged export output is unavailable") }
-                defer { close(outputFD) }
-                let identity = try Self.fileIdentity(outputFD, regular: true)
-                if kind == .still {
-                    var file = stat()
-                    guard fstat(outputFD, &file) == 0, file.st_nlink == 1,
-                          try fingerprintOpenFile(outputFD).digest == outputSHA256 else {
-                        throw PersistenceError.conflict("The staged still image does not match the encoded bytes")
-                    }
-                }
-                guard fsync(outputFD) == 0 else { throw Self.exportFileError("Could not flush the staged export") }
+                try verified.checkName(name, parentFD: stageFD)
+                let stage = try Self.fileIdentity(stageFD)
 
                 // Record the file identity before the final rename. A crash after publication can
                 // then finish the original attempt without overwriting or re-rendering the output.
                 try db.execute("""
                     UPDATE native_export_stages SET output_device=?,output_inode=?,output_sha256=?,receipt=?
                     WHERE attempt_id=?
-                    """, [.int(identity.device), .text(identity.inode), .text(outputSHA256), .blob(receipt),
-                          .uuid(ticket.attemptID)])
-                if kind == .still {
-                    try faultInjector?(.beforeStillPublication)
-                    var current = stat()
-                    guard fstatat(stageFD, name, &current, AT_SYMLINK_NOFOLLOW) == 0,
-                          Int64(current.st_dev) == identity.device, String(current.st_ino) == identity.inode,
-                          current.st_nlink == 1 else {
-                        throw PersistenceError.conflict("The staged still changed before publication")
-                    }
+                    """, [.int(Int64(verified.metadata.st_dev)), .text(String(verified.metadata.st_ino)),
+                          .text(verified.digest), .blob(receipt), .uuid(ticket.attemptID)])
+                try faultInjector?(kind == .still ? .beforeStillPublication : .beforeVideoPublication)
+                guard try jobState(ticket) == .running, !Task.isCancelled else { throw CancellationError() }
+                guard Self.hasDirectoryIdentity(parentFD: parentFD, name: kind.stageName(ticket),
+                                                device: stage.device, inode: stage.inode) else {
+                    throw PersistenceError.conflict("The export staging folder changed before publication")
                 }
+                try verified.checkName(name, parentFD: stageFD)
                 guard renameatx_np(stageFD, name, parentFD, name, UInt32(RENAME_EXCL)) == 0 else {
                     if errno == EEXIST && kind == .still {
                         throw StillMediaError.exportFailed("Choose an unused export filename.")
                     }
                     throw Self.exportFileError("The reserved destination could not be published")
                 }
-                _ = fsync(parentFD)
+                guard fsync(parentFD) == 0 else { throw Self.exportFileError("Could not flush the published export") }
                 if kind == .video { try faultInjector?(.afterVideoPublication) }
-                guard try finishJob(ticket, output: receipt) == .succeeded else { throw CancellationError() }
+                try verified.checkName(name, parentFD: parentFD, renamed: true)
+                try recordVerifiedPublication(ticket, receipt: receipt)
             }
         }
+    }
+
+    private static func receiptBinds(_ receipt: Data, digest: String) -> Bool {
+        guard receipt.count <= 1024 * 1024,
+              let wire = try? CanonicalJSON.decode([String: JSONValue].self, from: receipt) else { return false }
+        return wire["output_sha256"]?.stringValue == digest
     }
 
     public func failVideoExport(_ ticket: JobTicket, reason: String) throws {
@@ -354,6 +437,7 @@ extension ProjectCoordinator {
 
     private func discardExportStage(_ ticket: JobTicket, kind: NativeFileExportKind) throws {
         try locked {
+            try requireJobAuthority(ticket)
             guard !detachedExportAttempts.contains(ticket.attemptID),
                   let row = try db.query("SELECT * FROM native_export_stages WHERE attempt_id=?",
                                          [.uuid(ticket.attemptID)]).first else { return }
@@ -399,10 +483,11 @@ extension ProjectCoordinator {
     }
 
     private func reconcilePublishedExport(_ ticket: JobTicket, kind: NativeFileExportKind) throws -> Bool {
+        try requireJobAuthority(ticket)
         guard !detachedExportAttempts.contains(ticket.attemptID) else { return false }
         let state = try jobState(ticket)
-        // A cancellation requested after the final rename cannot undo a still or LUT publication.
-        guard state == .running || state == .interrupted || (kind != .video && state == .cancelRequested),
+        // A cancellation requested after the final rename cannot undo publication.
+        guard state == .running || state == .interrupted || state == .cancelRequested,
               let row = try db.query("SELECT * FROM native_export_stages WHERE attempt_id=?",
                                      [.uuid(ticket.attemptID)]).first,
               let outputDevice = row["output_device"].integer, let outputInode = row["output_inode"].string,
@@ -413,7 +498,8 @@ extension ProjectCoordinator {
                                                 inode: outputInode, manifestDigest: expected, receipt: receipt) else {
                     return false
                 }
-                return try recordRecoveredPublication(ticket, state: state, receipt: receipt)
+                try recordVerifiedPublication(ticket, receipt: receipt)
+                return true
             }
             let fd = openat(parentFD, name, O_NOFOLLOW | O_CLOEXEC | O_RDONLY | O_NONBLOCK)
             guard fd >= 0 else {
@@ -422,37 +508,41 @@ extension ProjectCoordinator {
             }
             defer { close(fd) }
             var file = stat()
-            guard fstat(fd, &file) == 0, file.st_mode & S_IFMT == S_IFREG,
+            guard Self.receiptBinds(receipt, digest: expected),
+                  fstat(fd, &file) == 0, file.st_mode & S_IFMT == S_IFREG, file.st_nlink == 1,
                   Int64(file.st_dev) == outputDevice, String(file.st_ino) == outputInode,
-                  try fingerprintOpenFile(fd).digest == expected else { return false }
-            if kind == .still {
-                // A link to the staged inode at the destination cannot stand in for an exclusive rename.
-                let stageName = kind.stageName(ticket)
-                var directory = stat()
-                if fstatat(parentFD, stageName, &directory, AT_SYMLINK_NOFOLLOW) == 0 {
-                    let stageFD = try verifiedExportStage(ticket, kind: kind, parentFD: parentFD, row: row)
-                    defer { close(stageFD) }
-                    var stillStaged = stat()
-                    if fstatat(stageFD, name, &stillStaged, AT_SYMLINK_NOFOLLOW) == 0 { return false }
-                    guard errno == ENOENT else { throw Self.exportFileError("The staged still could not be inspected") }
-                } else if errno != ENOENT {
-                    throw Self.exportFileError("The reserved export workspace could not be inspected")
-                }
+                  try Self.fingerprintOpenFile(fd).digest == expected else { return false }
+            // A link to the staged inode at the destination cannot stand in for an exclusive rename.
+            let stageName = kind.stageName(ticket)
+            var directory = stat()
+            if fstatat(parentFD, stageName, &directory, AT_SYMLINK_NOFOLLOW) == 0 {
+                let stageFD = try verifiedExportStage(ticket, kind: kind, parentFD: parentFD, row: row)
+                defer { close(stageFD) }
+                var stillStaged = stat()
+                if fstatat(stageFD, name, &stillStaged, AT_SYMLINK_NOFOLLOW) == 0 { return false }
+                guard errno == ENOENT else { throw Self.exportFileError("The staged output could not be inspected") }
+            } else if errno != ENOENT {
+                throw Self.exportFileError("The reserved export workspace could not be inspected")
             }
             var confirmed = stat()
             guard fstatat(parentFD, name, &confirmed, AT_SYMLINK_NOFOLLOW) == 0,
-                  confirmed.st_dev == file.st_dev, confirmed.st_ino == file.st_ino else { return false }
-            return try recordRecoveredPublication(ticket, state: state, receipt: receipt)
+                  VerifiedExportFile.unchanged(file, confirmed) else { return false }
+            guard fsync(parentFD) == 0 else { throw Self.exportFileError("Could not flush the recovered export") }
+            try recordVerifiedPublication(ticket, receipt: receipt)
+            return true
         }
     }
 
-    private func recordRecoveredPublication(_ ticket: JobTicket, state: JobState, receipt: Data) throws -> Bool {
-        if state == .running { return try finishJob(ticket, output: receipt) == .succeeded }
-        return try db.transaction {
+    // Called under the library lock only after a verified rename or verified recovery.
+    private func recordVerifiedPublication(_ ticket: JobTicket, receipt: Data) throws {
+        try db.transaction {
+            let state = try jobState(ticket)
+            guard state == .running || state == .interrupted || state == .cancelRequested else {
+                throw PersistenceError.conflict("The published export attempt is no longer active")
+            }
             let now = Self.timestamp()
             let result = try register(receipt, mediaType: "application/octet-stream", role: "job_output", at: now)
             try updateJob(jobID: ticket.jobID, attemptID: ticket.attemptID, state: .succeeded, now: now, output: result)
-            return true
         }
     }
 
@@ -495,7 +585,7 @@ extension ProjectCoordinator {
             var before = stat()
             var current = stat()
             guard fstat(fd, &before) == 0, before.st_mode & S_IFMT == S_IFREG, before.st_nlink == 1,
-                  try fingerprintOpenFile(fd).digest == digest,
+                  try Self.fingerprintOpenFile(fd).digest == digest,
                   fstatat(directoryFD, name, &current, AT_SYMLINK_NOFOLLOW) == 0,
                   current.st_dev == before.st_dev, current.st_ino == before.st_ino, current.st_nlink == 1 else {
                 return false
@@ -661,9 +751,9 @@ extension ProjectCoordinator {
         return fd
     }
 
-    private static func fileIdentity(_ fd: Int32, regular: Bool = false) throws -> (device: Int64, inode: String) {
+    private static func fileIdentity(_ fd: Int32) throws -> (device: Int64, inode: String) {
         var file = stat()
-        guard fstat(fd, &file) == 0, file.st_mode & S_IFMT == (regular ? S_IFREG : S_IFDIR) else {
+        guard fstat(fd, &file) == 0, file.st_mode & S_IFMT == S_IFDIR else {
             throw exportFileError("The reserved export object is unavailable")
         }
         return (Int64(file.st_dev), String(file.st_ino))

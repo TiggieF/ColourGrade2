@@ -77,6 +77,9 @@ struct NativeVideoRememberTests {
         #expect(video.hasDraftControls && !video.canRememberWorkingFrame)
         video.seek(edited.sampleIndex)
         await video.frameTask?.value
+        #expect(video.hasDraftControls && !video.canRememberWorkingFrame)
+        video.discardControlDraft()
+        await video.frameTask?.value
         try #require(video.canRememberWorkingFrame)
         #expect(video.clip?.workingGradeID == edited.gradeID)
         let expectedTime = try CanonicalJSON.value(edited.pts)

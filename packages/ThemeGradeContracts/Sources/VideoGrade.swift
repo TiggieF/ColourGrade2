@@ -23,6 +23,23 @@ public struct GradeKeyframe: Codable, Equatable, Sendable {
 }
 
 public struct LocalLayerV1: Codable, Equatable, Identifiable, Sendable {
+    public enum Placement: String, Codable, Sendable {
+        case beforeGrade = "before_grade"
+        case afterGrade = "after_grade"
+
+        public func validate(_ operations: OpsV1) throws {
+            guard self == .beforeGrade else { return }
+            var remaining = operations
+            remaining.exposureEV = 0
+            remaining.warmth = 0
+            remaining.tint = 0
+            guard remaining == .identity else {
+                throw ContractError.invalid("Only exposure and white balance can be applied before the creative grade.")
+            }
+        }
+    }
+
+    public let placement: Placement
     public let id: UUID
     public var maskTrackID: UUID
     public var maskRevisionDigest: String
@@ -32,7 +49,8 @@ public struct LocalLayerV1: Codable, Equatable, Identifiable, Sendable {
     public var keyframes: [GradeKeyframe]
 
     public init(id: UUID, maskTrackID: UUID, maskRevisionDigest: String, sourceRange: RationalRange,
-                opacity: Double, ops: OpsV1, keyframes: [GradeKeyframe] = []) {
+                opacity: Double, ops: OpsV1, keyframes: [GradeKeyframe] = [], placement: Placement = .afterGrade) {
+        self.placement = placement
         self.id = id
         self.maskTrackID = maskTrackID
         self.maskRevisionDigest = maskRevisionDigest
@@ -54,24 +72,37 @@ public struct LocalLayerV1: Codable, Equatable, Identifiable, Sendable {
         }
         try ops.validated()
         try GradeKeyframe.validate(keyframes)
+        try placement.validate(ops)
+        if placement == .beforeGrade {
+            for key in keyframes { try placement.validate(key.ops) }
+        }
     }
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case id = "layer_id", track = "mask_track_id", revision = "mask_revision_digest"
-        case range = "source_range", opacity, ops, keyframes
+        case range = "source_range", opacity, ops, keyframes, placement
     }
 
     public init(from decoder: Decoder) throws {
-        let fields = try decoder.strictContainer(Set(CodingKeys.allCases.map(\.rawValue)))
+        // Preserve the exact canonical encoding of every legacy layer.
+        let container = try decoder.container(keyedBy: Field.self)
+        let hasPlacement = container.contains(Field("placement"))
+        var names = Set(CodingKeys.allCases.map(\.rawValue))
+        if !hasPlacement { names.remove("placement") }
+        let fields = try decoder.strictContainer(names)
         func decode<T: Decodable>(_ type: T.Type, _ key: CodingKeys) throws -> T {
             try fields.decode(type, forKey: Field(key.rawValue))
+        }
+        let placement = try hasPlacement ? decode(Placement.self, .placement) : .afterGrade
+        guard !hasPlacement || placement == .beforeGrade else {
+            throw ContractError.invalid("A standard layer must omit placement.")
         }
         try self.init(id: UUIDv7.parse(decode(String.self, .id)),
                       maskTrackID: UUIDv7.parse(decode(String.self, .track)),
                       maskRevisionDigest: decode(String.self, .revision),
                       sourceRange: decode(RationalRange.self, .range),
                       opacity: decode(Double.self, .opacity), ops: decode(OpsV1.self, .ops),
-                      keyframes: decode([GradeKeyframe].self, .keyframes))
+                      keyframes: decode([GradeKeyframe].self, .keyframes), placement: placement)
         try validated()
     }
 
@@ -85,6 +116,7 @@ public struct LocalLayerV1: Codable, Equatable, Identifiable, Sendable {
         try fields.encode(opacity, forKey: .opacity)
         try fields.encode(ops, forKey: .ops)
         try fields.encode(keyframes, forKey: .keyframes)
+        if placement == .beforeGrade { try fields.encode(placement, forKey: .placement) }
     }
 }
 

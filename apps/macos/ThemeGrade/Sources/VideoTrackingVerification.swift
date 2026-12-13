@@ -6,6 +6,7 @@ import ThemeGradeMasks
 import ThemeGradeMedia
 import ThemeGradePersistence
 import ThemeGradePlanning
+import ThemeGradeWorkflows
 
 @MainActor
 enum VideoTrackingVerification {
@@ -468,7 +469,7 @@ enum VideoTrackingVerification {
         do {
             let store = VideoMaskTracking.TrackingStore(state: state)
             let verification = Task.detached {
-                try await store.state.trackMaskRange(worker: worker, projectID: request.projectID,
+                try await AnalysisWorkflow(state: store.state, worker: worker).trackMaskRange(projectID: request.projectID,
                     expectedRevision: request.expectedRevision, clipID: request.clip.id, regionID: request.regionID,
                     approvedAnchorDigest: request.priorManifestDigest, revisionID: request.revisionID,
                     sourceRange: request.sourceRange, chunkFrameLimit: 4) { frames, _, size in

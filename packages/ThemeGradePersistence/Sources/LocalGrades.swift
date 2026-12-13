@@ -3,6 +3,7 @@ import ThemeGradeContracts
 import ThemeGradeMasks
 
 public struct LocalGradeSample: Sendable {
+    public let placement: LocalLayerV1.Placement
     public let operations: OpsV1
     public let opacity: Double
     public let width: Int
@@ -176,7 +177,7 @@ public struct FrozenLocalGrade: Sendable {
         for (layer, binding) in node.locals where binding.frames.contains(identity.sampleIndex) {
             guard let ops = layer.operations(at: identity.pts) else { continue }
             let coverage = try readCoverage(binding, identity)
-            samples.append(.init(operations: ops, opacity: layer.opacity, width: binding.bundle.size.width,
+            samples.append(.init(placement: layer.placement, operations: ops, opacity: layer.opacity, width: binding.bundle.size.width,
                                  height: binding.bundle.size.height, coverage: coverage))
         }
         return samples
@@ -504,6 +505,7 @@ extension ProjectCoordinator {
                         let sameEffect = before[id]?.operations(at: frame.pts) == after[id]?.operations(at: frame.pts)
                             && before[id]?.maskRevisionDigest == after[id]?.maskRevisionDigest
                             && before[id]?.opacity == after[id]?.opacity
+                            && before[id]?.placement == after[id]?.placement
                         if sameEffect && !moved.contains(id) { continue }
                         if try masksOverlap(local, lockBinding, at: frame, asset: asset, tested: &tested) {
                             throw AppearanceLockError.localChange(layer: id, lock: lock.id, sourceRange: lock.sourceRange)

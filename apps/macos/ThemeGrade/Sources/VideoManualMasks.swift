@@ -52,6 +52,7 @@ final class VideoMaskEditor {
     private(set) var error: String?
     private(set) var edits: [ManualMaskEdit] = []
     private(set) var vertices: [MaskPoint] = []
+    @ObservationIgnored var subjectRequestID: UUID?
     private var viewport: MaskViewRect?
     private var draftHasCoverage = false
     private var renderedFeatherRadius = 0.0
@@ -80,6 +81,7 @@ final class VideoMaskEditor {
     }
 
     func add(_ shape: ManualMaskShape, viewport: MaskViewRect) {
+        subjectRequestID = nil
         let operation: ManualMaskOperation = subtract ? .subtract : .add
         let next = edits + [ManualMaskEdit(operation: operation, shape: shape)]
         do {
@@ -97,7 +99,21 @@ final class VideoMaskEditor {
         }
     }
 
+    func addBox(_ rectangle: StillReferenceRectangle, request: VideoMaskBoxRequest, in video: VideoStudio) throws {
+        guard request.matches(self, video: video), rectangle.isValid else {
+            throw ContractError.invalid("The frame or mask changed. Open the box editor again.")
+        }
+        let scale = Double(StillReferenceRectangle.maximum)
+        let start = MaskPoint(x: Double(rectangle.minX) / scale, y: Double(rectangle.minY) / scale)
+        let end = MaskPoint(x: Double(rectangle.maxX) / scale, y: Double(rectangle.maxY) / scale)
+        let viewport = MaskViewRect(x: 0, y: 0, width: Double(request.frame.orientedWidth),
+                                    height: Double(request.frame.orientedHeight))
+        add(.box(from: start, to: end), viewport: viewport)
+        if let error { throw ContractError.invalid(error) }
+    }
+
     func appendVertex(_ vertex: MaskPoint, viewport: MaskViewRect) {
+        subjectRequestID = nil
         if vertices.last != vertex && vertices.count < 128 {
             vertices.append(vertex)
             self.viewport = viewport
@@ -134,6 +150,7 @@ final class VideoMaskEditor {
     }
 
     func discardDraft() {
+        subjectRequestID = nil
         correction = nil
         name = ""
         edits = []
@@ -309,14 +326,50 @@ final class VideoMaskEditor {
     }
 }
 
+@MainActor
+struct VideoMaskBoxRequest: Identifiable {
+    let id = UUID()
+    let frame: ManualMaskFrame
+    let image: CGImage
+    let subtract: Bool
+    private let project: ProjectRecord
+    private let generation: UUID
+    private let correction: ManualMaskCorrection?
+    private let edits: [ManualMaskEdit]
+
+    init?(editor: VideoMaskEditor, video: VideoStudio) {
+        guard editor.tool == .box, editor.vertices.isEmpty, video.readyForMaskDrawing,
+              let frame = video.manualMaskFrame, editor.frame == frame,
+              let project = video.project, let image = video.sourceFrameImage else { return nil }
+        self.frame = frame
+        self.image = image
+        self.project = project
+        generation = video.focusGeneration
+        subtract = editor.subtract
+        correction = editor.correction
+        edits = editor.edits
+    }
+
+    func matches(_ editor: VideoMaskEditor, video: VideoStudio) -> Bool {
+        video.readyForMaskDrawing && video.manualMaskFrame == frame && editor.frame == frame &&
+            video.project == project && video.focusGeneration == generation && video.sourceFrameImage === image &&
+            editor.tool == .box && editor.vertices.isEmpty && editor.subtract == subtract &&
+            editor.correction == correction && editor.edits == edits
+    }
+}
+
 struct VideoMaskControls: View {
     @Bindable var editor: VideoMaskEditor
     let tracked: VideoTrackedMaskEditor
     let video: VideoStudio
+    @State private var boxRequest: VideoMaskBoxRequest?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text(editor.correction == nil ? "Manual Masks" : "Correction Anchor").font(.headline)
+            Text(editor.correction == nil ? "Subject masks" : "Correction Anchor").font(.headline)
+            if editor.correction == nil && !editor.hasDrawing {
+                SubjectDetectionButton(editor: editor, tracked: tracked, video: video)
+            }
             if editor.correction != nil {
                 Text("Draw the corrected region on this frame.").font(.caption)
                 if !editor.hasDrawing { Button("Cancel Correction") { editor.discardDraft() } }
@@ -344,6 +397,10 @@ struct VideoMaskControls: View {
             .pickerStyle(.segmented)
             .onChange(of: editor.tool) { editor.clearVertices() }
             Toggle("Subtract coverage", isOn: $editor.subtract)
+            if editor.tool == .box {
+                Button("Set Box with Edge Controls…") { boxRequest = VideoMaskBoxRequest(editor: editor, video: video) }
+                    .disabled(VideoMaskBoxRequest(editor: editor, video: video) == nil)
+            }
             if editor.tool == .brush {
                 Slider(value: $editor.brushRadius, in: 0.01...0.2) { Text("Brush size") }
                     .accessibilityValue("\(Int((editor.brushRadius * 100).rounded()))% radius")
@@ -355,6 +412,11 @@ struct VideoMaskControls: View {
             }
             if editor.hasDrawing {
                 if editor.correction == nil {
+                    Menu("Name by subject") {
+                        ForEach(ProtectionSubject.allCases, id: \.self) { subject in
+                            Button(subject.rawValue) { editor.name = subject.rawValue }
+                        }
+                    }
                     TextField("Region name", text: $editor.name)
                     Slider(value: $editor.featherRadius, in: 0...32, step: 1) { Text("Feather") }
                         .accessibilityValue("\(Int(editor.featherRadius)) mask pixels")
@@ -374,6 +436,13 @@ struct VideoMaskControls: View {
             }
             if let error = editor.error {
                 Text(error).font(.caption).foregroundStyle(.red)
+            }
+        }
+        .sheet(item: $boxRequest) { request in
+            StillReferenceRegionPicker(image: request.image,
+                title: request.subtract ? "Subtract from the mask" : "Add to the mask",
+                protecting: false, initial: nil, confirmLabel: request.subtract ? "Subtract Box" : "Add Box") {
+                    try editor.addBox($0, request: request, in: video)
             }
         }
     }

@@ -24,22 +24,28 @@ enum TrackingChunkBudget {
     }
 }
 
-private struct TrackingScheduledChunk {
-    let frames: Range<Int>
-    let sourceRange: RationalRange
-    let predecessor: Int?
-    let boundary: Int?
+package struct TrackingScheduledChunk {
+    package let frames: Range<Int>
+    package let sourceRange: RationalRange
+    package let predecessor: Int?
+    package let boundary: Int?
+}
+
+package struct TrackingSchedule {
+    package let project: ProjectRecord
+    package let clip: ClipRecord
+    package let size: MaskRasterSize
+    package let chunks: [TrackingScheduledChunk]
+    package let sequenceID: UUID
+    package let workerBuildDigest: String?
 }
 
 extension ProjectCoordinator {
-    /// Publishes independently reviewable chunks with one shared presentation sample at each handoff.
-    /// Repeating the same request reuses completed chunks after validating their frozen inputs.
-    package func trackMaskRange(worker: WorkerClient, projectID: UUID, expectedRevision: Int64, clipID: UUID,
-                                regionID: UUID, approvedAnchorDigest: String, revisionID: UUID,
-                                sourceRange: RationalRange, additionalAnchorManifestDigests: [String] = [],
-                                chunkFrameLimit: Int = 7_200,
-                                prepare: (Range<Int>, RationalRange, MaskRasterSize) async throws -> [Data]) async throws
-        -> [SavedTrackedMask] {
+    package func prepareTrackingSchedule(
+        projectID: UUID, expectedRevision: Int64, clipID: UUID, regionID: UUID, approvedAnchorDigest: String,
+        revisionID: UUID, sourceRange: RationalRange, additionalAnchorManifestDigests: [String],
+        chunkFrameLimit: Int, resolveWorkerDigest: () throws -> String
+    ) throws -> TrackingSchedule {
         try Task.checkCancellation()
         try Self.validateID(revisionID)
         let additional = additionalAnchorManifestDigests.sorted()
@@ -90,7 +96,7 @@ extension ProjectCoordinator {
         let sequenceID: UUID
         let workerBuildDigest: String?
         if schedule.count > 1 {
-            let digest = try worker.sourceImplementationDigest()
+            let digest = try resolveWorkerDigest()
             workerBuildDigest = digest
             sequenceID = try locked {
                 try trackingSequenceCheckpoint(project: project, clip: clip, regionID: regionID,
@@ -103,34 +109,20 @@ extension ProjectCoordinator {
             workerBuildDigest = nil
         }
 
-        var saved: [SavedTrackedMask] = []
-        for (index, chunk) in schedule.enumerated() {
-            try checkTrackingRangeContext(project, clip: clip)
-            let prior = chunk.predecessor.map { saved[$0].manifestDigest } ?? approvedAnchorDigest
-            let extras = chunk.predecessor == nil ? additional : []
-            let chunkID = index == 0 ? sequenceID : try Self.trackingContinuationID(sequenceID, index: index)
-            if let boundary = chunk.boundary {
-                // Check before expensive decoding as well as under the per-job transaction's frozen context.
-                _ = try locked {
-                    try cachedTrackingAnchor(project: project, clip: clip, regionID: regionID, digest: prior,
-                                             sampleIndex: boundary, range: chunk.sourceRange,
-                                             sequenceRange: sourceRange, sequenceID: sequenceID)
-                }
-            }
-            let proxies = try await prepare(chunk.frames, chunk.sourceRange, size)
-            try checkTrackingRangeContext(project, clip: clip)
-            let result = try trackMaskChunk(worker: worker, projectID: projectID, expectedRevision: expectedRevision,
-                clipID: clipID, regionID: regionID, priorManifestDigest: prior, revisionID: chunkID,
-                sourceRange: chunk.sourceRange, workingLinearProxies: proxies, additionalAnchorManifestDigests: extras,
-                cachedBoundarySampleIndex: chunk.boundary,
-                sequenceRange: schedule.count > 1 ? sourceRange : nil, sequenceID: schedule.count > 1 ? sequenceID : nil,
-                expectedWorkerBuildDigest: workerBuildDigest)
-            saved.append(result)
-        }
-        return saved.sorted { $0.sourceRange.start < $1.sourceRange.start }
+        return TrackingSchedule(project: project, clip: clip, size: size, chunks: schedule,
+                                sequenceID: sequenceID, workerBuildDigest: workerBuildDigest)
     }
 
-    private func checkTrackingRangeContext(_ original: ProjectRecord, clip: ClipRecord) throws {
+    package func checkTrackingBoundary(_ schedule: TrackingSchedule, regionID: UUID, priorDigest: String,
+                                       sample: Int, range: RationalRange, sequenceRange: RationalRange) throws {
+        _ = try locked {
+            try cachedTrackingAnchor(project: schedule.project, clip: schedule.clip, regionID: regionID,
+                digest: priorDigest, sampleIndex: sample, range: range, sequenceRange: sequenceRange,
+                sequenceID: schedule.sequenceID)
+        }
+    }
+
+    package func checkTrackingRangeContext(_ original: ProjectRecord, clip: ClipRecord) throws {
         try Task.checkCancellation()
         guard try project(id: original.id) == original, try self.clip(id: clip.id) == clip else {
             throw PersistenceError.conflict("The video occurrence or project changed during tracking.")
@@ -194,7 +186,7 @@ extension ProjectCoordinator {
         return schedule
     }
 
-    private static func trackingContinuationID(_ root: UUID, index: Int) throws -> UUID {
+    package static func trackingContinuationID(_ root: UUID, index: Int) throws -> UUID {
         let digest = ContentDigest.sha256(Data("mask-track-chunk-v1:\(root.uuidString.lowercased()):\(index)".utf8))
         let prefix = root.uuidString.lowercased().prefix(13)
         return try UUIDv7.parse("\(prefix)-7\(digest.prefix(3))-8\(digest.dropFirst(3).prefix(3))-\(digest.dropFirst(6).prefix(12))")

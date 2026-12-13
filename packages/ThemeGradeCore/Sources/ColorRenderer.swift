@@ -71,6 +71,7 @@ public struct RenderedFrame: Sendable, Equatable {
 
 /// An active layer evaluated at a single source time, with its selected mask plane.
 public struct ResolvedLocalColorLayer: Sendable {
+    public let placement: LocalLayerV1.Placement
     public let operations: OpsV1
     public let opacity: Double
     public let maskWidth: Int
@@ -78,7 +79,9 @@ public struct ResolvedLocalColorLayer: Sendable {
     public let maskUInt16LE: Data
 
     public init(operations: OpsV1, opacity: Double, maskWidth: Int, maskHeight: Int,
-                maskUInt16LE: Data) throws {
+                maskUInt16LE: Data, placement: LocalLayerV1.Placement = .afterGrade) throws {
+        try placement.validate(operations)
+        self.placement = placement
         try operations.validated()
         guard opacity.isFinite, (0...1).contains(opacity), maskWidth > 0, maskHeight > 0 else {
             throw RenderError(code: UInt32(TG_E_SCHEMA), detail: "Invalid local layer opacity or mask dimensions.")
@@ -226,7 +229,8 @@ public final class ColorRenderer: @unchecked Sendable {
             let active = recipe.activeLocalLayers(at: sourceTime)
             guard active.count == localLayers.count,
                   zip(active, localLayers).allSatisfy({ layer, packet in
-                      layer.opacity == packet.opacity && layer.operations(at: sourceTime) == packet.operations
+                      layer.placement == packet.placement && layer.opacity == packet.opacity &&
+                          layer.operations(at: sourceTime) == packet.operations
                   }) else {
                 throw RenderError(code: UInt32(TG_E_SCHEMA), detail: "Resolved local layers differ from the saved recipe.")
             }
@@ -285,7 +289,10 @@ public final class ColorRenderer: @unchecked Sendable {
                 return try withUnsafeMutablePointer(to: &nativeDiagnostics) { diagnostics in
                     request.diagnostics = diagnostics
                     if let local {
-                        return try Self.withNativeLocalLayers(local.layers) { layers in
+                        // Validate in saved order, then preserve relative order within each render stage.
+                        let lighting = local.layers.filter { $0.placement == .beforeGrade }
+                        let ordered = lighting.isEmpty ? local.layers : lighting + local.layers.filter { $0.placement == .afterGrade }
+                        return try Self.withNativeLocalLayers(ordered) { layers in
                             var binding = TGResolvedLocalLayersV1(
                                 struct_size: UInt32(MemoryLayout<TGResolvedLocalLayersV1>.size),
                                 source_ticks: local.time.ticks, source_timescale: local.time.timescale,
@@ -295,11 +302,19 @@ public final class ColorRenderer: @unchecked Sendable {
                                 return try Self.withNativeAppearanceLocks(
                                     appearanceLocks, sourceTime: local.time, width: width, height: height
                                 ) { appearance in
-                                    tg_render_with_appearance_locks_v1(
+                                    if !lighting.isEmpty {
+                                        return tg_render_with_lighting_v1(engine, compiled, &sourceView, &destinationView,
+                                            &request, &binding, UInt32(lighting.count), &appearance, &error)
+                                    }
+                                    return tg_render_with_appearance_locks_v1(
                                         engine, compiled, &sourceView, &destinationView,
                                         &request, &binding, &appearance, &error
                                     )
                                 }
+                            }
+                            if !lighting.isEmpty {
+                                return tg_render_with_lighting_v1(engine, compiled, &sourceView, &destinationView,
+                                    &request, &binding, UInt32(lighting.count), nil, &error)
                             }
                             return tg_render_with_local_layers_v1(engine, compiled, &sourceView, &destinationView,
                                                                   &request, &binding, &error)
@@ -436,7 +451,24 @@ public final class ColorRenderer: @unchecked Sendable {
         var bound: OpaquePointer?
         let boundStatus = lut.digest.withCString { digest in
             lut.vertices.withUnsafeBufferPointer { vertices in
-                tg_recipe_bind_lut(compiled, digest, vertices.baseAddress, vertices.count, &bound, &error)
+                if let detail = lut.localContrast {
+                    var settings = TGDetailContrastV1()
+                    settings.struct_size = UInt32(MemoryLayout<TGDetailContrastV1>.size)
+                    settings.shadows = detail.shadows
+                    settings.midtones = detail.midtones
+                    settings.highlights = detail.highlights
+                    settings.retain_warm = detail.skinRetention
+                    settings.tolerance = detail.tolerance
+                    if let rgb = detail.protectedColour {
+                        settings.protect_colour = 1
+                        settings.red = rgb.x
+                        settings.green = rgb.y
+                        settings.blue = rgb.z
+                    }
+                    return tg_recipe_bind_lut_detail_v1(compiled, digest, vertices.baseAddress, vertices.count,
+                                                        &settings, &bound, &error)
+                }
+                return tg_recipe_bind_lut(compiled, digest, vertices.baseAddress, vertices.count, &bound, &error)
             }
         }
         guard boundStatus == TG_OK, let bound else { throw RenderError(error) }

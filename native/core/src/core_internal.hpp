@@ -36,6 +36,7 @@ struct TGCompiledRecipe {
     unsigned lutSize = 0;
     double lutStrength = 0;
     std::vector<float> lut;
+    TGDetailContrastV1 detail{};
 };
 
 struct TGPreparedFrame {
@@ -46,6 +47,7 @@ struct TGPreparedFrame {
     TGProfile inputProfile;
     TGProfile outputProfile;
     bool preClamp;
+    uint32_t lightingCount = 0;
 };
 
 struct TGResolvedLocalLayer {

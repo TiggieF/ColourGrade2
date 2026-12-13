@@ -31,12 +31,18 @@ public struct StillImage: Sendable {
     public var floatData: Data { rgba.withUnsafeBytes { Data($0) } }
 
     public func preview(maxEdge: Int = 1280, profile: ColorProfile = .sRGB) -> StillImage {
+        preview(maxEdge: maxEdge, profile: profile, checkCancellation: {})
+    }
+
+    public func preview(maxEdge: Int = 1280, profile: ColorProfile = .sRGB,
+                        checkCancellation: () throws -> Void) rethrows -> StillImage {
+        try checkCancellation()
         let edge = max(width, height)
         guard edge > maxEdge, maxEdge > 0 else { return self }
         let scale = Double(maxEdge) / Double(edge)
         let outputWidth = max(1, Int((Double(width) * scale).rounded()))
         let outputHeight = max(1, Int((Double(height) * scale).rounded()))
-        return resizedPreview(width: outputWidth, height: outputHeight, profile: profile, checkCancellation: {})
+        return try resizedPreview(width: outputWidth, height: outputHeight, profile: profile, checkCancellation: checkCancellation)
     }
 
     func resizedPreview(width outputWidth: Int, height outputHeight: Int, profile: ColorProfile,
@@ -139,7 +145,12 @@ public enum StillMedia {
         if profile != nil && !recognized {
             throw StillMediaError.unsupported("This colour profile is outside the verified SDR still profiles.")
         }
-        let isTagged = explicitSRGB || recognized
+        // ImageIO can synthesize an sRGB profile name for an untagged JPEG.
+        // Require an actual EXIF declaration or an embedded ICC segment.
+        let exif = props[kCGImagePropertyExifDictionary as String] as? [String: Any]
+        let explicitJPEG = (exif?[kCGImagePropertyExifColorSpace as String] as? Int) == 1
+        let isTagged = identifier == UTType.jpeg.identifier
+            ? recognized && (explicitJPEG || jpegHasICC(bytes)) : explicitSRGB || recognized
         if !isTagged {
             guard identifier == UTType.jpeg.identifier else {
                 throw StillMediaError.unsupported("Use a tagged sRGB PNG or TIFF.")
@@ -157,7 +168,137 @@ public enum StillMedia {
         )
     }
 
-    private static func decodedRGBA(_ image: CGImage) throws -> [Float] {
+    /// Import a supported phone photo into the existing SDR grading space.
+    /// The caller stores the resulting PNG16, so replay never invokes ImageIO's HDR conversion.
+    package static func phoneRendition(_ bytes: Data) throws -> (photo: StillImage, input: String, treatment: String)? {
+        guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+              let identifier = CGImageSourceGetType(source) as String? else { return nil }
+        let heic = identifier == UTType.heic.identifier
+        guard heic || [UTType.jpeg.identifier, UTType.png.identifier, UTType.tiff.identifier].contains(identifier),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any] else { return nil }
+
+        var gainMap = CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeHDRGainMap) != nil
+        if #available(macOS 15, *), !gainMap {
+            gainMap = CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeISOGainMap) != nil
+        }
+        let tag = properties[kCGImagePropertyProfileName as String] as? String
+        let headroom = (properties["Headroom"] as? NSNumber)?.doubleValue
+            ?? (properties["Headroom"] as? String).flatMap(Double.init) ?? 1
+        let taggedP3 = tag?.localizedCaseInsensitiveContains("display p3") == true
+        let taggedHDR = tag?.localizedCaseInsensitiveContains("PQ") == true
+            || tag?.localizedCaseInsensitiveContains("HLG") == true
+        guard heic || gainMap || taggedP3 || taggedHDR || headroom > 1 else { return nil }
+        guard CGImageSourceGetCount(source) == 1 else {
+            throw StillMediaError.unsupported("Choose a single photo. Bursts and image sequences are unsupported.")
+        }
+        guard let width = properties[kCGImagePropertyPixelWidth as String] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight as String] as? Int,
+              (1...32_768).contains(width), (1...32_768).contains(height), width * height <= 100_000_000,
+              let depth = properties[kCGImagePropertyDepth as String] as? Int,
+              (heic ? [8, 10, 12, 16] : [8, 16]).contains(depth),
+              identifier != UTType.jpeg.identifier || depth == 8 else {
+            throw StillMediaError.unsupported("The photo dimensions or sample depth exceed still import support.")
+        }
+        if identifier == UTType.tiff.identifier,
+           let tiff = properties[kCGImagePropertyTIFFDictionary as String] as? [String: Any],
+           let compression = tiff[kCGImagePropertyTIFFCompression as String] as? Int,
+           ![1, 5].contains(compression) {
+            throw StillMediaError.unsupported("Use an uncompressed or LZW TIFF.")
+        }
+        let orientation = properties[kCGImagePropertyOrientation as String] as? Int ?? 1
+        guard (1...8).contains(orientation) else { throw StillMediaError.decodeFailed }
+        let options = [kCGImageSourceShouldCache: false] as [CFString: Any]
+        guard let base = CGImageSourceCreateImageAtIndex(source, 0, options as CFDictionary),
+              let space = base.colorSpace, space.model == .rgb else { throw StillMediaError.decodeFailed }
+        func sdrProfile(_ space: CGColorSpace?) -> String? {
+            guard let space else { return nil }
+            if space == CGColorSpace(name: CGColorSpace.displayP3) { return "Display P3" }
+            if space == CGColorSpace(name: CGColorSpace.sRGB) { return "sRGB" }
+            return nil
+        }
+
+        let hdr = CGColorSpaceUsesITUR_2100TF(space) || taggedHDR || headroom > 1
+        let image: CGImage
+        let toneMap: Bool
+        let input: String
+        let treatment: String
+        if gainMap || hdr {
+            var request = options
+            request[kCGImageSourceDecodeRequest] = kCGImageSourceDecodeToSDR
+            let sdr = CGImageSourceCreateImageAtIndex(source, 0, request as CFDictionary)
+            let baseProfile = sdrProfile(base.colorSpace)
+            // An SDR-tagged primary image with HDR headroom can also expose its SDR
+            // rendition on systems that do not report the ISO auxiliary item.
+            let canUseBase = gainMap || (!taggedHDR && baseProfile != nil && headroom > 1)
+            if canUseBase, let sdr, let profile = sdrProfile(sdr.colorSpace), isSDRImage(sdr) {
+                image = sdr
+                toneMap = false
+                input = (gainMap ? "HDR gain map · " : "HDR photo · ") + profile
+                treatment = "Used the SDR photo rendition"
+            } else if #available(macOS 15, *), hdr {
+                request[kCGImageSourceDecodeRequest] = kCGImageSourceDecodeToHDR
+                guard let expanded = CGImageSourceCreateImageAtIndex(source, 0, request as CFDictionary),
+                      let expandedSpace = expanded.colorSpace, expandedSpace.model == .rgb,
+                      CGColorSpaceUsesITUR_2100TF(expandedSpace) || (gainMap && !isSDRImage(expanded)) else {
+                    throw StillMediaError.unsupported("ThemeGrade could not verify the HDR photo. Export an sRGB copy and try again.")
+                }
+                image = expanded
+                toneMap = true
+                input = CGColorSpaceUsesITUR_2100TF(expandedSpace)
+                    ? (CGColorSpaceIsPQBased(expandedSpace) ? "PQ" : "HLG") : "HDR gain map"
+                treatment = "HDR tone mapped to SDR"
+            } else {
+                throw StillMediaError.unsupported("This HDR photo needs a supported SDR base or HDR tone mapping on macOS 15 or later. You can import an sRGB copy.")
+            }
+        } else {
+            guard let profile = sdrProfile(space), tag != nil else {
+                throw StillMediaError.unsupported("This photo needs a verified sRGB or Display P3 colour profile.")
+            }
+            image = base
+            toneMap = false
+            input = profile
+            treatment = profile == "sRGB" ? "Decoded to SDR" : "Display P3 converted to sRGB"
+        }
+        guard image.width == width, image.height == height else { throw StillMediaError.decodeFailed }
+        try Task.checkCancellation()
+        let pixels = try decodedRGBA(image, toneMap: toneMap)
+        let photo = StillImage(width: orientation >= 5 ? height : width, height: orientation >= 5 ? width : height,
+                               orientation: orientation, sourceDigest: ContentDigest.sha256(bytes),
+                               profileWasDeclared: false,
+                               rgba: orient(pixels, width: width, height: height, orientation: orientation))
+        let container = heic ? "HEIC" : identifier == UTType.jpeg.identifier ? "JPEG" : identifier == UTType.png.identifier ? "PNG" : "TIFF"
+        return (photo, "\(container) · \(input) · \(depth)-bit · orientation \(orientation)", treatment)
+    }
+
+    private static func isSDRImage(_ image: CGImage) -> Bool {
+        if let space = image.colorSpace, CGColorSpaceUsesITUR_2100TF(space) { return false }
+        if #available(macOS 15, *), image.contentHeadroom > 1 { return false }
+        return true
+    }
+
+    private static func jpegHasICC(_ bytes: Data) -> Bool {
+        let signature = Array("ICC_PROFILE\0".utf8)
+        return bytes.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Bool in
+            guard raw.count > 2, raw[0] == 0xff, raw[1] == 0xd8 else { return false }
+            var cursor = 2
+            while cursor < raw.count && raw[cursor] == 0xff {
+                while cursor < raw.count && raw[cursor] == 0xff { cursor += 1 }
+                guard cursor + 3 <= raw.count else { return false }
+                let marker = raw[cursor]
+                if marker == 0xda || marker == 0xd9 { break }
+                let length = Int(raw[cursor + 1]) * 256 + Int(raw[cursor + 2])
+                guard length >= 2, cursor + 1 + length <= raw.count else { return false }
+                if marker == 0xe2, length > signature.count + 4,
+                   raw[(cursor + 3)..<(cursor + 3 + signature.count)].elementsEqual(signature) {
+                    return true
+                }
+                cursor += 1 + length
+            }
+            return false
+        }
+    }
+
+    private static func decodedRGBA(_ image: CGImage, toneMap: Bool = false) throws -> [Float] {
         guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { throw StillMediaError.decodeFailed }
         let width = image.width
         let height = image.height
@@ -171,7 +312,15 @@ public enum StillMedia {
             ) else { throw StillMediaError.decodeFailed }
             context.setBlendMode(.copy)
             context.interpolationQuality = .none
-            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+            if toneMap {
+                guard #available(macOS 15, *),
+                      context.draw(image, in: bounds, by: .referenceWhiteBased, options: nil) else {
+                    throw StillMediaError.unsupported("This Mac could not convert the HDR photo to SDR.")
+                }
+            } else {
+                context.draw(image, in: bounds)
+            }
         }
         for index in stride(from: 0, to: pixels.count, by: 4) {
             let alpha = pixels[index + 3]

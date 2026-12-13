@@ -2,6 +2,239 @@
 
 Recorded 25 November 2026. The development application runs on the local Apple Silicon Mac. The phase verdict depends on the latest results below and the required checks in [23_RELEASE_GATES.md](spec/23_RELEASE_GATES.md).
 
+## iPhone photo import
+
+13 December 2026 · Apple Silicon · macOS 27.0.1. [Stages 23 and 25](match-look-stage-plans.md#colour-managed-import-stages-23-to-26). Review the working records under `.build/evidence/iphone-20261213/`.
+
+- Tracking build `f7d23800031f12c056530933d3de81a2db0637a34659daeea43107cff7fd91d2` passed signature, inventory and static distribution checks. The copy under `output/iPhone-Photo-Import` ran import, a grade adjustment and PNG16 export on all four HEIC fixtures. The bundled sRGB sample also passed a separate-process reopen. See `package.log`, the four fixture logs and `smoke.log`. The release test run passed 196 XCTest cases and 125 active Swift Testing cases, with the large preview test passed separately for 322 total.
+- The real import entry point accepted a rotated Display P3 HEIC as the source and generated Apple-framework HEIC fixtures with an ISO gain map and standalone 10-bit PQ as references. The originals retained their byte hashes. The source and references had digest-bound conversion records. A project with included sources preserved both reference renditions in a fresh library and reproduced its exported sRGB PNG byte for byte. See `PhoneStillImportTests` in `complete.log`.
+- The independent matrix check compared the standard Display P3 sample against the known linear sRGB transform. Tagged sRGB PNG kept its previous import route. Tagged sRGB HEIC and Display P3 JPEG passed. Adobe RGB remained outside the new route.
+- The native decoder probe used the supplied mountain image converted to tagged HEIC and generated gain-map, PQ and HLG charts. Neutral patch levels in the tone-mapped PQ result were 0.217, 0.496, 0.905 and 1.000 in encoded sRGB. HLG returned 0.217, 0.495, 0.906 and 1.000. The gain-map output used the SDR photo rendition. See `probe.log` and `hlg.log`.
+- These are controlled format and replay tests. No untouched iPhone original or physical macOS 14 test system was available. Standalone PQ and HLG conversion requires macOS 15 or later. HDR outputs, HDR movies and wide-gamut editing are separate scope.
+
+## Lighting and camera stages 16 to 22
+
+12 December 2026 · Apple Silicon · modified `p0-p4` at `f66f16a`. [Acceptance plan](match-look-stage-plans.md#lighting-and-camera-stages-16-to-22). The working records are under `.build/evidence/lighting-16-22-20261212/`. The machine retained all original media. The experiments used isolated libraries and the local renderer.
+
+### Build and native checks
+
+The ad hoc tracking build `1dc2cb5ebf371a9acdcef8d9a96089f35b8c2353f34e17b95835371fabd51e29` passed inventory, signature and static distribution checks. Eight packaged workflows passed for export safety, stills, regions, video, both selective fits, tracking and IPC. A separate same-Mac transfer reproduced linked and included exports. See `package.log`, `smoke.log` and `portable.log`. The copy beside the example movies passed strict signature verification and ran bundled tracking on the rotated VFR fixture through portable import and a local ProRes render. See `user-check.log`. The outer P2 app is still archived separately.
+
+* 320 native tests passed. XCTest ran 196 cases. Swift Testing ran 123 in the main pass plus the separately enabled large preview test. See `complete.log` and `preview.log`. The C++ suite passed, as did 56 worker, 41 evaluation and three tooling tests. See `core.log` and `python.log`.
+* The mountain still returned identical PNG16 bytes for the calibrated and optional detail versions from Stages 13–15. Median ΔE76 across 69,864 held-out pixels was 18.4378 for the source, 2.7686 for the automatic colour fit and 2.7710 for the custom comparison. The alignment recovered 70 pixels. The unrelated example fell back to the palette. See `exercise.log` and `trial.bvQXlj`.
+* The same still held as a ProRes frame produced a single person candidate and no face. The 187 × 335 box at (190, 258) included grass and missed the tip of the raised hand. It produced an unsaved draft and left the revision unchanged. A blank frame offered no candidates. This was a detection check only. See `.build/light16/mountain.B9flgI/preview.png` and `.build/light16/mountain.log`.
+* A tracked test card exercised separate subject lighting with and without a creative look. The native sheet harness applied 24 global keys and 19 pre-grade keys. A separate check matched preview and replay with a nonlinear LUT, local contrast, saturation and a non-overlapping pin. The composition check covered 441 pairs of readings with maximum gain error below 4 × 10⁻¹⁶. See `.build/light16/frames.log`, `lock.log` and `probe.log`.
+* Each 480-frame exposure and white-balance fixture reached a maximum ramp p95 absolute error of 0.01011 stops. The largest plateau standard deviation across the two was 0.00162 stops or less. These runs use controlled changes. Temporal smoothing defaults to a 125 ms radius.
+* A 6000 × 4000 RICOH GR III DNG with 80% roll-off and 50% lift moved the first percentile of the maximum RGB channel from 0.03766 to 0.05428. Four pixels at the encoding ceiling moved below it. This demonstrates tone redistribution. It cannot establish restoration of clipped data. See `.build/evidence/latitude-20-20261212/trial.cPjLJ5/stats.log` and the nearby `sheet.MWWnwK` previews. Tests also cover Log, ordinary SDR and CinemaDNG.
+* The drift scan uses a chosen reference, paused frame or stable patch. The default limits are 4 units on the CIELAB a* and b* plane and 0.25 stops. Clipping checks use the full render. A scan starts on request and handles up to 10,000 indexed frames within one shot. Tests cover unreliable correspondence, cancellation, stale reviews and cut boundaries. The Mac harness verified navigation to a flagged frame. See `.build/reference-drift/scan.log`.
+
+### Motion and exposure
+
+The 66-frame Ingenuity excerpt has real motion and a controlled synthetic change of up to −0.75 EV with a warm shift. Footage credit — NASA/JPL-Caltech/ASU/MSSS, PIA24583. The three silent ProRes HQ copies share the Apollo 17 reference fit and exact intervals. The independent decoder compared both shifted exports with the graded clean control. See `motion.KFo8W0/report.json` and `score.log`.
+
+| Independent check | Fixed grade | Adaptive grade |
+| --- | ---: | ---: |
+| Separate terrain patch, p95 absolute stops | 0.6321 | 0.0585 |
+| Moving body, 11 checkpoints, p95 absolute stops | 0.5363 | 0.0329 |
+| Steady interval, standard deviation in stops | 0.00755 | 0.00864 |
+
+### Full-look stability
+
+A separate experiment used a tagged RICOH preview as a different-scene reference. Each pair compared a fixed and adaptive version of the **same** fitted colour table within that clip. The verification patch was disjoint from the meter. Drift is relative to the graded first frame. Required coverage was 100%, with p95 limits of 0.10 stops and 4 units on the CIELAB chromatic plane. All four scored runs covered 66 of 66 frames.
+
+| Look and input | Fixed → adaptive p95 absolute stops | Fixed → adaptive p95 chromatic distance |
+| --- | ---: | ---: |
+| 50% control | 0.0354 → 0.0297 | 1.368 → 1.401 |
+| 50% shifted | 0.8999 → 0.0464 | 2.657 → 1.424 |
+| 100% control, second patch | 0.0513 → 0.0492 | 1.861 → 1.996 |
+| 100% shifted, second patch | 1.4448 → 0.0858 | 3.591 → 2.359 |
+
+The initial full-strength check rejected the first patch on both clips (`field.hSf00j`). The 50% repeat retained that patch (`field.2KLvVw`). For the follow-up full-strength run (`uniform.vPUd3Y`), a search on the first ungraded control frame selected a same-size area with lower luminance spread. It spans [850000, 100000, 900000, 150000] in millionths. The meter and pass criteria stayed fixed. Compare each pair within its own row. Choosing the second area after a failed attempt makes this an exploratory result. Both clean controls showed a small increase in chromatic drift. Keep adaptation optional.
+
+### Repeat with a new shot
+
+From the integration root, run `xcrun swift test -c release --no-parallel` to create the test-enabled Mac modules. Before packaging, run `tools/evaluation/verify-lighting-session CASE.json NEW_OUTPUT_FOLDER` with an unused output path and a tagged SDR reference. Use one shot. Media paths are relative to the case file. Select two to five ordered zero-based frame indices. Give disjoint boxes in normalised millionths from the upper left, in left, top, right, bottom order.
+
+```json
+{
+  "clip": "shot.mov",
+  "reference": "reference.png",
+  "frames": [0, 18, 47, 65],
+  "meter": [200000, 150000, 250000, 200000],
+  "holdout": [600000, 150000, 650000, 200000],
+  "adaptBalance": true,
+  "lookStrength": 0.5,
+  "maximumP95EV": 0.1,
+  "maximumP95Chroma": 4,
+  "minimumCoverage": 1
+}
+```
+
+The tool compares rendered frames before encoding. A completed scan writes hashes, per-frame measurements, clipping, coverage and the decision to `report.json`. An invalid anchor can stop the scan before any report. Keep its error and record any changed parameters. The controlled results leave natural sunlight transitions, moving skin and logos, independent viewer acceptance and public distribution open.
+
+## Calibration stages 13 to 15
+
+12 December 2026 · Apple Silicon · modified `p0-p4` at `f66f16a`. [Acceptance checks](match-look-stage-plans.md#stages-1315--calibration-across-subjects-and-lighting). The working records and private media stay under `.build/evidence/calibration-13-15-20261212/`. The test modules used local imports, isolated libraries, real native rendering and portable projects. No paid editor or cloud service was used.
+
+### Verified local package
+
+The ad hoc tracking build `34a67c286d0b8e1316a90d30da1ec858aec9216c7f9878da6a8bf01500f397ac` passed the package inventory, code signature and static distribution audit. See `package.log` and `distribution-audit.json`. The native suite passed 192 XCTest methods and 110 Swift Testing tests. The optional large-photo test ran separately and passed, bringing the total to 303. The C++ suite and 100 worker and tooling tests passed. All 41 evaluation tests also passed on a repeat with the newly compiled fixture renderer. Check `complete.log`, `preview.log`, `core.log`, `python.log` and `new-core-evaluation.log`.
+
+All eight offline workflows passed for export safety, stills, regions, video, both selective fitters, tracking and IPC. A ninth transfer check moved the packaged app into a clean folder and reproduced both included and linked projects with exact PNGs, two reviewed masks and three indexed references. See `smoke.log` and `portable.log`. These are local same-Mac checks. The wider distribution and third-party editor gates remain open.
+
+### Photo and colour checks
+
+Automatic recovered the original 70 px horizontal displacement. The fit used the source and target without a supplied transform, guide or preset. The sheet's screened 49,780-pixel sample measured 18.50 → 2.84 median ΔE76 before mixing. The independent PNG check used the same fixed overlap, label exclusions and 69,864 withheld pixels as the Stage 12 measurement. For texture, 1,056 complete withheld 8 × 8 blocks were available. Each block contributed the absolute difference between the two standard deviations of square-root linear luminance. Smaller values indicate closer agreement on that measure.
+
+| Export | Median ΔE76 | p90 ΔE76 | Median texture difference |
+|---|---:|---:|---:|
+| Original | 18.4378 | 25.5804 | 0.012388 |
+| Colour fit | 2.7686 | 6.7942 | 0.004355 |
+| Colour fit with matched contrast | 2.7950 | 6.8821 | 0.004102 |
+| Earlier custom grade | 2.7710 | 6.7812 | 0.004399 |
+
+The optional texture pass reduced the median local contrast difference by 5.8% and increased the colour difference by about 0.03. Leave it off by default. The estimated shadow, midtone and highlight gains rounded to +10%, +18% and +6%. Both previews reported zero clipped pixels. The Metal output differed from the decoded CPU PNG16 by at most 0.000009 per channel. Both photos replayed byte-for-byte from separate project imports. The unrelated control selected the tonal palette. A one-image comparison cannot establish quality across other people or scenes.
+
+### What to verify when changing the implementation
+
+- Use `LocalContrastTests` to check edge, noise, alpha, protected shade and warm hue handling, CPU/Metal agreement, invalid manifests and the standalone LUT guard. Standard tables retain manifest 1.0.0. Detailed tables use 1.1.0, share the vertex blob and bind the settings by digest. Spatial rendering follows the global table and precedes local layers and saved locks.
+- Use `CalibrationMixTests`, `ReferenceAlignmentTests` and `ProjectiveAlignmentTests` for swatch conflicts, exact protected colours, order, alignment, rejection of unrelated scenes and the original fast path. Use `StillLookCalibrationTests` and `LocalContrastRemovalTests` to check pinned photo replay, worker restrictions and undoable removal.
+- Use `MultiFrameCalibrationTests` with the generated five-frame variable-rate ProRes ramp. The application measures a stable surface on frames 1–4 with a boundary before frame 5. The checked frames 1, 3 and 4 measured 0.000, −0.094 and −0.108 EV of correction. The prior key after the boundary remains. Check interval rejection, cancellation, edits, stale selection, all-frame review, reopened settings and exact timestamp and duration arrays.
+- The local `exercise.sh` checks the still review and exports. `measure.py` and `texture.py` inspect the saved files. `frames.sh` uses private AppKit windows and test events to exercise the video sheet. It checks applying with an unfinished guide blocked, discarding the draft and saving the checked look. This is separate from an interactive VoiceOver pass.
+
+Human acceptance for unrelated subjects, camera-specific accuracy, natural lighting and flicker, and public signing remain open. A spatial pass cannot be represented by a standalone colour table. A stable surface and known shot boundaries are required for the measured lighting workflow.
+
+## Stage 12 advanced reference matching
+
+12 December 2026 · Apple Silicon · modified `p0-p4` at `f66f16a`. Local evidence is under `.build/evidence/stage12-20261212/`. The [Stage 12 contract](match-look-stage-plans.md#stage-12--advanced-reference-matching) covers the separate **Match → Calibrate Look** action. The selective study fitters keep their previous behaviour. No images were uploaded. Personal media, the project and the two local readbacks are outside version control.
+
+### 12A and 12B · Quality and method selection
+
+The release-test module used the native Mac import, review, apply, export and portable project paths in `exercise.swift`. The previous calibration and any manual shift or overlay coordinates were unavailable to the fitter. It found a 70 px horizontal offset and no vertical offset. It trained on 199,962 colour pairs and checked 49,780 other pairs from reserved tiles. The app's screened sample measured 18.505 → 2.840 median ΔE76. The 33³ full fit used no skin protection, guide or manual adjustments. One CPU fit and preview took 0.69 seconds.
+
+A separate OpenCV measurement of the PNGs reused the original 69,864 withheld comparison pixels for every method. It excluded both captions, the logo and frame edges, and used the same 32 px tile split. These fixed pixels differ from the smaller, automatically screened sample in the sheet. Regional columns below are medians over the corresponding full patches. Lower means closer in CIELAB. Local evidence is in `measure.py`, `exercise.log` and `trial.yHmU0o/measurements.json`.
+
+| Grade | Median ΔE76 | p90 | Sky | Mountain | Grass | Skin patch |
+|---|---:|---:|---:|---:|---:|---:|
+| Source | 18.44 | 25.58 | 13.92 | 19.78 | 22.88 | 19.96 |
+| Prior enhanced | 11.02 | 19.10 | 13.55 | 19.20 | 8.50 | 16.93 |
+| Tonal palette on this pair | 5.01 | 12.04 | 1.35 | 4.80 | 6.32 | 13.08 |
+| Automatic calibration | 2.77 | 6.79 | 0.87 | 2.03 | 4.79 | 1.78 |
+| Earlier custom calibration | 2.77 | 6.78 | 0.79 | 2.03 | 4.80 | 2.03 |
+
+The two 2.77 readings establish similar median error on one same-scene example. There are visible differences in the finest grass texture and some surface detail. The tonal palette fit uses statistics from the whole image, including the evaluation areas, so its row is descriptive only. On an unrelated Earth photo paired with the mountain reference, Automatic selected Tonal palette. The export replayed exactly. That test verifies route selection, not aesthetic acceptance. Independent Core tests also cover translated crops, a 2× resolution change, rejected ambiguous geometry, contradictory pairs, limited alpha, tone ordering, identity and out-of-sample colours.
+
+### 12C to 12E · Native workflow and regressions
+
+- The offscreen AppKit render of the SwiftUI sheet and reference panel was visually inspected in `trial.yHmU0o/native.png` and `controls.png`. The three views, selected method, controls, clipping readings and Apply action were visible. A programmatic second review with skin retention, a swatch and a guide produced a different table. The accessibility text dump was empty in this offscreen check. VoiceOver, keyboard traversal and live colour-picker interaction remain manual.
+- The actual calibration PNG16 reopened and replayed byte-for-byte from a portable project in a second library, SHA-256 `2dc68a38decaa2e879dad7c99f202f840848fde4c5fd9e96fa14d32642896cf8`. The maximum Metal difference from the decoded PNG was 0.00000811. Independent trilinear evaluation of the exported sRGB cube at every fourth pixel differed by up to 0.00000785. Compared crops agree to 8-bit display precision. The two additional routes also passed portable replay.
+- `StillLookCalibrationTests` verified unchanged locked pixels, changes outside a lock, no preview writes, stale settings and reference rejection, and exact portable replay. `VideoLookCalibrationTests` exercised a different-layout still against an indexed VFR frame, rejected a stale seek, preserved an exposure curve and checked all five reopened ProRes frame times, durations and colour changes. Whole-clip calibration uses a fixed LUT. Stage 7 lighting remains separately controlled.
+- After loading the optional fixtures and local worker dependencies, `all-tests.sh --skip-build` ran 181 XCTest cases and 107 active Swift Testing tests. The remaining large-still test passed separately, giving **289 native tests**. The logs are `complete.log` and `preview.log`. The earlier `native.log` lacked 17 XCTest inputs. A sandbox restriction on the CPU query affected one evaluation check. The authorised rerun in `python-verified.log` passed 56 worker, 41 evaluation and three interchange tests.
+- Tracking package `85963e5eec1d17453325e87e070fe6f97540f3e6712c0132b1bb52532a58cfac` passed local signature, inventory and static audit of 103 native binaries. The eight packaged workflows passed in `smoke.FKQ3if`, covering still export safety, stills, protected regions, video, the two existing reference fitters, tracking and helper recovery. The Stage 12 photo experiment used the same sources linked to the native release-test modules, independently of those existing packaged checks. This is an ad hoc development package. No public distribution, new camera qualification or human acceptance study was performed.
+
+## Match Look stages 6 to 11
+
+12 December 2026, Apple Silicon, modified `p0-p4` checkout at `f66f16a`. The following checks use local media and disposable libraries. All paths are relative to `.worktrees/colourGrade-p0-p4`.
+
+**Build.** The Stages 6–11 tracking-enabled ad hoc app in `dist/ThemeGrade.app` has build ID `56044363a5321f53180cf9cab78dc1c6e1579cd6bc0d5134edd0b23d8736df5d`. All current logs below live under `.build/evidence/stages-6-11-20261212/` unless a different path is given. No release was published.
+
+| Check | Result | Local evidence |
+|---|---|---|
+| Native Release | 165 XCTest and 104 active Swift Testing tests passed. Both optional tests passed separately, bringing the total to 271. The 4K still warm image-ready p95 was 14.96 ms over 100 edits. This excludes display presentation. | `native-release.log`, `preview.log`, `motion.log` |
+| Worker and tools | 56 worker, 41 evaluation and 3 interchange checker tests passed. | `python-release.log` |
+| Local app | All eight packaged workflows passed. The checksum inventory, ad hoc signature and static audit covered 103 native binaries. Two archived libraries upgraded from schemas 1 and 2 to 3 and rolled back with the same rendered digest. | `smoke.log`, `distribution.log`, `distribution-audit.json`, `migration.log` and `.build/evidence/package-migration.{lxDCla,2xYXAH}/report.json` |
+| Blinded playback | A new four-pair rehearsal used this build and separate targets per direction. All six clip playbacks completed. The four synthetic responses leave customer acceptance unmeasured. | `review.log` and `.build/match-look-reviewer/rehearsal.hN7H2fTn/report.json` |
+| Motion | This package fitted the control and shifted inputs. The native test reopened, applied and exported 66 keyframes. Independent scoring passed the predeclared motion thresholds. | `motion/report.json` |
+| Ricoh GR III | Both fitters exported the full-size approved DNG rendition as source and as reference against the embedded camera rendition. Four additional 6000 × 4000 sRGB PNG16 files passed the technical checks. | `ricoh-camera.log`, `ricoh/final-audit.json` |
+| Mixed inputs | Both fitters applied a grade to all 36 combinations. All 72 exports passed independent replay, covering 36 stills and 612 video frames. The worst output p99 was 0.00000764 for stills and 0.001660 for video, rounded up. All 36 video reference samples and 24 developed photo samples matched the requested input within the fixture limits. | `matrix/report.json`, `matrix.log`, `fixtures/` |
+
+**Stage 6.** The [Mac reviewer](match-look-review.md) verified one assigned participant folder with four development cases, including six complete playbacks. The Swift test resumed a checkpoint. The Python scorer retained the baseline for each of the four photo/video directions. All responses were synthetic. See `.build/evidence/match-look/stage6-viewer/verify-final.log` and `.build/match-look-reviewer/rehearsal.idBTzzWR/report.json`. No human judgments or camera-specific quality decisions were collected.
+
+**Stage 7.** Two 480-frame controlled ProRes runs preserved picture intervals and audio timing. The worst ramp p95 was 0.01011 EV. One subject-only track reduced the sampled residual to 0.01011 EV. The outside patch stayed unchanged. A second correction after pinning preserved the measured centre across 24 samples. The separate 66-frame archived motion experiment used a synthetic exposure and colour change. On a terrain patch outside the meter, peak error fell from 0.639 to 0.059 EV. Eleven coarse moving probes fell from 0.567 to 0.037 EV. Terrain plateau variation rose from 0.00755 to 0.00864 EV. Check `.build/evidence/lighting-next-20261212/{release-2.log,release-motion.log,motion/report.json}`. A natural transition, faces, logos and visible flicker still need review.
+
+**Stages 8–10.** Nine focused tests passed in `.build/evidence/camera-next-20261212/safety-1.log`. They covered conflicting profile and range selections, a known copied rendition, altered technical settings, rotated DNG, a changed decoder identifier and missing calibration. A GR III example retained the same 6000 × 4000 PNG16 digest as before. The silent CinemaDNG test rejected a cadence or calibration change, cancelled after frame one without a partial preview and reproduced the sequential pixels at seek indices 2, 0, 1, 2 without the originals. These checks establish regression coverage for the tested decoder. They cannot identify the correct transform for an unknown camera.
+
+**Stage 11.** Each approved development is now part of the asset's import manifest. Both directions between a Log clip and a DNG photo reopened in a portable project with the original settings, exact chosen reference and a second ordinary SDR reference. A normal import of the same PNG carried no development data. Tests rejected swapped and altered records. Offscreen SwiftUI renders of the camera sheet, reference panel and mixed-input inspector are under `.build/evidence/stages-6-11-20261212/ax.XUbknT/`. They establish layout only. The offscreen harness exposed zero accessibility nodes and cannot establish live VoiceOver behaviour.
+
+The independent checker `tools/evaluation/native_camera_matrix.py --check-pixels` uses FFmpeg to decompress the small fixtures. NumPy implements the colour equations from [spec 05](spec/05_COLOR_ENGINE.md) separately from the app. The checker compares RGB for PNG and luma plus each chroma plane at the stored 4:2:2 geometry for ProRes. The limits per frame are mean and p99 absolute normalised signal errors of 0.0002 and 0.001 for photos, 0.004 and 0.02 for video. Each synthetic Log input is checked against the known red-halving transform. Each video reference is independently decoded at its selected presentation sample. The large SDR JPEG reference uses a digest check because the app scales it down. The output checks start with the approved rendition. They do not validate a camera's colour science, a user's preference or new protections.
+
+To repeat the pixel comparison, use [the controlled run commands](#reproduce-the-controlled-runs) with `--check-pixels` on the matrix command. Use a small upright opaque RGB24 or RGB/RGBA16 PNG as the source, at most two million pixels. This development fixture uses `.build/evidence/integration-next-20261212/modis-assumed-srgb.png`. The stored test scripts `matrix.sh` and `motion.sh` document the precise local paths. Repeats need fresh destination folders.
+
+## Local release verification on 12 December 2026
+
+This earlier check used `.worktrees/colourGrade-p0-p4`, branch `p0-p4` with local changes on `f66f16a`. The ad hoc tracking-enabled package had build ID `2c741aa1e19ce5bf1e5474aa4accbf18f3d8919d5862721af3752222b38032a5`. Its local logs, distribution audit, SBOM and migrated-library pointers are in `.build/evidence/finish-20261212/`.
+
+| Check | Evidence |
+|---|---|
+| Interactive preview while exporting 4K | On the M2 Pro with 16 GiB and macOS 27.0.1, the real 1024 × 700 SwiftUI workspace delivered each of 100 Metal preview updates through WindowServer. The p95 was 51.48 ms idle and 59.64 ms with a separate occurrence exporting UHD ProRes. The test checked the requested centre pixel within one sRGB code on all 200 updates. Independent inspection matched all 288 source intervals and all 576,000 mono PCM samples. The measured event was a programmatic exposure draft and the endpoint was the corresponding window frame timestamp. The test did not measure display scanout or human input delay. Reproduce with `tools/benchmark-preview-presentation`. Logs in `.build/evidence/presentation.OaL00R/`. |
+| Keyboard video mask | Protect → Manual Masks → Set Box with Edge Controls opens the four independently labelled percentage sliders. Enter accepts the selection and Escape cancels. The authored rectangle uses the paused source frame and the same normalised geometry and review path as pointer drawings. A rotated VFR native test rejected stale requests and verified saved inside/outside raster coverage. Offscreen imagery confirmed the controls and overlay. Computer Use approval for the disposable test app was denied, so full VoiceOver speech, live focus navigation and OS Reduce Motion remain unverified. |
+| Source/reference matrix | Both built-in matchers applied a grade in all 36 source/reference pairs and exported 72 verified files from that package. The matrix used controlled Log and RAW input examples. The independent checks confirmed PNG16 sRGB, 10-bit Rec.709 ProRes, original geometry, exact sample intervals and audio configuration. `matrix/report.json`. |
+| Real camera DNG | A camera-native 6000 × 4000 Ricoh GR III DNG decoded to tagged PNG16 through Core Image. The independent TIFF inspection identified a Bayer CFA subimage and a distinct 6000 × 4000 embedded JPEG. Both native matchers applied an editable grade and exported full-size sRGB PNG16 in both directions between the developed photo and its camera preview. This checks one sample and its outputs, with no calibrated scene reference or human judgement. `ricoh/final-audit.json`. [Source file and CC0 declaration](https://github.com/tellodaniel/revelraw-sample-raw-files) |
+| Adaptation with real motion | The Apollo 17 reference fit, creative ops and timing were frozen on two versions of the Ingenuity excerpt. A known exposure fall to −0.75 EV and a warm shift were applied to one version. After adaptive review, save, reopen and export, all 66 exact intervals and the silent 1280 × 720 ProRes HQ format were preserved. Peak EV error fell from 0.639 to 0.059 on a separate terrain patch and from 0.567 to 0.037 across 11 coarse moving fuselage checkpoints. Plateau variation rose from 0.00755 to 0.00864 EV. Readings cover a controlled relight with assumed Rec.709. A natural transition, tracking accuracy and skin or brand colour remain unmeasured. `.build/evidence/lighting-motion-20261212/report.json`. |
+| Review preparation | Four archived pairs were packed with randomised sides, original media, exact reference samples, response template and candidate mapping kept outside the review folder. All four are marked development and there are zero viewer responses. Use the linked Stage 6 protocol for independently enrolled customer media. `development-review-pack/review/`. |
+| Installation readiness and recovery | Eight packaged workflow smokes passed. The Release run passed 165 XCTest and 92 Swift Testing cases. The optional archived motion case passed in its separate run. The worker and evaluation suites passed 56 and 29 cases. The static audit covered 103 native files and the CycloneDX SBOM verified against the same package. The package migrated schema 1 and 2 in disposable libraries, verified SQLite integrity and restored both backups. Rollback reproduced the exact saved render. The archived apps refused the upgraded database. `package-audit-migration.log` points to the individual reports. |
+| Editor interchange | The exact package passed four automated FCPXML return cases covering mono, rotated stereo, drop-frame and relocated connected audio. Independent checks verified the picture intervals and PCM. The LUT oracle initially changed integer RGB codes during float conversion. It now preserves decoder codes and normalises them before FFmpeg trilinear application. The original 65³ cubes passed the unchanged tolerances. The 800 × 800 MODIS case reached 0.001160 maximum and 0.000366 p99 absolute channel error. Three regression tests cover the corrected LUT checker. Final-package relocation runs preserved a LUT, two reviewed masks and three indexed reference samples, plus exact video timing and 48,000 PCM samples. Logs in `.build/evidence/editor-release-20261212/`. The available Final Cut installation lacks usable subscription access and Resolve is absent. Live host checks remain open. |
+| Helper and diagnostics | The packaged sandbox entitlement inventory, IPC cancellation/crash/retry workflow, diagnostics omission canary and six synthetic worker-input tests passed. The exact helper still needs runtime isolation checks in the Developer ID release configuration against network, canonical database, unrelated files and credentials. `helper-check.LEF2DATs/`. |
+
+## Native lighting and camera integration
+
+12 December 2026. The active checkout is `.worktrees/colourGrade-p0-p4` at modified `f66f16a`. The tracking-enabled ad hoc package is a local development build. This entry covers reference tools, A2–A4 and the experimental parts of [Match Look stages 7–11](match-look-stage-plans.md#adaptive-lighting-and-camera-inputs). All paths in this entry are relative to that checkout. Logs, receipts and media are under `.build/evidence/integration-next-20261212/`.
+
+**Verified package.** Build `77756f258b215dbbd2767b947b2138c67cde9fedc4897bc26bbbc2572e64bf7e` passed package inventory and local signature checks. The eight workflows in `package-integrated.log` and `smoke.p26mGS/` cover still export safety, still grading, protected regions, video, baseline and enhanced reference matching, bundled tracking and IPC cancellation/crash recovery. The complete Release run in `integrated-release.log` passed 256 native tests (165 XCTest and 91 Swift Testing) including optional camera, lighting, tracking and large-preview checks. Worker tests passed 56 cases and evaluation tests passed 29. Distribution signing and notarisation remain open.
+
+**Stage 11.** The matrix paired six source types with six reference types, using distinct renditions in both roles. All 36 baseline and all 36 enhanced fits produced changes. The native runner checked worker results, saved grades and reopened identities. The external checker verified recipe and media digests, PNG16 sRGB or limited-range 10-bit Rec.709 ProRes, exact video intervals and audio configuration. `matrix-final/report.json` contains the 72 receipts and technical input identities. The first and final packages produced byte-identical PNGs for all 36 still results. MOV creation timestamps differed. Independent FFmpeg stream hashes and FFprobe timelines agreed on all 36 decoded video results, including audio where present. See `audit.json` and `decoded-streams.json`. This exercises the developed-media path with controlled fixtures. The four camera inputs are synthetic and some source/reference pairs derive from the same chart.
+
+### Architecture and native controls
+
+Two parallel runs stalled. The first process sample found all 12 cooperative threads waiting in AVAssetReader packet indexing. A dedicated serial executor removed this bottleneck. The second found ten threads waiting for two decoder leases while the holders were reading. Asynchronous callers now suspend between immediate admission attempts. The two-reader limit remains unchanged. Verification reads file pairs sequentially so each comparison can complete with one free decoder. The regression `parallelProbesAgreeOnExactFrameIndex` inspects and decodes the first picture from 24 simultaneous requests. It and the full parallel run passed in `integrated-admission2.log`. Severe I/O delays can still hold up the serial index queue.
+
+- A2 retains one unsaved exposure and saturation interval per video occurrence during the session. A duplicate occurrence and a second project retained their own adjustments. The exported ProRes pictures and presentation intervals agreed with the control when changing selections during export. Stale base grades were refused. The tests cover range changes, cancellation and preservation of other animated fields. The 10,000-key recipe limit still applies.
+- A3 splits first import into background media preparation and revision-checked publication. Decoded still pixels and the resized preview are reused. The video index and fingerprint are prepared before mutation. On this Mac, stripping EXIF from a JPEG without an ICC profile still yielded a reported sRGB profile name. Explicit EXIF or ICC checks now trigger a declaration when needed and reject changed bytes at confirmation. Tests cover source and reference roles, cancellation, switching projects, and source replacement before export.
+- A4 moves tracked-mask chunk, range and preference evaluation dispatch into `ThemeGradeWorkflows`. Persistence retains verification and atomic publication. All 19 targeted tests passed, including cancellation and worker failure. `workflow-tracking-comparison.json` compares the rotated VFR fixture before and after extraction. All 21 plane digests and 21 manifests agreed after normalising fresh identifiers. Six revisions were approved. The five exported picture intervals and decoded picture hash also agreed. That tracking fixture was silent. The ranker stays inactive.
+- The reference inspector retains three independently editable targets and fits one at a time. Tests cover mixed photos and frames, approval eligibility and forged retrieval results, candidate-only comparison and applying a chosen strength. Preview similarity and clipping, cast and skin-shift warnings are heuristics. The skin check uses a box drawn by the creator. The lighting timeline warns on a fast reversal of the metered area across consecutive samples. A cut, gap or exclusion breaks the comparison.
+
+The AppKit checks in `visual.log` and `strengths.log` rendered the native workspace offscreen at 1024 × 700, 1220 × 800 and 1440 × 900, plus the 790 × 460 camera sheet. The two Earth images produced three distinct proposals with the real local development worker. Applying Balanced saved that grade alone and created zero approved examples. The theme retrieval tests used injected rankings. The native checks did not exercise VoiceOver or physical display presentation.
+
+### Measured import and lighting behaviour
+
+The initial isolated Release run in `release-perf2.log` used a generated 3840 × 2160 PNG16, a 1280 × 720 preview and a 5 ms main-actor heartbeat. The first call returned in under 1 ms. Admission completed at 561 ms and the first Metal image was ready at 587 ms. The longest heartbeat interval was 32 ms. Ten warm-up changes preceded 100 measured exposure edits. Event to image-ready latency was 14.17 ms median, 15.01 ms p95, 15.18 ms p99 and 16.91 ms maximum by nearest rank. Six CPU re-selections returned in 1–2 ms and had images ready at 616–651 ms. The full-size identity PNG matched decoded input pixels. These are local image-ready measurements. Display presentation time, memory pressure and slow removable media still need measurements.
+
+The **final** Release binary was measured twice. In the entire parallel test suite, competing main-actor work coincided with a 119.91 ms warm image-ready p95 and a 500.57 ms maximum. The first import heartbeat gap reached 1,829 ms. This misses the 100 ms target under that workload. In the isolated rerun (`final-performance.log`), admission took 587 ms and the first Metal image was ready in 612 ms, with a 22 ms maximum heartbeat gap. The 100 warm changes measured 14.94 ms median, 16.49 ms p95, 21.12 ms p99 and 28.28 ms maximum. Six CPU selections returned in 1–2 ms and produced images in 640–672 ms. The parallel run deliberately places independent tests on the same main actor. Profile actual presentation while grading during export before extrapolating to a creator session.
+
+`tools/evaluation/native_lighting_fixtures.py` generated two 192 × 108, 24 fps, 20-second Rec.709 ProRes HQ clips with 48 kHz stereo PCM. The centre card was 0.18 in display-linear light. Exposure followed the 0, −1, +1, 0 EV schedule. The second clip added opposite red and blue gains of 0.12 stops per EV with luma normalisation. The initial bitstream-only tags were insufficient for AVFoundation. The final generator writes the MOV colour declaration too.
+
+| Native decoded export | Samples | Worst absolute plateau mean, EV | Largest plateau SD, EV | Worst ramp p95, EV |
+|---|---:|---:|---:|---:|
+| Exposure | 480 | 0.01027 | 0.00115 | 0.01011 |
+| Exposure and white balance | 480 | 0.01027 | 0.00161 | 0.01011 |
+
+The neutral card’s largest measured red/green and blue/green residual was zero at decoded precision. Both native runs checked the comparison, stale proposal refusal, undo, redo, reverse-order replay, source intervals and stereo audio. A separate VFR case preserved existing animation. The reviewed tracking run used the central card on frames [48, 72), applied a local layer, reopened the grade and exported the complete clip. At sample 62 the centre residual was 0.01011 EV. The outside probe and the centre outside the interval had zero maximum change in the measured red channel. This static card isolates coverage and time. A moving face and a product passing through mixed light need separate tests.
+
+### Reproduce the controlled runs
+
+Use the bootstrapped Mac checkout, local FFmpeg and a packaged development build. Create the standard clips with `tools/make-video-fixtures` if needed. Set `PHOTO` and `REFERENCE_PHOTO` to two distinct supported, tagged stills. The optional subject export also requires `THEMEGRADE_TEST_TRACKING_RESOURCES` pointing to the development worker runtime with the pinned tracking dependency.
+
+```sh
+trial="$(mktemp -d "$PWD/.build/evidence/lighting-camera.XXXXXX")"
+.build/venv/bin/python tools/evaluation/native_lighting_fixtures.py "$trial/charts"
+export THEMEGRADE_TEST_LIGHTING_MOV="$trial/charts/chart.mov"
+export THEMEGRADE_TEST_LIGHTING_WB_MOV="$trial/charts/chart-wb.mov"
+export THEMEGRADE_CAMERA_MATRIX_DIR="$trial/camera"
+xcrun swift test --filter 'AdaptiveLightingTests|SubjectLightingTests|CameraDevelopmentTests|CameraSafetyTests|MatchInputTests'
+.build/venv/bin/python tools/evaluation/native_camera_matrix.py \
+  --developed "$trial/camera" --photo "$PHOTO" --reference-photo "$REFERENCE_PHOTO" \
+  --video .build/video-fixtures/cfr-h264.mp4 --reference-video .build/video-fixtures/rotated-vfr.mp4 \
+  --out "$trial/matrix"
+```
+
+### Reference evidence and remaining risks
+
+The archived tests use the two Earth images and the 66-frame Ingenuity excerpt. The final app verified nine exports in `mars-final-baseline/` and `mars-final-enhanced/`, including a selected-shot edit preserving an authored ramp. Four stills retained 800 × 800 resolution. All five 1280 × 720 movies retained 66 exact picture intervals and no audio, consistent with the source. The reference movie was a separate rotated VFR fixture. The archived MODIS JPEG has no verified embedded colour declaration. The local engineering copy explicitly assumes sRGB. The Mars stream retains the earlier engineering assumption of limited-range BT.709. The unrelated bright-band experiment was repeated in `real-exposure/report.json`. Both global fitters missed the 0.15 EV target on both affected photos. Pairing corresponding regions met the target on both photos, all three synthetic stills and all four video samples. These nine samples include four frames from one clip. There were zero customer judgements.
+
+The synthetic camera fixtures use a generated technical cube, tagged gradient and video inputs, a 512 × 384 mosaiced DNG and a three-frame sequence at 24 fps. The reference variants use a distinct gradient, rotated VFR movie and alternate DNG exposures. The camera tests check invalid and truncated inputs, transform identity, a changed cube before approval, source orientation, audio configuration, exact intervals and developed still/movie patch agreement. No independently calibrated sensor chart or vendor transform was supplied.
+
+**Still open.** Collect a continuous daylight-to-interior take with a face, neutral patch and logo. Record the camera, gamut, range, technical transform and original hashes. Include a flash, occlusion and deliberate fade. Review all frames at normal speed and measure drift in the same tracked regions against creator-approved targets. Complete the blinded Stage 6 study, per-camera qualification, accessibility checks, host testing and distribution gates. A passed file check cannot establish creative preference or constant colour in every lighting condition.
+
 ## Environment
 
 - Apple M2 Pro, 12 CPU cores, 19 GPU cores, 16 GiB memory, local APFS storage and AC power.
@@ -727,3 +960,89 @@ The clean `d4a358f78ee711b1309d3e9ab257960b82e64679` development packages are in
 - The exact tracking package repeated the bundled VFR track, cancellation recovery, exact continuation and five-frame portable ProRes export. Its automated diagnostics export retained the current build ID and 13 allowlisted capability statuses while excluding synthetic private fields, paths and identifiers. See `exact-vfr-tracking.log`, `diagnostics.json` and `diagnostics.log`.
 
 Automated checks passed 154 XCTest, 58 Swift Testing, 56 worker, 15 package provenance and 18 evaluation tests, plus the C++ core and eight contract schemas. No manual testing was performed.
+
+### Architecture review on 12 December 2026
+
+The [architecture plan](spec/27_STAGE_PLANS.md#architecture-upgrades) starts from these observations on `p0-p4` at `f66f16a`. The four independent probes used temporary libraries and generated media or the bundled portrait VFR fixture. The local review bundle is in `.build/evidence/architecture-review-f66f16a/`. From the integration checkout, `bash .build/evidence/architecture-review-f66f16a/run.sh` repeats the probes. Compare the output with `observations.log`. A zero exit means the measurement ran. All five findings remain open.
+
+| Probe | Observed behaviour |
+|---|---|
+| `publication.swift` | After hashing a staged ProRes MOV, the probe truncated it from 104,912 to 52,456 bytes before calling the publication interface. Publication succeeded with the old digest. The same fault on PNG was refused. This fault was injected after encoding. |
+| `concurrent.swift` | A second process opened the same temporary library while the first held the staged file open. Both export and shot analysis changed from running to interrupted. The staging path disappeared. |
+| `workflows.swift` · still | A PNG export completed while the original clip remained selected. Immediately switching clips cancelled the second export and produced no file. |
+| `workflows.swift` · video | A +1 EV draft on frame 0 disappeared after stepping to frame 1 and back. Exposure returned to 0 EV and the saved grade ID stayed unchanged. This case concerns adjustment controls. The earlier mask drawing check still stands. |
+| `stillTiming.swift` | On the main thread in Release, reading, decoding and resizing a generated 3840 × 2160 PNG16 to 1280 × 720 took 550, 563, 556, 549 and 561 ms after one warm-up. Median 556 ms. Rendering and display presentation were outside the measurement. |
+
+The default native suite skipped 16 XCTest and four Swift Testing cases. An initial run using packaged XPC resources for direct subprocess tests recorded 15 failures. With the development worker resources and reviewed Apple DTD, 154 XCTest and 58 Swift Testing cases passed. The 56 Python tests and C++ core passed. The `d4a358f` tracking package separately passed XPC recovery and rotated VFR tracking through ProRes export. See `test-summary.log`, `ipc.log` and `tracking.log` in the local review bundle. These checks predate any fixes.
+
+### Native reference workspace
+
+12 December 2026, Apple Silicon Mac, modified `p0-p4` tree based on `f66f16a`. The tracking-enabled development app is in `dist/ThemeGrade.app` relative to the integration checkout. Logs and isolated test libraries are under `.build/evidence/studio-redesign/`. See the [workspace plan](spec/27_STAGE_PLANS.md#reference-workspace) and [Match Look acceptance sequence](match-look-stage-plans.md#reference-first-acceptance-sequence).
+
+**Desktop walkthrough.** The first desktop walkthrough build (`2935e380a6d104c511ea4b01763152b75f0f5c2ec160f37e4315bb82b26f2fd9` catalogue) used a copy of a test library. Settings confirmed the temporary Application Support path. Relinking the archived Apollo still restored its image, but the saved MODIS reference appeared only after reselecting the project. The regression reproduced the missing reference before and after relinking. The final code restores it independently of the unavailable clip. The test retains the selected reference ID, strength and facets.
+
+In Pair, a box from 25% to 45% on both axes read `#999697`. An illustrative `#475467` target yielded +82 red, +66 green and +48 blue. The Brand colour lock survived a 70% Colour match and Apply. History showed the working grade. Only palette and saturation were selected. This used a patch of an Earth photograph as a control, with no claim about a particular brand or a human subject. The portrait VFR test clip recovered through Locate Original. A +1 EV draft disabled stepping and playback. Discard restored 0 EV and navigation. Protect opened the drawing controls. The test session closed after inspection.
+
+**Automated checks.** The final native suite passed 154 XCTest and 64 Swift Testing cases with the development worker resources and reviewed DTD. The analysis suite passed 56 tests. Six new cases in `ColourWorkspaceTests.swift` cover opaque sRGB sampling, top-left bounds, hex input and signed offsets, saved locks and decoded PNG output, missing-source reference recovery, export lifetime and video drafts. The original workflow probe now completes PNG export across a clip switch. The automated test also switches projects, compares bytes and retains explicit cancellation. A draft blocks frame navigation until the user decides. A2 still needs independent job ownership, scope restoration and retry coverage.
+
+Native SwiftUI captures covered startup, settings, the still editor and portrait video. The initial minimum-width clipping and low-contrast Export label were corrected. The final still captures at 1024 × 700, 1380 × 850 and 1440 × 900 used the reopened example with one saved lock. The scopes report approximate sRGB preview samples, including reduced comparison proxies.
+
+**Final package.** The pre-signing executable has build ID `bf52f013d97166bab105d6c38f9a2fdcc0d9cebd3b3b63d5507e6b29406e7346`. The detached catalogue SHA-256 is `fd6dae8ea8a072162eee40118a6d38c8a10dbfbe7e6a63ed2261d76353adc97e`. The signed executable SHA-256 is `2096a22085d31fdca8904ea0678b6836042045faa2682b77756ef9838c136d08` and matches that catalogue. Package inventory, catalogue and ad hoc signature verification passed. In a fresh relocated library the final app showed the saved photo reference at 70% while the original was unavailable. Locate Original restored the 1280 × 1280 preview and both sRGB readouts without reselecting the project.
+
+| Packaged check | Observed result |
+|---|---|
+| Still and offline replay | Import, +1 EV, comparison, explicit theme evidence, PNG16, JPEG and 65³ LUT passed. A separate process reproduced the saved result. |
+| Protected regions | The synthetic case retained 48,300 protected pixels, left 284,756 excluded pixels unchanged and brightened 77,100 pixels. Peak normalized PNG16 error was 0.00000763. Offline replay reproduced the same PNG16. Overlap and stale selection were rejected. |
+| Reference combinations | The baseline and enhanced fitters both completed photo/photo, photo/video, video/photo and video/video. Enhanced selected-shot matching also passed. The inputs were the archived MODIS and Apollo photos, CFR H.264 and rotated VFR clips. |
+| Video, tracking and worker | H.264, ProRes HQ and portrait VFR passed. The bundled tracker passed cancellation, review, continuation, portable reopen and five-frame ProRes export. The isolated worker recovered after a forced crash. |
+
+**Limits at that build.** Manual regions hold the saved appearance. The optional hex target is a temporary readout. Full-clip visual review, customer preference, physical presentation, VoiceOver, system Reduce Motion, signed distribution and editor acceptance remain open. The next checkpoint covers the two A1 faults reproduced in the original review.
+
+### Export recovery and preview checkpoint
+
+On 12 December 2026 the modified `p0-p4` integration tree at `f66f16a` was tested with disposable libraries. The evidence directory for this pass is `.build/evidence/architecture-a1-a2-20261212/`. The earlier [architecture review](#architecture-review-on-12-december-2026) records the starting failures.
+
+| Gate | What failed before the change | Local verification |
+|---|---|---|
+| A1 · T-MEDIA-05/06 | The original digest could accompany a truncated or same-length modified ProRes or H.264 file. Generic completion could also report a reserved export as successful. | The normal still and video paths hash the staged file off the main thread, retain its descriptor and check identity around exclusive rename. The tests reject corruption, replacement, links, collisions, a mismatched receipt and generic completion of reserved native and Final Cut exports. They include cancellation, injected disk-full errors, interrupted publication, independent output hashes, PNG, JPEG and LUT replay. See `.build/evidence/a1-integrity/`. |
+| A1 · T-DATA-05/07 | A second opener disrupted a live export and analysis job. | `LibraryOwnershipTests` held the writer in another process. It continued writing through its original open handle after the second opener. Killing the test writer produced one interruption per abandoned job on recovery. Retry retained the frozen snapshot and got a new attempt ID. A foreign completion must fail before installing any blob. |
+| A2 · T-IPC-04/05 | Starting analysis could cancel a PNG export. A cancelled retry could clear the next verification task. | `analysis-before.log` and `retry-before.log` record these failures. Tests cancel analysis during PNG publication, cancel LUT export during analysis, switch clips and projects, and immediately retry a cancelled video verification. The resulting movie must match its receipt, original frame times and durations. |
+| A3 · T-UI-04 | Original reads, decode and resize blocked the main thread on selection. | The serial preview actor cancels obsolete loads. Rapid A → B → C selection shows only C, and an obsolete missing source cannot report an error. The current missing source still requests relinking. Changing an original after preview prevents export. Comparison requires a matching source preview. Approval and theme evidence require the saved working grade's completed preview. |
+
+**Release timing.** Run `THEMEGRADE_TEST_LARGE_STILL=1 xcrun swift test -c release --filter previewKeepsFullResolutionAndAllowsMainActorWork`. The first timing pass in `large.log` used a generated 3840 × 2160 PNG16, a 1280 × 720 preview and the CPU renderer. After warm-up, selection returned in 2 ms in all five trials. Median time to the decoded and resized buffer was 571 ms and to the assigned result image was 654 ms. The longest interval in a 5 ms main actor sampling loop was 6 ms. The previous synchronous 556 ms figure measured the source read, decode and resize alone. The improvement is the time the user interface is free to respond. A separate export check compared every decoded full-size pixel with the original. This test excludes initial admission and physical screen presentation.
+
+**Integration checks.** The final run in `integrated.log` passed 163 XCTest cases and 68 Swift Testing tests. The analysis suite passed 56 tests. All 29 evaluation tests passed, including the 11 lighting cases, using the local portable renderer and host CPU identification. To repeat the suites after bootstrap, use the reviewed Apple DTD, pinned development worker resources and the integration checkout.
+
+```sh
+export THEMEGRADE_TEST_TRACKING_RESOURCES="$PWD/.build/integration-ranker-test-resources"
+export THEMEGRADE_TEST_RANKER_RESOURCES="$THEMEGRADE_TEST_TRACKING_RESOURCES"
+export THEMEGRADE_TEST_FCPXML_DTD="/Applications/Final Cut Pro Creator Studio.app/Contents/Frameworks/Interchange.framework/Versions/A/Resources/FCPXMLv1_10.dtd"
+xcrun swift test --scratch-path .build/workspace-swift --jobs 4
+tools/themegrade test-worker
+THEMEGRADE_EVAL_RENDERER="$PWD/.build/evaluation-portable-core/tg-render" PYTHONPATH=services/analysis .build/venv/bin/python -m unittest discover -s tools/evaluation -v
+```
+
+**Package.** The tracking-enabled ad hoc build in `dist/ThemeGrade.app` passed the inventory and signature checks. Signed executable SHA-256 `c870a2ee65e39609df30094b31683317b4c8052855dcb7329839dc8d173fbf2a`. Detached catalogue SHA-256 `5f9d5e8eaf7f056497b70f77f6f6a73a41dde92d3d91cee9b3f1dc1fd1f929ea`. The first safety rehearsal still expected the old generic cancellation text. The final check requires the specific export message, cancelled state, absent file and absent receipt. All eight checks in `smoke.CyUfwd/` passed on the rebuilt package. These cover still safety, still workflow and reopen, protected regions, video, both reference fitters, tracking and XPC recovery. `smoke.sh` and `final-package.log` are in the checkpoint directory.
+
+**Visual review.** The integration reviewer inspected native SwiftUI snapshots in `ui.2iA1fn/` and `ui.ATWP9E/`. The isolated harness loaded the two archived Earth photographs, committed an exposure adjustment, and displayed a pending redraw. It then held job states open for layout inspection. At 1024 × 700 the two cancel actions were visible together for both still and video export with analysis. The still case also fit at 1440 × 900. Actual task cancellation was tested separately. These were offscreen captures.
+
+**Limits.** Use cooperating updated builds. Advisory locks cannot coordinate older clients or external replacement of lock files. Post-rename fault recovery can still hash a published file under the maintenance lock. Real disk exhaustion, release qualification, automatic draft restoration, concurrent editing throughout a frozen video export, initial import latency and the 100-change warm preview test remain open.
+
+### Controlled exposure experiment
+
+This is the [Stage 7a](match-look-stage-plans.md#stage-7--keep-a-look-through-lighting-changes) research comparator. It runs outside the Mac app. A reviewer supplies a neutral patch and a starting frame. The proposal uses measured display-linear luminance, a centred time window of 125 ms on either side, a 1.25 EV limit and a 1 EV/s rate limit. Gaps and cuts require a new anchor. A marked exclusion or unreliable sample keeps the original grade. The preceding correction tapers towards zero when the frames are contiguous.
+
+The 20-second test changes the light by −1 EV and +1 EV around a 0.18 neutral patch. Both regular and irregular synthetic frame timings met the proposed exposure gates. The separate FFmpeg round trip encoded and decoded 480 silent 64 × 64 Rec.709 ProRes 422 HQ pictures at 24 fps and verified the presentation times and durations. The worst ramp's 95th percentile absolute error fell from 0.9513 EV with a fixed grade to 0.00327 EV with the measured correction. The largest absolute plateau mean was below 0.00344 EV and the highest plateau standard deviation below 0.00117 EV. Unchanged and constant-light pan controls received zero correction.
+
+An independent fault test found a 1 EV jump just before an exclusion or a clipped patch sample. The revised correction limits that step to 1/24 EV at 24 fps. When an object covered two thirds of the neutral patch, the previous measurement incorrectly proposed 1 EV. A new 0.25 EV interquartile spread limit rejects that mixed patch. This provisional limit was chosen using development examples. A uniform replacement can still fool the measurement.
+
+Run from the integration checkout with the bootstrapped environment and FFmpeg available. Use fresh output directories.
+
+```sh
+trial="$(mktemp -d "$PWD/.build/evidence/lighting.XXXXXX")"
+.build/venv/bin/python tools/evaluation/test_adaptive_exposure.py -v
+.build/venv/bin/python tools/evaluation/adaptive_exposure.py --compare --out "$trial/curves"
+.build/venv/bin/python tools/evaluation/adaptive_exposure_prores.py --controls --out "$trial/prores"
+```
+
+All 11 lighting tests passed. Two final runs produced identical reports. In the checkpoint directory, `curves/report.json` hashes to `c96ac0974ea8765898bdacb5d6586346272366b864a25b9ae4adcadf937a2471` and `prores/report.json` to `9c3f5e9268feb989e1e13fbe2fbaeabbe6ab96a6e2521fda0db7cab6c360ab63` using SHA-256. The comparison files are `prores/fixed.mov` and `prores/adapt.mov`. This is an exposure-only chart test. Real faces, varied lighting, white balance, protected regions, native playback and export with audio still need independent verification.

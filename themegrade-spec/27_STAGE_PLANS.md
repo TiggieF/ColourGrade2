@@ -1,6 +1,8 @@
 # ThemeGrade — Stage Plans and Acceptance Evidence
 
-Planning revision 1.1.0, 25 November 2026. Start at [P0](#p0--prove-offline-replay). [16_IMPLEMENTATION_BACKLOG.md](16_IMPLEMENTATION_BACKLOG.md) owns task dependencies and [23_RELEASE_GATES.md](23_RELEASE_GATES.md) owns phase exits. Every slice below is planned. Slices group existing tasks for integration and demonstration. A task can start as soon as its own dependencies are verified, even while a sibling slice is open. The same test can provide evidence for multiple slices when the build, configuration and subcase match.
+Planning baseline 1.1.0, 25 November 2026. Updated 12 December 2026. The [reference workspace](#reference-workspace) is available in the local `p0-p4` app. Continue with [real lighting and camera qualification](#lighting-and-camera-roadmap) and [presentation measurements](#a3-keep-media-work-off-the-main-thread). For a fresh implementation, start at [P0](#p0--prove-offline-replay).
+
+[16_IMPLEMENTATION_BACKLOG.md](16_IMPLEMENTATION_BACKLOG.md) owns task dependencies and [23_RELEASE_GATES.md](23_RELEASE_GATES.md) owns phase exits. A task can start as soon as its own dependencies are verified, even while a sibling slice is open. The same test can provide evidence for multiple slices when the build, configuration and subcase match.
 
 ## Problem statement
 
@@ -51,7 +53,7 @@ Build one path from source to pinned recipe and offline replay first. Expand tha
 
 ## Stage map
 
-The [Match Look stage plans](../docs/match-look-stage-plans.md) cover the proposed photo/video reference workflow, selective colour transfer and customer validation using exported results.
+The [Match Look stage plans](../docs/match-look-stage-plans.md) cover reference matching and customer validation. Stages 1–5 have development implementations. Stage 6 still needs rights-cleared briefs, full-clip review and blinded judgments. [Stages 7–11](#lighting-and-camera-roadmap) have local experiments under TG-077.
 
 | Stage | Start and parallel opportunities | Demo and exit |
 |---|---|---|
@@ -62,6 +64,97 @@ The [Match Look stage plans](../docs/match-look-stage-plans.md) cover the propos
 | P4 | XML parse/mapping can start after TG-046. Replacement rendering also needs TG-049. Full release needs TG-058 and the distribution evidence. | Certified Final Cut return, Resolve file/LUT check and clean Mac release install. TG-071 / G-P4. |
 | P5 | FxPlug and OFX independently become eligible after TG-071. | Per-wrapper native host proof. TG-076 / G-P5. |
 | R | After TG-071 and any task-specific dependency. | An independently validated capability contract for the chosen extension. |
+
+## Reference workspace
+
+The reference guides the look. The creator decides where the image may change. Use a photo or one chosen video frame as the target. Keep the saved grade visible for review and let the creator reject a match. Keep explicit theme feedback separate from Apply and export.
+
+| Stage | Product coverage and state | Demonstration and exit evidence |
+|---|---|---|
+| W1 · Find and compare | P1-A, P2-A · implemented locally | Open the native workspace with an empty library, a missing file, a wide still and vertical video. Find a clip, set a reference, switch Original, Split, Result and Pair, and toggle both panels. Check 1024 × 700 and 1440 × 900, keyboard focus, VoiceOver and Reduce Motion. Keep the source aspect and exact playback frame. |
+| W2 · Choose what moves | P1-B, P2-B, Match Look 2–3 · implemented locally | Compare Full look, Colour and Tone, strength zero and a single facet. Verify the recorded selection after reopening. Review which parameters stayed fixed, including the current grade as the base. A weak fit must explain why the image stayed unchanged. |
+| W3 · Preserve and inspect | P3-A/B, Match Look 4–5 · implemented locally | Mark skin, a logo and a background separately. Save and reopen locks, change exposure and compare fully covered pixels with the saved baseline. Inspect the result against the reference, including two separate rectangles. Repeat with a reviewed video mask. Test Unlock, overlaps, a stale review, a cut, an occlusion and a missing source. |
+| W4 · Check the delivered colour | P1-D, P2-D, P3-D, Match Look 6 · open | Reopen the actual PNG16, JPEG, ProRes and H.264 files. Compare tagged colour, geometry, exact frames, neutral areas, target swatches and protected areas against a frozen recipe. Complete [the acceptance sequence](../docs/match-look-stage-plans.md#reference-first-acceptance-sequence) using rights-cleared examples. |
+
+W1–W3 describe the development UI. Each row lists the full acceptance work, including cases still open. The [checkpoint](../docs/development-evidence.md#native-reference-workspace) separates executed checks from pending accessibility, presentation, moving-footage and customer evidence. A1 and A2 remain dependencies for release-quality export and editing. A3 and A4 can reuse the same source, project revision, grade, mask and frame records.
+
+**Current review tools.** The [local viewer](../docs/match-look-review.md) presents one blinded assignment per participant and records complete playback, usability and preference. Choose the analysis scope before the study. The [mixed-input check](../docs/development-evidence.md#match-look-stages-6-to-11) independently replays the saved grade on each development export. Human acceptance and named camera calibration remain open.
+
+## Lighting and camera roadmap
+
+The aim is to keep the chosen look as a person moves from sunlight into shade, with the creator deciding which lighting changes to preserve. A fixed shot match remains the default. The development app can now measure a stable patch or approved track, adapt exposure and white balance, and store the approved result as replayable keyframes. The [full plan and input matrix](../docs/match-look-stage-plans.md#adaptive-lighting-and-camera-inputs) distinguish four direct SDR routes from 32 combinations that involve camera development.
+
+The [native integration](../docs/development-evidence.md#native-lighting-and-camera-integration) covers an experimental subset of TG-077. Technical cubes, Core Image DNG and fixed-rate silent CinemaDNG produce SDR media for the same matching and export path. Independent validation and the TG-071 release dependency remain open. The [offline exposure experiment](../docs/development-evidence.md#controlled-exposure-experiment) tests the Stage 7a hypothesis outside the app. Shipping requires independent approval of the extension. Keep the current SDR workflow and v1 replay stable. Start with the first lighting test on SDR, then qualify each camera route independently. Do not require a RAW decoder to improve ordinary footage.
+
+| Match Look stage | First demonstration | Condition for advancing |
+|---|---|---|
+| 7 · Adaptive lighting | Compare the fixed grade with a precomputed exposure curve on a known ramp in one shot. Add white balance and reviewed subject tracks separately. | Reduce measured drift without visible pumping. Prove cuts, intentional fades, pins, unselected ranges and playback order are safe. Keep weak intervals unchanged and flag them. |
+| 8 · Log photos and video | Show a documented profile and gamut with its technical conversion applied once. | Verify the still and clip independently against chart values, including wrong-profile and double-conversion failures. |
+| 9 · RAW photos | Develop one camera family and approve its reference rendering. | Reproduce the development offline and verify skin, swatches, highlights, orientation and the full-resolution file. |
+| 10 · RAW video | Decode one recording format using a pinned decoder and frame metadata. | Prove exact frame selection, audio sync, seek and export agreement, resource limits and cancellation. |
+| 11 · Mixed inputs | Match a Log clip to a RAW photo, then a RAW photo to a selected Log frame. Repeat for each eligible direction. | Compare against independently normalised controls. Record the supported profiles, actual exports and Stage 6 customer results per route. |
+| 12 · Advanced calibration | Fit one reviewed sRGB 3D LUT using aligned colour pairs or an explicitly labelled tonal palette estimate. Preserve manual controls, region locks and video lighting keys. | Check independent held-out colours, ambiguity, unseen hues, clipping and exact export after reopen. See the [Stage 12 checks](../docs/match-look-stage-plans.md#stage-12--advanced-reference-matching). |
+| 13 · Colour guides | Combine up to four paired swatches, with protection precedence. | Verify overlapping and incompatible shades, ordering, removal and a saved result. |
+| 14 · Local contrast | Estimate residual texture or tune three tonal bands before local layers and locks. | Check spatial boundaries, CPU and Metal agreement, portability and explicit limits on LUT export. |
+| 15 · Viewpoint and light | Align mild viewpoint changes and review two to five samples for one shared clip look. | Verify unrelated negatives, indexed timing, adaptation boundaries, saved keys and stale reviews. See [calibration checks](../docs/match-look-stage-plans.md#stages-1315--calibration-across-subjects-and-lighting). |
+| 16 · Before the look | Adjust light on a tracked subject before the creative grade. | Compare CPU and Metal with a nonlinear LUT and spatial contrast. Preserve old recipe bytes, lock order and replay. |
+| 17 · Subject selection | Offer on-device face and person boxes and let the editor review the track. | Reject stale selections. Support manual correction, no detection and cancelled review. Never approve a suggestion automatically. |
+| 18 · Mixed lighting | Measure one approved subject and a separate stationary background patch. | Avoid double correction and pause both readings on overlap, occlusion or weak evidence. Inspect both traces. |
+| 19 · Temporal smoothing | Adjust smoothing and subject tolerance over presentation time. | Check irregular timing, flashes, cuts, excluded ranges and anchors. Replay saved keys in any seek order. |
+| 20 · Camera latitude | Offer highlight roll-off and shadow lift during development. | Check DNG, CinemaDNG, Log and SDR inputs. Preserve originals and zero settings. Compare clipping and noise. |
+| 21 · Colour drift | Check every frame of a chosen shot against a reference, paused frame or stable area on demand. | Report colour, stops, clipping and unverified frames. Support cancellation, navigation and invalidation. |
+| 22 · Field checks | Measure a separate patch before and after adaptation using a fixed creative table. | Require declared thresholds and coverage. Record controlled runs separately from unmodified natural-light footage and reviewer decisions. |
+
+For new camera approvals the project retains a separate technical record per asset. Inspect Match Inputs shows the active pair after reopening. Keep existing references adds a camera target without replacing the set. Adaptive lighting checks patch spread and track coverage, marks uncertain frames, offers a subject tolerance and requires previewing an actual change.
+
+The creator can use a developed photo or a selected developed frame as the reference. Preview each technical transformation independently of the creative look. Explain missing profiles, lost highlight detail and conflicting light sources. Distinguish preserving a region as it looked in each original frame from actively stabilising it against a target. [Failure cases and checks](../docs/match-look-stage-plans.md#failure-cases-to-prioritise) cover the limits of both approaches.
+
+## Architecture upgrades
+
+The [12 December review](../docs/development-evidence.md#architecture-review-on-12-december-2026) reproduced five problems on `f66f16a`. [Local regression checks](../docs/development-evidence.md#export-recovery-and-preview-checkpoint) now pass for A1. A2–A4 have local implementations and [integration checks](../docs/development-evidence.md#native-lighting-and-camera-integration). A1–A4 give the recommended implementation order within the existing product phases. Keep the current task dependencies, release gates, recipe format, colour engine, exact frame index and sandboxed analysis process. The two A1 failures affect export and recovery acceptance under G-P2 and G-P4.
+
+| Order | Existing work affected | Result to demonstrate |
+|---|---|---|
+| [A1](#a1-protect-exports-and-live-jobs) | P1-D, P2-C/D, P4-C · TG-006, TG-026, TG-040–TG-042, TG-067 | Every successful export matches its receipt. Recovery leaves live work alone. |
+| [A2](#a2-separate-export-and-editing-lifetimes) | P1-A/D, P2-A/C · TG-010, TG-017, TG-025, TG-026, TG-033, TG-040 | Changing the selection preserves frozen exports and unsaved adjustments. |
+| [A3](#a3-keep-media-work-off-the-main-thread) | P1-A, P2-A, P4-C · TG-014, TG-015, TG-030, TG-031, TG-068 | Large imports and rapid selection changes leave the workspace responsive and show the correct preview. |
+| [A4](#a4-separate-workflows-from-storage) | P3-A/C, P4-C · TG-048, TG-049, TG-054, TG-065 | Tracking and evaluation run outside persistence while the coordinator retains sole authority to commit results. |
+
+### A1 Protect exports and live jobs
+
+**Implemented and tested locally.** Both codecs now reject changed bytes and refuse replacement of a verified stage. Attempt ownership prevents a second updated process from interrupting a live writer. Real process death, snapshot retry, still and LUT recovery passed. Retain the cases below as regressions. Recheck on release hardware and distribution builds. Avoid simultaneous access from older versions.
+
+1. **Start with the failed MOV case.** In `VideoExportRecoveryTests.swift`, hash a staged ProRes fixture, truncate it, then call `completeVideoExport` with the original digest. Require rejection, no published file and no success receipt. Keep an unchanged MOV as the positive control. Run `xcrun swift test --filter VideoExportRecoveryTests` before and after the fix.
+2. **Verify at publication.** Share the single-file checks in `ExportRecovery.swift` across stills and videos. Verify the actual staged bytes off the main thread, recheck file identity and changes before exclusive rename, and bind the receipt to the verified digest. Keep the LUT directory checks and recovery journal. Avoid holding the library write lock during a full video hash.
+3. **Establish recovery ownership.** In `ProjectCoordinator`, `LibraryMaintenance` and `Jobs`, distinguish a live writer from an abandoned session before cleaning staging or interrupting jobs. Test with two real processes. A second opener must leave the first writer's jobs and files intact. After the writer exits unexpectedly, recover once and retry the original snapshot with a new attempt ID.
+
+**Exit evidence** (T-MEDIA-05/06, T-DATA-01/05/07, T-IPC-05). Cover ProRes and H.264 truncation, same-length changes, file replacement, cancellation, disk full and crashes either side of rename. Independently hash successful outputs and compare receipts after reopen. Preserve originals and existing destinations. Repeat PNG/JPEG and LUT recovery.
+
+### A2 Separate export and editing lifetimes
+
+**Implemented subset.** Still and LUT exports have their own ticket and cancellation control. Analysis cancellation, clip changes and project changes leave publication intact. A cancelled video verification cannot clear the following retry. Video progress is scoped to the attempt. An in-memory exposure and saturation draft follows its clip occurrence, base grade, mapping and edit interval across seeking, playback, duplicate occurrences and project switches. Saving trims existing animation. Changing scope offers Save, Discard or Cancel. A stale draft cannot overwrite a newer grade. The existing frozen video export still defers a selection change until it finishes.
+
+Keep A1's publication and recovery cases as regressions. Verify video export navigation across occurrences and projects while monitoring cancellation and delayed progress.
+
+The app retains one interval per occurrence during this session. Save before quitting. Draft recovery after a crash remains a separate improvement. Keep mask drawing protection and block export of uncommitted adjustments.
+
+**Exit evidence** (T-UI-01/04, T-IPC-04/05, T-VIDEO-02, T-REPRO-01). Switch clips and projects during export. Compare the result with a run that stays on the original selection. Explicit cancellation must still work. Set +1 EV on frame 0, step to frame 1 and back, then repeat with playback and a second occurrence. Verify no draft loss, cross-scope change or new grade until Save. Check stale analysis cannot apply.
+
+### A3 Keep media work off the main thread
+
+**Implemented subset.** Selecting an existing still reads, verifies, decodes and downsizes the original on a serial preview actor. Superseded work is cancelled and the result must match the active selection. Still export and video retry verify the source in background tasks. The [4K test](../docs/development-evidence.md#export-recovery-and-preview-checkpoint) measures selection return, preview readiness and main actor responsiveness separately.
+
+**New import path.** MediaIntake prepares still pixels, preview or reference PNG, hash and bookmark in the background. A profile declaration binds the exact JPEG bytes and original selection. Video import prepares the exact frame index, metadata and fingerprint off the main actor. Publication rechecks ownership and revision. The application benchmark reached 51.48 ms idle and 59.64 ms during UHD export at p95 on the M2 Pro, measured from a draft event to the matching WindowServer frame. This passes the 100 ms target for that workload. Physical scanout, memory pressure and slow storage remain separate checks. [Current measurement](../docs/development-evidence.md#local-release-verification-on-12-december-2026)
+
+**Exit evidence** (T-UI-04, T-PERF-01/02, T-MEDIA-07). Repeat the Release 3840 × 2160 PNG16 to 1280 × 720 measurement. The 556 ms baseline covers three synchronous calls only. Record main-thread stalls, elapsed processing and actual presentation separately. Trace rapid A → B → C selection, delayed reads, cancellation, source replacement and memory pressure during export. Only C may become current. Verify full-size output and timing remain unchanged. Use [12_PERFORMANCE_AND_RENDERING.md](12_PERFORMANCE_AND_RENDERING.md) sections 7 and 8.2 for the separate 100-change warm preview test and its 100 ms p95 target.
+
+### A4 Separate workflows from storage
+
+The new `ThemeGradeWorkflows` SwiftPM target owns worker dispatch for tracking chunks, their scheduling and ranker evaluation. A shared runner checks cancellation and closes failed attempts. Persistence freezes the inputs, checks source and revision ownership, verifies artifacts and publishes the result atomically. Ranker evaluation stays inactive.
+
+**Exit evidence** (T-VIDEO-05/06, T-IPC-04/05/06, T-LEARN-06/07, T-REPRO-01). Compare the same rotated VFR fixture before and after extraction. Check reviewed mask digests, exact frame intervals, offline replay, PCM sync and protected pixels at the same colour stage. Inject stale context, cancellation and worker failure. No failed attempt may publish a proposal or activate a model. Run the development worker tests and the packaged XPC tracking and recovery checks separately.
+
+Record each result against the tested commit and profile in [development evidence](../docs/development-evidence.md), including failed and skipped subcases. Update the [handoff](17_CODEX_HANDOFF.md) with the next unverified case. Customer evaluation, accessibility, actual editor testing and signed distribution retain their own evidence requirements.
 
 ## P0 — prove offline replay
 
@@ -135,11 +228,11 @@ Use [25_ADVANCED_EXTENSIONS.md](25_ADVANCED_EXTENSIONS.md) for extension readine
 
 | Task | First proof and required decision |
 |---|---|
-| TG-077 Camera Log, wide gamut and HDR | Choose one documented camera/profile and representative chart before generalizing. Validate transform order, viewing/output assumptions, metadata and reimport. Record supported profile pairs individually. |
+| TG-077 Adaptive lighting, camera inputs, wide gamut and HDR | Follow the [lighting and camera roadmap](#lighting-and-camera-roadmap). Version the lighting model and each camera adapter independently. Validate scene and display order, metadata and reimport. Keep HDR delivery a separate capability with its own viewing tests. |
 | TG-078 Texture | Freeze the seed/time/coordinate and tile/halo contract. Validate impulse/ramp, random-order and full-frame/tile parity. Record render/plugin and LUT representability separately. |
 | TG-079 Learned reference or local planner | Select a licensed, pinned and runnable adapter. Test output through bounded recipes and compare with the relevant deterministic baseline on the predeclared held-out set. |
 | TG-080 Windows feasibility | Prove portable recipe/bundle replay on the target OS and document the native shell, media, GPU, security and packaging capabilities that still need their own contracts. |
 
-## Out of scope for this planning revision
+## Current implementation boundary
 
-Implementation and application acceptance remain future work. Product scope continues to follow [02_SCOPE_AND_DECISIONS.md](02_SCOPE_AND_DECISIONS.md). [17_CODEX_HANDOFF.md](17_CODEX_HANDOFF.md) records the active stage and exact next evidence.
+The workspace changes preserve the existing fitter versions and SDR media boundary. Optional lighting uses global keys and masked exposure and white balance before the creative grade. Face and person suggestions remain editable drafts. Log and RAW development create separate SDR renditions. Automatic skin detection, automatic logo recognition, HDR, new host wrappers and distribution certification remain separate work. Product scope continues to follow [02_SCOPE_AND_DECISIONS.md](02_SCOPE_AND_DECISIONS.md). [17_CODEX_HANDOFF.md](17_CODEX_HANDOFF.md) records the current build and next evidence.

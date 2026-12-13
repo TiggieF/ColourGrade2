@@ -1,0 +1,17 @@
+#!/bin/bash
+# Use the test-enabled Release build of the Mac app and an isolated library.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+if [ "$#" != 2 ]; then
+    echo "Usage: tools/evaluation/verify-lighting-session CASE.json NEW_OUTPUT_FOLDER" >&2
+    exit 64
+fi
+export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+export MACOSX_DEPLOYMENT_TARGET=14.0
+bin="$(xcrun swift build -c release --show-bin-path)"
+trial="$(mktemp -d "$PWD/.build/lighting-session.XXXXXX")"
+xcrun swiftc -I "$bin/Modules" -I "$bin/CSQLite.build" -I "$bin/TGNativeCore.build" \
+    -lc++ -framework Metal -swift-version 6 -parse-as-library \
+    @"$bin/ThemeGrade.product/Objects.LinkFileList" tools/evaluation/verify_lighting_session.swift \
+    -o "$trial/check"
+"$trial/check" "$1" "$2"

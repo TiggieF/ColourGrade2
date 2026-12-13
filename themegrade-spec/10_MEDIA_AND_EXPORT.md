@@ -45,6 +45,10 @@ The native probe returns an immutable ImportManifest with:
 - Decoder capability/build identifiers and the selected interpretation profile.
 - Recognized technical metadata, warnings and unsupported-feature codes.
 
+The local [camera development experiment](../docs/match-look-stage-plans.md#adaptive-lighting-and-camera-inputs) runs before this admission boundary. It records separate hashes for camera data, development parameters and the approved SDR rendition. The latter becomes the project input. A project bundle containing that input can reproduce the saved grade independently of the camera decoder. For a newly approved camera input, the import manifest also stores a bounded `camera_development` record with original, transform, decoder build and output identities and the technical settings. Bind it to that specific asset, media kind, dimensions and video index. Reject any mismatch before publication. Normal SDR and older imports omit the field. Do not reconstruct it by matching filenames or output hashes. The project includes neither the sensor original nor the technical cube. Keep those separately for redevelopment.
+
+ImageIO can report a default sRGB profile for a JPEG with no colour declaration. Check EXIF colour space or an embedded ICC segment before accepting it as tagged. A pending declaration is specific to the bytes examined, the destination project, the selection and the intended role.
+
 A user declaration of an untagged source profile MUST be explicit and stored with provenance. The app can say “this file lacks colour tags”; it cannot infer a trustworthy camera transform from its appearance. Changing a declaration creates a new interpretation/version and invalidates dependent previews, descriptors, fits and masks when their pixels change.
 
 Inspect orientation and metadata before creating thumbnails. Do not apply a camera LUT automatically because a filename includes “Log.” Do not convert unsupported HDR to SDR by clamping its decoded values into [0,1].

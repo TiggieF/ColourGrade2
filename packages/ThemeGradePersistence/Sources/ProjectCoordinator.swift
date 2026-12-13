@@ -7,6 +7,7 @@ public enum PersistenceCheckpoint: Sendable, Equatable {
     case beforeCommandCommit
     case beforeMigrationCommit
     case afterThemeStep(Int)
+    case beforeVideoPublication
     case afterVideoPublication
     case beforeStillPublication
     case beforeLUTPublication
@@ -31,7 +32,8 @@ public final class ProjectCoordinator {
     let root: URL
     let detachedExportAttempts: Set<UUID>
     let faultInjector: ((PersistenceCheckpoint) throws -> Void)?
-    private let maintenance: LibraryMaintenance
+    let maintenance: LibraryMaintenance
+    private(set) var recoveringLanes: Set<JobLane> = []
 
     public static var databaseSchemaVersion: Int64 { PersistenceSchema.version }
     public static var sqliteVersion: String { String(cString: sqlite3_libversion()) }
@@ -53,10 +55,15 @@ public final class ProjectCoordinator {
             return (database, content, attempts)
         }
         try locked {
+            let live = try maintenance.liveJobLanes()
+            recoveringLanes = Set(JobLane.allCases).subtracting(live)
+            defer { recoveringLanes.removeAll() }
             try recoverManagedCopyRetirements()
-            try recoverNativeFileExports()
-            try recoverFCPXMLReturns()
-            try recoverInterruptedJobs()
+            if !live.contains(.export) {
+                try recoverNativeFileExports()
+                try recoverFCPXMLReturns()
+            }
+            try recoverInterruptedJobs(excluding: live)
         }
     }
 

@@ -85,6 +85,9 @@ struct ProjectBatchReview: View {
         guard let state = video.studio.coordinator else { return }
         do {
             let groups = Dictionary(grouping: targets.filter { selected.contains($0.id) }, by: { $0.clip.id })
+            guard groups.keys.allSatisfy({ video.controlDrafts[$0] == nil }) else {
+                throw ContractError.invalid("Save or discard adjustments in the selected clips before applying this batch.")
+            }
             let updates = try groups.keys.sorted(by: { $0.uuidString < $1.uuidString }).map { clipID in
                 let group = groups[clipID]!
                 let clip = group[0].clip

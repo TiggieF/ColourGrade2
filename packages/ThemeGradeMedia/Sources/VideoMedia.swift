@@ -261,7 +261,8 @@ public enum VideoMedia {
         }
         let extensions = CMFormatDescriptionGetExtensions(format) as? [String: Any]
         let fullRange = extensions?[kCMFormatDescriptionExtension_FullRangeVideo as String] as? Bool ?? false
-        let index = try buildIndex(asset, track: track, mappings: mappings)
+        let index = try await indexReader.read(asset, track: track, mappings: mappings)
+        try Task.checkCancellation()
         let audioTracks = try await asset.loadTracks(withMediaType: .audio)
         let audio: VideoAudioInfo?
         if audioTracks.isEmpty {
@@ -323,6 +324,21 @@ public enum VideoMedia {
         case [0, -1, -1, 0]: return 7
         case [0, -1, 1, 0]: return 8
         default: throw VideoMediaError.unsupported("The video display transform is not supported.")
+        }
+    }
+
+    // AVAssetReader's packet pull blocks while Core Media supplies the next
+    // buffer. Keep concurrent probes from exhausting Swift's cooperative pool.
+    // A serial executor preserves task cancellation during long packet scans.
+    private static let indexReader = IndexReader()
+
+    private actor IndexReader {
+        private let queue = DispatchSerialQueue(label: "ThemeGrade.video-index", qos: .userInitiated)
+        nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
+        func read(_ asset: AVURLAsset, track: AVAssetTrack, mappings: [CMTimeMapping]) throws -> VideoFrameIndex {
+            try Task.checkCancellation()
+            return try VideoMedia.buildIndex(asset, track: track, mappings: mappings)
         }
     }
 
@@ -408,7 +424,10 @@ public enum VideoMedia {
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
             throw VideoMediaError.read("No video track is available.")
         }
-        return try VideoFrameSource(asset: asset, track: track, source: source, startingAt: time, endingAt: end)
+        let admission = try await VideoDecodeAdmission.acquireReader()
+        try Task.checkCancellation()
+        return try VideoFrameSource(asset: asset, track: track, source: source, startingAt: time, endingAt: end,
+                                    admission: admission)
     }
 
     public static func preview(_ rgba: [Float], source: VideoSource, maxEdge: Int = 1280,
@@ -574,9 +593,10 @@ public final class VideoFrameSource {
     let profile: VideoSource
     private let admission: VideoDecodeAdmission
 
-    init(asset: AVURLAsset, track: AVAssetTrack, source: VideoSource, startingAt: CMTime?, endingAt: CMTime?) throws {
+    init(asset: AVURLAsset, track: AVAssetTrack, source: VideoSource, startingAt: CMTime?, endingAt: CMTime?,
+         admission: VideoDecodeAdmission) throws {
         profile = source
-        admission = try VideoDecodeAdmission.acquire()
+        self.admission = admission
         reader = try AVAssetReader(asset: asset)
         if startingAt != nil || endingAt != nil {
             reader.timeRange = CMTimeRange(start: startingAt ?? source.frameIndex.coverage.start,

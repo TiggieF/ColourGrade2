@@ -2,6 +2,7 @@ import Foundation
 import ThemeGradeContracts
 import ThemeGradeMasks
 import ThemeGradePlanning
+import ThemeGradeWorkflows
 import XCTest
 @testable import ThemeGradePersistence
 
@@ -72,9 +73,16 @@ final class TrackedMaskCaptureTests: XCTestCase {
             "frames": .array(rows), "anchors": .array([.object(["sample_index": .number(0), "mask": anchor.reference,
                 "review_event_id": .null])]), "invisible_spans": .array([])
         ])
+        func capture(_ expectation: MaskTrackingExpectation,
+                     receive: (String, Data) throws -> Void) throws -> CapturedTrackedMask {
+            try coordinator.validateTrackingRequest(scope: scope, payload: payload, expectation: expectation)
+            return try worker.runMaskTracking(scope: scope, payload: payload, inputs: inputs) { response, attempt in
+                try coordinator.verifyTrackedMaskResult(response, at: attempt, expectation: expectation,
+                                                       range: XCTUnwrap(scope.sourceRange), receivePlane: receive)
+            }
+        }
         var verifiedPlanes: [String: Data] = [:]
-        let output = try coordinator.captureTrackedMaskChunk(worker: worker, scope: scope, payload: payload,
-            inputs: inputs, expectation: expectation) { digest, bytes in verifiedPlanes[digest] = bytes }
+        let output = try capture(expectation) { digest, bytes in verifiedPlanes[digest] = bytes }
         XCTAssertEqual(output.bundle.samples.map(\.frame), frames)
         XCTAssertEqual(verifiedPlanes[plane.sha256], plane.littleEndianBytes)
         XCTAssertEqual(Set(verifiedPlanes.keys), Set(output.bundle.dependencyDigests))
@@ -86,14 +94,12 @@ final class TrackedMaskCaptureTests: XCTestCase {
 
         let differentRevision = MaskTrackingExpectation(binding: binding, trackID: trackID, revisionID: UUIDv7.make(),
                                                          size: size, featherRadiusPx: 0, frames: frames)
-        XCTAssertThrowsError(try coordinator.captureTrackedMaskChunk(worker: worker, scope: scope, payload: payload,
-            inputs: inputs, expectation: differentRevision) { _, _ in
+        XCTAssertThrowsError(try capture(differentRevision) { _, _ in
                 XCTFail("A mismatched revision reached the native plane consumer.")
             })
         let differentProfile = MaskTrackingExpectation(binding: binding, trackID: trackID, revisionID: revisionID,
             size: size, featherRadiusPx: 0, frames: frames, inputProfile: .sRGB)
-        XCTAssertThrowsError(try coordinator.captureTrackedMaskChunk(worker: worker, scope: scope, payload: payload,
-            inputs: inputs, expectation: differentProfile) { _, _ in
+        XCTAssertThrowsError(try capture(differentProfile) { _, _ in
                 XCTFail("A mismatched native input profile reached the plane consumer.")
             })
         XCTAssertFalse(FileManager.default.fileExists(atPath: attempt.path))
@@ -105,7 +111,7 @@ extension TrackedMaskCaptureTests {
         try withTrackingProject { root, state, worker, projectID, clipID, regionID, priorDigest, range, proxies in
             let original = try state.clip(id: clipID)
             let revisionID = UUIDv7.make()
-            let saved = try state.trackMaskChunk(worker: worker, projectID: projectID, expectedRevision: 3,
+            let saved = try AnalysisWorkflow(state: state, worker: worker).trackMaskChunk(projectID: projectID, expectedRevision: 3,
                 clipID: clipID, regionID: regionID, priorManifestDigest: priorDigest, revisionID: revisionID,
                 sourceRange: range, workingLinearProxies: proxies)
             XCTAssertEqual(saved.revisionID, revisionID)
@@ -158,7 +164,7 @@ extension TrackedMaskCaptureTests {
             let frame = try ManualMaskFrame(clipID: clipID, mappingID: original.mappingID, sourceAssetID: asset.id,
                 sourceMediaDigest: asset.sha256, frameIndexDigest: XCTUnwrap(asset.frameIndexDigest), orientation: 1,
                 orientedWidth: 32, orientedHeight: 24, sampleIndex: 0, pts: range.start)
-            let tracked = try state.trackMaskChunk(worker: worker, projectID: projectID, expectedRevision: 3,
+            let tracked = try AnalysisWorkflow(state: state, worker: worker).trackMaskChunk(projectID: projectID, expectedRevision: 3,
                 clipID: clipID, regionID: regionID, priorManifestDigest: priorDigest, revisionID: UUIDv7.make(),
                 sourceRange: range, workingLinearProxies: proxies)
             let proposal = try XCTUnwrap(state.trackedMasks(projectID: projectID, frame: frame).first)
@@ -200,7 +206,7 @@ extension TrackedMaskCaptureTests {
         func interruptAfterFirstChunk(worker: WorkerClient) async throws -> SavedTrackedMask {
             let revisionID = UUIDv7.make()
             do {
-                _ = try await state.trackMaskRange(worker: worker, projectID: projectID, expectedRevision: 3,
+                _ = try await AnalysisWorkflow(state: state, worker: worker).trackMaskRange(projectID: projectID, expectedRevision: 3,
                     clipID: clipID, regionID: regionID, approvedAnchorDigest: prior, revisionID: revisionID,
                     sourceRange: range, chunkFrameLimit: 3) { frames, _, _ in
                         if frames.lowerBound != 0 { throw CancellationError() }
@@ -235,12 +241,12 @@ extension TrackedMaskCaptureTests {
         XCTAssertEqual(original.sourceRange, upgraded.sourceRange)
         XCTAssertNotEqual(original.revisionID, upgraded.revisionID)
         XCTAssertNotEqual(originalBundle.workerBuildDigest, upgradedBundle.workerBuildDigest)
-        let finished = try await state.trackMaskRange(worker: updatedWorker, projectID: projectID, expectedRevision: 3,
+        let finished = try await AnalysisWorkflow(state: state, worker: updatedWorker).trackMaskRange(projectID: projectID, expectedRevision: 3,
             clipID: clipID, regionID: regionID, approvedAnchorDigest: prior, revisionID: UUIDv7.make(),
             sourceRange: range, chunkFrameLimit: 3) { frames, _, _ in Array(proxies[frames]) }
         XCTAssertEqual(finished.count, 2)
         XCTAssertEqual(finished.first, upgraded)
-        let reused = try await state.trackMaskRange(worker: updatedWorker, projectID: projectID, expectedRevision: 3,
+        let reused = try await AnalysisWorkflow(state: state, worker: updatedWorker).trackMaskRange(projectID: projectID, expectedRevision: 3,
             clipID: clipID, regionID: regionID, approvedAnchorDigest: prior, revisionID: UUIDv7.make(),
             sourceRange: range, chunkFrameLimit: 3) { frames, _, _ in Array(proxies[frames]) }
         XCTAssertEqual(finished.map(\.manifestDigest), reused.map(\.manifestDigest))
@@ -261,7 +267,7 @@ extension TrackedMaskCaptureTests {
         let asset = try state.asset(id: clip.sourceAssetID)
         let source = try state.sourceURL(assetID: asset.id)
         let originalBytes = try Data(contentsOf: source)
-        let chunks = try await state.trackMaskRange(worker: worker, projectID: projectID, expectedRevision: 3,
+        let chunks = try await AnalysisWorkflow(state: state, worker: worker).trackMaskRange(projectID: projectID, expectedRevision: 3,
             clipID: clipID, regionID: regionID, approvedAnchorDigest: priorDigest, revisionID: UUIDv7.make(),
             sourceRange: range, chunkFrameLimit: 3) { frames, _, _ in Array(proxies[frames]) }
         XCTAssertEqual(chunks.count, 2)
@@ -348,7 +354,7 @@ extension TrackedMaskCaptureTests {
         var black = [Float](repeating: 0, count: 32 * 24 * 4)
         for index in stride(from: 3, to: black.count, by: 4) { black[index] = 1 }
         let framesWithOcclusion = proxies.dropLast() + [black.withUnsafeBytes { Data($0) }]
-        let proposed = try await state.trackMaskRange(worker: worker, projectID: projectID, expectedRevision: 3,
+        let proposed = try await AnalysisWorkflow(state: state, worker: worker).trackMaskRange(projectID: projectID, expectedRevision: 3,
             clipID: clipID, regionID: regionID, approvedAnchorDigest: priorDigest, revisionID: UUIDv7.make(),
             sourceRange: range, chunkFrameLimit: 3) { frames, _, _ in Array(framesWithOcclusion[frames]) }
         XCTAssertEqual(proposed.count, 2)
@@ -431,7 +437,7 @@ extension TrackedMaskCaptureTests {
         try withTrackingProject { _, state, worker, projectID, clipID, regionID, priorDigest, range, proxies in
             let revisionID = UUIDv7.make()
             func track(_ id: UUID, _ bytes: [Data]) throws -> SavedTrackedMask {
-                try state.trackMaskChunk(worker: worker, projectID: projectID, expectedRevision: 3, clipID: clipID,
+                try AnalysisWorkflow(state: state, worker: worker).trackMaskChunk(projectID: projectID, expectedRevision: 3, clipID: clipID,
                     regionID: regionID, priorManifestDigest: priorDigest, revisionID: id,
                     sourceRange: range, workingLinearProxies: bytes)
             }
@@ -447,7 +453,7 @@ extension TrackedMaskCaptureTests {
     func testTrackingCanUseTheSameIntervalAfterTheSavedGradeChanges() throws {
         try withTrackingProject { _, state, worker, projectID, clipID, regionID, prior, range, proxies in
             func track(at revision: Int64) throws -> SavedTrackedMask {
-                try state.trackMaskChunk(worker: worker, projectID: projectID, expectedRevision: revision, clipID: clipID,
+                try AnalysisWorkflow(state: state, worker: worker).trackMaskChunk(projectID: projectID, expectedRevision: revision, clipID: clipID,
                     regionID: regionID, priorManifestDigest: prior, revisionID: UUIDv7.make(),
                     sourceRange: range, workingLinearProxies: proxies)
             }
@@ -469,6 +475,44 @@ extension TrackedMaskCaptureTests {
         }
     }
 
+    func testCancelledCaptureAndUnavailableWorkerCannotPublishAndReplayDoesNotNeedWorker() throws {
+        var cancel = true
+        try withTrackingProject(fault: { checkpoint in
+            if cancel && checkpoint == .afterTrackingCapture { throw CancellationError() }
+        }) { root, state, worker, projectID, clipID, regionID, priorDigest, range, proxies in
+            let revisionID = UUIDv7.make()
+            func track(_ client: WorkerClient) throws -> SavedTrackedMask {
+                try AnalysisWorkflow(state: state, worker: client).trackMaskChunk(
+                    projectID: projectID, expectedRevision: 3, clipID: clipID, regionID: regionID,
+                    priorManifestDigest: priorDigest, revisionID: revisionID, sourceRange: range,
+                    workingLinearProxies: proxies)
+            }
+            func proposal() throws -> SavedTrackedMask? {
+                try state.trackedMaskChunk(projectID: projectID, clipID: clipID, regionID: regionID, revisionID: revisionID)
+            }
+            XCTAssertThrowsError(try track(worker)) { XCTAssertTrue($0 is CancellationError) }
+            XCTAssertNil(try proposal())
+            cancel = false
+
+            // A valid source digest admits the job, but no Python runtime can start.
+            let resources = root.appending(path: "NoRuntime")
+            try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+            try FileManager.default.createSymbolicLink(at: resources.appending(path: "Analysis"),
+                                                        withDestinationURL: worker.moduleDirectory)
+            let broken = WorkerClient(root: worker.root, resources: resources)
+            XCTAssertThrowsError(try track(broken)) { error in
+                guard case WorkerError.unavailable = error else { return XCTFail("Unexpected error: \(error)") }
+            }
+            XCTAssertNil(try proposal())
+            let published = try track(worker)
+            XCTAssertEqual(try proposal(), published)
+            let offline = WorkerClient(root: worker.root, resources: root.appending(path: "Missing"))
+            XCTAssertEqual(try track(offline), published)
+            XCTAssertEqual(try state.project(id: projectID).revision, 3)
+            try state.verifyIntegrity()
+        }
+    }
+
     func testTrackingDiscardsVerifiedOutputWhenTheOccurrenceContextChanges() throws {
         var changeContext: (() throws -> Void)?
         try withTrackingProject(fault: { checkpoint in
@@ -479,7 +523,7 @@ extension TrackedMaskCaptureTests {
             }
             defer { changeContext = nil }
             let revisionID = UUIDv7.make()
-            XCTAssertThrowsError(try state.trackMaskChunk(worker: worker, projectID: projectID, expectedRevision: 3,
+            XCTAssertThrowsError(try AnalysisWorkflow(state: state, worker: worker).trackMaskChunk(projectID: projectID, expectedRevision: 3,
                 clipID: clipID, regionID: regionID, priorManifestDigest: priorDigest, revisionID: revisionID,
                 sourceRange: range, workingLinearProxies: proxies))
             XCTAssertEqual(try state.project(id: projectID).revision, 4)
@@ -497,7 +541,7 @@ extension TrackedMaskCaptureTests {
         }) { _, state, worker, projectID, clipID, regionID, priorDigest, range, proxies in
             let revisionID = UUIDv7.make()
             func track() throws -> SavedTrackedMask {
-                try state.trackMaskChunk(worker: worker, projectID: projectID, expectedRevision: 3, clipID: clipID,
+                try AnalysisWorkflow(state: state, worker: worker).trackMaskChunk(projectID: projectID, expectedRevision: 3, clipID: clipID,
                     regionID: regionID, priorManifestDigest: priorDigest, revisionID: revisionID,
                     sourceRange: range, workingLinearProxies: proxies)
             }
@@ -517,7 +561,7 @@ extension TrackedMaskCaptureTests {
         try withTrackingProject { root, state, worker, projectID, clipID, regionID, priorDigest, range, proxies in
             let opaqueBlack = [[Float]](repeating: [0, 0, 0, 1], count: 32 * 24).flatMap { $0 }
             let occluded = opaqueBlack.withUnsafeBytes { Data($0) }
-            let saved = try state.trackMaskChunk(worker: worker, projectID: projectID, expectedRevision: 3,
+            let saved = try AnalysisWorkflow(state: state, worker: worker).trackMaskChunk(projectID: projectID, expectedRevision: 3,
                 clipID: clipID, regionID: regionID, priorManifestDigest: priorDigest, revisionID: UUIDv7.make(),
                 sourceRange: range, workingLinearProxies: [proxies[0], occluded])
             XCTAssertEqual(saved.reviewState, .needsReview)
@@ -535,7 +579,7 @@ extension TrackedMaskCaptureTests {
         try withTrackingProject { root, state, worker, projectID, clipID, regionID, priorDigest, range, proxies in
             var black = [Float](repeating: 0, count: 32 * 24 * 4)
             for index in stride(from: 3, to: black.count, by: 4) { black[index] = 1 }
-            let tracked = try state.trackMaskChunk(worker: worker, projectID: projectID, expectedRevision: 3,
+            let tracked = try AnalysisWorkflow(state: state, worker: worker).trackMaskChunk(projectID: projectID, expectedRevision: 3,
                 clipID: clipID, regionID: regionID, priorManifestDigest: priorDigest, revisionID: UUIDv7.make(),
                 sourceRange: range, workingLinearProxies: [proxies[0], black.withUnsafeBytes { Data($0) }])
             let clip = try state.clip(id: clipID)
@@ -578,7 +622,7 @@ extension TrackedMaskCaptureTests {
             let frame = try ManualMaskFrame(clipID: clipID, mappingID: original.mappingID, sourceAssetID: asset.id,
                 sourceMediaDigest: asset.sha256, frameIndexDigest: XCTUnwrap(asset.frameIndexDigest), orientation: 1,
                 orientedWidth: 32, orientedHeight: 24, sampleIndex: 1, pts: RationalTime(ticks: 23, timescale: 1000))
-            let tracked = try state.trackMaskChunk(worker: worker, projectID: projectID, expectedRevision: 3,
+            let tracked = try AnalysisWorkflow(state: state, worker: worker).trackMaskChunk(projectID: projectID, expectedRevision: 3,
                 clipID: clipID, regionID: regionID, priorManifestDigest: priorDigest, revisionID: UUIDv7.make(),
                 sourceRange: range, workingLinearProxies: proxies)
             let source = try XCTUnwrap(state.trackedMasks(projectID: projectID, frame: frame).first)
@@ -596,7 +640,7 @@ extension TrackedMaskCaptureTests {
             let pending = try XCTUnwrap(state.manualMasks(projectID: projectID, frame: frame).first)
             XCTAssertEqual(pending.id, regionID)
             XCTAssertEqual(pending.reviewState, .proposed)
-            XCTAssertThrowsError(try state.trackMaskChunk(worker: worker, projectID: projectID, expectedRevision: 4,
+            XCTAssertThrowsError(try AnalysisWorkflow(state: state, worker: worker).trackMaskChunk(projectID: projectID, expectedRevision: 4,
                 clipID: clipID, regionID: regionID, priorManifestDigest: pending.manifestDigest, revisionID: UUIDv7.make(),
                 sourceRange: range, workingLinearProxies: proxies, additionalAnchorManifestDigests: [priorDigest]))
             _ = try state.reviewMaskRevision(projectID: projectID, expectedRevision: 4, frame: frame,
@@ -607,7 +651,7 @@ extension TrackedMaskCaptureTests {
                                                  approvedAnchorDigest: approved.manifestDigest)
             XCTAssertEqual(plan.sourceRange, range)
             XCTAssertEqual(plan.additionalAnchorManifestDigests, [priorDigest])
-            let retracked = try state.trackMaskChunk(worker: worker, projectID: projectID, expectedRevision: 4,
+            let retracked = try AnalysisWorkflow(state: state, worker: worker).trackMaskChunk(projectID: projectID, expectedRevision: 4,
                 clipID: clipID, regionID: regionID, priorManifestDigest: approved.manifestDigest, revisionID: UUIDv7.make(),
                 sourceRange: plan.sourceRange, workingLinearProxies: proxies,
                 additionalAnchorManifestDigests: plan.additionalAnchorManifestDigests)
@@ -638,7 +682,7 @@ extension TrackedMaskCaptureTests {
 
     func testTrackingRejectsAnAnchorWithoutNativeReview() throws {
         try withTrackingProject(approved: false) { _, state, worker, projectID, clipID, regionID, priorDigest, range, proxies in
-            XCTAssertThrowsError(try state.trackMaskChunk(worker: worker, projectID: projectID, expectedRevision: 3,
+            XCTAssertThrowsError(try AnalysisWorkflow(state: state, worker: worker).trackMaskChunk(projectID: projectID, expectedRevision: 3,
                 clipID: clipID, regionID: regionID, priorManifestDigest: priorDigest, revisionID: UUIDv7.make(),
                 sourceRange: range, workingLinearProxies: proxies))
         }

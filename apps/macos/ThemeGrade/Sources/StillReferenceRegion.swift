@@ -52,16 +52,22 @@ enum StillReferenceRegionTarget: Sendable {
 
 struct StillReferenceRegionControls: View {
     let studio: Studio
+    var protection = false
     @State private var request: Request?
 
     private enum Action {
-        case matchSource, matchReference, protect
+        case matchSource, matchReference, protect(ProtectionSubject)
+
+        var checksSkin: Bool {
+            if case .protect(.skin) = self { return true }
+            return false
+        }
 
         var title: String {
             switch self {
             case .matchSource: "Source Region"
             case .matchReference: "Reference Region"
-            case .protect: "Region to Protect"
+            case .protect(let subject): "Protect " + subject.rawValue.lowercased()
             }
         }
     }
@@ -80,8 +86,13 @@ struct StillReferenceRegionControls: View {
     }
 
     var body: some View {
-        GroupBox("Reference Regions") {
-            VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 12) {
+            if protection {
+                protectionControls
+            } else {
+                DeskHeader("Match a region", "viewfinder")
+                Text("Mark corresponding areas to adjust only that part of the photo. The full photo match uses the entire frame.")
+                    .font(.callout).foregroundStyle(Desk.muted)
                 HStack {
                     Button(studio.stillSourceRegion == nil ? "Select Source Region…" : "Edit Source Region…") {
                         open(.matchSource, picture: studio.originalImage, initial: studio.stillSourceRegion)
@@ -100,6 +111,24 @@ struct StillReferenceRegionControls: View {
                             .accessibilityLabel("Clear reference region")
                     }
                 }
+                if let source = studio.stillSourceRegion, let target = studio.stillReferenceRegion,
+                   let result = studio.resultImage, let ref = studio.referenceImage {
+                    PreviewSample(image: result, region: source) { current in
+                        PreviewSample(image: ref, region: target) { wanted in
+                            if let current, let wanted {
+                                VStack(alignment: .leading, spacing: 7) {
+                                    DeskCaption("Selected means · sRGB")
+                                    HStack {
+                                        ColourReadout(value: current.mean)
+                                        Image(systemName: "arrow.right").foregroundStyle(Desk.muted)
+                                        ColourReadout(value: wanted.mean)
+                                    }
+                                    Text("Result − ref   " + current.mean.offset(from: wanted.mean)).font(Desk.mono)
+                                }
+                            }
+                        }
+                    }
+                }
                 Button("Match Selected Regions") { studio.fitSelectedStillRegions() }
                     .disabled(studio.stillSourceRegion == nil || studio.stillReferenceRegion == nil
                               || studio.isBusy || studio.draft != nil)
@@ -112,29 +141,54 @@ struct StillReferenceRegionControls: View {
                         Button("Discard") { studio.discardStillRegionFit() }
                     }.disabled(studio.isBusy || studio.draft != nil)
                 }
-                Divider()
-                let locks = studio.recipe?.appearanceLocks ?? []
-                Button("Protect Source Region…") {
-                    open(.protect, picture: studio.originalImage)
-                }.disabled(studio.originalImage == nil || studio.isBusy || studio.draft != nil || locks.count >= 4)
-                ForEach(Array(locks.enumerated()), id: \.element.id) { index, lock in
-                    HStack {
-                        Text("Protected region \(index + 1)")
-                        Spacer()
-                        Button("Unlock") {
-                            do { try studio.removeStillProtection(lock.id) }
-                            catch { studio.error = error.localizedDescription }
-                        }.accessibilityLabel("Unlock protected region \(index + 1)")
-                    }.disabled(studio.isBusy || studio.draft != nil)
-                }
-            }.frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .sheet(item: $request) { request in
             StillReferenceRegionPicker(image: request.picture, title: request.action.title,
-                protecting: request.action == .protect, initial: request.initial) {
+                protecting: protection, initial: request.initial,
+                originalSkin: request.action.checksSkin ? studio.originalImage : nil) {
                 try save($0, request: request)
             }
         }
+    }
+
+    @ViewBuilder private var protectionControls: some View {
+        let locks = studio.recipe?.appearanceLocks ?? []
+        DeskHeader("Protect colours", "shield")
+        Text("Draw a box around skin, a logo or any detail. The whole box keeps its currently saved appearance as you grade.")
+            .font(.callout).foregroundStyle(Desk.muted)
+        ForEach(ProtectionSubject.allCases, id: \.self) { subject in
+            Button {
+                open(.protect(subject), picture: studio.resultImage)
+            } label: {
+                HStack {
+                    Label(subject.rawValue, systemImage: subject.symbol)
+                    Spacer()
+                    Image(systemName: "plus")
+                }
+            }.buttonStyle(DeskButton()).disabled(!studio.canProtectStill)
+        }
+        if !studio.canProtectStill && locks.count < 4 {
+            Text("Return to a saved grade and wait for its preview to finish before adding a lock.")
+                .foregroundStyle(Desk.muted).font(.caption)
+        }
+        Divider()
+        DeskCaption("Saved locks   \(locks.count) / 4")
+        ForEach(Array(locks.enumerated()), id: \.element.id) { index, lock in
+            let label = studio.protectionLabels[lock.id] ?? "Region"
+            HStack {
+                Image(systemName: "lock.fill").foregroundStyle(Desk.accent)
+                Text("\(index + 1) · \(label)")
+                Spacer()
+                Button("Unlock") {
+                    do { try studio.removeStillProtection(lock.id) }
+                    catch { studio.error = error.localizedDescription }
+                }.accessibilityLabel("Unlock \(label) \(index + 1)")
+            }.disabled(studio.isBusy || studio.draft != nil || studio.activeCandidate != nil || studio.pendingStillRegionFit != nil)
+        }
+        Text("All three choices use manual masks. Keep the box tight to avoid freezing neighbouring colours.")
+            .font(.caption).foregroundStyle(Desk.muted)
     }
 
     private func open(_ action: Action, picture: CGImage?, initial: StillReferenceRectangle? = nil) {
@@ -159,11 +213,12 @@ struct StillReferenceRegionControls: View {
                 throw ContractError.invalid("The reference changed. Open the region picker again.")
             }
             studio.setStillReferenceRegion(rectangle, for: .reference)
-        case .protect:
-            guard studio.clip?.workingGradeID == request.workingGradeID else {
+        case .protect(let subject):
+            guard studio.clip?.workingGradeID == request.workingGradeID, studio.canProtectStill,
+                  studio.resultImage === request.picture else {
                 throw ContractError.invalid("The saved treatment changed. Open the region picker again.")
             }
-            try studio.protectStillRegion(rectangle)
+            try studio.protectStillRegion(rectangle, subject: subject)
         }
     }
 }
@@ -172,17 +227,23 @@ struct StillReferenceRegionPicker: View {
     let image: CGImage
     let title: String
     let protecting: Bool
+    let originalSkin: CGImage?
+    private let confirmLabel: String
     let onSave: (StillReferenceRectangle) throws -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var region: StillReferenceRectangle
     @State private var issue: String?
+    @State private var hexTarget = ""
 
     init(image: CGImage, title: String, protecting: Bool, initial: StillReferenceRectangle?,
+         originalSkin: CGImage? = nil, confirmLabel: String? = nil,
          onSave: @escaping (StillReferenceRectangle) throws -> Void) {
         self.image = image
         self.title = title
         self.protecting = protecting
+        self.originalSkin = originalSkin
+        self.confirmLabel = confirmLabel ?? (protecting ? "Protect Region" : "Use Region")
         self.onSave = onSave
         _region = State(initialValue: initial ?? StillReferenceRectangle(250_000, 250_000, 750_000, 750_000))
     }
@@ -205,7 +266,8 @@ struct StillReferenceRegionPicker: View {
                             .position(x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2)
                         if region.isValid {
                             let display = region.displayBounds(in: bounds)
-                            Rectangle().fill(.orange.opacity(0.16)).overlay(Rectangle().strokeBorder(.orange, lineWidth: 2))
+                            Rectangle().strokeBorder(.black, lineWidth: 3)
+                                .overlay(Rectangle().strokeBorder(Desk.accent, lineWidth: 1.5))
                                 .frame(width: display.width, height: display.height)
                                 .position(x: display.midX, y: display.midY)
                         }
@@ -221,6 +283,37 @@ struct StillReferenceRegionPicker: View {
                     .accessibilityHidden(true)
                 }
             }.frame(height: 300)
+            if region.isValid {
+                PreviewSample(image: image, region: region) { measured in
+                    HStack(spacing: 9) {
+                        Text("Mean sRGB").font(.caption)
+                        if let measured { ColourReadout(value: measured.mean) }
+                        if protecting {
+                            Spacer()
+                            TextField("Target #RRGGBB", text: $hexTarget).frame(width: 130)
+                                .accessibilityLabel("Optional sRGB target for comparison only")
+                            if let target = PreviewColour(hex: hexTarget), let measured {
+                                Text(measured.mean.offset(from: target)).font(Desk.mono)
+                            } else if !hexTarget.isEmpty {
+                                Text("Use six hex digits").font(.caption)
+                            }
+                        }
+                    }.frame(height: 24)
+                    if let originalSkin, let measured {
+                        PreviewSample(image: originalSkin, region: region) { baseline in
+                            if let baseline, measured.mean.hasLargeCastShift(from: baseline.mean) {
+                                Label("Skin colour shifted from the original. Check the grade before locking it.",
+                                      systemImage: "exclamationmark.triangle")
+                                    .font(.caption).foregroundStyle(.orange)
+                            }
+                        }
+                    }
+                }
+                if protecting {
+                    Text("The optional target checks the preview only. The lock keeps the saved colours inside the box.")
+                        .font(.caption).foregroundStyle(Desk.muted)
+                }
+            }
             edge("Left edge", at: 0)
             edge("Top edge", at: 1)
             edge("Right edge", at: 2)
@@ -233,11 +326,11 @@ struct StillReferenceRegionPicker: View {
             if let issue { Text(issue).foregroundStyle(.red) }
             HStack {
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                Button(protecting ? "Protect Region" : "Use Region") {
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(confirmLabel) {
                     do { try onSave(region); dismiss() }
                     catch { issue = error.localizedDescription }
-                }.buttonStyle(.borderedProminent)
+                }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                     .disabled(!region.isValid)
             }
         }.padding(16).frame(width: 560)

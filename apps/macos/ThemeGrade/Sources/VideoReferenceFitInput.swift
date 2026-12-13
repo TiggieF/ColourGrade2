@@ -11,6 +11,7 @@ struct VideoReferenceFitInput: Sendable {
     init(sourceBytes: Data, source: StillImage, reference: StillImage, referenceID: UUID,
          recipe: RecipeV1, time: RationalTime, facets: Set<ReferenceFacet>, strength: Double,
          lut: CubeLUT?, version: ReferenceFitVersion) throws {
+        guard lut?.localContrast == nil else { throw LocalContrastRestriction.selectiveMatch }
         let imageFormat = "application/x-themegrade-rgbaf32le"
         let input = WorkerInput(filename: "video-source.rgba", bytes: sourceBytes, mediaType: imageFormat, role: "source")
         let target = WorkerInput(filename: "video-reference.rgba", bytes: reference.floatData, mediaType: imageFormat, role: "reference")

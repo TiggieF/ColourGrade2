@@ -55,7 +55,7 @@ final class ManagedCopyRetirementUpgradeTests: XCTestCase {
         }
     }
 
-    func testSecondCoordinatorCannotRetireCopyHeldByAJobItMarkedInterrupted() throws {
+    func testCoordinatorCannotRetireCopyHeldByAnInterruptedJobAfterRecovery() throws {
         for retryCompleted in [false, true] {
             try withLibrary { _, library, source in
                 let first = try ProjectCoordinator(root: library)
@@ -66,12 +66,16 @@ final class ManagedCopyRetirementUpgradeTests: XCTestCase {
                                                 method: "analysis.probe", input: first.artifact(digest: asset.probeDigest))
                 XCTAssertEqual(try first.jobState(ticket), .running)
 
+                let observer = try ProjectCoordinator(root: library)
+                XCTAssertEqual(try observer.jobState(ticket), .running)
+                XCTAssertThrowsError(try observer.retryJob(ticket))
+                _ = consume first
                 let second = try ProjectCoordinator(root: library)
                 XCTAssertEqual(try second.jobState(ticket), .interrupted)
                 if retryCompleted {
                     let retry = try second.retryJob(ticket)
                     XCTAssertEqual(try second.finishJob(retry), .succeeded)
-                    XCTAssertEqual(try first.jobState(ticket), .interrupted)
+                    XCTAssertEqual(try observer.jobState(ticket), .interrupted)
                 }
                 _ = try second.removeProject(projectID: projectID, expectedRevision: second.project(id: projectID).revision)
                 let candidate = try XCTUnwrap(second.managedCopiesForRetirement(projectID: projectID).first)

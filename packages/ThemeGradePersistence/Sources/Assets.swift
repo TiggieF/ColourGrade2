@@ -3,6 +3,15 @@ import Darwin
 import Foundation
 import ThemeGradeContracts
 
+// The probe, verified bytes and bookmark are inseparable. Only persistence
+// can create this value, off the main actor and before opening a transaction.
+package struct PreparedStillImport: Sendable {
+    package let asset: StillAssetInput
+    fileprivate let digest: String
+    fileprivate let bytes: Data
+    fileprivate let bookmark: Data?
+}
+
 extension ProjectCoordinator {
     func readFile(_ url: URL, maximumBytes: Int64 = 1_073_741_824) throws -> Data {
         guard url.isFileURL else { throw PersistenceError.invalid("Source must be a local file") }
@@ -77,23 +86,27 @@ extension ProjectCoordinator {
     }
 
     public func sourceURL(assetID: UUID) throws -> URL {
-        try locked {
-            let original = try asset(id: assetID)
-            for location in try sourceLocations(assetID) {
-                try Task.checkCancellation()
-                guard let url = try? sourceLocationURL(row: location) else { continue }
-                if location["locator_kind"].string == "managed" {
-                    guard url.lastPathComponent == original.sha256,
-                          (try? store.verifyObject(original.sha256, length: original.byteLength)) != nil else { continue }
-                } else {
-                    guard let actual = try? fingerprintFile(url),
-                          actual.length == original.byteLength, actual.digest == original.sha256 else { continue }
-                }
-                return url
-            }
+        let (original, locations) = try sourceSnapshot(assetID)
+        for location in locations {
             try Task.checkCancellation()
-            throw PersistenceError.missing("Relink \(original.name) to a file matching its original SHA-256")
+            guard let url = try? sourceLocationURL(row: location) else { continue }
+            if location["locator_kind"].string == "managed" {
+                guard url.lastPathComponent == original.sha256,
+                      (try? store.verifyObject(original.sha256, length: original.byteLength)) != nil else { continue }
+            } else {
+                guard let actual = try? fingerprintFile(url),
+                      actual.length == original.byteLength, actual.digest == original.sha256 else { continue }
+            }
+            return url
         }
+        try Task.checkCancellation()
+        throw PersistenceError.missing("Relink \(original.name) to a file matching its original SHA-256")
+    }
+
+    // Only the metadata snapshot needs the library lock. A slow volume must not
+    // block another selection. Each candidate still has to match the frozen bytes.
+    private func sourceSnapshot(_ assetID: UUID) throws -> (AssetRecord, [SQLRow]) {
+        try locked { (try asset(id: assetID), try sourceLocations(assetID)) }
     }
 
     func sourceLocations(_ assetID: UUID) throws -> [SQLRow] {
@@ -113,10 +126,10 @@ extension ProjectCoordinator {
         let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { throw PersistenceError.missing("Source file \(url.lastPathComponent)") }
         defer { close(fd) }
-        return try fingerprintOpenFile(fd)
+        return try Self.fingerprintOpenFile(fd)
     }
 
-    func fingerprintOpenFile(_ fd: Int32) throws -> (digest: String, length: Int64) {
+    static func fingerprintOpenFile(_ fd: Int32) throws -> (digest: String, length: Int64) {
         var before = stat()
         guard fstat(fd, &before) == 0, (before.st_mode & S_IFMT) == S_IFREG else {
             throw PersistenceError.invalid("Expected a regular source file")
@@ -143,30 +156,28 @@ extension ProjectCoordinator {
     }
 
     public func sourceData(assetID: UUID) throws -> Data {
-        try resolvedSource(assetID: assetID).bytes
-    }
-
-    private func resolvedSource(assetID: UUID) throws -> (url: URL, bytes: Data) {
-        try locked {
-            let original = try asset(id: assetID)
-            let locations = try sourceLocations(assetID)
-            for location in locations {
-                guard let url = try? sourceLocationURL(row: location) else { continue }
-                let bytes: Data?
-                if location["locator_kind"].string == "managed" {
-                    bytes = try? store.get(original.sha256, maxBytes: original.byteLength)
-                } else {
-                    bytes = try? readFile(url, maximumBytes: original.byteLength)
-                }
-                if let bytes, bytes.count == original.byteLength, ContentDigest.sha256(bytes) == original.sha256 {
-                    return (url, bytes)
-                }
+        let (original, locations) = try sourceSnapshot(assetID)
+        for location in locations {
+            try Task.checkCancellation()
+            guard let url = try? sourceLocationURL(row: location) else { continue }
+            let bytes: Data?
+            if location["locator_kind"].string == "managed" {
+                bytes = try? store.get(original.sha256, maxBytes: original.byteLength)
+            } else {
+                bytes = try? readFile(url, maximumBytes: original.byteLength)
             }
-            throw PersistenceError.missing("Relink \(original.name) to a file matching its original SHA-256")
+            try Task.checkCancellation()
+            if let bytes, bytes.count == original.byteLength, ContentDigest.sha256(bytes) == original.sha256 {
+                return bytes
+            }
         }
+        throw PersistenceError.missing("Relink \(original.name) to a file matching its original SHA-256")
     }
 
-    private func admitAsset(_ asset: StillAssetInput) throws -> (digest: String, bytes: Data, bookmark: Data?) {
+    package func prepareStillImport(_ asset: StillAssetInput, rendition: Data? = nil) throws -> PreparedStillImport {
+        guard rendition == nil || (asset.managed && asset.development != nil && asset.expectedSourceDigest != nil) else {
+            throw PersistenceError.invalid("A prepared rendition needs managed storage and a verified development record")
+        }
         try Self.validateID(asset.id)
         let (pixels, overflow) = asset.width.multipliedReportingOverflow(by: asset.height)
         guard (1...32_768).contains(asset.width), (1...32_768).contains(asset.height),
@@ -179,18 +190,57 @@ extension ProjectCoordinator {
         if let digest = asset.iccDigest, !ContentStore.isDigest(digest) {
             throw PersistenceError.invalid("Invalid ICC profile digest")
         }
-        let bytes = try readFile(asset.url)
-        guard !bytes.isEmpty else { throw PersistenceError.invalid("Empty source file") }
+        let bytes = try rendition ?? readFile(asset.url)
+        guard !bytes.isEmpty, bytes.count <= 1_073_741_824 else { throw PersistenceError.invalid("Empty or oversized still file") }
         let digest = ContentDigest.sha256(bytes)
         guard asset.expectedSourceDigest.map({ $0 == digest }) ?? true else {
             throw PersistenceError.conflict("Still image changed since its native media probe")
         }
         let bookmark = asset.managed ? nil : try bookmarkForSource(asset.url)
-        return (digest, bytes, bookmark)
+        return PreparedStillImport(asset: asset, digest: digest, bytes: bytes, bookmark: bookmark)
     }
 
-    private func probe(_ asset: StillAssetInput, digest: String, length: Int) -> [String: WireValue] {
-        [
+    // The approved camera interpretation travels with this asset's immutable
+    // import manifest. Two originals can produce identical SDR bytes.
+    static func bindDevelopment(_ data: Data?, to manifest: inout [String: WireValue]) throws {
+        guard let data else { return }
+        guard data.count <= 64 * 1024 else { throw PersistenceError.invalid("Oversized camera record") }
+        let value = try CanonicalJSON.decode(WireValue.self, from: data)
+        let video = manifest["media_kind"]?.stringValue == "video"
+        guard let record = value.objectValue, record["version"]?.intValue == 1,
+              record["outputSHA256"]?.stringValue == manifest["source_sha256"]?.stringValue,
+              record["width"]?.intValue == manifest["width"]?.intValue,
+              record["height"]?.intValue == manifest["height"]?.intValue,
+              record["frameIndexSHA256"]?.stringValue == manifest["frame_index_sha256"]?.stringValue,
+              let original = record["originalSHA256"]?.stringValue, ContentStore.isDigest(original),
+              let transform = record["transform"], let route = transform.objectValue?["route"]?.stringValue,
+              (video ? ["logVideo", "rawVideo", "sdrVideo"] : ["logPhoto", "rawPhoto", "sdrPhoto", "phonePhoto"]).contains(route),
+              record["transformSHA256"]?.stringValue == ContentDigest.sha256(try CanonicalJSON.encode(transform)) else {
+            throw PersistenceError.invalid("The camera record does not match this rendition. Develop it again.")
+        }
+        let fields = transform.objectValue
+        if route == "phonePhoto" {
+            guard fields?["recovery"] == nil, fields?["sensor"] == nil, fields?["cubeSHA256"] == nil,
+                  fields?["fps"] == nil, record["audioChannels"] == nil, record["frames"]?.intValue == 1 else {
+                throw PersistenceError.invalid("The phone photo record must describe a single SDR still.")
+            }
+        }
+        let sdr = route == "sdrVideo" || route == "sdrPhoto"
+        if sdr || fields?["recovery"] != nil {
+            guard let settings = fields?["recovery"]?.objectValue, settings.count == 3,
+                  settings["version"]?.intValue == 1,
+                  let highlights = settings["highlights"]?.intValue, (0...100).contains(highlights),
+                  let shadows = settings["shadows"]?.intValue, (0...100).contains(shadows),
+                  highlights > 0 || shadows > 0,
+                  !sdr || (fields?["sensor"] == nil && fields?["cubeSHA256"] == nil && fields?["fps"] == nil) else {
+                throw PersistenceError.invalid("The camera tone settings are missing or invalid.")
+            }
+        }
+        manifest["camera_development"] = value
+    }
+
+    private func probe(_ asset: StillAssetInput, digest: String, length: Int) throws -> [String: WireValue] {
+        var manifest: [String: WireValue] = [
             "schema_version": "1.0.0",
             "source_sha256": .string(digest),
             "byte_length": .string(String(length)),
@@ -207,6 +257,8 @@ extension ProjectCoordinator {
             "frame_index_sha256": .null,
             "audio": .null
         ]
+        try Self.bindDevelopment(asset.development, to: &manifest)
+        return manifest
     }
 
     private func insertAsset(_ asset: StillAssetInput, probe: [String: WireValue], bytes: Data, digest: String,
@@ -243,14 +295,20 @@ extension ProjectCoordinator {
 
     public func importStill(projectID: UUID, expectedRevision: Int64, asset: StillAssetInput, recipe: RecipeV1,
                             commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
+        try importStill(projectID: projectID, expectedRevision: expectedRevision, prepared: prepareStillImport(asset),
+                        recipe: recipe, commandID: commandID)
+    }
+
+    package func importStill(projectID: UUID, expectedRevision: Int64, prepared admitted: PreparedStillImport,
+                             recipe: RecipeV1, commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
+        let asset = admitted.asset
         try Self.validateID(asset.clipID)
         _ = try recipe.validated()
         guard recipe.sourceAssetID == asset.id, recipe.clipInstanceID == asset.clipID,
               recipe.inputProfileID == asset.profile, recipe.globalOps == .identity, recipe.globalLUT == nil else {
             throw PersistenceError.invalid("Import must bind an identity recipe to the probed source and occurrence")
         }
-        let admitted = try admitAsset(asset)
-        let manifest = probe(asset, digest: admitted.digest, length: admitted.bytes.count)
+        let manifest = try probe(asset, digest: admitted.digest, length: admitted.bytes.count)
         return try mutation(commandID: commandID, type: "ImportAsset", projectID: projectID, expectedRevision: expectedRevision,
                             payload: ["source_asset_id": .uuid(asset.id), "clip_instance_id": .uuid(asset.clipID),
                                       "import_manifest": .object(manifest), "locator": asset.managed ? "managed" : "external_bookmark",
@@ -285,8 +343,14 @@ extension ProjectCoordinator {
 
     public func importReference(projectID: UUID, expectedRevision: Int64, asset: StillAssetInput,
                                 commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
-        let admitted = try admitAsset(asset)
-        let manifest = probe(asset, digest: admitted.digest, length: admitted.bytes.count)
+        try importReference(projectID: projectID, expectedRevision: expectedRevision,
+                            prepared: prepareStillImport(asset), commandID: commandID)
+    }
+
+    package func importReference(projectID: UUID, expectedRevision: Int64, prepared admitted: PreparedStillImport,
+                                 commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
+        let asset = admitted.asset
+        let manifest = try probe(asset, digest: admitted.digest, length: admitted.bytes.count)
         return try mutation(commandID: commandID, type: "ImportReferenceAsset", projectID: projectID,
                             expectedRevision: expectedRevision, payload: ["source_asset_id": .uuid(asset.id),
                                 "import_manifest": .object(manifest), "location": .string(asset.url.absoluteString),

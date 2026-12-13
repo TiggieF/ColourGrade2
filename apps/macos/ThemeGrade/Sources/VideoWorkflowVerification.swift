@@ -347,7 +347,7 @@ enum VideoWorkflowVerification {
               app.clip?.workingGradeID == baseGrade else {
             throw ContractError.invalid("A draft adjustment did not change the preview independently of the saved grade.")
         }
-        video.seek(video.sample)
+        video.discardControlDraft()
         try await waitForPreview(video)
         guard !video.hasDraftControls, try previewDigest(video.image) == basePixels else {
             throw ContractError.invalid("Discarding the draft did not restore the saved pixels.")

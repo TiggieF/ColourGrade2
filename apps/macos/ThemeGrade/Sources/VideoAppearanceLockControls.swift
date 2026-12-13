@@ -24,7 +24,8 @@ struct VideoAppearanceLockControls: View {
                 }
                 ForEach(Array(locks.enumerated()), id: \.element.id) { index, lock in
                     HStack {
-                        Text("Lock \(index + 1) · \(video.appearanceBaselineLabel(lock))")
+                        let name = video.studio.protectionLabels[lock.id] ?? "Lock \(index + 1)"
+                        Text("\(name) · \(video.appearanceBaselineLabel(lock))")
                         Spacer()
                         Button("Unlock") {
                             do { try video.unlockAppearance(lock.id) }

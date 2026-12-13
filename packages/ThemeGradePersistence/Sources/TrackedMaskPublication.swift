@@ -28,7 +28,7 @@ struct CachedTrackingAnchor {
     let shot: RationalRange
 }
 
-private struct TrackedMaskPlan {
+fileprivate struct TrackedMaskPlan {
     let clip: ClipRecord
     let project: ProjectRecord
     let expectation: MaskTrackingExpectation
@@ -41,25 +41,35 @@ private struct TrackedMaskPlan {
     let inputs: [WorkerInput]
 }
 
-extension ProjectCoordinator {
-    /// Tracks one complete source interval using a natively approved, unfeathered manual anchor.
-    /// Proxy bytes are ordered, oriented working-linear RGBA32LE at the anchor's raster size.
-    public func trackMaskChunk(worker: WorkerClient, projectID: UUID, expectedRevision: Int64, clipID: UUID,
-                               regionID: UUID, priorManifestDigest: String, revisionID: UUID,
-                               sourceRange: RationalRange, workingLinearProxies: [Data],
-                               additionalAnchorManifestDigests: [String] = []) throws -> SavedTrackedMask {
-        try trackMaskChunk(worker: worker, projectID: projectID, expectedRevision: expectedRevision, clipID: clipID,
-            regionID: regionID, priorManifestDigest: priorManifestDigest, revisionID: revisionID, sourceRange: sourceRange,
-            workingLinearProxies: workingLinearProxies, additionalAnchorManifestDigests: additionalAnchorManifestDigests,
-            cachedBoundarySampleIndex: nil)
-    }
+// The workflow can dispatch these exact inputs, but cannot construct or
+// change the authority used to verify a response and publish the revision.
+package struct PendingTrackedMask {
+    package let ticket: JobTicket
+    package let scope: WorkerScope
+    package var payload: JSONValue { plan.payload }
+    package var inputs: [WorkerInput] { plan.inputs }
+    package var expectation: MaskTrackingExpectation { plan.expectation }
+    fileprivate let plan: TrackedMaskPlan
+    fileprivate let snapshot: Data
+    fileprivate let workerBuildDigest: String
+    fileprivate let requestDigest: String
+    fileprivate let regionID: UUID
+    fileprivate let priorDigest: String
+}
 
-    func trackMaskChunk(worker: WorkerClient, projectID: UUID, expectedRevision: Int64, clipID: UUID,
-                        regionID: UUID, priorManifestDigest: String, revisionID: UUID,
-                        sourceRange: RationalRange, workingLinearProxies: [Data],
-                        additionalAnchorManifestDigests: [String], cachedBoundarySampleIndex: Int?,
-                        sequenceRange: RationalRange? = nil, sequenceID: UUID? = nil,
-                        expectedWorkerBuildDigest: String? = nil) throws -> SavedTrackedMask {
+package enum TrackingAdmission {
+    case replay(SavedTrackedMask)
+    case pending(PendingTrackedMask)
+}
+
+extension ProjectCoordinator {
+    package func beginTrackedMask(
+        projectID: UUID, expectedRevision: Int64, clipID: UUID, regionID: UUID, priorManifestDigest: String,
+        revisionID: UUID, sourceRange: RationalRange, workingLinearProxies: [Data],
+        additionalAnchorManifestDigests: [String], cachedBoundarySampleIndex: Int?,
+        sequenceRange: RationalRange?, sequenceID: UUID?, expectedWorkerBuildDigest: String?,
+        resolveWorkerDigest: () throws -> String
+    ) throws -> TrackingAdmission {
         try Task.checkCancellation()
         try Self.validateID(revisionID)
         let additionalAnchors = additionalAnchorManifestDigests.sorted()
@@ -106,10 +116,11 @@ extension ProjectCoordinator {
                 let clip = try self.clip(id: clipID)
                 _ = try sourceURL(assetID: clip.sourceAssetID)
             }
-            return saved
+            return .replay(saved)
         }
 
-        let workerBuildDigest = try expectedWorkerBuildDigest ?? worker.sourceImplementationDigest()
+        // Resolve lazily so a saved single chunk replays offline.
+        let workerBuildDigest = try expectedWorkerBuildDigest ?? resolveWorkerDigest()
         let plan = try locked {
             try makeTrackedMaskPlan(projectID: projectID, expectedRevision: expectedRevision, clipID: clipID,
                                     regionID: regionID, priorDigest: priorManifestDigest, revisionID: revisionID,
@@ -133,46 +144,49 @@ extension ProjectCoordinator {
             }
         }
 
-        do {
-            let scope = WorkerScope(jobID: ticket.jobID, attemptID: ticket.attemptID, contextID: ticket.jobID,
-                projectID: projectID, revision: expectedRevision, sourceAssetID: plan.clip.sourceAssetID,
-                sourceDigest: plan.expectation.binding.sourceMediaDigest, clipInstanceID: clipID,
-                mappingID: plan.clip.mappingID, gradeID: plan.clip.workingGradeID, themeID: plan.project.themeID,
-                themeVersionID: plan.project.themeVersionID, sourceRange: sourceRange)
-            let output = try captureTrackedMaskChunk(worker: worker, scope: scope, payload: plan.payload,
-                inputs: plan.inputs, expectation: plan.expectation) { digest, bytes in
-                // The native verifier supplies each plane. Install the bytes without publishing SQLite references.
-                try locked {
-                    try requireNoPendingCopyRetirement(digest)
-                    guard try store.put(bytes) == digest else { throw MaskBundleError.planeDigestMismatch }
-                }
-            }
-            guard output.bundle.workerBuildDigest == workerBuildDigest else {
-                throw PersistenceError.conflict("The tracker build changed during tracking.")
-            }
-            try checkTrackedAnchors(output.bundle, against: plan.anchors)
-            if let cached = plan.cachedAnchor {
-                try checkCachedTracker(output.bundle, against: cached.bundle)
-            }
-            try faultInjector?(.afterTrackingCapture)
-            try Task.checkCancellation()
-            let sourceIsCurrent = (try? sourceURL(assetID: plan.clip.sourceAssetID)) != nil
-            guard let saved = try publishTrackedMask(output, ticket: ticket, plan: plan, snapshot: snapshot,
-                                                    sourceIsCurrent: sourceIsCurrent,
-                                                    requestDigest: requestDigest, regionID: regionID,
-                                                    priorDigest: priorManifestDigest) else {
-                if try jobState(ticket) == .cancelled { throw CancellationError() }
-                throw PersistenceError.conflict("Tracking context changed before publication.")
-            }
-            return saved
-        } catch is CancellationError {
-            _ = try cancelJob(ticket)
-            _ = try finishJob(ticket)
-            throw CancellationError()
-        } catch {
-            _ = try finishJob(ticket, error: "Mask tracking failed")
-            throw error
+        let scope = WorkerScope(jobID: ticket.jobID, attemptID: ticket.attemptID, contextID: ticket.jobID,
+            projectID: projectID, revision: expectedRevision, sourceAssetID: plan.clip.sourceAssetID,
+            sourceDigest: plan.expectation.binding.sourceMediaDigest, clipInstanceID: clipID,
+            mappingID: plan.clip.mappingID, gradeID: plan.clip.workingGradeID, themeID: plan.project.themeID,
+            themeVersionID: plan.project.themeVersionID, sourceRange: sourceRange)
+        return .pending(PendingTrackedMask(ticket: ticket, scope: scope, plan: plan, snapshot: snapshot,
+            workerBuildDigest: workerBuildDigest, requestDigest: requestDigest,
+            regionID: regionID, priorDigest: priorManifestDigest))
+    }
+
+    /// Consume the response while the dispatching worker still owns its staging directory.
+    /// No proposal is visible until all planes, context and the job snapshot pass verification.
+    package func completeTrackedMask(_ pending: PendingTrackedMask, response: JSONValue, at attempt: URL) throws -> SavedTrackedMask {
+        let plan = pending.plan
+        let ticket = pending.ticket
+        guard attempt.lastPathComponent == ticket.attemptID.uuidString.lowercased(),
+              attempt.deletingLastPathComponent().lastPathComponent == ticket.jobID.uuidString.lowercased() else {
+            throw PersistenceError.conflict("Tracking output belongs to another attempt.")
         }
+        let output = try verifyTrackedMaskResult(response, at: attempt, expectation: plan.expectation,
+                                                 range: plan.sourceRange) { digest, bytes in
+            try locked {
+                try requireNoPendingCopyRetirement(digest)
+                guard try store.put(bytes) == digest else { throw MaskBundleError.planeDigestMismatch }
+            }
+        }
+        guard output.bundle.workerBuildDigest == pending.workerBuildDigest else {
+            throw PersistenceError.conflict("The tracker build changed during tracking.")
+        }
+        try checkTrackedAnchors(output.bundle, against: plan.anchors)
+        if let cached = plan.cachedAnchor {
+            try checkCachedTracker(output.bundle, against: cached.bundle)
+        }
+        try faultInjector?(.afterTrackingCapture)
+        try Task.checkCancellation()
+        let sourceIsCurrent = (try? sourceURL(assetID: plan.clip.sourceAssetID)) != nil
+        guard let saved = try publishTrackedMask(output, ticket: ticket, plan: plan, snapshot: pending.snapshot,
+                                                sourceIsCurrent: sourceIsCurrent, requestDigest: pending.requestDigest,
+                                                regionID: pending.regionID, priorDigest: pending.priorDigest) else {
+            if try jobState(ticket) == .cancelled { throw CancellationError() }
+            throw PersistenceError.conflict("Tracking context changed before publication.")
+        }
+        return saved
     }
 
     /// Reads the proposal and native job provenance for this exact occurrence.

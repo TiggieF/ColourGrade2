@@ -79,7 +79,8 @@ extension VideoStudio {
                                                                 provenance: ReferenceFitVersion.enhanced.rawValue)
             guard let gradeID = receipt.candidateGrades[candidateID] else { throw WorkerError.protocolFailure }
             onReady(VideoReferenceMatch(project: project, clip: clip, gradeID: gradeID, label: "Match for \(selected.label)",
-                                        sourceDigest: source.sha256, reviewSample: frame.sampleIndex))
+                                        sourceDigest: source.sha256, reviewSample: frame.sampleIndex,
+                                        referenceID: reference.id))
             model.status = "Regional reference match ready. Apply to save it."
         }
     }

@@ -100,13 +100,45 @@ def write_presentations(review, roster, study_id, partition, conditions, cases):
     return presentations
 
 
+def check_source_split(audit):
+    # A held-out source can leak through a development reference (or vice versa)
+    # even if creator labels differ. Common reference-only anchors are allowed.
+    cases = audit["pairs"] + audit.get("unavailable_cases", [])
+    inputs = defaultdict(set)
+    for row in cases:
+        for key in ("source_sha256", "reference_sha256"):
+            if digest := row.get(key):
+                inputs[digest].add(row["partition"])
+        if frame := row.get("reference_sample", {}).get("frame_sha256"):
+            inputs[frame].add(row["partition"])
+    for row in cases:
+        if digest := row.get("source_sha256"):
+            require(len(inputs[digest]) <= 1,
+                    f'{row["task_id"]}: source bytes recur across partitions as a source or reference.')
+
+
+def outside_assignment(destination):
+    require(not any((parent / "assignment.json").is_file() for parent in destination.resolve().parents),
+            "Keep private files and other assignments outside the participant's folder.")
+
+
 def pack_review(manifest, destination, partition, roster=None):
     require(partition in {"development", "held_out"}, "Choose a review partition.")
+    outside_assignment(destination)
     with TemporaryDirectory(prefix=".match-look-", dir=destination.parent) as temporary:
         stage = Path(temporary) / "study"
         prepare(manifest, stage)
         audit, _ = read_json(stage / "private-audit.json")
         sheet, _ = read_json(stage / "comparison-sheet.json")
+        check_source_split(audit)
+        scopes = {}
+        for medium, rule in audit["conditions"].items():
+            scope = rule.get("preference_scope", "medium")
+            require(scope in ("medium", "per_route"), f"{medium}: choose medium or per_route preference scope.")
+            if scope == "per_route":
+                require("preference_analysis" in rule, f"{medium}: per_route requires a preference analysis plan.")
+            scopes[medium] = scope
+        audit["preference_scopes"] = scopes
         by_pair = {row["pair_id"]: row for row in audit["pairs"] if row["partition"] == partition}
         unavailable = [row for row in audit["unavailable_cases"] if row["partition"] == partition]
         require(by_pair or unavailable, f"No enrolled cases in the {partition} partition.")
@@ -181,6 +213,7 @@ def checked_review(study):
         require(sha256(json_bytes(plan)).hexdigest() == digest_field(review, "private_plan_sha256"),
                 "Private analysis plan or candidate mapping changed after the review was packed.")
     else:
+        require("preference_scopes" not in audit, "Preference scopes require a version 2 pack.")
         require(all("preference_analysis" not in rule for rule in audit["conditions"].values()),
                 "Preference analysis must be frozen in a version 2 review pack.")
         require(not audit.get("unavailable_cases")
@@ -188,6 +221,7 @@ def checked_review(study):
                 "Enrollment and technical exclusions must be frozen in a version 2 review pack.")
         require(not any("editable_starter" in candidate for row in audit["pairs"] for candidate in row["candidate_key"].values()),
                 "Editable starter assignments must be frozen in a version 2 review pack.")
+    check_source_split(audit)
     private = {row["pair_id"]: row for row in audit["pairs"] if row["partition"] == review["partition"]}
     pairs = {row["pair_id"]: row for row in review["pairs"]}
     require(len(pairs) == len(review["pairs"]) and pairs.keys() == private.keys(), "Review pack has different pairs.")
@@ -210,6 +244,62 @@ def seconds(value):
     return type(value) in (int, float) and 0 <= value < math.inf
 
 
+def reviewer_assignment(presentation, commitment, private, kind, nonce):
+    """Project only one signed-off order, using local filenames for the assigned sides."""
+    digest, _, document = presentation
+    trials = []
+    for index, row in enumerate(document["trials"], 1):
+        case = private[row["pair_id"]]
+        hashes = {"source": case["source_sha256"], "reference": case["reference_sample"]["frame_sha256"],
+                  **{side: case["candidate_key"][row[side]]["export_sha256"] for side in SIDES}}
+        media = {role: {"path": f"media/{index:04}/{role}{Path(row['files'][role]).suffix}", "sha256": expected}
+                 for role, expected in hashes.items()}
+        trial = {key: row[key] for key in ("pair_id", *SIDES, "source_kind", "reference_kind", "reference_time", "brief")}
+        trial["display_conditions"] = document["conditions"][row["source_kind"]]["display_conditions"]
+        trials.append({**trial, "media": media})
+    body = {"version": 1, "study_id": document["study_id"], "participant_id": document["participant_id"],
+            "data_kind": kind, "presentation_sha256": digest, "review_sha256": commitment, "trials": trials}
+    # Changing rehearsal to human and rehashing the file must not authorize a real submission.
+    require(isinstance(nonce, str) and len(nonce) == 64, "Invalid reviewer authorization key.")
+    signature = hmac_digest(bytes.fromhex(nonce), b"reviewer-v1\0" + json_bytes(body), "sha256").hex()
+    return {**body, "authorization": signature}
+
+
+def prepare_reviewer(study, participant, destination, rehearsal=False):
+    outside_assignment(destination)
+    require(not destination.resolve().is_relative_to(study.resolve()),
+            "Place a participant's folder outside the private study.")
+    audit, _, review, commitment, private, pairs = checked_review(study)
+    presentations = verified_presentations(study, audit, review, pairs)
+    require(presentations and participant in presentations, "Choose a pseudonym from the frozen reviewer roster.")
+    require(pairs, "No complete pairs to present.")
+    presentation = presentations[participant]
+    assignment = reviewer_assignment(presentation, commitment, private, "synthetic" if rehearsal else "human",
+                                     audit.get("review_nonce"))
+    with TemporaryDirectory(prefix=".match-look-reviewer-", dir=destination.parent) as temporary:
+        stage = Path(temporary) / "reviewer"
+        for trial, row in zip(assignment["trials"], presentation[2]["trials"], strict=True):
+            for role, item in trial["media"].items():
+                path = stage / item["path"]
+                path.parent.mkdir(parents=True, exist_ok=True)
+                copy_verified(study / "review" / row["files"][role], path, item["sha256"])
+        (stage / "assignment.json").write_bytes(json_bytes(assignment))
+        publish_directory(stage, destination)
+
+
+def check_viewing(item, medium, path):
+    playback = item.get("playback_seconds", {})
+    require(item.get("viewing_confirmed") is True and isinstance(playback, dict),
+            f"{path}: confirm the display and viewing conditions.")
+    if medium == "video":
+        require(playback.keys() == {"source", *SIDES} and
+                all(seconds(value) and value > 0 for value in playback.values()) and
+                sum(playback.values()) <= item["active_seconds"] + 0.25,
+                f"{path}: full normal-speed playback is missing or incompatible with the active time.")
+    else:
+        require(not playback, f"{path}: unexpected playback for a photo.")
+
+
 def first_pass_digest(response):
     items = [{key: value for key, value in item.items() if key != "follow_up"} for item in response["observations"]]
     return sha256(json_bytes({**response, "observations": items})).hexdigest()
@@ -226,7 +316,7 @@ def starter_receipt(nonce, commitment, first_pass, participant, pair_id, candida
 
 
 def read_observations(paths, study_id, commitment, pairs, private, conditions, presentations, nonce=None,
-                      first_pass_only=False):
+                      first_pass_only=False, skips=None):
     records, file_digests, seen = [], [], set()
     kinds = set()
     methods = {version: method for method, version in VERSIONS.items()}
@@ -247,6 +337,17 @@ def read_observations(paths, study_id, commitment, pairs, private, conditions, p
         items = response.get("observations")
         require(isinstance(items, list) and all(isinstance(item, dict) for item in items),
                 f"{path}: observations must be a list of objects.")
+        viewer = "viewer_assignment_sha256" in response
+        if viewer:
+            require(assignment is not None, f"{path}: a viewer response needs a frozen roster.")
+            expected = reviewer_assignment(assignment, commitment, private, kind, nonce)
+            require(response["viewer_assignment_sha256"] == sha256(json_bytes(expected)).hexdigest(),
+                    f"{path}: response belongs to a different viewer assignment.")
+            require([row.get("pair_id") for row in items] == [trial["pair_id"] for trial in expected["trials"]],
+                    f"{path}: submit the complete assigned trial order, including skips.")
+        else:
+            require(all(not ({"viewing_confirmed", "playback_seconds", "skip_reason"} & row.keys()) for row in items),
+                    f"{path}: viewer records require an assignment digest.")
         first_pass = first_pass_digest(response)
         for item in items:
             pair_id = text_field(item, "pair_id")
@@ -262,11 +363,21 @@ def read_observations(paths, study_id, commitment, pairs, private, conditions, p
             if choice is None:
                 require(all(item.get(key) is None for key in ("active_seconds", "left_usable", "right_usable", "follow_up")),
                         f"{path}: fill in the choice for the partially recorded {pair_id}.")
+                if viewer:
+                    reason = item.get("skip_reason")
+                    require(reason in ("media_unavailable", "display_conditions", "declined") and
+                            item.get("viewing_confirmed") is None and item.get("playback_seconds") is None,
+                            f"{path}: record a skip reason without any viewing results.")
+                    if skips is not None:
+                        skips[pair_id].append(reason)
                 continue
             require(isinstance(choice, str) and choice in OUTCOMES and seconds(item.get("active_seconds")) and
                     all(type(item.get(side + "_usable")) is bool for side in SIDES),
                     f"{path}: invalid preference, time or usability for {pair_id}.")
             medium = pairs[pair_id]["source_kind"]
+            if viewer:
+                require(item.get("skip_reason") is None, f"{path}: a skipped pair cannot have a choice.")
+                check_viewing(item, medium, path)
             if follow_up is not None:
                 require(isinstance(follow_up, dict), f"{path}: invalid follow-up for {pair_id}.")
                 picked = text_field(follow_up, "candidate_id")
@@ -281,7 +392,7 @@ def read_observations(paths, study_id, commitment, pairs, private, conditions, p
                             f"{path}: editable follow-up is not bound to the frozen first pass and starter for {pair_id}.")
                 follow_up = {"method": methods[candidates[picked]["fitter"]], "status": follow_up["status"],
                              "elapsed_seconds": elapsed, "revisions": revisions}
-            records.append({"pair_id": pair_id, "participant": participant, "medium": medium,
+            records.append({"pair_id": pair_id, "participant": participant, "medium": medium, "viewer": viewer,
                             "choice": choice, "active_seconds": item["active_seconds"], "follow_up": follow_up,
                             "method": {side: methods[candidates[order[side]]["fitter"]] for side in SIDES},
                             "usable": {side: item[side + "_usable"] for side in SIDES}})
@@ -375,17 +486,19 @@ def verified_presentations(study, audit, review, pairs):
                 f"Frozen presentation changed for {participant}.")
         order = {trial["pair_id"]: {side: trial[side] for side in SIDES} for trial in document["trials"]}
         require(order.keys() == pairs.keys(), f"Frozen presentation has different pairs for {participant}.")
-        presentations[participant] = digest, order
+        presentations[participant] = digest, order, document
     return presentations
 
 
 def prepare_follow_up(study, response_path, pair_id, candidate_id, destination):
+    outside_assignment(destination)
     audit, _, review, commitment, private, pairs = checked_review(study)
     require(not destination.resolve().is_relative_to((study / "review").resolve()),
             "Keep editable follow-up artifacts outside the first-pass review folder.")
     presentations = verified_presentations(study, audit, review, pairs)
     rows, file_digests, kind = read_observations([response_path], audit["study_id"], commitment, pairs, private,
-                                                 audit["conditions"], presentations, first_pass_only=True)
+                                                 audit["conditions"], presentations, nonce=audit.get("review_nonce"),
+                                                 first_pass_only=True)
     require(kind == "human" or review["partition"] == "development",
             "An editable held-out follow-up requires a human first-pass response.")
     row = next((item for item in rows if item["pair_id"] == pair_id), None)
@@ -410,14 +523,50 @@ def prepare_follow_up(study, response_path, pair_id, candidate_id, destination):
         publish_directory(stage, destination)
 
 
+def summarize_route(source, reference, rows, pairs, private, unavailable, audit, held_out_human, skips):
+    rule = audit["conditions"][source]
+    prospective = audit.get("preference_scopes", {}).get(source) == "per_route"
+    pair_ids = {key for key, pair in pairs.items()
+                if pair["source_kind"] == source and pair["reference_kind"] == reference}
+    observations = [row for row in rows if row["pair_id"] in pair_ids]
+    failed = [row for row in unavailable if row["source_kind"] == source and row["reference_kind"] == reference]
+    result = summarize_medium(observations, pair_ids, private, rule, audit["holdout_unit"],
+                              held_out_human and prospective, failed)
+    confirmed = sum(row["viewer"] for row in observations)
+    skipped = Counter(reason for key in sorted(pair_ids) for reason in skips[key])
+    result.update(source_kind=source, reference_kind=reference, prespecified=prospective,
+                  identical_exports=sum(private[key].get("identical_exports", False) for key in pair_ids),
+                  viewer_confirmations=confirmed, viewer_skips=dict(skipped))
+
+    # A preference interval never establishes protection, replay, timing or delivery quality.
+    reasons = []
+    if not (held_out_human and observations):
+        reasons.append("no_held_out_human_observations")
+    if not prospective:
+        reasons.append("no_route_plan")
+    if result["technical_coverage"]["status"] not in ("complete", "within_limit"):
+        reasons.append("insufficient_technical_coverage")
+    if result.get("preference_analysis", {}).get("preference_criterion") != "met":
+        reasons.append("preference_not_established")
+    if confirmed < len(observations):
+        reasons.append("check_viewing_records")
+    result["decision"] = "retain_baseline" if reasons else "pending_independent_review"
+    result["reasons"] = reasons
+    result["requires_independent_review"] = ["usability", "protection", "replay", "export"]
+    if source == "video":
+        result["requires_independent_review"] += ["timing", "full_clip_quality"]
+    return result
+
+
 def score_review(study, paths):
     audit, audit_digest, review, commitment, private, pairs = checked_review(study)
     conditions = audit["conditions"]
     unavailable = [row for row in audit.get("unavailable_cases", []) if row["partition"] == review["partition"]]
     presentations = verified_presentations(study, audit, review, pairs)
+    skips = defaultdict(list)
     if paths:
         rows, digests, kind = read_observations(paths, audit["study_id"], commitment, pairs, private, conditions,
-                                               presentations, nonce=audit.get("review_nonce"))
+                                               presentations, nonce=audit.get("review_nonce"), skips=skips)
     else:
         require(not pairs and unavailable, "Response files are required for a study with reviewable pairs.")
         rows, digests, kind = [], [], None
@@ -425,13 +574,21 @@ def score_review(study, paths):
     for row in rows:
         by_kind[row["medium"]].append(row)
     held_out_human = bool(rows) and kind == "human" and review["partition"] == "held_out"
-    media = {medium: summarize_medium(by_kind[medium], {key for key, pair in pairs.items() if pair["source_kind"] == medium},
-                                     private, conditions[medium], audit["holdout_unit"], held_out_human,
-                                     [row for row in unavailable if row["source_kind"] == medium])
-             for medium in MEDIA}
+    media, routes = {}, {}
+    for medium in MEDIA:
+        scope = audit.get("preference_scopes", {}).get(medium, "medium")
+        ids = {key for key, pair in pairs.items() if pair["source_kind"] == medium}
+        media[medium] = summarize_medium(by_kind[medium], ids, private, conditions[medium], audit["holdout_unit"],
+                                         held_out_human and scope == "medium",
+                                         [row for row in unavailable if row["source_kind"] == medium])
+        media[medium]["preference_scope"] = scope
+        for reference in MEDIA:
+            routes[f"{medium}_with_{reference}"] = summarize_route(
+                medium, reference, by_kind[medium], pairs, private, unavailable, audit, held_out_human, skips)
     acceptance = "unmeasured"
     if held_out_human:
-        if any(result["technical_coverage"]["status"] in ("missing_limit", "above_limit") for result in media.values()):
+        if any(result["technical_coverage"]["status"] in ("missing_limit", "above_limit")
+               for result in [*media.values(), *(row for row in routes.values() if row["prespecified"])]):
             acceptance = "pending_technical_coverage"
         elif any("preference_analysis" in rule for rule in conditions.values()):
             acceptance = "pending_customer_acceptance"
@@ -441,7 +598,7 @@ def score_review(study, paths):
             "private_audit_sha256": audit_digest, "response_sha256": digests, "partition": review["partition"],
             "data_kind": kind, "observation_count": len(rows), "evaluation_build": audit.get("evaluation_build"),
             "acceptance": acceptance, "counterbalanced_roster_size": len(presentations) if presentations is not None else None,
-            "unavailable_cases": unavailable, "media": media}
+            "unavailable_cases": unavailable, "media": media, "routes": routes}
 
 
 def main():
@@ -452,6 +609,11 @@ def main():
     pack.add_argument("--partition", choices=("development", "held_out"), required=True)
     pack.add_argument("--out", type=Path, required=True, help="new study output directory")
     pack.add_argument("--roster", type=Path, help="freeze counterbalanced trial orders using a seed and participant pseudonyms")
+    reviewer = modes.add_parser("prepare-reviewer", help="copy only one reviewer's blinded order and exact assets")
+    reviewer.add_argument("study", type=Path)
+    reviewer.add_argument("--participant-id", required=True)
+    reviewer.add_argument("--out", type=Path, required=True, help="new reviewer folder outside the study")
+    reviewer.add_argument("--rehearsal", action="store_true", help="bind this assignment to synthetic responses")
     follow_up = modes.add_parser("prepare-follow-up", help="deliver one editable candidate after verifying the first pass")
     follow_up.add_argument("study", type=Path)
     follow_up.add_argument("first_pass", type=Path)
@@ -469,15 +631,21 @@ def main():
             if not count:
                 details = "No cases are ready for review. Score enrollment without response files."
             elif args.roster:
-                details = "Use the shared media and each reviewer's assigned presentation."
+                details = "Run prepare-reviewer for each assigned pseudonym."
             else:
                 details = "Share only the review folder."
             print(f"Prepared {count} blinded pairs. {details}")
+        elif args.command == "prepare-reviewer":
+            prepare_reviewer(args.study.resolve(strict=True), args.participant_id, args.out.resolve(), args.rehearsal)
+            print("Prepared one blinded assignment. Open assignment.json with the local Match Look reviewer.")
         elif args.command == "prepare-follow-up":
             prepare_follow_up(args.study.resolve(strict=True), args.first_pass, args.pair_id, args.candidate_id,
                               args.out.resolve())
             print("Prepared the assigned editable starter and its receipt.")
         else:
+            outside_assignment(args.out)
+            require(not args.out.resolve().is_relative_to((args.study / "review").resolve()),
+                    "Keep the private report outside the blinded review folder.")
             report = score_review(args.study.resolve(strict=True), args.responses)
             with args.out.open("xb") as output:
                 output.write(json_bytes(report))

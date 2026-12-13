@@ -20,6 +20,20 @@ extension ColorRenderer {
     public func exportCube(
         recipe: RecipeV1, lut: CubeLUT? = nil, inputProfile: ColorProfile? = nil, globalOnly: Bool = false
     ) throws -> CubeExport {
+        // A probe grid has no spatial meaning. Explicit global-only requests
+        // sample the same vertices with the neighbourhood pass removed.
+        if let reference = recipe.globalLUT, let lut, lut.localContrast != nil {
+            guard reference.sha256 == lut.digest, reference.size == lut.size else {
+                throw ContractError.invalid("The pinned LUT artifact is unavailable.")
+            }
+            guard globalOnly || reference.strength == 0 else {
+                throw ContractError.unsupported("A .cube cannot carry local contrast. Export a rendered photo or movie, or remove local contrast first.")
+            }
+            let plain = try lut.withLocalContrast(nil)
+            var global = recipe
+            global.globalLUT = try plain.reference(strength: reference.strength)
+            return try exportCube(recipe: global, lut: plain, inputProfile: inputProfile, globalOnly: globalOnly)
+        }
         let hasLocalOrTimeState = !recipe.globalKeyframes.isEmpty || !recipe.localLayers.isEmpty ||
             !recipe.appearanceLocks.isEmpty
         guard !hasLocalOrTimeState || globalOnly else {

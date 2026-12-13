@@ -1,4 +1,5 @@
 #include "core_internal.hpp"
+#include "detail_contrast.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -257,13 +258,16 @@ public:
                     continue;
                 }
                 checkWorking(rgb);
+                const auto applyLayers = [&](size_t begin, size_t end) {
+                    if (begin == end) return;
+                    const double sourceX = (static_cast<double>(frame.sourceX + x) + 0.5) / input.width;
+                    const double sourceY = (static_cast<double>(frame.sourceY + y) + 0.5) / input.height;
+                    for (size_t i = begin; i < end; ++i) preparedLayers[i].apply(rgb, sourceX, sourceY);
+                };
+                applyLayers(0, frame.lightingCount);
                 operations.run(rgb);
                 applyLUT(recipe, rgb, diagnostics);
-                if (!preparedLayers.empty()) {
-                    double sourceX = (static_cast<double>(frame.sourceX + x) + 0.5) / input.width;
-                    double sourceY = (static_cast<double>(frame.sourceY + y) + 0.5) / input.height;
-                    for (const auto &layer : preparedLayers) layer.apply(rgb, sourceX, sourceY);
-                }
+                applyLayers(frame.lightingCount, preparedLayers.size());
                 if (!locks.empty()) {
                     const auto lock = tg_appearance_lock_pixel(locks, input, frame.sourceX + x, frame.sourceY + y);
                     if (lock.baseline) {
@@ -588,10 +592,19 @@ void validateLockOverlap(std::span<const TGResolvedAppearanceLock> locks, const 
 
 void renderFrame(TGEngine *engine, const TGCompiledRecipe *recipe, const TGFrameView *input,
                  TGFrameView *output, const TGRenderRequest *request, const TGResolvedLocalLayersV1 *local,
-                 const TGResolvedAppearanceLocksV1 *appearance) {
+                 const TGResolvedAppearanceLocksV1 *appearance, uint32_t lightingCount = 0) {
     require(engine && recipe && input && output && request, TG_E_SCHEMA, "Missing render argument");
     TGPreparedFrame frame = prepareFrame(*recipe, *input, *output, *request, appearance != nullptr);
     auto layers = prepareLocalLayers(local, *request, *output);
+    require(lightingCount <= layers.size(), TG_E_SCHEMA, "Invalid lighting layer count");
+    for (uint32_t i = 0; i < lightingCount; ++i) {
+        const auto &ops = layers[i].ops;
+        const TGOps identity{};
+        require(ops.contrast == 1 && ops.saturation == 1 && ops.curve == identity.curve &&
+                ops.shadow == identity.shadow && ops.highlight == identity.highlight,
+                TG_E_SCHEMA, "Lighting layers accept only exposure and balance");
+    }
+    frame.lightingCount = lightingCount;
     if (appearance) tg_check_cancelled(*request);
     auto locks = prepareAppearanceLocks(appearance, *request, *input, *output);
     validateLockOverlap(locks, *input, *request);
@@ -603,7 +616,29 @@ void renderFrame(TGEngine *engine, const TGCompiledRecipe *recipe, const TGFrame
     TGRenderDiagnostics diagnostics{};
     diagnostics.struct_size = sizeof(diagnostics);
     diagnostics.pixel_count = frame.width * frame.height;
-    engine->backend->render(*recipe, *input, *output, *request, frame, layers, locks, diagnostics);
+    if (recipe->detail.struct_size && recipe->lutStrength > 0) {
+        require(frame.width == input->width && frame.height == input->height, TG_E_OUT_OF_SCOPE,
+                "Local contrast requires a complete source frame");
+        // First render global colour to the caller's scratch/output buffer.
+        // Keep out-of-range values for local layers and for baseline analysis.
+        auto global = frame;
+        global.outputProfile = TG_PROFILE_LINEAR;
+        global.preClamp = true;
+        const std::span<const TGResolvedLocalLayer> ordered(layers);
+        engine->backend->render(*recipe, *input, *output, *request, global,
+                                ordered.first(lightingCount), {}, diagnostics);
+        tg_detail::apply(*output, *request, *recipe);
+
+        // Final compositing is pointwise. This private CPU pass reads each RGBA
+        // before writing that same pixel. User buffers still cannot alias.
+        diagnostics.negative_channels = diagnostics.above_one_channels = diagnostics.pixels_clipped = 0;
+        frame.inputProfile = TG_PROFILE_LINEAR;
+        frame.lightingCount = 0;
+        CPUBackend().render(TGCompiledRecipe{}, *output, *output, *request, frame,
+                            ordered.subspan(lightingCount), locks, diagnostics);
+    } else {
+        engine->backend->render(*recipe, *input, *output, *request, frame, layers, locks, diagnostics);
+    }
     if (request->diagnostics) {
         diagnosticBytes = std::min(diagnosticBytes, sizeof(TGRenderDiagnostics));
         diagnostics.struct_size = static_cast<uint32_t>(diagnosticBytes);
@@ -671,8 +706,15 @@ extern "C" int tg_recipe_compile(TGEngine *engine, const uint8_t *json, size_t l
 extern "C" int tg_recipe_bind_lut(const TGCompiledRecipe *recipe, const char *manifest_sha256,
                                   const float *rgb_vertices, size_t value_count,
                                   TGCompiledRecipe **out_recipe, TGError *error) {
+    return tg_recipe_bind_lut_detail_v1(recipe, manifest_sha256, rgb_vertices, value_count, nullptr, out_recipe, error);
+}
+
+extern "C" int tg_recipe_bind_lut_detail_v1(const TGCompiledRecipe *recipe, const char *manifest_sha256,
+                                            const float *rgb_vertices, size_t value_count,
+                                            const TGDetailContrastV1 *detail, TGCompiledRecipe **out_recipe, TGError *error) {
     if (out_recipe) *out_recipe = nullptr;
     return checkABI(error, [&] {
+        require(!detail || tg_detail::valid(*detail), TG_E_SCHEMA, "Invalid local contrast parameters");
         require(recipe && manifest_sha256 && rgb_vertices && out_recipe && recipe->lutSize,
                 TG_E_SCHEMA, "Invalid LUT bind arguments");
         size_t n = recipe->lutSize;
@@ -685,6 +727,8 @@ extern "C" int tg_recipe_bind_lut(const TGCompiledRecipe *recipe, const char *ma
         }
         auto bound = std::make_unique<TGCompiledRecipe>(*recipe);
         bound->lut.assign(rgb_vertices, rgb_vertices + value_count);
+        const bool active = detail && (detail->shadows || detail->midtones || detail->highlights);
+        bound->detail = active ? *detail : TGDetailContrastV1{};
         *out_recipe = bound.release();
     });
 }
@@ -715,6 +759,17 @@ extern "C" int tg_render_with_appearance_locks_v1(TGEngine *engine, const TGComp
     return checkABI(error, [&] {
         require(appearance_locks, TG_E_SCHEMA, "Missing resolved appearance locks");
         renderFrame(engine, recipe, input, output, request, local_layers, appearance_locks);
+    });
+}
+
+extern "C" int tg_render_with_lighting_v1(TGEngine *engine, const TGCompiledRecipe *recipe,
+                                           const TGFrameView *input, TGFrameView *output,
+                                           const TGRenderRequest *request, const TGResolvedLocalLayersV1 *local_layers,
+                                           uint32_t lighting_count, const TGResolvedAppearanceLocksV1 *appearance_locks,
+                                           TGError *error) {
+    return checkABI(error, [&] {
+        require(local_layers && lighting_count > 0, TG_E_SCHEMA, "Missing resolved lighting layers");
+        renderFrame(engine, recipe, input, output, request, local_layers, appearance_locks, lighting_count);
     });
 }
 

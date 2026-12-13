@@ -261,6 +261,17 @@ extension ProjectCoordinator {
         }
     }
 
+    /// Resolve a named lock without loading the mask pixels or looking at a newer revision.
+    public func regionLabel(clipID: UUID, lock: AppearanceLockV1) throws -> String? {
+        try locked {
+            let row = try db.query("""
+                SELECT g.label FROM regions g JOIN mask_revisions r ON r.mask_track_id=g.mask_track_id
+                WHERE g.clip_instance_id=? AND g.mask_track_id=? AND r.manifest_sha256=?
+                """, [.uuid(clipID), .uuid(lock.maskTrackID), .text(lock.maskRevisionDigest)]).first
+            return try row?.text("label")
+        }
+    }
+
     public func manualMasks(projectID: UUID, frame: ManualMaskFrame) throws -> [SavedManualMask] {
         try locked {
             let asset = try validatedMaskOccurrence(projectID: projectID, frame: frame)

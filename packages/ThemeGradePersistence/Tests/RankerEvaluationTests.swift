@@ -1,6 +1,7 @@
 import Foundation
 import ThemeGradeContracts
 import ThemeGradePlanning
+import ThemeGradeWorkflows
 @testable import ThemeGradePersistence
 import XCTest
 
@@ -44,9 +45,9 @@ final class RankerEvaluationTests: XCTestCase {
             ]))
             let worker = WorkerClient(root: root.appendingPathComponent("worker-staging"),
                                       resources: URL(fileURLWithPath: path))
-            let completion = try coordinator.evaluateRankerFixture(
+            let completion = try AnalysisWorkflow(state: coordinator, worker: worker).evaluateRankerFixture(
                 themeID: theme.id, expectedVersionID: version, manifest: manifest,
-                trainingGroups: [], validationGroups: [], worker: worker)
+                trainingGroups: [], validationGroups: [])
             let record = try XCTUnwrap(completion.record)
             let report = try CanonicalJSON.decode(JSONValue.self, from: coordinator.artifact(digest: record.reportDigest))
             XCTAssertEqual(completion.state, .succeeded)
@@ -54,6 +55,30 @@ final class RankerEvaluationTests: XCTestCase {
             XCTAssertEqual(report["activation_eligible"], .bool(false))
             XCTAssertEqual(report["failures"], .array([.string("INSUFFICIENT_EVIDENCE"),
                 .string("PROTECTED_FIXTURES_MISSING"), .string("SYNTHETIC_EVIDENCE")]))
+        }
+    }
+
+    func testUnavailableWorkerReleasesLaneAndCancelledAttemptCannotEnterRegistry() throws {
+        try withLibrary { root, coordinator in
+            let theme = try coordinator.createTheme(name: "Cancellation")
+            let version = try XCTUnwrap(theme.currentVersionID)
+            let manifest = Data("{}".utf8)
+            let worker = WorkerClient(root: root.appending(path: "staging"), resources: root.appending(path: "Missing"))
+            XCTAssertThrowsError(try AnalysisWorkflow(state: coordinator, worker: worker).evaluateRankerFixture(
+                themeID: theme.id, expectedVersionID: version, manifest: manifest, trainingGroups: [], validationGroups: []
+            )) { error in
+                guard case WorkerError.unavailable = error else { return XCTFail("Unexpected error: \(error)") }
+            }
+            let pending = try coordinator.beginRankerFixtureEvaluation(themeID: theme.id,
+                expectedVersionID: version, manifest: manifest, trainingGroups: [], validationGroups: [])
+            XCTAssertEqual(try coordinator.cancelJob(pending.ticket), .cancelRequested)
+            let completion = try coordinator.completeRankerFixtureEvaluation(
+                pending, result: result(pending, status: "rejected"))
+            XCTAssertEqual(completion.state, .cancelled)
+            XCTAssertNil(completion.record)
+            XCTAssertTrue(try coordinator.rankerEvaluations(themeID: theme.id).isEmpty)
+            XCTAssertEqual(try coordinator.theme(id: theme.id).currentVersionID, version)
+            try coordinator.verifyIntegrity()
         }
     }
 

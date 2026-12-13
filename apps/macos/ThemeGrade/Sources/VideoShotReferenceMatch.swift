@@ -100,6 +100,7 @@ extension VideoStudio {
         let facets = studio.facets
         let strength = studio.strength
         let lut = try studio.lut(for: recipe)
+        guard lut?.localContrast == nil else { throw LocalContrastRestriction.selectiveMatch }
         let requests = selected.map { index in
             JSONValue.object(["shot": .number(Double(index)),
                               "sample_indices": .array(ReferenceShotSamples.representatives(in: current.shots[index])
@@ -179,7 +180,8 @@ extension VideoStudio {
                 provenance: ReferenceFitVersion.enhanced.rawValue, referenceFacetsByCandidate: [proposed.id: facets])
             guard let gradeID = receipt.candidateGrades[proposed.id] else { throw WorkerError.protocolFailure }
             onReady(VideoReferenceMatch(project: project, clip: clip, gradeID: gradeID, label: summary,
-                                        sourceDigest: source.sha256, reviewSample: reviewSample))
+                                        sourceDigest: source.sha256, reviewSample: reviewSample,
+                                        referenceID: selection.referenceID))
             model.status = summary + ". Review the match before applying it."
         }
     }

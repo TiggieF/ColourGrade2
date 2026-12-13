@@ -54,6 +54,7 @@ struct SQLRow {
 
 final class SQLiteConnection {
     let handle: OpaquePointer
+    private var commitActions: [() -> Void] = []
     private var transient: sqlite3_destructor_type { unsafeBitCast(-1, to: sqlite3_destructor_type.self) }
 
     init(url: URL, readOnly: Bool = false) throws {
@@ -156,11 +157,19 @@ final class SQLiteConnection {
         }
     }
 
+    /// Match the lifetime of in-memory resources to the durable transaction.
+    func afterCommit(_ action: @escaping () -> Void) {
+        precondition(sqlite3_get_autocommit(handle) == 0)
+        commitActions.append(action)
+    }
+
     func transaction<T>(_ body: () throws -> T) throws -> T {
         try script("BEGIN IMMEDIATE")
+        defer { commitActions.removeAll() }
         do {
             let result = try body()
             try script("COMMIT")
+            for action in commitActions { action() }
             return result
         } catch {
             try? script("ROLLBACK")

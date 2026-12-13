@@ -10,6 +10,15 @@ import UniformTypeIdentifiers
 
 typealias AnalysisRunner = @Sendable (WorkerScope, JSONValue, [WorkerInput]) throws -> JSONValue
 
+enum LocalContrastRestriction {
+    static let selectiveMatch = ContractError.unsupported(
+        "Selective matching can’t evaluate local contrast. In Match, choose Remove local contrast, then try again."
+    )
+    static let cubeExport = ContractError.unsupported(
+        "A .cube file can’t store local contrast. In Match, choose Remove local contrast, then export again."
+    )
+}
+
 enum ReferenceFitVersion: String, Sendable {
     case baseline = "deterministic_reference_fit_v1"
     case enhanced = "deterministic_reference_fit_v2"
@@ -52,17 +61,8 @@ extension Studio {
     func saveReferenceOptions() throws {
         guard let project, let coordinator, let primaryReference else { return }
         do {
-            let inputs = try selectedReferences.map { reference in
-                let primary = reference.id == primaryReference.id
-                return ReferenceInput(id: reference.id, sourceAssetID: reference.sourceAssetID,
-                                      imagePNG: try coordinator.artifact(digest: reference.imageDigest),
-                                      width: reference.width, height: reference.height,
-                                      facets: primary ? facets.map(\.rawValue).sorted() : reference.facets,
-                                      strength: primary ? strength : reference.strength,
-                                      sampleIndex: reference.sampleIndex)
-            }
-            _ = try coordinator.setReferenceSelection(projectID: project.id, expectedRevision: project.revision,
-                                                       references: inputs)
+            let inputs = try savedReferenceInputs(project: project, state: coordinator, updating: primaryReference.id)
+            try saveReferenceSelection(inputs, appending: false, project: project, state: coordinator)
             try refreshSavedReference()
         } catch {
             facets = Set(primaryReference.facets.compactMap(ReferenceFacet.init(rawValue:)))
@@ -102,30 +102,36 @@ extension Studio {
         }
     }
 
-    var canFitStillReference: Bool { photo != nil && draft == nil && !isBusy }
+    var canFitStillReference: Bool { photo != nil && draft == nil && pendingStillRegionFit == nil && !isBusy }
 
-    func fitSelectedReference(version: ReferenceFitVersion = .baseline) {
+    func fitSelectedReference(version: ReferenceFitVersion = .baseline, alternatives: Bool = false,
+                              run: AnalysisRunner? = nil) {
         guard let reference, let primaryReference else { return }
-        fitReference(reference, id: primaryReference.id, label: "Reference match", version: version)
+        fitReference(reference, id: primaryReference.id, label: "Reference match", version: version,
+                     alternatives: alternatives, run: run)
     }
 
-    func fitApprovedExample(_ example: ApprovedExampleRecord) {
+    func fitApprovedExample(_ example: ApprovedExampleRecord, run: AnalysisRunner? = nil) {
         guard let project else { return }
         perform {
             guard try $0.approvedExamples(projectID: project.id).contains(example) else {
                 throw ContractError.invalid("Choose an approved example from the pinned theme version.")
             }
             let grade = try StillMedia.open($0.artifact(digest: example.resultPreviewDigest))
-            fitReference(grade, id: example.id, label: "Adapt approved look")
+            fitReference(grade, id: example.id, label: "Adapt approved look", version: .baseline,
+                         example: example, run: run)
         }
     }
 
     private func fitReference(_ target: StillImage, id: UUID, label: String,
-                              version requested: ReferenceFitVersion = .baseline) {
+                              version requested: ReferenceFitVersion, example: ApprovedExampleRecord? = nil,
+                              alternatives: Bool = false, run: AnalysisRunner?) {
         guard canFitStillReference, let recipe, let image = preview, worker != nil else { return }
         let allowed = facets
         let version: ReferenceFitVersion = allowed.contains(.shadowColour) || recipe.hasSpatialEdits ? .enhanced : requested
         perform { state in
+            let lookup = try lut(for: recipe)
+            guard lookup?.localContrast == nil else { throw LocalContrastRestriction.selectiveMatch }
             let current = try refreshScope()
             let range = try state.clipSourceRange(clipID: current.clipInstanceID)
             let time = range.start
@@ -139,7 +145,7 @@ extension Studio {
             let encoded = try CanonicalJSON.encode(prepared.recipe)
             var inputs = [source, reference]
             var globalLUT: JSONValue = .null
-            if let lookup = try lut(for: recipe) {
+            if let lookup {
                 let vertices = WorkerInput(filename: "lut.rgb", bytes: lookup.canonicalVertices,
                                            mediaType: "application/x-themegrade-lut-rgbf32le", role: "source")
                 inputs.append(vertices)
@@ -159,9 +165,22 @@ extension Studio {
                 "global_lut_vertices": globalLUT
             ]
             if version == .enhanced { fields["fit_version"] = .string(version.rawValue) }
+            if alternatives {
+                let request = StrengthPreview(scope: current, fields: fields, inputs: inputs, base: recipe,
+                                              allowed: allowed, version: version, run: run)
+                previewStrengths(request, remaining: MatchIntensity.allCases[...], fitted: [])
+                return
+            }
             launchWorker(method: "reference.fit", scope: current, payload: .object(fields), inputs: inputs,
-                         status: "Matching reference…") { [weak self] output, state, _ in
+                         status: "Matching reference…", run: run) { [weak self] output, state, scope in
                 guard let self else { return }
+                var examplePreview: CGImage?
+                if let example {
+                    guard try state.approvedExamples(projectID: scope.projectID).contains(example) else {
+                        throw ContractError.invalid("This example is no longer approved for the pinned theme.")
+                    }
+                    examplePreview = try StillMedia.displayImage(target.rgba, width: target.width, height: target.height)
+                }
                 var fitted = recipe
                 fitted.globalOps = try version.candidate(from: output)
                 try self.assertValidFacets(base: recipe.globalOps, fit: fitted.globalOps, allowed: allowed)
@@ -169,7 +188,49 @@ extension Studio {
                 let fit = ProposedGrade(recipe: fitted, label: label)
                 let current = ProposedGrade(recipe: recipe, label: "Current treatment")
                 try self.prepareStillComparison([fit, current], provenance: version.rawValue, state: state,
-                                                referenceFacetsByCandidate: [fit.id: allowed])
+                                                referenceFacetsByCandidate: [fit.id: allowed], exampleImage: examplePreview)
+            }
+        }
+    }
+
+    private struct StrengthPreview {
+        let scope: WorkerScope
+        let fields: [String: JSONValue]
+        let inputs: [WorkerInput]
+        let base: RecipeV1
+        let allowed: Set<ReferenceFacet>
+        let version: ReferenceFitVersion
+        let run: AnalysisRunner?
+    }
+
+    /// Submit each strength against one frozen source and base recipe. Publish
+    /// only after the complete run, so cancellation cannot create a partial set.
+    private func previewStrengths(_ request: StrengthPreview, remaining: ArraySlice<MatchIntensity>,
+                                  fitted: [ProposedGrade]) {
+        guard let option = remaining.first else { return }
+        var fields = request.fields
+        fields["options"] = .object([
+            "allowed_facets": .array(request.allowed.map(\.rawValue).sorted().map(JSONValue.string)),
+            "strength": .number(option.strength)
+        ])
+        launchWorker(method: "reference.fit", scope: request.scope, payload: .object(fields), inputs: request.inputs,
+                     status: "Matching \(option.rawValue.lowercased()) look…", run: request.run) { [weak self] output, state, _ in
+            guard let self, self.canFitStillReference, self.recipe == request.base else { return }
+            var result = request.base
+            result.globalOps = try request.version.candidate(from: output)
+            try self.assertValidFacets(base: request.base.globalOps, fit: result.globalOps, allowed: request.allowed)
+            var options = fitted
+            if result != request.base && !options.contains(where: { $0.recipe == result }) {
+                options.append(ProposedGrade(recipe: result, label: "\(option.rawValue) \(option.strength.formatted(.percent))"))
+            }
+            if remaining.count > 1 {
+                self.previewStrengths(request, remaining: remaining.dropFirst(), fitted: options)
+            } else if options.isEmpty {
+                self.status = request.version.noChangeMessage(for: output)
+            } else {
+                let facets = Dictionary(uniqueKeysWithValues: options.map { ($0.id, request.allowed) })
+                try self.prepareStillComparison(options, provenance: request.version.rawValue, state: state,
+                                                referenceFacetsByCandidate: facets, previewOnly: true)
             }
         }
     }
@@ -190,7 +251,7 @@ extension Studio {
     }
 
     func rememberWorking() {
-        guard let sample = preview, let recipe, let renderer, let clip else { return }
+        guard canReviewStillGrade, !isBusy, let sample = preview, let recipe, let renderer, let clip else { return }
         perform { _ in
             let scope = try refreshScope()
             let source = try StillMedia.encode(sample.rgba, width: sample.width, height: sample.height, preset: .png)
@@ -237,11 +298,13 @@ extension Studio {
         perform { approvedOutcomes = try $0.approvedOutcomeDetails(themeID: project.themeID, versionID: project.themeVersionID) }
     }
 
-    func suggestExamples() {
-        guard let sample = preview, let project else { return }
+    func suggestExamples(previewClosest: Bool = false, run: AnalysisRunner? = nil) {
+        guard let sample = preview, let project, !isBusy, !previewClosest || canFitStillReference else { return }
         perform { state in
+            if previewClosest && hasLocalContrast { throw LocalContrastRestriction.selectiveMatch }
             let scope = try refreshScope()
             let eligible = try state.approvedExamples(projectID: project.id)
+            relevantOutcomeIDs = []
             guard !eligible.isEmpty else { status = "This theme has no approved examples."; return }
             let input = Self.workerImage("source.rgba", sample, role: "source")
             let descriptor = JSONValue.object(["image": input.image(width: sample.width, height: sample.height, profile: .sRGB)])
@@ -262,7 +325,7 @@ extension Studio {
                 return
             }
             launchWorker(method: "analysis.describe", scope: scope, payload: descriptor, inputs: [input],
-                         status: "Finding theme examples…") { [weak self] result, _, bound in
+                         status: "Finding theme examples…", run: run) { [weak self] result, _, bound in
                 guard let self, let query = result["descriptor"] else { throw WorkerError.protocolFailure }
                 let payload = JSONValue.object(["query_descriptor": query, "examples": .array(examples),
                                                 "selected_example_id": .null])
@@ -271,11 +334,18 @@ extension Studio {
                     clipInstanceID: bound.clipInstanceID, mappingID: bound.mappingID, gradeID: bound.gradeID,
                     themeID: bound.themeID, themeVersionID: bound.themeVersionID)
                 self.launchWorker(method: "analysis.retrieve", scope: next, payload: payload, inputs: [],
-                                  status: "Ranking approved examples…") { [weak self] ranked, _, _ in
+                                  status: "Ranking approved examples…", run: run) { [weak self] ranked, state, frozen in
                     guard let self, let matches = ranked["examples"]?.arrayValue else { throw WorkerError.protocolFailure }
                     let ids = matches.compactMap { $0["approved_example_id"]?.stringValue.flatMap(UUID.init(uuidString:)) }
+                    let sent = Set(examples.compactMap { $0["approved_example_id"]?.stringValue.flatMap(UUID.init(uuidString:)) })
+                    let current = try state.approvedExamples(projectID: frozen.projectID)
+                    guard ids.count == matches.count, Set(ids).count == ids.count, Set(ids).isSubset(of: sent),
+                          Set(ids).isSubset(of: Set(current.map(\.id))) else { throw WorkerError.protocolFailure }
                     self.relevantOutcomeIDs = ids
                     self.status = ids.isEmpty ? "No eligible approved examples." : "\(ids.count) relevant theme examples"
+                    if previewClosest, let id = ids.first, let selected = current.first(where: { $0.id == id }) {
+                        self.fitApprovedExample(selected, run: run)
+                    }
                 }
             }
         }
@@ -353,12 +423,11 @@ extension Studio {
         perform { state in
             try Self.requireUnusedExportDestination(target)
             // Freeze the immutable recipe, source binding, dimensions and encoder choices at enqueue.
-            let data = try state.sourceData(assetID: asset.id)
-            let source = try StillMedia.open(data, declareSRGB: true)
+            let library = SourceLibrary(state)
             let lookup = try lut(for: recipe)
             var outputBinding = OutputBinding(preset: preset.rawValue, outputProfile: .sRGB, mediaKind: "still",
-                container: preset == .png ? "png" : "jpeg", contentWidth: source.width, contentHeight: source.height,
-                encodedWidth: source.width, encodedHeight: source.height, alphaPolicy: preset == .png ? "preserve" : "opaque",
+                container: preset == .png ? "png" : "jpeg", contentWidth: asset.width, contentHeight: asset.height,
+                encodedWidth: asset.width, encodedHeight: asset.height, alphaPolicy: preset == .png ? "preserve" : "opaque",
                 background: background, imageQuality: preset == .jpeg ? 0.95 : nil, video: .null, audio: .null, frameRate: .null,
                 platform: .object(["bit_depth": .number(preset == .png ? 16 : 8)]))
             let token = UUIDv7.make()
@@ -371,6 +440,8 @@ extension Studio {
             let job = try state.beginStillExport(projectID: project.id, expectedRevision: project.revision,
                                                   snapshot: export.snapshot, destination: target, destinationToken: token)
             try launchNativeStillExport(state: state, ticket: job, target: target, beforePublication: beforePublication) { staged in
+                let source = try library.readStill(asset)
+                try Task.checkCancellation()
                 let output = try StillGradeFramePlan.render(source, recipe: recipe, lut: lookup, renderer: renderer,
                                                             plan: localPlan)
                 try Task.checkCancellation()
@@ -387,6 +458,7 @@ extension Studio {
     func exportLUT() {
         guard let recipe, renderer != nil else { return }
         do {
+            if hasLocalContrast && recipe.globalLUT?.strength != 0 { throw LocalContrastRestriction.cubeExport }
             try NativeCapabilities.requireExport(preset: "lut_cube_global")
         } catch {
             self.error = error.localizedDescription
@@ -413,6 +485,7 @@ extension Studio {
                 encodedWidth: nil, encodedHeight: nil, alphaPolicy: "opaque", background: nil,
                 imageQuality: nil, video: .null, audio: .null, frameRate: .null, platform: .object([:]))
             let lookup = try lut(for: recipe)
+            if lookup?.localContrast != nil && recipe.globalLUT?.strength != 0 { throw LocalContrastRestriction.cubeExport }
             let token = UUIDv7.make()
             let snapshot = try NativeExportSnapshot.freeze(state: state, project: project, clip: clip, asset: asset,
                                                            recipe: recipe, output: binding, destinationToken: token)
@@ -447,9 +520,11 @@ extension Studio {
             _ = try? state.failStillExport(ticket, reason: error.localizedDescription)
             throw error
         }
-        runNativeExport(ticket: ticket, target: target, staged: staged, beforePublication: beforePublication,
-                        prepare: prepare, publish: { digest in
-            try state.completeStillExport(ticket, outputSHA256: digest)
+        runNativeExport(ticket: ticket, target: target, staged: staged, beforePublication: beforePublication, prepare: { url in
+            let digest = try prepare(url)
+            return try VerifiedExportFile(staged: url, expectedSHA256: digest)
+        }, publish: { verified in
+            try state.completeStillExport(ticket, verified: verified)
         }, fail: { issue in
             try state.failStillExport(ticket, reason: issue.localizedDescription)
         })
@@ -478,34 +553,30 @@ extension Studio {
         prepare: @escaping @Sendable (URL) throws -> Prepared, publish: @escaping (Prepared) throws -> Void,
         fail: @escaping (Error) throws -> JobState
     ) {
-        cancelAnalysis()
-        operationID = ticket.jobID
-        activeJob = ticket
-        status = "Exporting…"
         let work = Task.detached(priority: .userInitiated) { try prepare(staged) }
-        currentOperation = Task { [weak self] in
+        let task = Task { [weak self] in
             defer {
-                if self?.operationID == ticket.jobID {
-                    self?.currentOperation = nil
-                    self?.operationID = nil
-                    self?.activeJob = nil
-                }
+                if self?.nativeExport?.ticket == ticket { self?.nativeExport = nil }
             }
+            let outcome: JobState?
             do {
                 let prepared = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
                 try Task.checkCancellation()
                 try beforePublication?(staged)
                 try Task.checkCancellation()
                 try publish(prepared)
-                self?.status = "Exported " + target.lastPathComponent
+                outcome = .succeeded
             } catch {
-                if (try? fail(error)) == .succeeded {
-                    self?.status = "Exported " + target.lastPathComponent
-                } else if !(error is CancellationError) {
+                outcome = try? fail(error)
+                if self?.nativeExport?.ticket == ticket, outcome != .succeeded, outcome != .cancelled {
                     self?.error = error.localizedDescription
                 }
             }
+            guard let self, self.nativeExport?.ticket == ticket, self.analysis == nil else { return }
+            if outcome == .succeeded { self.status = "Exported " + target.lastPathComponent }
+            if outcome == .cancelled { self.status = "Export cancelled" }
         }
+        nativeExport = RunningJob(ticket: ticket, task: task)
     }
 
     func launchWorker(
@@ -523,44 +594,35 @@ extension Studio {
                 sourceDigest: scope.sourceDigest, clipInstanceID: scope.clipInstanceID, mappingID: scope.mappingID,
                 gradeID: scope.gradeID, themeID: scope.themeID, themeVersionID: scope.themeVersionID,
                 sourceRange: scope.sourceRange)
-            operationID = ticket.jobID
-            activeJob = ticket
             self.status = status
             let background = Task.detached(priority: .userInitiated) {
                 if let run { return try run(frozen, payload, inputs) }
                 return try worker.run(method: method, scope: frozen, payload: payload, inputs: inputs)
             }
-            currentOperation = Task { [weak self] in
+            let task = Task { [weak self] in
                 do {
                     let result = try await withTaskCancellationHandler {
                         try await background.value
                     } onCancel: { background.cancel() }
-                    guard let self, self.operationID == ticket.jobID, !Task.isCancelled else {
+                    guard let self, self.analysis?.ticket == ticket, !Task.isCancelled else {
                         _ = try? state.cancelJob(ticket)
                         _ = try? state.finishJob(ticket)
                         return
                     }
                     try self.assertCurrent(frozen)
-                    guard try state.finishJob(ticket, output: CanonicalJSON.encode(result)) == .succeeded else {
-                        self.currentOperation = nil
-                        self.operationID = nil
-                        self.activeJob = nil
-                        return
-                    }
-                    self.currentOperation = nil
-                    self.operationID = nil
-                    self.activeJob = nil
-                    try completion(result, state, frozen)
+                    let outcome = try state.finishJob(ticket, output: CanonicalJSON.encode(result))
+                    self.analysis = nil
+                    guard outcome == .succeeded else { return }
+                    do { try completion(result, state, frozen) }
+                    catch { self.error = error.localizedDescription }
                 } catch {
-                    guard let self else { return }
                     _ = try? state.finishJob(ticket, error: error.localizedDescription)
-                    guard self.operationID == ticket.jobID || self.operationID == nil else { return }
-                    self.currentOperation = nil
-                    self.operationID = nil
-                    self.activeJob = nil
+                    guard let self, self.analysis?.ticket == ticket else { return }
+                    self.analysis = nil
                     if !(error is CancellationError) { self.error = error.localizedDescription }
                 }
             }
+            analysis = RunningJob(ticket: ticket, task: task)
         } catch { self.error = error.localizedDescription }
     }
 

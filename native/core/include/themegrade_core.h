@@ -150,6 +150,20 @@ int tg_recipe_bind_lut(const TGCompiledRecipe *recipe, const char *manifest_sha2
                        const float *rgb_vertices, size_t value_count,
                        TGCompiledRecipe **out_recipe, TGError *error);
 
+/* Opt-in, full-frame local contrast following a calibrated LUT. The three
+   gains use a signed, fractional change in neighbourhood contrast. */
+typedef struct TGDetailContrastV1 {
+    uint32_t struct_size;
+    double shadows, midtones, highlights;
+    double retain_warm;
+    uint32_t protect_colour;
+    double red, green, blue, tolerance;
+} TGDetailContrastV1;
+
+int tg_recipe_bind_lut_detail_v1(const TGCompiledRecipe *recipe, const char *manifest_sha256,
+                                 const float *rgb_vertices, size_t value_count,
+                                 const TGDetailContrastV1 *detail, TGCompiledRecipe **out_recipe, TGError *error);
+
 int tg_render(TGEngine *engine, const TGCompiledRecipe *recipe,
               const TGFrameView *input, TGFrameView *output,
               const TGRenderRequest *request, TGError *error);
@@ -171,7 +185,7 @@ int tg_render_with_local_layers_v1(TGEngine *engine, const TGCompiledRecipe *rec
    pre-clamp working linear (alpha is ignored). Optional local_layers precede locks.
    All descriptors and buffers are borrowed for the call and must remain immutable
    and disjoint from the writable output. TG_PRE_CLAMP_WORKING_LINEAR is supported
-   only here, with TG_ANALYSIS and no view override, to produce baseline buffers.
+   only with a locks descriptor, TG_ANALYSIS and no view override, to produce baseline buffers.
    TG_E_LOCK_CONFLICT includes both IDs and half-open source ranges, and is
    reported before output writes even if the overlap is outside a requested tile. */
 int tg_render_with_appearance_locks_v1(TGEngine *engine, const TGCompiledRecipe *recipe,
@@ -179,6 +193,16 @@ int tg_render_with_appearance_locks_v1(TGEngine *engine, const TGCompiledRecipe 
                                       const TGRenderRequest *request,
                                       const TGResolvedLocalLayersV1 *local_layers,
                                       const TGResolvedAppearanceLocksV1 *appearance_locks, TGError *error);
+
+/* The first lighting_count layers contain linear exposure and balance only.
+   Apply them on decoded pixels before all global operations and the LUT. The
+   remaining layers follow any spatial detail. Locks, when supplied, run last.
+   Borrowing and pre-clamp rules match tg_render_with_appearance_locks_v1. */
+int tg_render_with_lighting_v1(TGEngine *engine, const TGCompiledRecipe *recipe,
+                               const TGFrameView *input, TGFrameView *output,
+                               const TGRenderRequest *request, const TGResolvedLocalLayersV1 *local_layers,
+                               uint32_t lighting_count, const TGResolvedAppearanceLocksV1 *appearance_locks,
+                               TGError *error);
 
 void tg_recipe_destroy(TGCompiledRecipe *recipe);
 void tg_engine_destroy(TGEngine *engine);

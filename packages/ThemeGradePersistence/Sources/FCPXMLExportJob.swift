@@ -79,6 +79,7 @@ extension ProjectCoordinator {
     public func completeFCPXMLReturnExport(_ ticket: JobTicket, bundle: FCPXMLPreparedReturnBundle) throws {
         try locked {
             try Task.checkCancellation()
+            try requireJobAuthority(ticket)
             guard ticket.method == "export", try jobState(ticket) == .running else {
                 throw PersistenceError.conflict("The Final Cut export attempt is no longer running.")
             }
@@ -113,6 +114,7 @@ extension ProjectCoordinator {
 
     public func finishFailedFCPXMLReturnExport(_ ticket: JobTicket, reason: String) throws -> JobState {
         try locked {
+            try requireJobAuthority(ticket)
             let state = try jobState(ticket)
             guard state == .running || state == .cancelRequested else { return state }
             let row = try required("""

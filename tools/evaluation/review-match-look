@@ -1,0 +1,46 @@
+#!/bin/sh
+# Launch the offline Mac reviewer, or rehearse a development manifest locally.
+set -eu
+tools=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+build="$tools/../../.build"
+python="$build/venv/bin/python"
+mkdir -p "$build/match-look-reviewer"
+
+case "${1:-}" in
+    --verify|--rehearse)
+        if [ "$#" -ne 2 ]; then
+            echo "Usage: $0 $1 DEVELOPMENT_STUDY.json" >&2
+            exit 2
+        fi
+        run=$(mktemp -d "$build/match-look-reviewer/rehearsal.XXXXXXXX")
+        echo '{"seed":"local-development","participant_ids":["rehearsal-01"]}' > "$run/roster.json"
+        "$python" "$tools/match_look_review.py" pack "$2" --partition development \
+            --roster "$run/roster.json" --out "$run/pack"
+        "$python" "$tools/match_look_review.py" prepare-reviewer "$run/pack" \
+            --participant-id rehearsal-01 --out "$run/reviewer" --rehearsal
+        assignment="$run/reviewer/assignment.json"
+        echo "Development rehearsal in $run"
+        ;;
+    *)
+        if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
+            echo "Usage: $0 ASSIGNMENT.json | (--rehearse | --verify) DEVELOPMENT_STUDY.json" >&2
+            exit 2
+        fi
+        assignment="$1"
+        ;;
+esac
+
+compile_reviewer() {
+    swiftc -swift-version 6 -parse-as-library -module-cache-path "$build/review-swift-module-cache" \
+        "$tools/match_look_reviewer.swift" "$@"
+}
+
+if [ "$1" = "--verify" ]; then
+    compile_reviewer -D REVIEW_TEST "$tools/test_match_look_reviewer.swift" -o "$run/verify"
+    "$run/verify" "$assignment"
+    "$python" "$tools/match_look_review.py" score "$run/pack" "$run/reviewer/response.json" --out "$run/report.json"
+else
+    viewer="$build/match-look-reviewer/Reviewer"
+    compile_reviewer -o "$viewer"
+    exec "$viewer" "$assignment"
+fi

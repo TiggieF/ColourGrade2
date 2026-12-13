@@ -95,6 +95,9 @@
         "ops": {
           "$ref": "#/$defs/Ops"
         },
+        "placement": {
+          "const": "before_grade"
+        },
         "source_range": {
           "$ref": "#/$defs/TimeRange"
         }

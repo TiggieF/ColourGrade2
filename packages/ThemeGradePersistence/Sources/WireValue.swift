@@ -1,7 +1,7 @@
 import Foundation
 import ThemeGradeContracts
 
-enum WireValue: Codable, ExpressibleByStringLiteral, ExpressibleByIntegerLiteral, ExpressibleByBooleanLiteral {
+enum WireValue: Sendable, Codable, ExpressibleByStringLiteral, ExpressibleByIntegerLiteral, ExpressibleByBooleanLiteral {
     case string(String)
     case int(Int64)
     case number(Double)

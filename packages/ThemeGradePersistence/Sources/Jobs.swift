@@ -43,6 +43,7 @@ extension ProjectCoordinator {
                 try insertAttempt(attempt, jobID: id, number: 1, start: start, at: now)
                 let ticket = JobTicket(jobID: id, attemptID: attempt, projectID: projectID,
                                        projectRevision: expectedRevision, method: method)
+                try maintenance.claim(ticket, in: db)
                 try reserve?(ticket)
                 return ticket
             }
@@ -50,7 +51,7 @@ extension ProjectCoordinator {
     }
 
     private func requireJobLane(method: String) throws {
-        let comparator = method == "export" ? "=" : "<>"
+        let comparator = JobLane(method: method) == .export ? "=" : "<>"
         let running = try required("""
             SELECT COUNT(*) AS active FROM jobs WHERE state IN ('queued','running','cancel_requested') AND method \(comparator) 'export'
             """, label: "Active jobs").int("active")
@@ -109,8 +110,10 @@ extension ProjectCoordinator {
                     UPDATE jobs SET state='running',latest_attempt_id=?,output_sha256=NULL,cancel_requested=0,updated_at=?
                     WHERE id=? AND latest_attempt_id=?
                     """, [.uuid(attempt), .text(now), .uuid(ticket.jobID), .uuid(ticket.attemptID)])
-                return JobTicket(jobID: ticket.jobID, attemptID: attempt, projectID: ticket.projectID,
-                                 projectRevision: ticket.projectRevision, method: ticket.method)
+                let next = JobTicket(jobID: ticket.jobID, attemptID: attempt, projectID: ticket.projectID,
+                                     projectRevision: ticket.projectRevision, method: ticket.method)
+                try maintenance.claim(next, in: db)
+                return next
             }
         }
     }
@@ -164,6 +167,25 @@ extension ProjectCoordinator {
         }
     }
 
+    /// Reading a ticket is shared. Only its coordinator or startup recovery can mutate an active attempt.
+    func requireJobAuthority(_ ticket: JobTicket) throws {
+        try requireJobAuthority(jobID: ticket.jobID, attemptID: ticket.attemptID)
+    }
+
+    private func requireJobAuthority(jobID: UUID, attemptID: UUID) throws {
+        guard !maintenance.owns(attemptID) else { return }
+        let row = try required("""
+            SELECT j.method, a.state FROM job_attempts a JOIN jobs j ON j.id = a.job_id
+            WHERE a.id = ? AND a.job_id = ?
+            """, [.uuid(attemptID), .uuid(jobID)], label: "Job attempt")
+        guard let current = JobState(rawValue: try row.text("state")) else {
+            throw PersistenceError.corrupt("Unknown job state")
+        }
+        if !current.terminal, !recoveringLanes.contains(JobLane(method: try row.text("method"))) {
+            throw PersistenceError.conflict("Only the coordinator that started the job can change this attempt")
+        }
+    }
+
     public func cancelJob(_ ticket: JobTicket) throws -> JobState {
         try locked {
             try db.transaction {
@@ -184,6 +206,8 @@ extension ProjectCoordinator {
             try db.transaction {
                 let live = try jobState(ticket)
                 if live.terminal { return live }
+                // A rejected completion must not install an output or error blob before rollback.
+                try requireJobAuthority(ticket)
                 guard live == .running || live == .cancelRequested else {
                     throw PersistenceError.conflict("Job attempt is not running")
                 }
@@ -196,6 +220,14 @@ extension ProjectCoordinator {
                     state = .stale
                 } else {
                     state = error == nil ? .succeeded : .failed
+                }
+                // Reserved jobs can succeed only through their publication and recovery paths.
+                if state == .succeeded, ticket.method == "export",
+                   try !db.query("""
+                      SELECT 1 FROM native_export_reservations WHERE job_id=?
+                      UNION ALL SELECT 1 FROM fcpxml_return_publications WHERE job_id=? LIMIT 1
+                      """, [.uuid(ticket.jobID), .uuid(ticket.jobID)]).isEmpty {
+                    throw PersistenceError.conflict("A reserved export requires verified publication")
                 }
                 let result = state == .succeeded
                     ? try output.map { try register($0, mediaType: "application/octet-stream", role: "job_output", at: now) }
@@ -221,6 +253,7 @@ extension ProjectCoordinator {
     }
 
     func updateJob(jobID: UUID, attemptID: UUID, state: JobState, now: String, output: String? = nil, error: String? = nil) throws {
+        try requireJobAuthority(jobID: jobID, attemptID: attemptID)
         try db.execute("""
             UPDATE job_attempts SET state=?,output_sha256=?,error_sha256=?,finished_at=? WHERE id=? AND job_id=?
             """, [.text(state.rawValue), output.map(SQLValue.text) ?? .null, error.map(SQLValue.text) ?? .null,
@@ -230,13 +263,15 @@ extension ProjectCoordinator {
             """, [.text(state.rawValue), output.map(SQLValue.text) ?? .null, .int(state == .cancelRequested ? 1 : 0),
                   .text(now), .uuid(jobID), .uuid(attemptID)])
         try appendJobEvent(jobID: jobID, event: state.rawValue, state: state, now: now)
+        if state.terminal { maintenance.release(attemptID, in: db) }
     }
 
-    func recoverInterruptedJobs() throws {
+    func recoverInterruptedJobs(excluding live: Set<JobLane>) throws {
         try locked {
             try db.transaction {
                 let now = Self.timestamp()
-                for row in try db.query("SELECT id,latest_attempt_id FROM jobs WHERE state IN ('queued','running','cancel_requested')") {
+                for row in try db.query("SELECT id,latest_attempt_id,method FROM jobs WHERE state IN ('queued','running','cancel_requested')") {
+                    if try live.contains(JobLane(method: row.text("method"))) { continue }
                     try updateJob(jobID: row.id("id"), attemptID: row.id("latest_attempt_id"), state: .interrupted, now: now)
                 }
             }

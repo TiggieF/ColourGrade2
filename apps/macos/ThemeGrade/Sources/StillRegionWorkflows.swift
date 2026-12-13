@@ -4,6 +4,20 @@ import ThemeGradeMasks
 import ThemeGradePersistence
 import ThemeGradePlanning
 
+enum ProtectionSubject: String, CaseIterable {
+    case skin = "Skin tones"
+    case brand = "Brand colour"
+    case custom = "Custom region"
+
+    var symbol: String {
+        switch self {
+        case .skin: "person.crop.circle"
+        case .brand: "eyedropper"
+        case .custom: "rectangle.dashed"
+        }
+    }
+}
+
 struct StillRegionMark {
     let projectID: UUID
     let subjectID: UUID
@@ -64,13 +78,19 @@ extension Studio {
         }
     }
 
-    func protectStillRegion(_ rect: StillReferenceRectangle) throws {
+    var canProtectStill: Bool {
+        photo != nil && resultImage != nil && !preparingStillPreview && !isBusy && !bypass &&
+        draft == nil && activeCandidate == nil && pendingStillRegionFit == nil &&
+        (recipe?.appearanceLocks.count ?? 4) < 4
+    }
+
+    func protectStillRegion(_ rect: StillReferenceRectangle, subject: ProtectionSubject = .custom) throws {
         guard let state = coordinator, let clip, let project, let recipe, asset?.mediaKind == .still,
               draft == nil, !isBusy, recipe.appearanceLocks.count < 4 else {
             throw ContractError.invalid("Select a saved still grade with room for an appearance lock.")
         }
         defer { refreshStillRegionRevision(state: state, projectID: project.id) }
-        let mask = try makeReviewedStillMask(rect, label: "Protected still region", state: state, project: project, clip: clip)
+        let mask = try makeReviewedStillMask(rect, label: subject.rawValue, state: state, project: project, clip: clip)
         _ = try state.pinAppearance(projectID: project.id, expectedRevision: state.project(id: project.id).revision,
             clipID: clip.id, baseGradeID: clip.workingGradeID, maskTrackID: mask.trackID,
             maskRevisionDigest: mask.digest, sourceRange: mask.range)

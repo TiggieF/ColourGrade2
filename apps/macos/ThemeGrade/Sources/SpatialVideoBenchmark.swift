@@ -7,6 +7,7 @@ import ThemeGradeMasks
 import ThemeGradeMedia
 import ThemeGradePersistence
 import ThemeGradePlanning
+import ThemeGradeWorkflows
 
 @MainActor
 enum SpatialVideoBenchmark {
@@ -520,7 +521,7 @@ enum SpatialVideoBenchmark {
                                            limit: Int) async throws -> [SavedTrackedMask] {
         let store = VideoMaskTracking.TrackingStore(state: state)
         let task = Task.detached(priority: .userInitiated) {
-            try await store.state.trackMaskRange(worker: worker, projectID: request.projectID,
+            try await AnalysisWorkflow(state: store.state, worker: worker).trackMaskRange(projectID: request.projectID,
                 expectedRevision: request.expectedRevision, clipID: request.clip.id, regionID: request.regionID,
                 approvedAnchorDigest: request.priorManifestDigest, revisionID: request.revisionID,
                 sourceRange: request.sourceRange, chunkFrameLimit: limit) { frames, _, raster in
@@ -657,7 +658,10 @@ enum SpatialVideoBenchmark {
               bright != dark, video.clip?.workingGradeID == gradeID else {
             throw ContractError.invalid("The measured drafts have identical pixels or changed the saved grade.")
         }
-        _ = try await measurePreview(video, sample: sample) { video.seek(sample) }
+        _ = try await measurePreview(video, sample: sample) {
+            if video.hasDraftControls { video.discardControlDraft() }
+            else { video.seek(sample) }
+        }
         return PreviewSeries(recipeSHA256: ContentDigest.sha256(try CanonicalJSON.encode(recipe)),
             maskManifestSHA256: recipe.localLayers.map(\.maskRevisionDigest), proxyWidth: 1280, proxyHeight: 768,
             firstActiveRequest: first, warmupCount: 20, warmed: warm, originalSHA256: expectedOriginal,

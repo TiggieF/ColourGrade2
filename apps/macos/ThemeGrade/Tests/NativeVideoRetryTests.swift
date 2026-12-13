@@ -75,7 +75,12 @@ struct NativeVideoRetryTests {
         #expect(try state.recoverableVideoExports(projectID: importedProjectID).map(\.ticket) == [first])
 
         video.retryVideoExport(first)
+        let abandoned = try #require(video.operation)
+        video.cancel()
+        video.retryVideoExport(first)
         let verifying = try #require(video.operation)
+        await abandoned.value
+        #expect(video.operation != nil || published != nil)
         await verifying.value
         await video.operation?.value
         try #require(video.issue == nil, Comment(rawValue: video.issue ?? ""))

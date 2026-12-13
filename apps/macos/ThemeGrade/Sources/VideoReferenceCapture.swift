@@ -71,17 +71,22 @@ struct VideoReferenceCapture: Sendable {
     }
 
     func publish(in state: ProjectCoordinator, project: ProjectRecord, primary: Int,
-                 facets: [String], strength: Double) throws -> CommandReceipt {
+                 facets: [String], strength: Double, retaining: [ReferenceInput] = [],
+                 development: Data? = nil) throws -> CommandReceipt {
         try Task.checkCancellation()
         try version.checkCurrent()
         guard let choice = frames.firstIndex(where: { $0.index == primary }) else {
             throw ContractError.invalid("Choose a sampled frame for offline matching.")
         }
+        guard frames.count + retaining.count <= 3 else {
+            throw ContractError.invalid("Remove a reference before adding another. You can keep up to three.")
+        }
         let coverage = source.frameIndex.coverage
-        let input = try VideoAssetInput(url: source.url, width: source.orientedWidth, height: source.orientedHeight,
+        var input = try VideoAssetInput(url: source.url, width: source.orientedWidth, height: source.orientedHeight,
             sourceStart: RationalTime(coverage.start), sourceEnd: RationalTime(coverage.end),
             frameIndex: CanonicalJSON.encode(source.frameIndex), codec: source.codec, bitDepth: source.bitDepth,
             orientation: source.orientation, expectedSourceDigest: source.sha256, expectedByteLength: source.byteLength)
+        input.development = development
         var ordered = frames
         let primaryFrame = ordered.remove(at: choice)
         ordered.insert(primaryFrame, at: 0)
@@ -92,7 +97,8 @@ struct VideoReferenceCapture: Sendable {
         _ = try state.importReferenceVideo(projectID: project.id, expectedRevision: project.revision, asset: input)
         try Task.checkCancellation()
         try version.checkCurrent()
-        return try state.setReferenceSelection(projectID: project.id, expectedRevision: project.revision, references: references)
+        return try state.setReferenceSelection(projectID: project.id, expectedRevision: project.revision,
+                                               references: references + retaining)
     }
 
     private static func decode(source: VideoSource, version: VideoSourceVersion, index: Int,

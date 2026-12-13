@@ -56,6 +56,7 @@ public struct StillAssetInput: Sendable {
     public let bitDepth: Int?
     public let iccDigest: String?
     public let expectedSourceDigest: String?
+    package var development: Data?
 
     public init(id: UUID = UUIDv7.make(), clipID: UUID = UUIDv7.make(), url: URL,
                 width: Int, height: Int, profile: ColorProfile, orientation: Int = 1,
@@ -97,6 +98,7 @@ public struct VideoAssetInput: Sendable {
     public let typeIdentifier: String?
     public let expectedSourceDigest: String?
     public let expectedByteLength: Int64?
+    package var development: Data?
 
     public init(id: UUID = UUIDv7.make(), clipID: UUID = UUIDv7.make(), url: URL, width: Int, height: Int,
                 sourceStart: RationalTime, sourceEnd: RationalTime, frameIndex: Data, codec: String,

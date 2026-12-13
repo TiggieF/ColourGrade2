@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import Testing
+import ThemeGradeContracts
 import ThemeGradeCore
 import ThemeGradeMasks
 @testable import ThemeGrade
@@ -37,7 +38,14 @@ struct NativeVideoMaskTransportTests {
         let viewport = MaskViewRect(x: 0, y: 0,
                                     width: Double(drawingFrame.orientedWidth), height: Double(drawingFrame.orientedHeight))
         drawing.load(drawingFrame, from: video)
-        drawing.add(.box(from: MaskPoint(x: 0.15, y: 0.15), to: MaskPoint(x: 0.65, y: 0.80)), viewport: viewport)
+        let request = try #require(VideoMaskBoxRequest(editor: drawing, video: video))
+        let rectangle = StillReferenceRectangle(150_000, 150_000, 650_000, 800_000)
+        drawing.subtract = true
+        #expect(throws: ContractError.self) { try drawing.addBox(rectangle, request: request, in: video) }
+        #expect(drawing.edits.isEmpty)
+        drawing.subtract = false
+        try drawing.addBox(rectangle, request: request, in: video)
+        #expect(throws: ContractError.self) { try drawing.addBox(rectangle, request: request, in: video) }
         try #require(drawing.canSave)
         let draft = drawing.edits
 
@@ -58,7 +66,9 @@ struct NativeVideoMaskTransportTests {
         #expect(transport.canNavigate && transport.canToggleMasks && transport.drawingNotice == nil)
         let state = try #require(studio.coordinator)
         let project = try #require(video.project)
-        #expect(try state.manualMasks(projectID: project.id, frame: drawingFrame).count == 1)
+        let saved = try #require(try state.manualMasks(projectID: project.id, frame: drawingFrame).first)
+        #expect(saved.plane.coverage(at: MaskPoint(x: 0.4, y: 0.4)) == 1)
+        #expect(saved.plane.coverage(at: MaskPoint(x: 0.8, y: 0.8)) == 0)
 
         drawing.appendVertex(MaskPoint(x: 0.25, y: 0.25), viewport: viewport)
         try #require(drawing.hasDrawing && drawing.edits.isEmpty && !drawing.canSave)

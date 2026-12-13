@@ -19,6 +19,7 @@ final class Studio {
     var projects: [ProjectRecord] = []
     var themes: [ThemeRecord] = []
     var clips: [ClipRecord] = []
+    private(set) var mediaLibrary: [UUID: AssetRecord] = [:]
     var finalCutTimeline: ImportedFCPXMLTimeline?
     var finalCutAudioBundles: [UUID: URL] = [:]
     var versions: [GradeRecord] = []
@@ -26,13 +27,17 @@ final class Studio {
     var clip: ClipRecord?
     var asset: AssetRecord?
     var recipe: RecipeV1?
+    private(set) var hasLocalContrast = false
     var draft: RecipeV1?
     var photo: StillImage?
     var preview: StillImage?
     private let previewRenderer = PreviewRenderer()
-    private var previewTask: Task<Void, Never>?
+    private(set) var previewTask: Task<Void, Never>?
     private var previewGeneration = UUID()
     private let synchronousVerification: Bool
+    private(set) var preparingStillPreview = false
+    private var displayedGradeID: UUID?
+    private(set) var protectionLabels: [UUID: String] = [:]
     var originalImage: CGImage?
     var resultImage: CGImage?
     var referenceImage: CGImage?
@@ -48,9 +53,18 @@ final class Studio {
     var linkingExternalOriginal = false
     private var activeRelinkTarget: RelinkTarget?
     var error: String?
-    var currentOperation: Task<Void, Never>?
-    var operationID: UUID?
-    var profileRequest: (url: URL, reference: Bool, referenceProject: ProjectRecord?)?
+    // Persistence admits one analysis job and one export concurrently.
+    // The full ticket distinguishes attempts when a job is retried.
+    struct RunningJob {
+        let ticket: JobTicket
+        let task: Task<Void, Never>
+    }
+    var analysis: RunningJob?
+    var nativeExport: RunningJob?
+    var profileRequest: StillProfileRequest?
+    var importing: Task<Void, Never>?
+    @ObservationIgnored var importGeneration = UUID()
+    let mediaIntake = MediaIntake()
     var facets = Set(ReferenceInput.allFacets.compactMap(ReferenceFacet.init(rawValue:)))
     var strength = 1.0
     var comparisonRequest: StillComparisonRequest?
@@ -61,7 +75,6 @@ final class Studio {
     var relevantOutcomeIDs: [UUID]?
     var pendingRemember: RememberResult?
     var dismissedRememberIDs = Set<UUID>()
-    var activeJob: JobTicket?
     var activeCandidate: UUID?
     @ObservationIgnored var stillPreviewGrade: (id: UUID, plan: FrozenLocalGrade)?
     var stillRegionMarks = StillRegionMarks()
@@ -89,12 +102,12 @@ final class Studio {
         self.init(root: root, persistenceFault: nil, acquireMetalRenderer: acquireMetalRenderer)
     }
 
-    init(root: URL?, persistenceFault: ((PersistenceCheckpoint) throws -> Void)?,
+    init(root: URL?, persistenceFault: ((PersistenceCheckpoint) throws -> Void)?, synchronousVerification: Bool? = nil,
          acquireMetalRenderer: () throws -> ColorRenderer) {
         let base = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("ThemeGrade", isDirectory: true)
         self.root = base
-        synchronousVerification = root != nil
+        self.synchronousVerification = synchronousVerification ?? (root != nil)
         renderer = (try? acquireMetalRenderer()) ?? (try? ColorRenderer(backend: .cpu))
         worker = WorkerClient(root: base.appendingPathComponent("AnalysisStaging", isDirectory: true), appBundle: .main)
         do { coordinator = try ProjectCoordinator(root: base, faultInjector: persistenceFault) }
@@ -113,7 +126,7 @@ final class Studio {
     }
 
     var visibleOps: OpsV1 { (draft ?? recipe)?.globalOps ?? .identity }
-    var isBusy: Bool { currentOperation != nil }
+    var isBusy: Bool { analysis != nil }
     var currentTheme: ThemeRecord? { themes.first { $0.id == project?.themeID } }
     var workingVersion: GradeRecord? { versions.first { $0.id == clip?.workingGradeID } }
 
@@ -130,43 +143,55 @@ final class Studio {
         }
     }
 
-    func refreshProject(choose clipID: UUID? = nil) throws {
+    func refreshProject(choose clipID: UUID? = nil, prepared: ImportedPixels? = nil) throws {
         guard let state = coordinator, let projectID = project?.id else { return }
         let previousPin = project?.themeVersionID
         project = try state.project(id: projectID)
         if project?.themeVersionID != previousPin { refreshExamples() }
         pendingRemember = try state.pendingRemember(projectID: projectID).first { !dismissedRememberIDs.contains($0.macroID) }
         clips = try state.clips(projectID: projectID)
+        let ids = Set(clips.map(\.sourceAssetID))
+        mediaLibrary = try Dictionary(uniqueKeysWithValues: ids.map { ($0, try state.asset(id: $0)) })
         finalCutTimeline = try state.importedFCPXMLTimeline(projectID: projectID)
         let selected = clipID ?? clip?.id
         let firstTimelineClip = finalCutTimeline?.items.compactMap(\.clipInstanceID).first
         if let selection = clips.first(where: { $0.id == selected }) ??
             clips.first(where: { $0.id == firstTimelineClip }) ?? clips.first {
-            try loadClip(selection)
+            try loadClip(selection, prepared: prepared)
         } else {
             clearClip()
         }
         refreshLibrary()
     }
 
-    func clearClip() {
+    private func clearStillPreview() {
         previewTask?.cancel()
+        previewTask = nil
         previewGeneration = UUID()
+        preparingStillPreview = false
+        displayedGradeID = nil
+        photo = nil
+        preview = nil
+        originalImage = nil
+        resultImage = nil
+        diagnosticCounts = ""
+    }
+
+    func clearClip() {
+        clearStillPreview()
         clip = nil
         asset = nil
         recipe = nil
+        hasLocalContrast = false
         draft = nil
-        photo = nil
-        preview = nil
         versions = []
-        originalImage = nil
-        resultImage = nil
         clearApprovedExampleReplay()
         activeCandidate = nil
         resetComparison()
     }
 
     func selectProject(_ id: UUID) {
+        cancelImport()
         cancelAnalysis()
         perform {
             clearClip()
@@ -174,7 +199,13 @@ final class Studio {
             finalCutTimeline = nil
             project = try $0.project(id: id)
             refreshExamples()
-            try refreshProject()
+            do {
+                try refreshProject()
+            } catch {
+                // The project owns the saved reference even while its first clip needs relinking.
+                try? restoreReference()
+                throw error
+            }
             try restoreReference()
         }
     }
@@ -182,14 +213,15 @@ final class Studio {
     func selectClip(_ id: UUID) {
         cancelAnalysis()
         guard let item = clips.first(where: { $0.id == id }) else { return }
-        if clip?.id != item.id { relevantOutcomeIDs = nil }
+        if clip?.id != item.id { cancelImport(); relevantOutcomeIDs = nil }
         perform { _ in try loadClip(item) }
     }
 
-    private func loadClip(_ item: ClipRecord) throws {
+    private func loadClip(_ item: ClipRecord, prepared: ImportedPixels? = nil) throws {
         guard let coordinator else { return }
         let changed = item.id != clip?.id
         if changed {
+            clearStillPreview()
             clearApprovedExampleReplay()
             viewerMode = .result
             stillPreviewGrade = nil
@@ -199,7 +231,18 @@ final class Studio {
         draft = nil
         activeCandidate = nil
         versions = try coordinator.grades(clipID: item.id)
+        hasLocalContrast = false
         recipe = try coordinator.recipe(gradeID: item.workingGradeID)
+        // Read only the small manifest when loading a grade. The inspector
+        // must not decode the LUT vertices on every playback frame.
+        if let reference = recipe?.globalLUT {
+            let manifest = try coordinator.artifact(digest: reference.sha256)
+            hasLocalContrast = try CanonicalJSON.decode(JSONValue.self, from: manifest)["local_contrast"] != nil
+        }
+        protectionLabels = [:]
+        for lock in recipe?.appearanceLocks ?? [] {
+            protectionLabels[lock.id] = try? coordinator.regionLabel(clipID: item.id, lock: lock)
+        }
         let record = try coordinator.asset(id: item.sourceAssetID)
         asset = record
         if let project, let comparisonRequest,
@@ -207,25 +250,43 @@ final class Studio {
             resetComparison()
         }
         if record.mediaKind == .video {
-            previewTask?.cancel()
-            previewGeneration = UUID()
-            photo = nil
-            preview = nil
-            resultImage = nil
-            originalImage = nil
+            if !changed { clearStillPreview() }
             return
         }
-        if changed || photo?.sourceDigest != record.sha256 {
-            photo = nil
-            preview = nil
-            resultImage = nil
-            originalImage = nil
-            let still = try StillMedia.open(coordinator.sourceData(assetID: item.sourceAssetID), declareSRGB: true)
-            guard still.sourceDigest == record.sha256 else { throw ContractError.invalid("The source file has changed.") }
-            photo = still
-            preview = still.preview()
+        if let prepared, prepared.photo.sourceDigest == record.sha256 {
+            photo = prepared.photo
+            preview = prepared.preview
+        } else if photo?.sourceDigest != record.sha256 {
+            if !changed { clearStillPreview() }
+            let library = SourceLibrary(coordinator)
+            if !synchronousVerification {
+                loadStillPreview(record, clipID: item.id, library: library)
+                return
+            }
+            let source = try library.readStill(record)
+            photo = source
+            preview = source.preview()
         }
         try renderViewer()
+    }
+
+    private func loadStillPreview(_ record: AssetRecord, clipID: UUID, library: SourceLibrary) {
+        let generation = previewGeneration
+        preparingStillPreview = true
+        previewTask = Task { [weak self, previewRenderer] in
+            do {
+                let loaded = try await previewRenderer.load(record, library: library)
+                guard let self, !Task.isCancelled, self.previewGeneration == generation,
+                      self.clip?.id == clipID, self.asset == record else { return }
+                self.photo = loaded.photo
+                self.preview = loaded.preview
+                try self.renderViewer()
+            } catch {
+                guard let self, !Task.isCancelled, self.previewGeneration == generation else { return }
+                self.preparingStillPreview = false
+                self.error = error.localizedDescription
+            }
+        }
     }
 
     func createProject(_ name: String, themeID: UUID? = nil) {
@@ -246,65 +307,13 @@ final class Studio {
         }
     }
 
-    func pickStill(asReference: Bool = false) {
-        let referenceProject = asReference ? project : nil
-        if asReference && referenceProject == nil { return }
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.png, .jpeg, .tiff]
-        panel.allowsMultipleSelection = false
-        panel.message = asReference ? "Choose a reference still." : "Choose a still to grade."
-        panel.chooseWorkspaceURL { [weak self] url in
-            self?.importStill(url, asReference: asReference, expectedReferenceProject: referenceProject)
-        }
-    }
-
-    func importStill(_ url: URL, asReference: Bool = false, declareSRGB: Bool = false,
-                     expectedReferenceProject: ProjectRecord? = nil) {
-        guard let coordinator else { return }
-        let referenceProject = asReference ? expectedReferenceProject ?? project : nil
-        do {
-            if let referenceProject, project != referenceProject {
-                throw ContractError.invalid("The project changed. Choose the reference photo again.")
-            }
-            let imported = try NativeCapabilities.openStillForImport(url, declareSRGB: declareSRGB)
-            if project == nil { createProject(url.deletingPathExtension().lastPathComponent) }
-            guard let project else { return }
-            let input = StillAssetInput(url: url, width: imported.width, height: imported.height,
-                                        profile: .sRGB, orientation: imported.orientation,
-                                        managed: url.deletingLastPathComponent() == root,
-                                        declaredProfile: imported.profileWasDeclared, expectedSourceDigest: imported.sourceDigest)
-            if asReference {
-                let preview = imported.preview()
-                let png = try StillMedia.encode(preview.rgba, width: preview.width, height: preview.height, preset: .png)
-                let selection = ReferenceInput(sourceAssetID: input.id, imagePNG: png, width: preview.width,
-                                               height: preview.height, facets: facets.map(\.rawValue).sorted(),
-                                               strength: strength)
-                _ = try coordinator.importReference(projectID: project.id, expectedRevision: project.revision, asset: input)
-                _ = try coordinator.setReferenceSelection(projectID: project.id, expectedRevision: project.revision,
-                                                          references: [selection])
-                try refreshSavedReference()
-                status = "Reference selected"
-            } else {
-                let identity = RecipeV1(sourceAssetID: input.id, clipInstanceID: input.clipID, inputProfileID: .sRGB)
-                _ = try coordinator.importStill(projectID: project.id, expectedRevision: project.revision,
-                                                asset: input, recipe: identity)
-                try refreshProject(choose: input.clipID)
-                status = "Imported \(url.lastPathComponent)"
-            }
-        } catch StillMediaError.needsProfile {
-            profileRequest = (url, asReference, referenceProject)
-        } catch {
-            self.error = error.localizedDescription
-        }
-    }
-
     func openSample() {
         guard let sample = Bundle.main.url(forResource: "tagged_srgb_2x2", withExtension: "png", subdirectory: "Fixtures")
                 ?? Bundle.main.url(forResource: "sample", withExtension: "png") else {
             error = "The bundled sample is unavailable."
             return
         }
-        importStill(sample)
+        startStillImport(sample)
     }
 
     func relink(onCompletion: @escaping @MainActor () -> Void = {}) {
@@ -347,6 +356,27 @@ final class Studio {
         private let coordinator: ProjectCoordinator
 
         init(_ coordinator: ProjectCoordinator) { self.coordinator = coordinator }
+
+        func artifact(digest: String) throws -> Data { try coordinator.artifact(digest: digest) }
+
+        func prepare(_ input: StillAssetInput, rendition: Data? = nil) throws -> PreparedStillImport {
+            try coordinator.prepareStillImport(input, rendition: rendition)
+        }
+
+        func prepare(_ input: VideoAssetInput) throws -> PreparedVideoImport {
+            try coordinator.prepareVideoImport(input)
+        }
+
+        func readStill(_ asset: AssetRecord) throws -> StillImage {
+            try Task.checkCancellation()
+            let data = try coordinator.sourceData(assetID: asset.id)
+            try Task.checkCancellation()
+            let source = try StillMedia.open(data, declareSRGB: true)
+            guard source.sourceDigest == asset.sha256, source.width == asset.width, source.height == asset.height else {
+                throw ContractError.invalid("The source file has changed.")
+            }
+            return source
+        }
 
         func inspectVideo(assetID: UUID, expectedDigest: String) async throws -> VideoSource {
             let url = try coordinator.sourceURL(assetID: assetID)
@@ -492,8 +522,15 @@ final class Studio {
         }
     }
 
+    var canReviewStillGrade: Bool {
+        guard let clip, let preview, preview.sourceDigest == asset?.sha256,
+              displayedGradeID == clip.workingGradeID else { return false }
+        return resultImage != nil && !preparingStillPreview && !bypass && draft == nil &&
+            activeCandidate == nil && pendingStillRegionFit == nil
+    }
+
     func approveWorking() {
-        guard let project, let clip else { return }
+        guard canReviewStillGrade, let project, let clip else { return }
         perform {
             _ = try $0.approveGrade(projectID: project.id, expectedRevision: project.revision, clipID: clip.id,
                                     gradeID: clip.workingGradeID, scope: .shot)
@@ -512,6 +549,12 @@ final class Studio {
         return try CubeLUT.load(manifest: manifest, vertices: coordinator.artifact(digest: vertexDigest))
     }
 
+    func storeLUT(_ cube: CubeLUT, in state: ProjectCoordinator) throws {
+        let vertices = try state.putArtifact(cube.canonicalVertices, mediaType: "application/octet-stream", role: "lut_vertices")
+        let manifest = try state.putArtifact(cube.manifest, mediaType: "application/json", role: "lut", dependencies: [vertices])
+        guard manifest == cube.digest else { throw ContractError.invalid("The LUT artifact identity changed.") }
+    }
+
     func importLUT() {
         guard let recipe else { return }
         let panel = NSOpenPanel()
@@ -523,10 +566,8 @@ final class Studio {
             var next = recipe
             perform {
                 let cube = try CubeLUT.parse(Data(contentsOf: url), inputProfile: .sRGB, outputProfile: .sRGB)
-                let vertices = try $0.putArtifact(cube.canonicalVertices, mediaType: "application/octet-stream", role: "lut_vertices")
-                let manifest = try $0.putArtifact(cube.manifest, mediaType: "application/json", role: "lut", dependencies: [vertices])
-                guard manifest == cube.digest else { throw ContractError.invalid("The LUT artifact identity changed.") }
-                next.globalLUT = LUTReference(sha256: manifest, size: cube.size, strength: 1)
+                try storeLUT(cube, in: $0)
+                next.globalLUT = try cube.reference()
                 commit(next, label: "Import 3D LUT")
             }
         }
@@ -546,7 +587,29 @@ final class Studio {
         commit(recipe, label: "Remove LUT")
     }
 
+    func canRemoveLocalContrast(video: VideoStudio? = nil) -> Bool {
+        guard hasLocalContrast, !isBusy, draft == nil, activeCandidate == nil,
+              pendingStillRegionFit == nil, let clip, let recipe, recipe.clipInstanceID == clip.id else { return false }
+        guard let video else { return asset?.mediaKind == .still }
+        return video.studio === self && video.canUseSource && video.operation == nil && !video.hasDraftControls
+            && video.clip?.workingGradeID == clip.workingGradeID && video.recipe == recipe
+    }
+
+    func removeLocalContrast(video: VideoStudio? = nil) {
+        guard canRemoveLocalContrast(video: video), var next = recipe, let reference = next.globalLUT else { return }
+        perform { state in
+            guard let current = try lut(for: next), current.localContrast != nil else { return }
+            let colourOnly = try current.withLocalContrast(nil)
+            next.globalLUT = try colourOnly.reference(strength: reference.strength)
+            try storeLUT(colourOnly, in: state)
+            video?.stop()
+            commit(next, label: "Remove local contrast")
+            video?.synchronizeGrade()
+        }
+    }
+
     func renderViewer(override: RecipeV1? = nil, savedGradeID: UUID? = nil) throws {
+        displayedGradeID = nil
         var comparisonRecipe: RecipeV1?
         if override == nil, draft == nil, let activeCandidate, let comparisonRequest,
            let candidate = comparisonRequest.candidates.first(where: { $0.row.gradeID == activeCandidate }) {
@@ -555,6 +618,9 @@ final class Studio {
                                             result: bypass ? comparisonRequest.original : candidate.image)
                 return
             }
+            comparisonRecipe = try coordinator?.recipe(gradeID: activeCandidate)
+        } else if override == nil, draft == nil, let activeCandidate,
+                  versions.contains(where: { $0.id == activeCandidate }) {
             comparisonRecipe = try coordinator?.recipe(gradeID: activeCandidate)
         }
         let regionCandidate = override == nil && draft == nil && activeCandidate == nil ? pendingStillRegionFit : nil
@@ -567,32 +633,41 @@ final class Studio {
         let isBypassed = bypass
         let selectedGrade = savedGradeID ?? regionCandidate?.gradeID ??
             (comparisonRecipe == nil ? clip?.workingGradeID : activeCandidate)
+        let reviewID = !isBypassed && chosen == recipe ? selectedGrade : nil
         let localPlan = isBypassed ? nil : try selectedGrade.flatMap { try stillPreviewPlan(for: chosen, gradeID: $0) }
         if synchronousVerification {
             let display = try PreviewRenderer.draw(sample, recipe: chosen, lut: lookup, renderer: renderer,
                                                   needOriginal: needOriginal, bypass: isBypassed, localPlan: localPlan)
             updatePreview(display, sample: sample)
+            displayedGradeID = reviewID
             return
         }
         let generation = UUID()
         previewGeneration = generation
         previewTask?.cancel()
+        preparingStillPreview = true
         previewTask = Task { [weak self, previewRenderer] in
             do {
                 let display = try await previewRenderer.draw(sample, recipe: chosen, lut: lookup, renderer: renderer,
                                                              needOriginal: needOriginal, bypass: isBypassed, localPlan: localPlan)
                 guard let self, self.previewGeneration == generation, !Task.isCancelled else { return }
                 self.updatePreview(display, sample: sample)
+                self.displayedGradeID = reviewID
+                self.preparingStillPreview = false
             } catch {
                 guard let self, self.previewGeneration == generation, !Task.isCancelled else { return }
+                self.resultImage = nil
+                self.preparingStillPreview = false
                 self.error = error.localizedDescription
             }
         }
     }
 
     func showFrozenComparisonPreview(original: CGImage, result: CGImage) {
+        displayedGradeID = nil
         previewTask?.cancel()
         previewGeneration = UUID()
+        preparingStillPreview = false
         originalImage = original
         resultImage = result
         diagnosticCounts = "\(result.width) × \(result.height)"
@@ -620,16 +695,22 @@ final class Studio {
     }
 
     func cancelAnalysis() {
-        if let activeJob { _ = try? coordinator?.cancelJob(activeJob) }
-        activeJob = nil
-        currentOperation?.cancel()
-        if currentOperation != nil { status = "Cancelled" }
-        currentOperation = nil
-        operationID = nil
+        guard let analysis else { return }
+        _ = try? coordinator?.cancelJob(analysis.ticket)
+        analysis.task.cancel()
+        self.analysis = nil
+        status = "Analysis cancelled"
+    }
+
+    func cancelExport() {
+        guard let nativeExport else { return }
+        _ = try? coordinator?.cancelJob(nativeExport.ticket)
+        nativeExport.task.cancel()
+        // Keep the ticket until staging cleanup and the terminal state are recorded.
     }
 
     private func cancelReferenceFit(for next: RecipeV1) {
-        guard activeJob?.method == "reference.fit", next != (draft ?? recipe) else { return }
+        guard analysis?.ticket.method == "reference.fit", next != (draft ?? recipe) else { return }
         cancelAnalysis()
         status = "Reference match cancelled while editing the grade."
     }
@@ -647,6 +728,13 @@ final class Studio {
 }
 
 private actor PreviewRenderer {
+    // Serialise decode, resize and display work. Stale selections skip the next
+    // expensive step, including the remaining rows of a full-resolution resize.
+    func load(_ asset: AssetRecord, library: Studio.SourceLibrary) throws -> (photo: StillImage, preview: StillImage) {
+        let source = try library.readStill(asset)
+        return (source, try source.preview(checkCancellation: Task.checkCancellation))
+    }
+
     struct Result: Sendable {
         let original: CGImage?
         let graded: CGImage?

@@ -6,6 +6,7 @@ import ThemeGradeMasks
 import ThemeGradeMedia
 import ThemeGradePersistence
 import ThemeGradePlanning
+import ThemeGradeWorkflows
 
 enum VideoMaskTracking {
     struct Request: Sendable {
@@ -64,7 +65,7 @@ enum VideoMaskTracking {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
-        return try await state.trackMaskRange(worker: worker, projectID: request.projectID,
+        return try await AnalysisWorkflow(state: state, worker: worker).trackMaskRange(projectID: request.projectID,
             expectedRevision: request.expectedRevision, clipID: request.clip.id, regionID: request.regionID,
             approvedAnchorDigest: request.priorManifestDigest, revisionID: request.revisionID,
             sourceRange: request.sourceRange, additionalAnchorManifestDigests: request.additionalAnchorManifestDigests,

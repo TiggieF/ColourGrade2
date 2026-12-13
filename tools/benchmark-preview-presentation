@@ -1,0 +1,31 @@
+#!/bin/bash
+# Development-only. Runs a visible, non-activating synthetic workspace and
+# observes display times for that window only. No screen pixels are saved.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [ "$#" -ne 1 ]; then
+    echo "Usage: tools/benchmark-preview-presentation UHD_VIDEO" >&2
+    exit 64
+fi
+export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+export MACOSX_DEPLOYMENT_TARGET=14.0
+if [ -n "${THEMEGRADE_PREVIEW_BIN:-}" ]; then
+    bin="$THEMEGRADE_PREVIEW_BIN"
+else
+    xcrun swift build --build-tests -c release --scratch-path .build/presentation-swift --jobs 3
+    bin="$PWD/.build/presentation-swift/release"
+fi
+mkdir -p .build/evidence
+trial="$(mktemp -d "$PWD/.build/evidence/presentation.XXXXXX")"
+echo "$trial"
+xcrun swiftc -O -I "$bin/Modules" -I "$bin/CSQLite.build" -I "$bin/TGNativeCore.build" \
+    -lc++ -framework Metal -swift-version 6 -parse-as-library @"$bin/ThemeGrade.product/Objects.LinkFileList" \
+    tools/benchmark-preview-presentation.swift -o "$trial/presentation"
+{
+    sw_vers
+    sysctl hw.model hw.memsize hw.ncpu machdep.cpu.brand_string
+    xcrun swiftc --version
+    git rev-parse HEAD
+    shasum -a 256 "$trial/presentation" tools/benchmark-preview-presentation.swift
+} > "$trial/host.txt"
+"$trial/presentation" "$trial" "$1" 2>&1 | tee "$trial/presentation.log"

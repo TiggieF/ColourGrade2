@@ -8,7 +8,13 @@ public struct ShotRecord: Identifiable, Equatable, Sendable {
     public let segmentationDigest: String
 }
 
-struct PreparedVideoAsset {
+package struct PreparedVideoImport: Sendable {
+    package let asset: VideoAssetInput
+    package var frameIndexDigest: String { verified.frameIndexDigest }
+    fileprivate let verified: PreparedVideoAsset
+}
+
+struct PreparedVideoAsset: Sendable {
     let sourceDigest: String
     let sourceLength: Int64
     let bookmark: Data
@@ -26,6 +32,18 @@ extension ProjectCoordinator {
 
     public func importVideo(projectID: UUID, expectedRevision: Int64, asset input: VideoAssetInput, recipe: RecipeV1,
                             commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
+        try importVideo(projectID: projectID, expectedRevision: expectedRevision, prepared: prepareVideoImport(input),
+                        recipe: recipe, commandID: commandID)
+    }
+
+    package func prepareVideoImport(_ input: VideoAssetInput) throws -> PreparedVideoImport {
+        PreparedVideoImport(asset: input, verified: try prepareVideoAsset(input))
+    }
+
+    package func importVideo(projectID: UUID, expectedRevision: Int64, prepared result: PreparedVideoImport,
+                             recipe: RecipeV1, commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
+        let input = result.asset
+        let prepared = result.verified
         try Self.validateID(input.id)
         try Self.validateID(input.clipID)
         try recipe.validated()
@@ -34,7 +52,6 @@ extension ProjectCoordinator {
               recipe.globalKeyframes.isEmpty else {
             throw PersistenceError.invalid("Video import requires an identity recipe for the declared occurrence")
         }
-        let prepared = try prepareVideoAsset(input)
         return try mutation(commandID: commandID, type: "ImportAsset", projectID: projectID, expectedRevision: expectedRevision,
                             payload: ["source_asset_id": .uuid(input.id), "clip_instance_id": .uuid(input.clipID),
                                       "import_manifest": .object(prepared.manifest), "location": .string(input.url.absoluteString),
@@ -128,7 +145,7 @@ extension ProjectCoordinator {
             throw PersistenceError.conflict("Video changed since native media probing")
         }
         let bookmark = try bookmarkForSource(input.url)
-        let manifest: [String: WireValue] = [
+        var manifest: [String: WireValue] = [
             "schema_version": "1.0.0", "source_sha256": .string(checked.digest), "byte_length": .string(String(checked.length)),
             "media_kind": "video", "name": .string(input.url.lastPathComponent), "container": .text(input.typeIdentifier),
             "codec": .string(input.codec), "bit_depth": .int(Int64(input.bitDepth)),
@@ -136,6 +153,7 @@ extension ProjectCoordinator {
             "source_profile_id": .string(input.profile.rawValue), "profile_provenance": "verified_media",
             "frame_index_sha256": .string(indexDigest), "source_range": try WireValue.encode(range)
         ]
+        try Self.bindDevelopment(input.development, to: &manifest)
         return PreparedVideoAsset(sourceDigest: checked.digest, sourceLength: checked.length, bookmark: bookmark,
                                   frameIndexBytes: indexed, frameIndexDigest: indexDigest, range: range, manifest: manifest)
     }

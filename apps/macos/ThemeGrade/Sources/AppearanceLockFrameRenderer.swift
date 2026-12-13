@@ -8,7 +8,8 @@ enum AppearanceLockFrameRenderer {
     static func render(_ pixels: [Float], width: Int, height: Int, recipe: RecipeV1,
                        renderer: ColorRenderer, lut: CubeLUT?, time: RationalTime, sampleIndex: Int,
                        plan: FrozenLocalGrade, viewProfile: ColorProfile?, finalWorkingLinear: Bool,
-                       preClampWorkingLinear: Bool = false) throws -> RenderedFrame {
+                       preClampWorkingLinear: Bool = false,
+                       additionalLayers: [ResolvedLocalColorLayer] = []) throws -> RenderedFrame {
         let frame = try plan.frame(at: time, sampleIndex: sampleIndex)
         var reachable = Set<String>()
         var remainingConsumers: [String: Int] = [:]
@@ -52,10 +53,12 @@ enum AppearanceLockFrameRenderer {
                 cube = nil
             }
 
-            let layers = try node.localSamples.map {
+            var layers = try node.localSamples.map {
                 try ResolvedLocalColorLayer(operations: $0.operations, opacity: $0.opacity,
-                    maskWidth: $0.width, maskHeight: $0.height, maskUInt16LE: $0.coverage)
+                    maskWidth: $0.width, maskHeight: $0.height, maskUInt16LE: $0.coverage, placement: $0.placement)
             }
+            // Proposed lighting can augment the root preview, never a frozen baseline.
+            if root { layers.append(contentsOf: additionalLayers) }
             let locks = try node.appearanceLocks.map { sample in
                 let baselineDigest = sample.lock.baselineRecipeDigest
                 let baseline: [Float]

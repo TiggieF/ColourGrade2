@@ -41,7 +41,20 @@ The macOS app uses one workspace window. Selecting a still or video switches the
 | Timeline | Clip occurrences, cuts, time selection, mask-review markers and playhead. Repeated uses of one source remain separate selectable occurrences. |
 | Candidate tray | Up to three proposals, each labelled with a short differentiating description, preview state and actions. Choosing a candidate is separate from approving it. |
 
+For [experimental camera development](../docs/match-look-stage-plans.md#adaptive-lighting-and-camera-inputs), show the profile and SDR preview for approval before adding the rendition. The editor’s Original view then refers to that rendition. The technical conversion is separate from the creative grade. A video reference uses the selected frame. Saving a set of up to three references keeps their individual options, with one selected item driving the match.
+
 The Original view means the source under its declared input/display interpretation, without creative adjustments. It is not an untagged screenshot or a deliberately flattened Log preview. The Reference view preserves that asset's own declared colour interpretation. Comparisons use the same display pipeline and zoom wherever meaningful.
+
+#### Current native controls
+
+The December development workspace opens on Match. Toggle the library and inspector with Option–Command–1 and Option–Command–2. Small windows can replace the still comparison strip with a menu. The viewer has a neutral surround. The app uses the lime accent for selected tools and actions. Opening Settings returns to the current clip when dismissed.
+
+- **Match** selects a reference, the requested controls and strength. Full look selects the six baseline facets. Colour and Tone select complementary subsets. Pair fits both images on screen, side by side or stacked according to available space. Split retains the original and result at the same zoom.
+- **Adjust** edits the saved treatment. On video the transport asks for a decision about an outstanding grade before leaving the frame. **Shots** groups cuts, ranges and output settings. Still **History** keeps version preview separate from Apply.
+- **Protect** works on saved appearance. Skin tones, Brand colour and Custom region label manually drawn areas. A still box freezes every covered colour, including background. Video masks need review. The optional hex field compares an sRGB target to the preview mean and does not change the grade. Up to four locks can be active.
+- The histogram samples the resulting preview in sRGB at up to 224 pixels on the longest edge. The three traces use 128 bins and square-root heights. The six swatches group the same opaque samples by weighted brightness. Empty bands show a dot. A crop indicator marks a selected region. Signed channel differences use result minus reference or target. These are preview aids. Independent decoded output checks and visual review remain necessary.
+
+See [stage evidence](27_STAGE_PLANS.md#reference-workspace) for release checks and the distinction between implemented controls and target behaviour.
 
 ### 2.3 Theme editor
 
@@ -118,7 +131,7 @@ Cancellation stops future application of the job's output. A late worker respons
 
 Use native focus order and accessible names for all controls. Space toggles playback when focus is outside text inputs; left/right step presentation frames; I/O set range bounds; Escape exits selection or closes the topmost transient panel. Command-Z and Shift-Command-Z undo/redo. Command-Return submits a prompt. Keys 1–3 preview candidates only when the candidate tray owns focus; they do not approve or teach a theme. Keyboard actions are listed in menus and can be remapped where conflicts arise.
 
-The comparison divider is keyboard adjustable and exposes its percentage. Masks have named targets, textual state and high-contrast outlines; red/green colour alone cannot convey acceptance or failure. VoiceOver announces the selected clip, source time, applied version and scope when context changes, with throttled progress updates. Respect Reduce Motion and system text scaling. A region can be selected from a named region list without relying exclusively on pointing. Destructive project deletion is separate from reversible grade changes.
+The comparison divider is keyboard adjustable and exposes its percentage. Masks have named targets, textual state and high-contrast outlines; red/green colour alone cannot convey acceptance or failure. VoiceOver announces the selected clip, source time, applied version and scope when context changes, with throttled progress updates. Respect Reduce Motion and system text scaling. A region can be selected from a named region list. The manual mask Box tool offers a percentage slider for each edge so a creator can set a rectangle without a pointer. Cancel returns to the earlier draft. The box is bound to the paused source frame and the current coverage operation. Destructive project deletion is separate from reversible grade changes.
 
 ## 9. Commands and evidence mapping
 

@@ -7,26 +7,39 @@ public struct CubeLUT: Sendable {
     public let manifest: Data
     public let canonicalVertices: Data
     let vertices: [Float]
+    public let localContrast: LocalContrast?
+
+    public func withLocalContrast(_ detail: LocalContrast?) throws -> Self {
+        if localContrast == detail { return self }
+        return try Self.make(CubeTable(size: size, vertices: vertices), localContrast: detail)
+    }
 
     public static func parse(_ data: Data, inputProfile: ColorProfile, outputProfile: ColorProfile) throws -> Self {
         guard inputProfile == .sRGB, outputProfile == .sRGB else {
             throw ContractError.unsupported("A grading LUT needs explicit sRGB input and output domain declarations.")
         }
         let table = try CubeTable.parse(data)
+        return try make(table, sourceDigest: ContentDigest.sha256(data))
+    }
+
+    static func make(_ table: CubeTable, sourceDigest: String? = nil,
+                     localContrast: LocalContrast? = nil) throws -> Self {
+        try localContrast?.validate()
         let bytes = table.canonicalBytes
         let manifest = try CanonicalJSON.encode(CubeManifest(
             size: table.size, vertexBlobSHA256: ContentDigest.sha256(bytes),
-            sourceFileSHA256: ContentDigest.sha256(data)
+            sourceFileSHA256: sourceDigest, localContrast: localContrast
         ))
         return Self(size: table.size, digest: ContentDigest.sha256(manifest),
-                    manifest: manifest, canonicalVertices: bytes, vertices: table.vertices)
+                    manifest: manifest, canonicalVertices: bytes, vertices: table.vertices, localContrast: localContrast)
     }
 
     public static func load(manifest: Data, vertices: Data) throws -> Self {
         let record = try CanonicalJSON.decode(CubeManifest.self, from: manifest)
+        try record.localContrast?.validate()
         guard [17, 33, 65].contains(record.size),
               record == CubeManifest(size: record.size, vertexBlobSHA256: record.vertexBlobSHA256,
-                                     sourceFileSHA256: record.sourceFileSHA256),
+                                     sourceFileSHA256: record.sourceFileSHA256, localContrast: record.localContrast),
               record.sourceFileSHA256.map(ContentDigest.isValid) ?? true,
               try CanonicalJSON.encode(record) == manifest,
               vertices.count == record.size * record.size * record.size * 3 * MemoryLayout<Float>.stride,
@@ -46,7 +59,7 @@ public struct CubeLUT: Sendable {
             }
         }
         return Self(size: record.size, digest: ContentDigest.sha256(manifest),
-                    manifest: manifest, canonicalVertices: vertices, vertices: values)
+                    manifest: manifest, canonicalVertices: vertices, vertices: values, localContrast: record.localContrast)
     }
 
     public func reference(strength: Double = 1) throws -> LUTReference {
@@ -66,9 +79,11 @@ private struct CubeManifest: Codable, Equatable {
     let vertexFormat: String
     let vertexBlobSHA256: String
     let sourceFileSHA256: String?
+    let localContrast: LocalContrast?
 
-    init(size: Int, vertexBlobSHA256: String, sourceFileSHA256: String?) {
-        schemaVersion = "1.0.0"
+    init(size: Int, vertexBlobSHA256: String, sourceFileSHA256: String?, localContrast: LocalContrast?) {
+        schemaVersion = localContrast == nil ? "1.0.0" : "1.1.0"
+        self.localContrast = localContrast
         artifactType = "lut3d"
         self.size = size
         inputDomain = "srgb_encoded_v1"
@@ -89,6 +104,7 @@ private struct CubeManifest: Codable, Equatable {
         case vertexFormat = "vertex_format"
         case vertexBlobSHA256 = "vertex_blob_sha256"
         case sourceFileSHA256 = "source_file_sha256"
+        case localContrast = "local_contrast"
     }
 
     func encode(to encoder: Encoder) throws {
@@ -102,6 +118,7 @@ private struct CubeManifest: Codable, Equatable {
         try fields.encode(vertexFormat, forKey: .vertexFormat)
         try fields.encode(vertexBlobSHA256, forKey: .vertexBlobSHA256)
         try fields.encode(sourceFileSHA256, forKey: .sourceFileSHA256)
+        try fields.encodeIfPresent(localContrast, forKey: .localContrast)
     }
 }
 

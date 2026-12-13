@@ -41,10 +41,8 @@ public struct TrackedMaskReviewSpan: Equatable, Sendable, Identifiable {
 }
 
 extension ProjectCoordinator {
-    /// Streams verified planes to native staging. Publish a revision only after the whole call succeeds.
-    public func captureTrackedMaskChunk(worker: WorkerClient, scope: WorkerScope, payload: JSONValue,
-                                        inputs: [WorkerInput], expectation: MaskTrackingExpectation,
-                                        receivePlane: (String, Data) throws -> Void) throws -> CapturedTrackedMask {
+    package func validateTrackingRequest(scope: WorkerScope, payload: JSONValue,
+                                         expectation: MaskTrackingExpectation) throws {
         let frames = expectation.frames
         guard let range = scope.sourceRange, let first = frames.first, let last = frames.last,
               let proxyFrames = payload["frames"]?.arrayValue, proxyFrames.count == frames.count,
@@ -56,13 +54,9 @@ extension ProjectCoordinator {
               scope.sourceDigest == expectation.binding.sourceMediaDigest else {
             throw PersistenceError.invalid("Tracking must use the frozen input profile and contiguous source range.")
         }
-        return try worker.runMaskTracking(scope: scope, payload: payload, inputs: inputs) { response, attempt in
-            try verifyTrackedMaskResult(response, at: attempt, expectation: expectation, range: range,
-                                        receivePlane: receivePlane)
-        }
     }
 
-    private func verifyTrackedMaskResult(_ response: JSONValue, at attempt: URL, expectation: MaskTrackingExpectation,
+    func verifyTrackedMaskResult(_ response: JSONValue, at attempt: URL, expectation: MaskTrackingExpectation,
                                          range: RationalRange, receivePlane: (String, Data) throws -> Void) throws -> CapturedTrackedMask {
         let outputDirectory = "outputs/mask-track"
         let manifestPath = outputDirectory + "/manifest.json"

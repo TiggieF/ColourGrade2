@@ -22,7 +22,7 @@ struct VideoExportRecoveryView: View {
                     }
                 }
             }
-            .disabled(video.operation != nil)
+            .disabled(video.operation != nil || video.studio.nativeExport != nil)
         }
     }
 }

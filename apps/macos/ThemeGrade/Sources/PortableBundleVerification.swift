@@ -258,7 +258,7 @@ enum PortableBundleVerification {
 
     private static func export(_ studio: Studio, to destination: URL) async throws -> String {
         studio.exportStill(.png, to: destination)
-        guard let task = studio.currentOperation else { throw ContractError.invalid(studio.error ?? "The export did not start.") }
+        guard let task = studio.nativeExport?.task else { throw ContractError.invalid(studio.error ?? "The export did not start.") }
         await task.value
         guard studio.error == nil, let photo = studio.photo else {
             throw ContractError.invalid(studio.error ?? "The export did not complete.")

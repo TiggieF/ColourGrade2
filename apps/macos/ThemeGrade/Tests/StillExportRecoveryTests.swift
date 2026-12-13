@@ -39,8 +39,8 @@ struct StillExportRecoveryTests {
         let sourceBinding = try #require(studio.asset)
         var staged: URL?
         studio.exportStill(.png, to: target) { staged = $0 }
-        let ticket = try #require(studio.activeJob)
-        let operation = try #require(studio.currentOperation)
+        let ticket = try #require(studio.nativeExport?.ticket)
+        let operation = try #require(studio.nativeExport?.task)
         await operation.value
 
         #expect(receiptWriteFailed)
@@ -77,6 +77,9 @@ struct StillExportRecoveryTests {
             finalBytes = Data([0]) + savedBytes.dropFirst()
         }
 
+        // End the original session before simulating startup after a crash.
+        _ = consume state
+        _ = consume studio
         let reopened = try ProjectCoordinator(root: library)
         if change == .unchanged || change == .cancelledAfterRename {
             #expect(try reopened.jobState(ticket) == .succeeded)
@@ -126,8 +129,8 @@ struct StillExportRecoveryTests {
             staged = output
             stagedBytes = try Data(contentsOf: output)
         }
-        let ticket = try #require(studio.activeJob)
-        let operation = try #require(studio.currentOperation)
+        let ticket = try #require(studio.nativeExport?.ticket)
+        let operation = try #require(studio.nativeExport?.task)
         await operation.value
 
         #expect(interruptedBeforeRename)
@@ -137,6 +140,8 @@ struct StillExportRecoveryTests {
         let stagedURL = try #require(staged)
         #expect(files.fileExists(atPath: stagedURL.path))
 
+        _ = consume state
+        _ = consume studio
         let reopened = try ProjectCoordinator(root: library)
         #expect(try reopened.jobState(ticket) == .interrupted)
         #expect(try reopened.jobOutput(ticket) == nil)

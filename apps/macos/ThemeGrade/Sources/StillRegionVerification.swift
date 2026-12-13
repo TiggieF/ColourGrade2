@@ -74,7 +74,7 @@ enum StillRegionVerification {
         studio.setStillReferenceRegion(referenceRegion, for: .reference)
         studio.setStillReferenceRegion(protection, for: .source)
         studio.fitSelectedStillRegions()
-        await studio.currentOperation?.value
+        await studio.analysis?.task.value
         guard studio.pendingStillRegionFit == nil, studio.error?.contains("E_LOCK_CONFLICT") == true,
               try state.clip(id: clip.id).workingGradeID == clip.workingGradeID else {
             throw ContractError.invalid(studio.error ?? "The regional fitter did not reject a match overlapping the lock.")
@@ -153,7 +153,7 @@ enum StillRegionVerification {
 
     private static func match(_ studio: Studio, baseGradeID: UUID) async throws -> StillRegionFit {
         studio.fitSelectedStillRegions()
-        await studio.currentOperation?.value
+        await studio.analysis?.task.value
         guard let fit = studio.pendingStillRegionFit, fit.baseGradeID == baseGradeID, studio.error == nil else {
             throw ContractError.invalid(studio.error ?? "No valid paired-region candidate was produced. \(studio.status)")
         }
@@ -246,7 +246,7 @@ enum StillRegionVerification {
 
     private static func export(_ studio: Studio, to path: URL, expected: [Float]) async throws -> Float {
         studio.exportStill(.png, to: path)
-        await studio.currentOperation?.value
+        await studio.nativeExport?.task.value
         let decoded = try StillMedia.open(path)
         guard let source = CGImageSourceCreateWithURL(path as CFURL, nil),
               let png = CGImageSourceCreateImageAtIndex(source, 0, nil), png.bitsPerComponent == 16,

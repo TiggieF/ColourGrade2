@@ -60,6 +60,12 @@ Owners are [05_COLOR_ENGINE.md](05_COLOR_ENGINE.md), [06_VIDEO_AND_MASKS.md](06_
 | LUT strength | **Proposed** `1` when explicitly attached. Finite [0,1]; `0` bypasses the full LUT stage. | Recipe, P1. Separate from reference fit strength. |
 | Reference source and frame | Initial selection null; explicitly saved empty selection valid. Attach a supported still or choose exact representative video frames. | Project, P1/P2. A selected reference records its own asset/interpretation; video binds index and source PTS. |
 | Reference method | Baseline deterministic fit uses one selected reference against the resolved base; the P2 planner can use up to three selected reference frames. Replay of an approved result is a separate action. | Job/project, P1/P2. Keep the chosen frame and options in frozen context. |
+| Calibrate Look | Automatic or Tonal palette. Strength, Colour and Tone start at 100%. Retain skin tones starts at zero. One protected sRGB swatch with adjustable tolerance and up to four paired colour guides. | Apply saves the resulting 33³ table and strength. The mix and guide pairs are session controls. Protection wins over guides and saved region locks apply last. |
+| Local contrast | Off by default. Match estimates residual texture on aligned training blocks. Manual gains range from −65% to +85% across shadows, midtones and highlights. | Both calibration sheets. The optional LUT manifest 1.1.0 carries spatial detail and colour protection for whole-frame rendering. Remove local contrast leaves the colour fit intact and is undoable. |
+| Calibrate Across Frames | Select two to five frames in one shot. Exposure starts on and white balance starts off. Measure a fixed patch or approved track. | The first selected frame anchors the interval. Review every selection after adjustments. Save one clip table with the lighting keys. |
+| Find faces and people | On demand on a paused source frame. | The selected box becomes a draft. Check edges, save and approve before tracking. |
+| Check colour drift | Choose the active reference, paused frame or a stable patch. Start with a colour distance of 4 in CIELAB a* and b* and an exposure tolerance of 0.25 stops. | Check up to 10,000 frames within a shot. Separate unverified matches from high drift and clipping. No grade changes. |
+| Camera development | Highlight roll-off and shadow lift both start at 0% and go up to 100%. | Retain the chosen settings with an approved SDR rendition. Keep the original for redevelopment. |
 | Reference facets | Default all six: `palette`, `exposure`, `contrast`, `shadow_depth`, `highlight_softness`, `saturation`. Any nonempty unique subset. | Project, P1. Palette → warmth/tint; shadow → curve y[1]; highlight → y[3]; remaining three → matching scalar. Automatic `skin_treatment` **gated**. |
 | Reference strength | `1`; finite [0,1]. `0` reproduces the resolved base. | Project, P1. Unmapped parameters freeze. The global fitter rejects bases with local layers or locks. |
 | Reference fitting policy | Derived 64×64 linear analysis, alpha threshold 0.99 and at least 1024 qualifying samples in each image. Search uses 5/9/17 probes per coordinate pass and at most 260 evaluations. | Build/job, P1. Only native-derived fit bounds may narrow the prescribed intervals while containing the base. Improvement below `1e-6` returns the base. |
@@ -159,11 +165,13 @@ Owners are [09_DATA_MODEL_AND_STORAGE.md](09_DATA_MODEL_AND_STORAGE.md), [10_MED
 
 ## 8. Deferred settings by capability
 
-These settings become actionable when the corresponding capability contract defines version, defaults, bounds, tests and replay semantics. See [25_ADVANCED_EXTENSIONS.md](25_ADVANCED_EXTENSIONS.md).
+The first three families have [opt-in development controls](../docs/match-look-stage-plans.md#adaptive-lighting-and-camera-inputs). Their defaults for release remain deferred until each capability has versioned settings, bounds, tests and replay semantics. See [25_ADVANCED_EXTENSIONS.md](25_ADVANCED_EXTENSIONS.md).
 
 | Area | Settings to specify at its gate |
 |---|---|
-| Camera Log and wide gamut | Camera/profile pair; verified transform/config digest; scene/display processing order and working space; precision/interpolation; neutral chart and export/reimport validation. |
+| Adaptive lighting | Off by default. Measure a stable patch or an approved track. Correct a subject separately before the creative grade and optionally adapt a disjoint background patch. Smoothing spans 40–500 ms with 125 ms as the default radius. Preserve anchors, intentional ranges and pins. Review uncertain frames. |
+| Camera Log and wide gamut | Per-input camera, curve, gamut, range and conversion status. Verified transform/config digest, scene/display order and working space, precision, chart and export/reimport validation. |
+| RAW photo and video development | Separate decoder capabilities. Pin per-input decoder build, sensor interpretation, white balance, exposure, highlight handling and rendering. Show the approved reference view, video metadata changes and proxy status. |
 | HDR deliverables | PQ/HLG and supported metadata/profile variants; reference white and mastering peak; gamut/tone mapping; conversion and SDR preview behaviour; format-specific tags. |
 | Texture, halation, glow and dither | Grain seed, source-pixel size, amount, colour/mono mode, response, temporal sampling and algorithm. Halation threshold domain, radius/kernel, RGB weighting, intensity/blend and tile halo. Dither needs its own deterministic contract. |
 | Learned reference and segmentation | Checkpoint/build/license, supported prompts and profiles, resource cap, artifact outputs and fallback. A paired-mask reference adapter owns any automatic skin-treatment controls. |

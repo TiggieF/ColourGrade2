@@ -43,7 +43,8 @@ final class VideoStudio {
     var shotMapDigest: String?
     var exposure = 0.0
     var saturation = 1.0
-    private(set) var hasDraftControls = false
+    var controlDrafts: [UUID: VideoControlDraft] = [:]
+    var drawingMask = false
     var preserveAudio = true
     var reviewCFR = false
     var scope = VideoEditScope.shot
@@ -67,7 +68,7 @@ final class VideoStudio {
     @ObservationIgnored var observePreviewDecoded: (@MainActor @Sendable () -> Void)?
     @ObservationIgnored var observePlayback: ((Int, ContinuousClock.Instant) -> Void)?
 
-    enum VideoEditScope: String, CaseIterable { case shot = "This Shot", project = "This Clip" }
+    enum VideoEditScope: String, CaseIterable, Sendable { case shot = "This Shot", project = "This Clip" }
     enum PreviewMode: String, CaseIterable {
         case original = "Original", split = "Split", result = "Result"
     }
@@ -99,7 +100,7 @@ final class VideoStudio {
             }
         }
         if canUseSource, !playing {
-            seek(sample, restoreSavedControls: false)
+            seek(sample)
         }
     }
 
@@ -131,7 +132,7 @@ final class VideoStudio {
         studio.asset?.mediaKind == .video && operation == nil && !preparingPreview
             && (sourceNeedsRelink || previewing == nil)
     }
-    var canExportVideo: Bool { canUseSource && operation == nil && !hasDraftControls }
+    var canExportVideo: Bool { canUseSource && operation == nil && studio.nativeExport == nil && !hasDraftControls }
     var frameCount: Int { source?.frameIndex.samples.count ?? 0 }
     var selectionMatches: Bool {
         guard let clip else { return false }
@@ -152,31 +153,43 @@ final class VideoStudio {
         }
     }
 
-    func open(_ url: URL) {
+    func open(_ url: URL, expectedDigest: String? = nil, development: Data? = nil) {
+        guard let coordinator = studio.coordinator else { return }
+        let library = Studio.SourceLibrary(coordinator)
         let selectedProject = studio.project
+        let selectedClip = studio.clip?.id
         stop()
         launchOperation(status: "Reading video samples…") { scoped, id in
-            let work = Task.detached(priority: .userInitiated) { try await NativeCapabilities.inspectVideoForImport(url) }
-            let imported = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+            let work = Task.detached(priority: .userInitiated) {
+                let imported = try await NativeCapabilities.inspectVideoForImport(url)
+                try Task.checkCancellation()
+                guard expectedDigest.map({ $0 == imported.sha256 }) ?? true else {
+                    throw VideoMediaError.read("The prepared movie changed. Develop it again.")
+                }
+                let range = imported.frameIndex.coverage
+                let index = try CanonicalJSON.encode(imported.frameIndex)
+                var input = try VideoAssetInput(url: url, width: imported.orientedWidth, height: imported.orientedHeight,
+                    sourceStart: RationalTime(range.start), sourceEnd: RationalTime(range.end),
+                    frameIndex: index, codec: imported.codec, bitDepth: imported.bitDepth,
+                    orientation: imported.orientation, expectedSourceDigest: imported.sha256, expectedByteLength: imported.byteLength)
+                input.development = development
+                try Task.checkCancellation()
+                return (imported, try library.prepare(input))
+            }
+            let (imported, prepared) = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
             try scoped.checkOperation(id)
-            guard scoped.studio.project?.id == selectedProject?.id else {
-                throw VideoMediaError.read("Select the original project before importing this video.")
+            guard scoped.studio.project == selectedProject, scoped.studio.clip?.id == selectedClip else {
+                throw VideoMediaError.read("The selection changed. Choose the video again.")
             }
             if selectedProject == nil {
                 scoped.studio.createProject(url.deletingPathExtension().lastPathComponent)
             }
-            guard let coordinator = scoped.studio.coordinator,
-                  let project = selectedProject ?? scoped.studio.project else { return }
-            let range = imported.frameIndex.coverage
-            let index = try CanonicalJSON.encode(imported.frameIndex)
-            let input = try VideoAssetInput(url: url, width: imported.orientedWidth, height: imported.orientedHeight,
-                sourceStart: RationalTime(range.start), sourceEnd: RationalTime(range.end),
-                frameIndex: index, codec: imported.codec, bitDepth: imported.bitDepth,
-                orientation: imported.orientation, expectedSourceDigest: imported.sha256, expectedByteLength: imported.byteLength)
+            guard let project = selectedProject ?? scoped.studio.project else { return }
+            let input = prepared.asset
             let identity = RecipeV1(sourceAssetID: input.id, clipInstanceID: input.clipID, inputProfileID: .rec709)
-            _ = try coordinator.importVideo(projectID: project.id, expectedRevision: project.revision, asset: input, recipe: identity)
+            _ = try coordinator.importVideo(projectID: project.id, expectedRevision: project.revision, prepared: prepared, recipe: identity)
             try scoped.studio.refreshProject(choose: input.clipID)
-            try scoped.activate(imported, frameIndexDigest: ContentDigest.sha256(index))
+            try scoped.activate(imported, frameIndexDigest: prepared.frameIndexDigest)
         }
     }
 
@@ -224,7 +237,6 @@ final class VideoStudio {
             cuts = []
             shotMapDigest = nil
             sample = 0
-            hasDraftControls = false
             diagnostics = ""
             status = ""
             return
@@ -277,21 +289,27 @@ final class VideoStudio {
             shotMapDigest = nil
         }
         unavailableSourceClipIDs.removeAll()
-        if !recovering {
+        if let draft = activeDraft {
+            rangeStart = draft.rangeStart
+            rangeStartWasSet = draft.rangeStartWasSet
+            rangeEnd = draft.rangeEnd
+            scope = draft.scope
+        } else if !recovering {
+            scope = .shot
             rangeStart = 0
             rangeStartWasSet = false
             rangeEnd = nil
         }
         status = "\(inspected.codec.uppercased()) · \(inspected.bitDepth)-bit · \(inspected.frameIndex.isVariableFrameRate ? "VFR" : "CFR")"
-        seek(recovering ? sample : 0, restoreSavedControls: !recovering || !hasDraftControls)
+        seek(recovering ? sample : (activeDraft?.anchor ?? 0))
     }
 
-    func seek(_ target: Int, restoreSavedControls: Bool = true) {
+    func seek(_ target: Int) {
         guard selectionMatches, let source, source.frameIndex.samples.indices.contains(target) else { return }
         let frame = source.frameIndex.samples[target]
         guard canUseSource else {
             // Refreshing saved controls at the current frame only needs the saved index and recipe.
-            if restoreSavedControls, target == sample { updateControls(frame) }
+            if target == sample, let recipe { updateControls(frame, recipe: recipe) }
             return
         }
         guard let sourceFrameIndexDigest, let recipe, let renderer = studio.renderer else { return }
@@ -300,12 +318,7 @@ final class VideoStudio {
         let generation = UUID()
         focusGeneration = generation
         sample = target
-        let saved = recipe.resolved(at: frame.pts)
-        if restoreSavedControls { updateControls(frame) }
-        var draft = saved
-        draft.globalOps.exposureEV = exposure
-        draft.globalOps.saturation = saturation
-        hasDraftControls = draft.globalOps != saved.globalOps
+        let draft = updateControls(frame, recipe: recipe)
         do {
             pendingPreview = try PreviewRequest(generation: generation,
                 cacheGeneration: viewportDecoder.cacheGeneration, source: source,
@@ -325,14 +338,12 @@ final class VideoStudio {
 
     func previewDraft(exposure: Double? = nil, saturation: Double? = nil) {
         guard selectionMatches, let source, let recipe, source.frameIndex.samples.indices.contains(sample) else { return }
-        if let exposure { self.exposure = exposure }
-        if let saturation { self.saturation = saturation }
-        if canUseSource {
-            seek(sample, restoreSavedControls: false)
-        } else {
-            let saved = recipe.resolved(at: source.frameIndex.samples[sample].pts).globalOps
-            hasDraftControls = self.exposure != saved.exposureEV || self.saturation != saved.saturation
-        }
+        guard var draft = activeDraft ?? initialControlDraft(), draft.frames.contains(sample) else { return }
+        let saved = recipe.resolved(at: source.frameIndex.samples[sample].pts).globalOps
+        if let exposure { draft.exposureTrim = exposure - saved.exposureEV }
+        if let saturation { draft.saturationTrim = saturation - saved.saturation }
+        controlDrafts[draft.clipID] = draft.exposureTrim == 0 && draft.saturationTrim == 0 ? nil : draft
+        seek(sample)
         if hasDraftControls, let job = operationJob, job.method == "reference.fit" {
             _ = try? studio.coordinator?.cancelJob(job)
             operation?.cancel()
@@ -343,7 +354,7 @@ final class VideoStudio {
     func setSourceInspection(_ enabled: Bool) {
         guard canUseSource, inspectSourcePixels != enabled, !enabled || !reducesPreviewForMemoryPressure else { return }
         inspectSourcePixels = enabled
-        seek(sample, restoreSavedControls: false)
+        seek(sample)
     }
 
     private func drainPreviews(after previousPlayback: Task<Void, Never>? = nil) {
@@ -402,7 +413,7 @@ final class VideoStudio {
 
     func play() {
         if playing {
-            if showingPreviousPreview || previewing == nil { seek(sample, restoreSavedControls: false) }
+            if showingPreviousPreview || previewing == nil { seek(sample) }
             else { stop() }
             return
         }
@@ -411,6 +422,7 @@ final class VideoStudio {
         let previousPlayback = playTask
         invalidatePreview()
         let from = source.frameIndex.samples[sample]
+        let draft = activeDraft
         let lut: CubeLUT?
         let localGrade: FrozenLocalGrade?
         do {
@@ -430,7 +442,7 @@ final class VideoStudio {
                 try await self.viewportDecoder.startPlayback(generation, source: source, at: from.time)
                 self.previewCacheBufferBytes = self.viewportDecoder.cacheBufferBytes
                 let start = ContinuousClock.now
-                while let frame = try await self.viewportDecoder.nextPlayback(generation, recipe: recipe, renderer: renderer,
+                while let frame = try await self.viewportDecoder.nextPlayback(generation, recipe: recipe, draft: draft, renderer: renderer,
                                                                               lut: lut, localGrade: localGrade,
                                                                               maxEdge: self.previewMaxEdge) {
                     try Task.checkCancellation()
@@ -441,7 +453,7 @@ final class VideoStudio {
                     self.sample = frame.sample.sampleIndex
                     self.display(frame.preview)
                     self.observePlayback?(frame.sample.sampleIndex, .now)
-                    self.updateControls(frame.sample)
+                    self.updateControls(frame.sample, recipe: recipe)
                 }
             } catch is CancellationError {
             } catch {
@@ -516,32 +528,24 @@ final class VideoStudio {
     }
     func setRangeEnd() { if sample >= rangeStart { rangeEnd = sample + 1 } }
 
-    func applyGrade() {
-        guard selectionMatches, let source, let recipe, let clip, let project, let state = studio.coordinator else { return }
+    @discardableResult
+    func applyGrade() -> Bool {
+        guard let draft = activeDraft, let source, let recipe, let clip,
+              let project, let state = studio.coordinator else { return false }
         stop()
         do {
-            let samples = source.frameIndex.samples
-            let partition = [0] + cuts.sorted() + [samples.count]
-            let left = scope == .shot ? (partition.last(where: { $0 <= sample }) ?? 0) : rangeStart
-            let right = scope == .shot ? (partition.first(where: { $0 > sample }) ?? samples.count) : (rangeEnd ?? samples.count)
-            guard left < right, samples.indices.contains(left), right <= samples.count else {
-                throw VideoMediaError.read("Select a nonempty grade interval.")
-            }
-            var ops = recipe.resolved(at: samples[sample].pts).globalOps
-            ops.exposureEV = exposure
-            ops.saturation = saturation
-            let end = try right == samples.count ? RationalTime(source.frameIndex.coverage.end) : samples[right].pts
-            let range = try RationalRange(start: samples[left].pts, end: end)
-            let next = try recipe.replacing(range, with: ops, sampleTimes: samples.map(\.pts))
+            let next = try draft.applying(to: recipe, index: source.frameIndex)
             _ = try state.commitManualGrade(projectID: project.id, expectedRevision: project.revision,
-                                           clipID: clip.id, baseGradeID: clip.workingGradeID,
-                                           recipe: next, label: scope.rawValue + " grade")
+                                           clipID: draft.clipID, baseGradeID: draft.baseGradeID,
+                                           recipe: next, label: draft.scope.rawValue + " grade")
+            controlDrafts[draft.clipID] = nil
             try studio.refreshProject(choose: clip.id)
             self.clip = studio.clip
             self.recipe = studio.recipe
-            status = "Saved \(scope.rawValue.lowercased()) grade"
+            status = "Saved \(draft.scope.rawValue.lowercased()) grade"
             seek(sample)
-        } catch { issue = error.localizedDescription }
+            return true
+        } catch { issue = error.localizedDescription; return false }
     }
 
     func analyze() {
@@ -625,6 +629,13 @@ final class VideoStudio {
         guard operationGeneration == generation else { throw CancellationError() }
     }
 
+    func bindReservedExport(_ ticket: JobTicket) {
+        // A retry hands off ownership from source verification to the reserved attempt.
+        // Its verification task must no longer clear the export when it returns.
+        operationGeneration = nil
+        operationJob = ticket
+    }
+
     func cancel() {
         if let operationJob { _ = try? studio.coordinator?.cancelJob(operationJob) }
         if operation != nil { status = "Cancelled" }
@@ -634,12 +645,13 @@ final class VideoStudio {
         operationJob = nil
     }
 
-    private func updateControls(_ frame: VideoFrameSample) {
-        guard let recipe else { return }
-        let ops = recipe.resolved(at: frame.pts).globalOps
-        exposure = ops.exposureEV
-        saturation = ops.saturation
-        hasDraftControls = false
+    @discardableResult
+    private func updateControls(_ frame: VideoFrameSample, recipe: RecipeV1) -> RecipeV1 {
+        let saved = recipe.resolved(at: frame.pts)
+        let adjusted = activeDraft?.preview(saved, at: frame) ?? saved
+        exposure = adjusted.globalOps.exposureEV
+        saturation = adjusted.globalOps.saturation
+        return adjusted
     }
 
     struct RenderedPreview: Sendable {
@@ -689,7 +701,7 @@ final class VideoStudio {
         }
         let layers = try localGrade.samples(at: frame.pts, sampleIndex: frame.sampleIndex).map {
             try ResolvedLocalColorLayer(operations: $0.operations, opacity: $0.opacity,
-                maskWidth: $0.width, maskHeight: $0.height, maskUInt16LE: $0.coverage)
+                maskWidth: $0.width, maskHeight: $0.height, maskUInt16LE: $0.coverage, placement: $0.placement)
         }
         return try renderer.render(pixels, width: width, height: height, recipe: recipe,
             sourceTime: frame.pts, localLayers: layers, lut: lut, viewProfile: viewProfile,
@@ -966,7 +978,7 @@ private actor VideoViewportDecoder {
         playback = (generation, source, version, reader)
     }
 
-    func nextPlayback(_ generation: UUID, recipe: RecipeV1, renderer: ColorRenderer,
+    func nextPlayback(_ generation: UUID, recipe: RecipeV1, draft: VideoControlDraft?, renderer: ColorRenderer,
                       lut: CubeLUT?, localGrade: FrozenLocalGrade?, maxEdge: Int)
         throws -> (sample: VideoFrameSample, preview: VideoStudio.RenderedPreview, version: VideoSourceVersion)? {
         try Task.checkCancellation()
@@ -979,7 +991,9 @@ private actor VideoViewportDecoder {
         guard let entry = source.frameIndex.containing(frame.pts), entry.time == frame.pts else {
             throw VideoMediaError.read("Playback decode differs from the presentation index.")
         }
-        let result = try VideoStudio.renderPreview(frame.rgba, source: source, recipe: recipe.resolved(at: entry.pts),
+        let saved = recipe.resolved(at: entry.pts)
+        let adjusted = draft?.preview(saved, at: entry) ?? saved
+        let result = try VideoStudio.renderPreview(frame.rgba, source: source, recipe: adjusted,
                                                    renderer: renderer, lut: lut, frame: entry, localGrade: localGrade,
                                                    maxEdge: maxEdge)
         return (entry, result, active.version)

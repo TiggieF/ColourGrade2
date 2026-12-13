@@ -1,8 +1,8 @@
 # ThemeGrade — Complete Product and Engineering Specification
 
-Planning revision **1.1.0**. Prepared **25 November 2026**.
+Planning revision **1.1.0**. Prepared **25 November 2026**. Refreshed **12 December 2026**.
 
-This consolidated edition brings together the PRD, staged implementation plan, settings catalogue, engineering contracts and validation record. Start with Document 01 for product review or Document 17 for implementation. Application implementation and runtime acceptance remain pending.
+This consolidated edition brings together the PRD, staged implementation plan, settings catalogue, engineering contracts and validation record. Start with Document 01 for product review or Document 17 for implementation. See Document 17 for the current development build and open gates, and Document 27 for the reference workspace and architecture upgrades.
 
 ## Contents
 
@@ -415,7 +415,7 @@ The product is an independent AI colourist for cinematic short videos and still 
 | P3 | Tracked local adjustments, appearance locks, contextual preference ranking, temporal quality checks and evaluation. |
 | P4 | Tested FCPXML import/export subset with graded-media return and release hardening. P0–P4 define product v1.0. |
 | P5 | FxPlug and OFX wrappers, advanced editor workflow integration. Separately releasable after v1.0. |
-| R | Optional research extensions: learned reference adapters, preference embeddings/adapters, broader HDR/Log support and additional platforms. Each requires its own verified contract and gate. |
+| R | Optional research includes [within-shot lighting correction and Log and RAW inputs](#document-27), HDR delivery, learned reference adapters, preference embeddings and additional platforms. Each requires its own verified contract and gate. |
 
 ### Contract ownership
 
@@ -485,7 +485,20 @@ The macOS app uses one workspace window. Selecting a still or video switches the
 | Timeline | Clip occurrences, cuts, time selection, mask-review markers and playhead. Repeated uses of one source remain separate selectable occurrences. |
 | Candidate tray | Up to three proposals, each labelled with a short differentiating description, preview state and actions. Choosing a candidate is separate from approving it. |
 
+For [experimental camera development](../docs/match-look-stage-plans.md#adaptive-lighting-and-camera-inputs), show the profile and SDR preview for approval before adding the rendition. The editor’s Original view then refers to that rendition. The technical conversion is separate from the creative grade. A video reference uses the selected frame. Saving a set of up to three references keeps their individual options, with one selected item driving the match.
+
 The Original view means the source under its declared input/display interpretation, without creative adjustments. It is not an untagged screenshot or a deliberately flattened Log preview. The Reference view preserves that asset's own declared colour interpretation. Comparisons use the same display pipeline and zoom wherever meaningful.
+
+##### Current native controls
+
+The December development workspace opens on Match. Toggle the library and inspector with Option–Command–1 and Option–Command–2. Small windows can replace the still comparison strip with a menu. The viewer has a neutral surround. The app uses the lime accent for selected tools and actions. Opening Settings returns to the current clip when dismissed.
+
+- **Match** selects a reference, the requested controls and strength. Full look selects the six baseline facets. Colour and Tone select complementary subsets. Pair fits both images on screen, side by side or stacked according to available space. Split retains the original and result at the same zoom.
+- **Adjust** edits the saved treatment. On video the transport asks for a decision about an outstanding grade before leaving the frame. **Shots** groups cuts, ranges and output settings. Still **History** keeps version preview separate from Apply.
+- **Protect** works on saved appearance. Skin tones, Brand colour and Custom region label manually drawn areas. A still box freezes every covered colour, including background. Video masks need review. The optional hex field compares an sRGB target to the preview mean and does not change the grade. Up to four locks can be active.
+- The histogram samples the resulting preview in sRGB at up to 224 pixels on the longest edge. The three traces use 128 bins and square-root heights. The six swatches group the same opaque samples by weighted brightness. Empty bands show a dot. A crop indicator marks a selected region. Signed channel differences use result minus reference or target. These are preview aids. Independent decoded output checks and visual review remain necessary.
+
+See [stage evidence](#document-27) for release checks and the distinction between implemented controls and target behaviour.
 
 #### 2.3 Theme editor
 
@@ -562,7 +575,7 @@ Cancellation stops future application of the job's output. A late worker respons
 
 Use native focus order and accessible names for all controls. Space toggles playback when focus is outside text inputs; left/right step presentation frames; I/O set range bounds; Escape exits selection or closes the topmost transient panel. Command-Z and Shift-Command-Z undo/redo. Command-Return submits a prompt. Keys 1–3 preview candidates only when the candidate tray owns focus; they do not approve or teach a theme. Keyboard actions are listed in menus and can be remapped where conflicts arise.
 
-The comparison divider is keyboard adjustable and exposes its percentage. Masks have named targets, textual state and high-contrast outlines; red/green colour alone cannot convey acceptance or failure. VoiceOver announces the selected clip, source time, applied version and scope when context changes, with throttled progress updates. Respect Reduce Motion and system text scaling. A region can be selected from a named region list without relying exclusively on pointing. Destructive project deletion is separate from reversible grade changes.
+The comparison divider is keyboard adjustable and exposes its percentage. Masks have named targets, textual state and high-contrast outlines; red/green colour alone cannot convey acceptance or failure. VoiceOver announces the selected clip, source time, applied version and scope when context changes, with throttled progress updates. Respect Reduce Motion and system text scaling. A region can be selected from a named region list. The manual mask Box tool offers a percentage slider for each edge so a creator can set a rectangle without a pointer. Cancel returns to the earlier draft. The box is bound to the paused source frame and the current coverage operation. Destructive project deletion is separate from reversible grade changes.
 
 ### 9. Commands and evidence mapping
 
@@ -867,7 +880,7 @@ An OpsV1 contains exactly six objects in the order below, with shape {op_id, par
 | 5 | split_tone | shadow_rgb, highlight_rgb | Each is three finite values, each in [-0.1,0.1] | Both [0,0,0] |
 | 6 | saturation | amount, dimensionless | [0,2] | 1 |
 
-The sequence is: decode → global OpsV1 → optional global LUT → ordered local layers → appearance locks → final gamut clamp → output encoding. No operation reordering is allowed. Identity operations SHOULD bypass computation, but bypasses MUST meet the same numerical gates.
+Decode → masked lighting → global OpsV1 → optional global LUT and local contrast → remaining local layers → appearance locks → final gamut clamp → output encoding. Keep the relative order of layers within each pass. Identity operations SHOULD bypass computation, but bypasses MUST meet the same numerical gates.
 
 #### 3.1 Exposure
 
@@ -971,7 +984,7 @@ m = clamp(M,0,1) * o
 C_next = (1-m)*C_current + m*F(C_current)
 ~~~
 
-Layer order is array order. A later layer sees earlier layers' result. Masks are sampled at source presentation time and normalized source coordinates according to 06_VIDEO_AND_MASKS.md. Global LUTs are not allowed inside local layers in v1. A layer inactive outside its half-open source range is an exact identity.
+A local layer with `placement` set to `before_grade` adjusts only exposure, warmth and tint on decoded linear pixels. This restriction applies to every keyframe. Omit `placement` for ordinary local layers to preserve existing canonical bytes. Reject other values. Each pass follows array order and a later layer sees the earlier result. Masks are sampled at source presentation time and normalized source coordinates according to 06_VIDEO_AND_MASKS.md. Global LUTs are not allowed inside local layers in v1. A layer inactive outside its half-open source range is an exact identity.
 
 Global and local keyframes contain source_time, a complete OpsV1 and an outgoing interpolation value of linear or hold. Numeric parameters interpolate component-wise. Interpolating two valid monotone curves this way preserves monotonicity. Before the first keyframe, use the static OpsV1. After the last, hold the last. Between anchors, use the earlier anchor's outgoing interpolation. The exact-time upper anchor takes precedence. Arrays, operation order and LUT artifact identity do not interpolate.
 
@@ -1060,6 +1073,28 @@ Return the complete candidate OpsV1, exact changed parameter paths, options/boun
 
 The UI describes the result as a statistical starting match. A reference dominated by sky may be inappropriate for an interior. Video reuses a creative recipe with explicit shot-specific compensation under 06, rather than fitting an unrelated grade independently on every frame.
 
+#### 7.5 Match Look fitter
+
+The optional top-level `fit_version` value `deterministic_reference_fit_v2` selects the Match Look objective on `reference.fit`. Omitting the field selects the B2 baseline in sections 7.1–7.4. Unknown versions fail `E_VERSION`. The new fitter uses the same source and reference identity checks, global renderer, analysis grid, search order for existing controls, and strength interpolation. Local layers and appearance locks remain outside this objective.
+
+Match Look adds the selectable `shadow_colour` facet. It can change the three `split_tone.shadow_rgb` components, visited in RGB order after the existing controls. Each interval is base ±0.08 intersected with [-0.1, 0.1], with regularizer width 0.08. An edit replaces the complete shadow vector and reports changed component paths separately. `highlight_rgb` remains frozen. This is a tonal-range colour operation within the existing engine, so recipe and renderer versions stay unchanged.
+
+Choose analysis samples from the rendered base and decoded reference independently. After the baseline opacity check, retain samples where linear luminance is at least 0.01 and no channel reaches 0.995. Shadow-colour samples also need linear luminance at most 0.25. Base sample membership stays fixed during the search. Require 1024 usable samples on each side for any fit, and 128 shadow samples on each side to activate `shadow_colour`. Hold any unsupported facet at the base value. This avoids drawing a colour target from near-black or clipped pixels, and does not attempt to infer whether scene elements in the two inputs correspond.
+
+Tone statistics are log2 luminance quantiles at [0.10, 0.25, 0.50, 0.75, 0.90], with floor 1e-4 and the interpolation in section 7.2. Exposure compares absolute medians. Contrast compares all four nonmedian quantiles relative to the median. Shadow depth and highlight softness compare the two quantiles below and above the median respectively. Each selected tone facet adds its mean loss. The loss for an absolute residual d in stops is d² up to 0.5 and d − 0.25 above 0.5. Relative tone and normalized colour measurements therefore do not use a target mean brightness to stand in for the creative treatment.
+
+For valid samples, compute each pixel's chromaticity as RGB/max(sum(RGB),1e-8). A selected palette adds 20 times the squared Euclidean difference between componentwise median chromaticities. Saturation adds 12 times the squared difference between the median per-pixel Euclidean distances from neutral (1/3, 1/3, 1/3). Shadow colour adds 40 times the squared Euclidean difference between componentwise median chromaticities on the shadow subsets. Add 0.01 times R from section 7.2 plus 20 times the source's pre-clamp clipped fraction. Discard settings that increase the source's estimated clipped fraction by more than 0.005 over the base. Assess strength interpolation against the same constraint and keep the exact base if the final improvement is below 1e-6. These are analysis proxy statistics. Full-resolution clipping and perceptual acceptance are separate checks.
+
+The result includes `fit_version`, `fit_status` and sorted `fit_limited_facets` in addition to the existing output. A successful change uses `matched`. An exact base uses `kept_base_zero_strength`, `kept_base_weak_evidence` when all requested facets lack usable samples, or `kept_base_no_improvement` when the final candidate cannot improve on the base within the constraints. If some facets lack support, the fitter can report `matched` for the supported changes and list the skipped facets. Record the version with candidate provenance. Objectives are comparable within a version; footage and customer acceptance determine comparative quality across versions.
+
+#### 7.6 Paired region sampling
+
+A Match Look v2 request can supply `paired_regions`, with exactly two entries named `source` and `reference`. Each has an `image_sha256` that matches its selected staged derivative and `bounds_ppm` containing four ordered edges `[left, top, right, bottom]`. Edges are integer millionths from 0 through 1,000,000 in the derivative's oriented raster, measured from its top-left. The right edge must exceed the left edge, and the bottom edge must exceed the top edge. Validate both image identities, both selections, and their exact frame and job scope using the fit request's existing bindings. Return `paired_regions_sha256` as the canonical digest of those selections for caller verification and retention with the fitted version.
+
+Apply the two selections independently before area resampling. For an axis of length n, the inclusive first pixel is `ceil(lower * n / 1,000,000)` and the exclusive end is `floor(upper * n / 1,000,000)`, evaluated with integer arithmetic. This admits only derivative pixels wholly inside the selected rectangle. If either crop has an edge shorter than 16 pixels or fewer than 256 derivative pixels with alpha at least 0.99, it contributes no analysis samples. Retain the same usable sample thresholds and weak-evidence return described above. A missing or invalid member fails the request. A geometrically valid region with too little support leaves the base intact.
+
+The fitter returns operations evaluated against its supplied analysis input. Applying a result as a local layer requires native rendering of the frozen input at that layer position, an identity fitter base for that derivative, an explicit reviewed mask, and normal appearance-lock restoration and export checks. The selected rectangles narrow statistical sampling and do not author a mask, alter timeline state, or authorize a project-wide grade.
+
 ### 8. Exporting an ordinary .cube LUT
 
 A LUT export samples the complete static global transform, including decode and encode, over a selected encoded input profile and the recipe's output profile. The export manifest MUST state both profile IDs and engine version. The file alone cannot reliably communicate those assumptions.
@@ -1129,6 +1164,8 @@ OpenColorIO describes explicit transforms and processor-based colour management;
 ## ThemeGrade — Video Timing, Shot Consistency, Masks and Appearance Locks
 
 Version: 1.0.0-spec. Normative for P2–P5; timing structures begin in P0.
+
+The development app can compile reviewed lighting corrections into existing operations. [Adaptive lighting](../docs/match-look-stage-plans.md#stage-7--keep-a-look-through-lighting-changes) explains which shot, mask and grade combinations can be represented. A pin retains that frame’s saved appearance, including any pre-existing lighting changes. Stabilising a subject against one anchor is a separate, explicit operation.
 
 ### 1. Required invariants
 
@@ -1217,7 +1254,7 @@ Per-shot looks are persisted inside the occurrence's RecipeV1, not in an unrecor
 
 If a scoped edit intersects an existing linear keyframe interval, preserve the pre-edit function on all unaffected source samples. Insert an anchor at the last sample before the new discontinuity, with the old function evaluated at that PTS and outgoing hold, then insert the changed anchor at the scope start. Restore the old function at the first sample outside the scope and retain subsequent original anchors. This construction is exact on the selected source-sample grid and avoids altering earlier samples by interpolating toward a changed endpoint. The compiler compares evaluated control states at every unaffected covered source sample before committing; identical states plus unchanged dependencies establish that outside-scope pixels remain unchanged without rerendering an entire long clip. Cuts always terminate interpolation. No additional shot-to-grade binding is required in ExportSnapshotV1.
 
-Within a shot, automatic per-frame regrading is disabled in v1.0. User-approved parameter keyframes are permitted. A future exposure-adaptation algorithm must be separately versioned, precomputed and tested against deliberate lighting changes.
+Within a shot, automatic per-frame regrading is disabled in v1.0. User-approved parameter keyframes are permitted. A future exposure-adaptation algorithm must be separately versioned, precomputed and tested against deliberate lighting changes. [Match Look Stage 7](../docs/match-look-stage-plans.md#stage-7--keep-a-look-through-lighting-changes) proposes separate exposure and white-balance controls with reviewed anchors and exclusions.
 
 ### 4. Masks and coordinate systems
 
@@ -1238,7 +1275,7 @@ Masks are scalar coverage, not alpha replacement or semantic truth. Zero means n
 
 #### 4.2 Mask artifact
 
-A MaskBundle manifest contains schema_version, source_asset_id, source_media_digest, FrameIndex digest, orientation transform digest, track ID, revision ID, mask dimensions, creation method/version, review state and an ordered list of sample entries.
+A MaskBundle manifest contains schema_version, source_asset_id, source_media_digest, source timing digest, orientation transform digest, track ID, revision ID, mask dimensions, creation method/version, review state and an ordered list of sample entries. For video, the source timing digest is the exact FrameIndex.
 
 Each entry records sample_index, exact PTS, mask_blob_sha256, confidence_blob_sha256, frame_confidence, visibility_state and anchor provenance. Mask planes are tightly packed little-endian uint16, row-major, top-left. Coverage = integer/65535. Confidence planes use the same layout. A plane digest identifies its exact bytes. The bundle digest identifies canonical manifest bytes, which transitively bind every plane.
 
@@ -1251,6 +1288,12 @@ review_event_id references a native ProjectEvent with event_type MaskRevisionRev
 The mask raster's longest dimension is at most 512 in baseline tracking, with the other dimension chosen to preserve source aspect ratio and rounded to the nearest positive integer. A higher-resolution user correction may opt into a separate bundle up to source resolution if the declared disk budget permits it. Dimensions cannot change within a bundle.
 
 A renderer samples masks bilinearly. For normalized coordinate x, texel coordinate is x*mask_width-0.5, and similarly for y. Clamp texel indices to the edge for coordinates inside [0,1]; coordinates outside that interval return zero. There is no temporal interpolation between mask frames: select the mask for the selected source sample. Every requested source sample MUST have an entry, including explicitly invisible entries with zero coverage.
+
+#### Static still regions
+
+A native still mask binds sample index zero to the still occurrence's saved mapping start. For this one-sample timing contract, the existing `frame_index_digest` key in the mask and review records contains the immutable still clip-mapping artefact digest. The still source record keeps its normal media kind and has no video frame index. Native still masks are manual, cover the complete still occurrence, and use the same review, coverage and appearance-lock ancestry validation as video.
+
+A still region match renders the current grade into working linear for analysis, samples the two chosen oriented rectangles, and proposes one local layer of bounded controls on the reviewed source mask. A video region match samples the selected frame inside an approved source mask and derives one saved local grade for that mask's reviewed interval. Candidate scope and materialisation authenticate the reviewed mask and base grade. The current grade changes on Apply. PNG/JPEG or ProRes export freezes the exact reviewed masks, baseline recipes and LUT dependencies used by the saved grade.
 
 #### 4.3 Feathering and opacity
 
@@ -1278,7 +1321,7 @@ The worker MUST record the actual OpenCV version, CPU backend and build digest. 
 
 Flow images use the mask raster dimensions. Derive uint8 grayscale as floor(255*encode_srgb(clamp(Y,0,1))+0.5), with Y from working-linear RGB. Compute forward flow F from previous to current and backward flow B from current to previous.
 
-At a current pixel x, let p=x+B(x). The propagated raw mask is a bilinear sample of the previous raw mask at p, or zero when p is outside the previous image. Compute:
+At a current pixel x, let p=x+B(x). Compute the reliability of this frame pair as follows.
 
 ~~~
 e_flow = length(B(x) + bilinear(F,p))
@@ -1287,6 +1330,8 @@ q = exp(-(e_flow/1.5)**2) * exp(-(e_photo/0.08)**2)
 ~~~
 
 Out-of-bounds correspondences have q=0. q is a heuristic reliability score, not a calibrated probability. Do not multiply the mask or the intended grading opacity by q: that would introduce unrequested fading/flicker.
+
+Tracker creation version `tg-farneback-2` uses back and forth error compensation and correction to limit resampling blur during propagation. Sample the previous coverage with B, then sample the provisional result back into the previous frame with F. Add half the round-trip difference to the previous coverage where the forward correspondence is in bounds. Sample the corrected coverage with B and clamp it to the minimum and maximum of the four original donor texels. Use the original coverage for integer backward correspondences and zero coverage for out-of-bounds correspondences. Creation version `tg-farneback-1` sampled the previous raw coverage once at each frame. Both versions retain their saved coverage planes and adapter provenance for replay. [Kim et al., Advections with Significantly Reduced Dissipation and Diffusion](https://pubmed.ncbi.nlm.nih.gov/17093342/)
 
 Use the median q over propagated coverage >=0.5 as frame_confidence. If no such pixels remain, set frame_confidence=0 and mark visibility unknown. Mark needs_review when confidence<0.80, covered area changes by more than a factor of two in one frame, or centroid moves more than 0.15 of the image diagonal in one frame. Mark a periodic review checkpoint every 150 propagated frames from the latest approved anchor. These thresholds are product defaults to evaluate, not claimed accuracy guarantees.
 
@@ -1298,7 +1343,7 @@ A user can mark an interval invisible, providing zero masks with explicit proven
 
 Between two approved anchors, run propagation independently forward from the first and backward from the second. At each intermediate frame choose the direction with greater frame_confidence; ties choose the nearer anchor in source time, then the earlier anchor. A direction change receives needs_review if mask IoU between the two candidates is below 0.85. Store the chosen planes; rendering performs no dynamic selection.
 
-A tracking job covers at most 120 source seconds and 7200 presentation frames. Longer ranges use sequential analysis jobs with approved/cached boundary anchors; this is an analysis scheduling limit, not a media export duration limit. The coordinator owns chaining and state transitions.
+A tracking job covers at most 120 source seconds and 7200 presentation frames. Longer ranges use sequential analysis jobs with approved/cached boundary anchors; this is an analysis scheduling limit, not a media export duration limit. The coordinator owns chaining and state transitions. Resume a saved sequence only with the same worker implementation and frozen project context. A changed implementation or context starts a new sequence from the approved anchor. Earlier saved chunks remain available for review.
 
 #### 5.3 Optional segmentation model
 
@@ -2923,6 +2968,10 @@ The native probe returns an immutable ImportManifest with:
 - Decoder capability/build identifiers and the selected interpretation profile.
 - Recognized technical metadata, warnings and unsupported-feature codes.
 
+The local [camera development experiment](../docs/match-look-stage-plans.md#adaptive-lighting-and-camera-inputs) runs before this admission boundary. It records separate hashes for camera data, development parameters and the approved SDR rendition. The latter becomes the project input. A project bundle containing that input can reproduce the saved grade independently of the camera decoder. For a newly approved camera input, the import manifest also stores a bounded `camera_development` record with original, transform, decoder build and output identities and the technical settings. Bind it to that specific asset, media kind, dimensions and video index. Reject any mismatch before publication. Normal SDR and older imports omit the field. Do not reconstruct it by matching filenames or output hashes. The project includes neither the sensor original nor the technical cube. Keep those separately for redevelopment.
+
+ImageIO can report a default sRGB profile for a JPEG with no colour declaration. Check EXIF colour space or an embedded ICC segment before accepting it as tagged. A pending declaration is specific to the bytes examined, the destination project, the selection and the intended role.
+
 A user declaration of an untagged source profile MUST be explicit and stored with provenance. The app can say “this file lacks colour tags”; it cannot infer a trustworthy camera transform from its appearance. Changing a declaration creates a new interpretation/version and invalidates dependent previews, descriptors, fits and masks when their pixels change.
 
 Inspect orientation and metadata before creating thumbnails. Do not apply a camera LUT automatically because a filename includes “Log.” Do not convert unsupported HDR to SDR by clamping its decoded values into [0,1].
@@ -3960,6 +4009,14 @@ Host tests record actual installed versions. A hand-written XML fixture passing 
 
 Document 10's M11 cancellation and M13 disk exhaustion are covered by T-MEDIA-06; M12 repeated occurrences and M14 handle boundaries by T-INTEG-02 plus T-MEDIA-05; M15 unsupported audio by T-MEDIA-03. All owner fixtures remain required even when grouped under one catalogue test ID.
 
+#### Future lighting and camera tests
+
+Keep T-COLOR-01 and T-VIDEO-01 through T-VIDEO-06 as regression checks for the current engine. Repeat them with future extensions disabled. A saved v1 project must produce the same grade after an upgrade. Test unsupported formats on both the source and reference import paths.
+
+Under TG-077, compare fixed, adapted and unmodified playback using the same creative settings for the first two. Record measured exposure bias, temporal variation, coverage and false corrections for the [controlled ramp and moving scenes](../docs/match-look-stage-plans.md#stage-7--keep-a-look-through-lighting-changes). Compare intentional lighting changes and pinned areas directly with the fixed grade. Include a dropped track and a return after an occlusion.
+
+For each [camera pairing](../docs/match-look-stage-plans.md#stage-11--qualify-mixed-sources-and-references), record the camera/profile, input role, conversion and decoder versions, chosen reference rendering, independent chart results, rejected cases and decoded export. Verify that replacing a decoder or changing development settings invalidates dependent proposals and caches. Run timing and audio checks whenever the source is a video. Keep unsupported combinations unavailable.
+
 ### 7. UX, performance and packaging tests
 
 | ID | Test | Required result | Phase |
@@ -4072,6 +4129,106 @@ Each run stores experiment ID, schema version, code commit, engine version, mode
 A human comparison record includes participant pseudonym, task ID, source group, theme, left/right candidate IDs, randomised ordering, response `left|right|tie|neither`, elapsed active time and optional reason. The evaluation dataset is not an automatic theme-learning source. Importing a judgment into a product theme requires the same user-scoped eligibility contract as other feedback.
 
 An export record includes the requested and actual codec, profile tags, audio route, source/output duration, frame/PTS checks, unsupported elements and completion status. No failed task or excluded clip disappears from the denominator without a recorded reason.
+
+#### 5.1 Preparing paired Match Look exports
+
+Use the packaged `tools/themegrade smoke-reference` workflow with the same four media files for both runs, adding `--enhanced` only for the enhanced run. For an individually specified source and reference, use the [single-case exporter](../docs/match-look-stage-plans.md#prepare-a-single-customer-case). Each run writes a directory for every pairing, with `evidence.json`, `recipe.json` and `matched.png` or `matched.mov`. A study manifest links these directories and the original source and reference files. Declare the protocol before preparing held-out cases.
+
+```json
+{
+  "version": 1,
+  "study_id": "match-look-pilot",
+  "seed": "freeze-before-scoring",
+  "holdout_unit": "creator",
+  "conditions": {
+    "photo": {
+      "presentation_mode": "full_resolution_still",
+      "display_conditions": "Same calibrated display and zoom for both candidates",
+      "held_out_case_target": 12,
+      "participant_target": 6,
+      "edit_budget_seconds": 90,
+      "minimum_preference_share": 0.55,
+      "uncertainty_rule": "Compare the lower endpoint with the declared useful preference share",
+      "preference_analysis": {
+        "method": "pigeonhole_percentile_v1", "confidence_level": 0.95,
+        "resamples": 10000, "seed": 184, "minimum_media_clusters": 6, "maximum_empty_fraction": 0.05
+      },
+      "exclusion_rule": "List missing exports and technical failures by task"
+    },
+    "video": {
+      "presentation_mode": "full_at_source_cadence",
+      "display_conditions": "Same calibrated display and audio level for the complete pair",
+      "held_out_case_target": 12,
+      "participant_target": 6,
+      "edit_budget_seconds": 120,
+      "minimum_preference_share": 0.55,
+      "uncertainty_rule": "Compare the lower endpoint with the declared useful preference share",
+      "preference_analysis": {
+        "method": "pigeonhole_percentile_v1", "confidence_level": 0.95,
+        "resamples": 10000, "seed": 273, "minimum_media_clusters": 6, "maximum_empty_fraction": 0.05
+      },
+      "exclusion_rule": "List missing exports and technical failures by task"
+    }
+  },
+  "cases": [
+    {
+      "task_id": "interior-photo-1",
+      "source_group": "interior-capture-group",
+      "creator_id": "creator-01",
+      "session_id": "capture-01",
+      "scene_type": "interior",
+      "partition": "development",
+      "source_kind": "photo",
+      "reference_kind": "video",
+      "brief": {"match": "Cooler shadows", "preserve": "Natural skin colour"},
+      "source": "media/source.jpg",
+      "reference": "media/reference.mov",
+      "baseline": "baseline/photo-with-video",
+      "enhanced": "enhanced/photo-with-video"
+    }
+  ]
+}
+```
+
+Use study-specific targets and rules in place of the example. Paths are relative to the manifest or absolute. A `held_out` case needs `rights_cleared: true` to record the study owner's clearance declaration. Keep near-duplicates together in `source_group`, give each recording session one `session_id` within the creator, and use `creator` for new-creator evaluation or `source_group` otherwise. Held-out cases using `preference_analysis` must come from a single clean package whose smoke receipts identify the build, commit and worker. Archived smoke inputs belong to `development`.
+
+Keep an enrolled case whose source, reference or export could not be reviewed in the manifest with its split identity, media paths, brief and `unavailable_reason`. It can omit the candidate directories. The private audit retains the reason and the media hashes where available. The shared pack contains no case or response assignment for that unavailable pair.
+
+Declare any acceptable `maximum_unavailable_fraction` for each medium before freezing the review pack. The scorer reports enrolled, unavailable, packed, rated and unrated counts. Preference and usability observations come from rated pairs. A held-out medium with unavailable cases needs a prospective fraction limit and must stay within it to qualify from the remaining evidence. A partition with zero reviewable pairs can be scored without response files. It records zero judgments and unmeasured acceptance.
+
+```sh
+.build/venv/bin/python tools/evaluation/match_look.py study.json --out .build/match-look-study
+.build/venv/bin/python -m unittest discover -s tools/evaluation -p test_match_look.py
+```
+
+The verifier hashes original media, recipes and exports. It checks shared reference sample identity, recorded recipe profiles and the native output shapes for each pair. The private audit includes candidate methods, paths and hashes. Keep the build, exclusion log, observed judgments and acceptance analysis with the eventual study record.
+
+Keep each candidate's `Library` next to its `evidence.json` so the packer can retrieve the exact saved PNG reference frame. Prepare the held-out pack and score the returned response files with the following commands. Use `--partition development` for a rehearsal.
+
+```sh
+.build/venv/bin/python tools/evaluation/match_look_review.py pack study.json \
+  --partition held_out --out .build/match-look-review
+.build/venv/bin/python tools/evaluation/match_look_review.py score .build/match-look-review \
+  responses/participant-01.json responses/participant-02.json --out .build/match-look-scores.json
+```
+
+For a manual study without a roster, share only `review/`. It contains the signed-off brief, original source, exact reference frame, both anonymous full exports and a response template. The presentation order in `review.json` is the starting order. Counterbalance it across participants and record the candidate ID each participant actually sees on each side. Use a pseudonym per participant. Record the preference, active comparison time and usability of both outputs. Leave the choice and associated fields blank for an unrated pair. Optional `follow_up` records the chosen `candidate_id`, `status` (`approved`, `abandoned`, `timeout` or `crash`), `elapsed_seconds` and `revisions` within the declared edit budget.
+
+For a case with editable follow-up enabled, use the [assigned native starter](../docs/match-look-stage-plans.md#prepare-an-editable-follow-up) only after the first-pass response. Its receipt binds the first-pass judgment, candidate, project checksum and edit budget. The starter remains outside the first-pass review folder.
+
+For the [native Mac reviewer](../docs/match-look-review.md), pack with a roster and run `prepare-reviewer` to produce the individual assignment folder. Share only that participant's folder. The viewer requires playback of the source and both candidates for every rated video, or a recorded skip. Keep synthetic rehearsals separate. Use `preference_scope: per_route` in each applicable medium's conditions before packing to evaluate directions independently. Counts, coverage and uncertainty must pass within each declared direction. A pooled improvement cannot qualify a direction or a specific camera profile. Keep the private signing key and candidate mapping outside the assignment.
+
+For a fixed roster, add `--roster roster.json` when packing, with a saved seed and unique pseudonyms. The packer creates an ordered trial list and a response template per reviewer. Each candidate appears on each side equally often per case with an even roster, and the two counts differ by one with an odd roster. Trial order varies reproducibly from the same seed, frozen case IDs and reviewer pseudonym. Use the `presentations` index in the private audit to locate a reviewer's folder. Provide only that folder and the shared `review/media` assets, with paths resolved relative to `review/`. The scorer checks the frozen presentation digest and assigned side IDs when the response is returned. Record any protocol deviations alongside the exclusion log.
+
+```json
+{"seed": "prospective-review-order", "participant_ids": ["reviewer-01", "reviewer-02"]}
+```
+
+The scorer verifies the hashes of the review manifest and every packaged asset before reading observations. A version 2 review manifest also commits to the private analysis settings and candidate mapping. It summarizes preference, usability, participation and edit follow-up separately for photos and clips, including `neither` and unusable counts per declared `scene_type`. Synthetic and human responses go into separate score files.
+
+The optional `preference_analysis` plan freezes a two-way percentile bootstrap. Each draw resamples participants independently of the media clusters and weights an observation by both multiplicities. For a creator holdout, all recording sessions from that creator belong to the same cluster. For a source-group holdout, each recorded creator/session pair forms a cluster. Each draw computes the existing conditional preference share with ties worth half and `neither` counted separately. The scorer records contributing cases, people and clusters and retains the count of empty draws. It withholds the interval when either dimension has fewer than two clusters or the empty fraction exceeds the declared maximum. [Owen's two-way bootstrap](https://projecteuclid.org/journals/annals-of-applied-statistics/volume-1/issue-2/The-pigeonhole-bootstrap/10.1214/07-AOAS122.pdf#page=1)
+
+A nondegenerate interval can satisfy the numeric preference criterion when its lower endpoint reaches the declared useful share and actual held-out human observations meet the predeclared case, participant and media-cluster targets. Synthetic and development scores leave the criterion unmeasured. Review the study design, missing and unusable results, and the media-reproduction evidence before making a customer acceptance claim. Keep the media plan, packed review and prospective thresholds with the eventual report.
 
 ### 6. Workflow and preference metrics
 
@@ -4295,7 +4452,7 @@ TG-061's acceptance includes media fixture **M12** in document 10. The canonical
 | TG-074 | Optional FCP Workflow Extension for selection/handoff convenience; no duplicate colour engine or render-time agent. | TG-072 | Actual workflow capability test; extension cannot be claimed as an effect renderer. |
 | TG-075 | Cross-host conformance/packaging matrix and disabled-unsupported-host behaviour. | TG-072,TG-073 | CPU/Metal/host tolerance and project-save/reopen evidence. |
 | TG-076 | P5 release and editable-host limitations report. | TG-075 | G-P5; standalone remains usable without host plugins. |
-| TG-077 | Verified camera Log/wide-gamut/HDR adapter research and new colour contract. | TG-071 | 25 capability checklist; new profiles/fixtures/metadata tests before activation. |
+| TG-077 | Research separately versioned within-shot lighting correction, Log and RAW photo/video inputs, wide gamut and HDR. | TG-071 | [Match Look 7–11](#document-27) and 25 capability checklist. Require lighting, profile, decoder, metadata, replay and export fixtures for each applicable route. Gate HDR delivery separately. |
 | TG-078 | Grain/halation effect mathematics, deterministic seed/time mapping and spatial render implementation. | TG-071 | New engine version; tile/random-order/temporal/representability tests. |
 | TG-079 | Learned reference or local VLM adapter with verified checkpoint/license/runtime and baseline comparison. | TG-056,TG-071 | Registry, held-out quality, hardware and no-content-change requirements. |
 | TG-080 | Windows shell/media/GPU/packaging feasibility with portable bundle exchange. | TG-071 | Independent platform spec and actual runtime test; no Mac-parity claim by assumption. |
@@ -4335,14 +4492,60 @@ Planning revision 1.1.0. This is the canonical handoff for the specification and
 
 ### Current checkpoint
 
-Updated 2 December 2026. The native P2 build is maintained on `p0-p2` and runs from `dist/ThemeGrade.app`. It uses one workspace for stills, video, and Settings. P3 and P4 development uses `p0-p4` at `.worktrees/colourGrade-p0-p4`. The latest verified development bundle is clean `4aed82a` at `.build/p4-mac-development-verified/ThemeGrade.app` in that checkout. It passed package integrity, native still safety and offline replay, XPC worker recovery and VFR export. Its source passed 145 selected XCTest cases and 14 Swift Testing methods. The earlier `cb496fc` app established capability and Diagnostics agreement. The prior `a912bef` package is the exact G-P0 checkpoint. The earlier `5a1bbbc` bundle at `.build/p4-reference-recovery-verified/ThemeGrade.app` passed the native linked-video recovery walkthrough. The earlier `8535b95` bundle at `.build/p4-managed-controls-verified/ThemeGrade.app` passed 135 selected XCTest cases, five Swift Testing preview methods, and the managed-copy review and cancellation in one window. The prior `92a770d` package remains the reference for the earlier full checkpoint. The primary `colourGrade` checkout owns the Git repository and earlier P2 evidence. All linked worktrees are under its ignored `.worktrees/` directory. Paths starting with `.worktrees/` are relative to the primary checkout, including when this handoff is read from the integration worktree. `docs/spec` points to the numbered specification directory.
+**12 December 2026 · current development build.** Work in `.worktrees/colourGrade-p0-p4` on branch `p0-p4`. The outer P2 checkout is separate. The ad hoc tracking build in `dist/ThemeGrade.app` uses a modified `f66f16a` tree. Read the [latest verification results](../docs/development-evidence.md#lighting-and-camera-stages-16-to-22), [stage plans](#document-27) and [release gates](../docs/tg-071-release-readiness.md#gate-status-and-remaining-acceptance).
+
+**Stages 16–22 · light and verification.** Build `1dc2cb5ebf37` passed 320 native cases, the C++ suite, 100 worker and tooling tests, eight packaged workflows and a separate same-Mac transfer. This local tracking build adds optional Vision suggestions in Protect, two lighting readings with adjustable smoothing, pre-grade subject keys, camera tone controls and a saved-grade scan. Inspect `VideoLighting`, `MultiFrameCalibration`, `ReferenceDrift`, `LocalLayerV1` and `tg_render_with_lighting_v1` together when changing render order. Check [the controlled runs and field procedure](../docs/development-evidence.md#lighting-and-camera-stages-16-to-22). Keep field validation open for unmodified lighting transitions and reviewer feedback.
+
+**Stages 13–15 · calibration.** The local tracking build `34a67c286d0b` passed 303 native tests, 100 worker and tooling tests, the native C++ suite, eight app workflows and a separate transfer check. Read [the verification record](../docs/development-evidence.md#calibration-stages-13-to-15). LookCalibration and MultiFrameCalibration share the mix, protection controls and optional LocalContrast pass. ReferenceAlignment checks a projective fallback. CubeLUT retains 1.0.0 for standard tables and 1.1.0 for spatial processing in the native renderer. Preserve the guard on spatial LUT export and on selective worker jobs. Use a fresh local library for tests. The older outer checkout cannot render the new manifest. The latest evidence is in .build/evidence/calibration-13-15-20261212/.
+
+**Stage 12 · earlier baseline.** The local tracking app `85963e5eec1d` adds **Match → Calibrate Look** on photos and videos. Read [the Stage 12 results](../docs/development-evidence.md#stage-12-advanced-reference-matching) and [stage contract](../docs/match-look-stage-plans.md#stage-12--advanced-reference-matching). Start in `LookCalibration.swift` and `LookCalibrationSheet.swift`, then `ReferenceAlignment`, `CalibratedLUT`, `TonalPaletteLUT` and `CalibrationMix` in ThemeGradeCore. The selected reference drives one sRGB table. A new table replaces any previous LUT. Grade history, lighting keys and region locks survive. The colour controls are baked into the table and its overall strength remains editable.
+
+**Stage 12 evidence.** The mountain photo reached 2.77 median ΔE76 on the original 69,864 held-out pixels, equal to the earlier custom grade at two decimals. Native tests passed across 289 cases with optional resources, along with 100 worker and tooling tests, eight packaged workflows and local signature and audit checks. See `.build/evidence/stage12-20261212/`. The unrelated scene took the palette route. Next test multiple independent skin, sky and neutral pairs on different compositions with creator judgments. The development build is local and ad hoc signed.
+
+**Prior Stages 6–11 checks.** The tracking build `56044363a532` passed 271 native tests including two optional runs, 100 worker and tooling tests, eight package workflows, integrity and static distribution checks and two archive upgrades and rollbacks. All 72 exports passed the independent replay. Run the [reviewer](../docs/match-look-review.md) on a prospective human assignment only after freezing the split and targets. Development responses are synthetic. Natural lighting, named camera colour accuracy and creator approval stay open. Earlier evidence is under `.build/evidence/stages-6-11-20261212/`. Earlier timing and editor results are in the [prior build record](../docs/development-evidence.md#local-release-verification-on-12-december-2026).
+
+**Native workflow.** Use Import → Develop Camera Media to create an approved SDR source or reference from a compatible Log file plus technical cube, mosaiced DNG or silent numbered CinemaDNG sequence. Keep originals and technical cubes separately. Choose Match → Inspect Match Inputs to check development settings and exact reference time on reopening. In Match choose up to three references, then one active target. Check the four preview measurements, compare strengths and pin any saved appearance you want to keep. Memory uses explicitly approved examples in the pinned theme. For an existing shot match, Adaptive lighting can measure a stable patch or approved track and compile an approved exposure or white-balance curve to replayable keys. Fixed remains the default. Existing pins and subject-only stabilisation serve different purposes.
+
+**Implementation.** For Stages 6–11 start with `tools/evaluation/review-match-look`, `VideoLightingControls.swift`, `CameraLogChecks.swift`, `CameraDNGMetadata.swift`, `MatchInputSheet.swift`, `ProjectCoordinator.bindDevelopment` and `tools/evaluation/native_camera_matrix.py`. The app owns `MediaImport.swift`, `VideoControlDraft.swift`, `ReferenceSet.swift`, `ReferenceSimilarity.swift`, `CameraDevelopment*.swift` and `VideoLighting*.swift`. A2 preserves a session draft per video occurrence. A3 prepares native media before revision-checked publication. A dedicated serial executor keeps synchronous video packet reads off the cooperative pool. A4 uses the `ThemeGradeWorkflows` target for tracking and ranker dispatch. Keep the ranker inactive. A1 recovery remains covered by [export regression checks](../docs/development-evidence.md#export-recovery-and-preview-checkpoint).
+
+**Next evidence.** Run the same saved match on a rights-cleared continuous sun-to-interior shot with a face, a stable neutral patch and a logo. Review the entire clip at normal speed, including the transition, occlusions and intentional changes. Compare fixed, whole-frame and reviewed-subject results. Use independently developed camera charts and creator-approved Log or DNG pairs to qualify each profile. Complete [Stage 6](../docs/match-look-stage-plans.md#stage-6--verify-customer-acceptance-and-qualify-the-capability) with blinded judgments. Complete VoiceOver speech and focus checks, release signing and a clean macOS 14 install. Live host verification requires usable Final Cut access and a named Resolve installation. The standalone grading and file export workflow already runs offline. The development pack with four blinded archive pairs is in `.build/evidence/finish-20261212/development-review-pack/review/`.
+
+The previous clean development packages from `d4a358f` are at `.build/evidence/split-preview-and-release-ticket/{clean-core,clean-tracking}/ThemeGrade.app`. The video workspace has synchronized comparison and draft-preserving transport. The exact core package verified editable projects for Match Look follow-up. The post-staple verifier preserves signed inventory and records the ticket in detached evidence. [Video workflow](../docs/development-evidence.md#synchronized-video-comparison-and-mask-drafts) · [Study and package evidence](../docs/development-evidence.md#editable-match-look-follow-up-and-stapled-package-checks)
+
+The clean development packages from `e2131a0` are at `.build/evidence/replay-and-release-candidate/{clean-tracking,clean-core}/ThemeGrade.app`. Approved video replay reproduces the exact recorded frame and linked originals recover in the background. Match Look enrollment counts unavailable cases and keeps reasons private. The local Developer ID packager refused an unavailable identity before staging. [Replay, relink and candidate evidence](../docs/development-evidence.md#approved-video-replay-source-relink-and-release-candidate-preparation)
+
+The clean development packages from `57ac992` are at `.build/evidence/reference-draft-and-release/{clean-tracking,clean-core}/ThemeGrade.app`. The individual native signatures and software inventories passed. The video reference workflow protects a manual draft and the portable video workspace retains the source name. The single-case study path recorded the chosen frames and preserved an unchanged case through blinded packing. [Video workflow evidence](../docs/development-evidence.md#video-reference-draft-protection-and-portable-source-names) · [Study and distribution evidence](../docs/development-evidence.md#single-case-match-look-and-native-package-signatures)
+
+The tracking-enabled development package from clean `65050bb` is at `.build/evidence/anchor-coordinate-tracking/clean/ThemeGrade.app`. Automated checks covered interrupted tracking, worker upgrades, archived visibility, nine high-depth Match Look exports, portable Final Cut XML return and package inventory. Three corrected 60-second UHD masters passed exact timing and the original geometry. [Tracking and editor evidence](../docs/development-evidence.md#tracking-recovery-and-portable-editor-return) · [Corrected minute benchmark](../docs/development-evidence.md#contiguous-uhd-tracking-after-the-drift-correction)
+
+The verified development package from clean `3affbd8` is at `.build/evidence/automated-acceptance/clean/ThemeGrade.app`. The native still regression preserves unsaved edits when cancelling a pending regional fit. The exact drop-frame Final Cut XML return preserves frozen grades, nonzero origin and the last trimmed PCM sample. The exact build repeated both high-depth Match Look fitters and passed SBOM verification. The review pack can freeze balanced presentations for a predeclared roster. Three minute-long UHD exports retained exact intervals and rendered the reviewed masks accurately. The independent geometry check found long-track drift. [Still and editor evidence](../docs/development-evidence.md#still-draft-preservation-and-drop-frame-editor-return) · [Review rehearsal](../docs/development-evidence.md#counterbalanced-match-look-review-rehearsal) · [Minute-long spatial results](../docs/development-evidence.md#minute-long-uhd-exports-and-tracked-mask-drift)
+
+The `04d0504` package is at `.build/evidence/versioned-release-coverage/clean/ThemeGrade.app`. The native gallery verifies cross-project replay for approved global and locked stills. Packaged Match Look preserves RGBA16 transparency, upright geometry, exact VFR picture order and stereo PCM. The development CycloneDX inventory is tied to the ad hoc package catalogue. The standalone 15-minute spatial run published 95 masters using the same six-second reviewed grade. [Approved still replay and high-depth Match Look](../docs/development-evidence.md#approved-still-replay-and-high-depth-match-look) · [Thermal measurements](../docs/development-evidence.md#sustained-four-layer-uhd-export)
+
+The `ca8e45c` package is at `.build/evidence/customer-release-checkpoint/accessibility/ThemeGrade.app`. Core workspace activity indicators use static status graphics under the Reduce Motion environment. Package integrity and protected still replay passed. [Reduced-motion workspace status](../docs/development-evidence.md#reduced-motion-workspace-status)
+
+The `7199511` package is at `.build/evidence/customer-release-checkpoint/clean/ThemeGrade.app`. The native Remember regression records saved spatial video results, and the packaged Final Cut XML test returns upright stereo media from a trim that starts between samples. The blinded Match Look workflow commits to the private method mapping and study plan before scoring. Both fitters emit the clean package identity with each export. The six-second UHD fixture preserved four moving grades through two tracking handoffs. [Saved video examples and Match Look study analysis](../docs/development-evidence.md#saved-video-examples-and-match-look-study-analysis)
+
+The `3e81454` package verified a same-host app copy that reproduced the reviewed tracked grade, VFR pictures and PCM in linked and included portable projects. The two-second UHD fixture exported four continuous moving grades, including during viewport playback. The native regression verifies that a cancelled frozen export can retry from the original embedded in a portable project. [Portable video, UHD masks and blinded review](../docs/development-evidence.md#portable-video-uhd-masks-and-blinded-review)
+
+The prior `554c7e7` package verified before-and-after video reference review on the same indexed frame, sampled-picture identity in the 24 fps H.264 review export, and semantic agreement between the sealed capability report and bundled worker. Exact per-channel transfer reuse shortened the tested ProRes exports while retaining identical decoded frames and timing. [Verified video review and capabilities](../docs/development-evidence.md#verified-before-and-after-video-match-review) · [ProRes throughput](../docs/development-evidence.md#exact-prores-transfer-cache-and-exports)
+
+The prior `7cb61f9` development package verified the saved still preview after reference options change, explicit invisible review after portable reopen, and schema 1 and 2 upgrade and rollback. [Photo, motion and migration evidence](../docs/development-evidence.md#exact-package-photo-motion-and-migration-checks)
+
+The prior `946b38e` package verified paused preview recovery after a filesystem metadata change, rejection of changed linked bytes, and reduced previews under an injected memory-pressure transition with unchanged full-size ProRes frames. The package audit binds local native dependency targets and notice bytes to the detached inventory. [Linked-video recovery](../docs/development-evidence.md#verified-linked-video-recovery-after-metadata-changes) · [Pressure and matching evidence](../docs/development-evidence.md#automated-memory-pressure-and-animated-shot-protection)
+
+The earlier package at `.build/evidence/release-automation/clean/ThemeGrade.app` from clean `6f9a2af` verifies an exact portable transfer on this Mac, native PNG16 regional replay after relocation, standalone video, Final Cut XML interchange, same-grade LUT evaluation and static package integrity. The regional and LUT fault checks remain part of the evidence. Manual testing was omitted at the owner's request. [Exact-package evidence](../docs/development-evidence.md#clean-package-automated-release-checkpoint) · [Regional and recovery evidence](../docs/development-evidence.md#static-still-protection-and-paired-regions)
+
+Match Look Stages 1–5 are implemented. Stage 6 needs rights-cleared customer briefs, blinded judgments and complete representative moving clips. The automated archived comparison documents where the experimental fitter succeeds and fails. Developer ID signing, notarization, a clean supported Mac and actual editor acceptance remain release dependencies. No Developer ID Application identity was available on the development Mac for this checkpoint. [Stage 6](../docs/match-look-stage-plans.md#stage-6--verify-customer-acceptance-and-qualify-the-capability) · [Archived comparison](../docs/match-look-archived-engineering.md) · [Release audit](../docs/tg-071-release-readiness.md)
+
+The native P2 build is maintained on `p0-p2` and runs from `dist/ThemeGrade.app`. P3 and P4 development uses `p0-p4` at `.worktrees/colourGrade-p0-p4`. The earlier `4aed82a` package at `.build/p4-mac-development-verified/ThemeGrade.app` verified still safety, offline replay, XPC worker recovery and VFR export. The `cb496fc` app established capability and Diagnostics agreement. The `a912bef` package is the exact G-P0 checkpoint. The primary `colourGrade` checkout owns the Git repository and earlier P2 evidence. Paths starting with `.worktrees/` are relative to that primary checkout. `docs/spec` points to the numbered specification directory.
 
 | Item | State |
 |---|---|
 | Objective | Deliver the Apple Silicon Mac app through P4. Complete the remaining desktop and release acceptance checks. The P3 regional mask and lock workflow is wired to native rendering and verified on synthetic footage. |
 | Implemented | P0 contract/worker/SQLite foundations and offline native replay. P1 still import, grading, compare/approve/remember, reference fit, isolated theme retrieval and still/LUT export. P2 exact frame index, shot analysis/edits, SDR master and review exports, source audio, previews, committed references, portable bundles, recovery and optional provider configuration. |
 | Verified | Native app ran on the target Mac, graded a generated still and a real NASA still, then reproduced each in a separate process. Native H.264/ProRes/VFR workflows, repeated occurrences, audio sample sync, handle boundaries, source hash checks, disk-full failure and recovery were exercised. The video viewer displayed a 1280 × 720 proxy and a 3840 × 2160 source-pixel view. Keyboard grading and clean playback pause were verified. See `docs/development-evidence.md` and `.build/evidence/` for exact runs. |
-| Status of the gates | G-P0 phase-applicable acceptance passed on the target Mac. P1 and P2 development workflows passed the packaged smokes. Three UHD and three portrait 60-second masters each preserved all 1,440 frames and sample-accurate audio. The 10,000-frame sample and draft/seek benchmarks also completed. G-P1 still needs VoiceOver and Reduce Motion evidence. G-P2 still needs desktop presentation evidence. The UHD master missed its aspirational throughput target. |
+| Status of the gates | G-P0 phase-applicable acceptance passed on the target Mac. P1 and P2 development workflows passed the packaged smokes. Three UHD and three portrait 60-second masters each preserved all 1,440 frames and sample-accurate audio. The archived standalone UHD fixture took 1.20–1.45× clip duration in the current package. G-P1 still needs VoiceOver and Reduce Motion evidence. G-P2 still needs desktop presentation evidence. [Repeat export evidence](../docs/development-evidence.md#exact-prores-transfer-cache-and-exports) |
 | Provider and release | Live provider capability is optional, disabled by default and unverified. This is an ad-hoc-signed development app. The static distribution preflight verified the exact nested signatures, sandbox entitlements and native deployment load commands. No Developer ID Application identity was available on this Mac. See [distribution preparation](../docs/tg-069-distribution-preparation.md). |
 | Host access | The user deferred live Final Cut testing. Earlier host inventory found no available Final Cut editor session, Resolve installation or Developer ID Application identity. |
 | P3 and P4 integration | The main workspace supports reviewed-region planning, assembling approved mask chunks for local grades and final export, pinned appearance locks, and bounded still comparisons on frozen inputs. Portable objects are read beneath the selected directory descriptor. Schema-1 and schema-2 libraries are backed up before migration to schema 3. An archived schema-2 app and the schema-3 build reproduced an identical grade through migration and rollback. The package passed native replay, sandboxed tracking through ProRes export, Final Cut XML return, both archived migration and rollback fixtures, and dependency checksums. |
@@ -4357,8 +4560,8 @@ Updated 2 December 2026. The native P2 build is maintained on `p0-p2` and runs f
 | P0 fixture checkpoint | The executable TG-F001–006 catalogue passed all six cases and 53 assertions in a clean arm64 release run. The build-bound report is in integration `.build/evidence/p0-fixtures-integrated/report.json`. A separate merged replay passed 15 Swift and 10 Python T-IPC-01/02/03/05 cases. The [colour and durability matrix](../docs/p0-colour-durability-acceptance.md) adds threshold, alpha, immutable source, candidate publication and canonical serialization checks. The package refused unsupported media tags and dimensions, cadence and duration limits. The [packaged IPC check](../docs/p0-ipc-acceptance.md#packaged-cancellation-and-worker-recovery) passed for acknowledgement timing, hung worker containment, crash and recovery. The packaged still matrix preserved originals across alias refusal, cancellation and exact relink. The coordinator passed 28 write fault injections across manual grades, approval and Remember. See the integrated G-P0 checkpoint. |
 | Theme history checkpoint | The native still theme inspector verified reasoned revocation, historic example access, default rollback and a separate project pin change. The accepted grade and recipe survived. The [desktop record](../docs/development-evidence.md#native-theme-evidence-revocation-rollback-and-pinning) links the reopened SQLite result. |
 | Linked video recovery | On the Mac, a mismatched file left the previous preview visible, prompt dismissal preserved a Locate Original action, and Play and Export stayed disabled. Relinking the matching original resumed the intended frame and the next seek. An independent check found one added external bookmark and no grade mutation. |
-| Raster publication recovery | PNG/JPEG uses an identity-bound journal. Six injected tests passed around rename and receipt, including cancellation and replacement-file refusal. LUT directory publication and physical power-loss scenarios are open. |
-| Next work | Complete T-UI-03 VoiceOver and system Reduce Motion, then TG-042/TG-067 LUT directory publication recovery. Start with 14 and the still/LUT publication paths in `StudioWorkflows.swift` and `ExportRecovery.swift`. The remaining P2 media and TG-068 presentation/performance checks are recorded in the linked [release audit](../docs/tg-071-release-readiness.md). Native CPU fallback, keyboard split, linked-source validation and the separate managed-copy review passed locally. The app only admits physical retirement for eligible still copies in fresh schema-3 libraries. Confirmed retirement is verified in synthetic coordinator tests. G-P3 needs authorized moving footage and held-out human judgments. The 54-requirement audit in `docs/tg-071-release-readiness.md` tracks the remaining desktop, privacy, portability and distribution gates. Live Final Cut work remains deferred. |
+| Still and LUT publication recovery | PNG/JPEG uses an identity-bound journal. Six injected cases passed around rename and receipt, including cancellation and replacement-file refusal. LUT folder publication now journals both file digests and the directory identity and passed the automated recovery cases. Physical power-loss scenarios remain open. |
+| Next work | Prioritise A1 publication and live jobs. In parallel, collect rights-cleared moving footage and briefs for Match Look and review retained skin, brand and background detail after decoding the exports. T-UI-03 VoiceOver and system Reduce Motion remain open. The remaining P2 media and TG-068 presentation/performance checks are recorded in the linked [release audit](../docs/tg-071-release-readiness.md). Native CPU fallback, keyboard split, linked-source validation and the separate managed-copy review passed locally. The app only admits physical retirement for eligible still copies in fresh schema-3 libraries. Confirmed retirement is verified in synthetic coordinator tests. G-P3 needs authorized moving footage and held-out human judgments. The 54-requirement audit in `docs/tg-071-release-readiness.md` tracks the remaining desktop, privacy, portability and distribution gates. Live Final Cut work remains deferred. |
 
 For replay and grading checks, inspect `apps/macos/ThemeGrade/Sources/StillWorkflowVerification.swift` and `VideoWorkflowVerification.swift`, then `tools/themegrade`. Read sections P1/P2 in 27 and G-P1/G-P2 in 23 for required evidence. For video export use `VideoExport.swift`, `ExportSnapshot.swift`, `packages/ThemeGradeMedia/Sources/VideoEncoder.swift` and `packages/ThemeGradePersistence/Sources/ExportRecovery.swift`. The repeated export logs are `.build/evidence/p2-60s-uhd.log` and `.build/evidence/p2-60s-portrait.log`.
 
@@ -5627,11 +5830,25 @@ A future effect may be approved only after impulse/ramp fixtures, halo-border te
 
 ### 3. Camera Log and wider-gamut SDR workflows
 
-The first extension route uses a verified colour-management adapter, for example a pinned OpenColorIO configuration with explicit input transform and display/output transform. The adapter manifest must contain the configuration digest, official camera/profile identifier, transform IDs, working-space definition, interpolation/precision settings and export tags. “Log” by itself is not a valid profile name.
+The local experiment stores a technical cube or Core Image settings and hashes alongside a separate SDR rendition. A grade replays that rendition directly. For new camera approvals, the project preserves a copy of the technical record per input. The decoder fingerprint describes the reported build versions. Independent camera charts and a portable chain from sensor original to approved rendition remain open. [Current limits and tests](../docs/match-look-stage-plans.md#adaptive-lighting-and-camera-inputs)
+
+The proposed release route uses a verified colour-management adapter, for example a pinned OpenColorIO configuration with explicit input transform and display/output transform. The adapter manifest must contain the configuration digest, official camera/profile identifier, transform IDs, working-space definition, interpolation/precision settings and export tags. “Log” by itself is not a valid profile name.
 
 The implementation must determine whether the engine operates before or after the scene-to-display rendering transform. Applying v1 display-linear creative controls to scene-linear camera values without revising their semantics is prohibited. A working-space change requires a new engine version or an explicitly defined adapter stage with tested bounds. Keep technical normalization separate from the saved aesthetic so the same theme can adapt to cameras without copying camera-specific conversion mistakes.
 
 Required validation includes official or independently verified reference charts, exposure sweeps, saturated colours, negative/out-of-gamut values, highlight roll-off, transform ordering and export/reimport. Each supported camera/profile pair is a registered capability, not a blanket claim of all-camera support. Sources S20 OpenColorIO and S21 ACES provide colour-management background; they do not automatically validate ThemeGrade's implementation.
+
+#### RAW development and reference interpretation
+
+Under [TG-077](#document-27), register still and video decoders separately per camera and recording format. Store the original digest, decoder/runtime hashes, development settings, colour interpretation and approved rendering for each input. Include the exact presentation sample and any time-varying development metadata for video. An embedded preview cannot stand in for full development. Treat a changed decoder or conversion as a proposed new interpretation requiring a fresh preview and approval.
+
+Develop or normalise each input once into the documented matching space. Keep technical conversion outside reusable creative preferences. Compare a selected RAW or Log reference with its approved developed view. Require independently rendered controls, negative profile tests and offline export/reimport for [each supported pairing](../docs/match-look-stage-plans.md#stage-11--qualify-mixed-sources-and-references). Stop if a pinned dependency is unavailable. Never guess a camera curve from a flat image.
+
+#### Adaptive lighting inside a shot
+
+The development prototype compiles a reviewed correction into held v1 keyframes and leaves the original recipe available for undo. The analysis session is transient. For release the [Stage 7](../docs/match-look-stage-plans.md#stage-7--keep-a-look-through-lighting-changes) extension has its own version and defaults to off. Freeze the measurement space, approved anchor, exposure and chromatic adaptation model, smoothing and slew limits in seconds, confidence thresholds, gap handling and deterministic compilation rules before activation. Pin the analysis inputs, overrides and approved curve to the grade revision. Keep technical input conversion, time-dependent correction, creative look, appearance-lock restoration and output encoding in a tested order.
+
+Never depend on mutable previous-frame state during render. A static LUT cannot represent this correction. Require exact range and lock preservation, out-of-order playback and export checks, measured drift and source-cadence review. Keep the [v1 video rules](#document-06) intact. Use a new recipe or engine version for behaviour the existing evaluator cannot express.
 
 ### 4. HDR and delivery variants
 
@@ -5673,7 +5890,7 @@ An extension is ready for coding only after its input/output schema, exact seman
 
 ## ThemeGrade — Specification Validation Report
 
-Planning revision 1.1.0. Checked **25 November 2026**. Sections 2–4 retain the original 1.0.0-spec evidence. Section 6 records the checks for this planning update.
+Planning revision 1.1.0. Fingerprints refreshed **12 December 2026**. Sections 2–4 retain the original 1.0.0-spec evidence. Section 6 records the 25 November planning checks.
 
 ### 1. What was checked
 
@@ -5737,22 +5954,22 @@ The table below fingerprints the 28 current design documents. This report and th
 |---|---|
 | 00_START_HERE.md | `c7aa5c482ce34cf80062d9824c91d78eb1b56ad0e142c80df9187a86fd8e2052` |
 | 01_PRD.md | `fbe716bc19ce7c8a4cd4361628524198271142c6b2844072b812e45cac7fb026` |
-| 02_SCOPE_AND_DECISIONS.md | `4b4652afca39e7ebbbf34c2c78aa4f6dc0dfaa9faab9ec5dedc3eddd95dc24cb` |
-| 03_UX_AND_WORKFLOWS.md | `963e225ba3cc23c0e494d56a0e31a8cbf88a478fd5377dd680595b30aeb5d857` |
+| 02_SCOPE_AND_DECISIONS.md | `972d7fe81193711b8b14a3b6dcc4c7ba7f237520d03b18b2c6b68e3be629426d` |
+| 03_UX_AND_WORKFLOWS.md | `dc9922653383795bd20cd76a0c7f84f6a1a39b7388fdddfac285b72c8dddda17` |
 | 04_SYSTEM_ARCHITECTURE.md | `619d9bde2ae9fc4c90f590160111b1e470492aff2e811fb414da7f5b0d8333dc` |
-| 05_COLOR_ENGINE.md | `de2155155d0856e99c3ac5eaa2ddaaa9b4c5dc2a40f6f4ba7c5b42ae5badd56e` |
-| 06_VIDEO_AND_MASKS.md | `f13edfcc97b574916dcb296e046692b45c8eb0875772c6559cb90af8e319f224` |
+| 05_COLOR_ENGINE.md | `906bec0390971bb70944213e0ddf4135d33299eab427c58a5ed837430542b7f4` |
+| 06_VIDEO_AND_MASKS.md | `38a29f52c253030f161ee612f19cc31a8ff465380a773664b2420aabf08e776a` |
 | 07_THEME_MEMORY_AND_LEARNING.md | `976692fb99e804cdf4422d4108ff6e0c325b5e4958a6e7b90eb6682ccbe01e9d` |
 | 08_AGENT_AND_MODEL_CONTRACTS.md | `79b3584ff71b6d0a60fc1ee116d8023e49dbe50d05a8da7cdf959d8504b51ea6` |
 | 09_DATA_MODEL_AND_STORAGE.md | `44b9c90145fc0fcb067e43a665e3f2c032f5b2eb81a944e7f33a754227b09b8b` |
-| 10_MEDIA_AND_EXPORT.md | `1aba16e5611a02dab465e9270a6b8dfd6f2963f2d5179d3d798f8ff1125b9223` |
+| 10_MEDIA_AND_EXPORT.md | `920d7346bb428d86c196331bd1c0f95f3a135377d8086d3b2c4124dd318b1f6d` |
 | 11_EDITOR_INTEGRATIONS.md | `6ee73c3aa3045e02c2a141c6a8c4a7ebfb7bc7b573d25da9c9ce7e0e24129393` |
 | 12_PERFORMANCE_AND_RENDERING.md | `e975a6b62e5d9d562e44bcfdf470b5f406e2773db6e85ba16b2e2f1dbe055dd6` |
 | 13_API_AND_JOB_PROTOCOL.md | `bd3dad5733289c1915a36616cda9ea004ff5923791aa0465daa81a5fdfb6ed7e` |
-| 14_QUALITY_AND_TEST_PLAN.md | `abbd8bd534922e47e69c81e3d6100febdcab68ca7332c3863aa1ea5e2da0bafc` |
-| 15_EVALUATION_AND_BENCHMARKS.md | `de7b2e73e3eac62c59147e02a966d00b42b353a4ba6282ce0de9686e321f051d` |
-| 16_IMPLEMENTATION_BACKLOG.md | `33acb4706699914f11c8b9abf08ddf861cbbc262e9cb16a22c39db9b916aac72` |
-| 17_CODEX_HANDOFF.md | `17bfe72f8df702ca99526c25109c8646abd82eddb1223c04669a50e9a00254d2` |
+| 14_QUALITY_AND_TEST_PLAN.md | `0728680f52510e712a350019928e619a0d2ae714254565a4de53d85015ab5929` |
+| 15_EVALUATION_AND_BENCHMARKS.md | `16d05ae8406807a60e8b14133ea7b0519855efda45215a845a4fac751d69447b` |
+| 16_IMPLEMENTATION_BACKLOG.md | `add03868f6abd58da57eb3ca40c257eabbcb4e2e563a0d733ff8200f06cf6d75` |
+| 17_CODEX_HANDOFF.md | `89c0957a10f08e9cf48c475a1864c9b1326434ba8178a3795d418a910d84b182` |
 | 18_RISK_REGISTER.md | `467c7f06d38c6369fb3c26bd4e528ad127eb531bace7776ff94a089ef67af943` |
 | 19_REFERENCE_FIXTURES.md | `f30025ec37da21f3881e450d41710605cb521ff09ef601cb05558a7d40c072ce` |
 | 20_RESEARCH_AND_SOURCE_REGISTER.md | `068c7468d050bb742713cb4694edc97402cb914b16545de6c8682b9b346d6eb8` |
@@ -5760,9 +5977,9 @@ The table below fingerprints the 28 current design documents. This report and th
 | 22_SECURITY_PRIVACY_AND_PACKAGING.md | `b5b4a1084a9993b5ee30fe75a8e7b033fcd2851d42cb8e4df0b7047ef37d04d1` |
 | 23_RELEASE_GATES.md | `b78a87197607897b936ae3c2ee8b399ca8d5da491460a29b90caba043e557711` |
 | 24_TRACEABILITY_MATRIX.md | `d0254e28cef549f519045de7555231487c58ebb15fee0fe92e389446247d32ca` |
-| 25_ADVANCED_EXTENSIONS.md | `1a0b9bd0ef80eb1f038494554cf0cf11a8a8bda02c9b3e1654547eaed04826f0` |
-| 27_STAGE_PLANS.md | `d8c1d6cbd5a95e5497196173a8012d8f045fe4f37ea00bd38af346aaa21c330c` |
-| 28_SETTINGS_CATALOGUE.md | `32cb4ae6f74cba8d15b31e77dc4fa724096b22fa6849c6e0f1dd300755cbec79` |
+| 25_ADVANCED_EXTENSIONS.md | `7be1c963e80fccab7bd540633348aad7ad9c0c97a54593d6de892b912ed7aa87` |
+| 27_STAGE_PLANS.md | `86a76da59a01e11d4d5f445743f02629bdd629183bb4565f4d926392b34a289b` |
+| 28_SETTINGS_CATALOGUE.md | `8ef28bb1ec3dcf4d0f7f26d684b5797c0b7045873dabddb0634f8578d06497f0` |
 
 ### 6. Planning revision verification
 
@@ -5779,13 +5996,19 @@ The revision check ran in the local workspace on Darwin arm64 with Python 3.9.0.
 
 At the planning checkpoint, the embedded-code experiments remained historical evidence and all implementation gates were open. Document 17 holds the current implementation checkpoint.
 
+### 7. December integration refresh
+
+The integration refresh incorporates the reference workspace, colour acceptance steps, export and preview checks, the [lighting and camera roadmap](#document-27) and the offline lighting experiment. The current settings catalogue includes ten deferred capability families. The master was rebuilt in numbered order from local sources. Checks cover 28 design fingerprints, 29 source documents, balanced Markdown fences, local file and stage links, 81 backlog identifiers, eight Draft 2020-12 schemas and the canonical proposal fixture. The [handoff](#document-17) distinguishes native development checks from planned research, customer evaluation and release acceptance.
+
 ---
 
 # Document 27
 
 ## ThemeGrade — Stage Plans and Acceptance Evidence
 
-Planning revision 1.1.0, 25 November 2026. Start at [P0](#p0--prove-offline-replay). [16_IMPLEMENTATION_BACKLOG.md](#document-16) owns task dependencies and [23_RELEASE_GATES.md](#document-23) owns phase exits. Every slice below is planned. Slices group existing tasks for integration and demonstration. A task can start as soon as its own dependencies are verified, even while a sibling slice is open. The same test can provide evidence for multiple slices when the build, configuration and subcase match.
+Planning baseline 1.1.0, 25 November 2026. Updated 12 December 2026. The [reference workspace](#reference-workspace) is available in the local `p0-p4` app. Continue with [real lighting and camera qualification](#lighting-and-camera-roadmap) and [presentation measurements](#a3-keep-media-work-off-the-main-thread). For a fresh implementation, start at [P0](#p0--prove-offline-replay).
+
+[16_IMPLEMENTATION_BACKLOG.md](#document-16) owns task dependencies and [23_RELEASE_GATES.md](#document-23) owns phase exits. A task can start as soon as its own dependencies are verified, even while a sibling slice is open. The same test can provide evidence for multiple slices when the build, configuration and subcase match.
 
 ### Problem statement
 
@@ -5836,6 +6059,8 @@ Build one path from source to pinned recipe and offline replay first. Expand tha
 
 ### Stage map
 
+The [Match Look stage plans](../docs/match-look-stage-plans.md) cover reference matching and customer validation. Stages 1–5 have development implementations. Stage 6 still needs rights-cleared briefs, full-clip review and blinded judgments. [Stages 7–11](#lighting-and-camera-roadmap) have local experiments under TG-077.
+
 | Stage | Start and parallel opportunities | Demo and exit |
 |---|---|---|
 | P0 | TG-000, then TG-001/002. Start CPU, storage and transport branches at their verified task frontier. | Real generated still, immutable saved recipe and offline reopen on Mac. TG-013 / G-P0. |
@@ -5845,6 +6070,97 @@ Build one path from source to pinned recipe and offline replay first. Expand tha
 | P4 | XML parse/mapping can start after TG-046. Replacement rendering also needs TG-049. Full release needs TG-058 and the distribution evidence. | Certified Final Cut return, Resolve file/LUT check and clean Mac release install. TG-071 / G-P4. |
 | P5 | FxPlug and OFX independently become eligible after TG-071. | Per-wrapper native host proof. TG-076 / G-P5. |
 | R | After TG-071 and any task-specific dependency. | An independently validated capability contract for the chosen extension. |
+
+### Reference workspace
+
+The reference guides the look. The creator decides where the image may change. Use a photo or one chosen video frame as the target. Keep the saved grade visible for review and let the creator reject a match. Keep explicit theme feedback separate from Apply and export.
+
+| Stage | Product coverage and state | Demonstration and exit evidence |
+|---|---|---|
+| W1 · Find and compare | P1-A, P2-A · implemented locally | Open the native workspace with an empty library, a missing file, a wide still and vertical video. Find a clip, set a reference, switch Original, Split, Result and Pair, and toggle both panels. Check 1024 × 700 and 1440 × 900, keyboard focus, VoiceOver and Reduce Motion. Keep the source aspect and exact playback frame. |
+| W2 · Choose what moves | P1-B, P2-B, Match Look 2–3 · implemented locally | Compare Full look, Colour and Tone, strength zero and a single facet. Verify the recorded selection after reopening. Review which parameters stayed fixed, including the current grade as the base. A weak fit must explain why the image stayed unchanged. |
+| W3 · Preserve and inspect | P3-A/B, Match Look 4–5 · implemented locally | Mark skin, a logo and a background separately. Save and reopen locks, change exposure and compare fully covered pixels with the saved baseline. Inspect the result against the reference, including two separate rectangles. Repeat with a reviewed video mask. Test Unlock, overlaps, a stale review, a cut, an occlusion and a missing source. |
+| W4 · Check the delivered colour | P1-D, P2-D, P3-D, Match Look 6 · open | Reopen the actual PNG16, JPEG, ProRes and H.264 files. Compare tagged colour, geometry, exact frames, neutral areas, target swatches and protected areas against a frozen recipe. Complete [the acceptance sequence](../docs/match-look-stage-plans.md#reference-first-acceptance-sequence) using rights-cleared examples. |
+
+W1–W3 describe the development UI. Each row lists the full acceptance work, including cases still open. The [checkpoint](../docs/development-evidence.md#native-reference-workspace) separates executed checks from pending accessibility, presentation, moving-footage and customer evidence. A1 and A2 remain dependencies for release-quality export and editing. A3 and A4 can reuse the same source, project revision, grade, mask and frame records.
+
+**Current review tools.** The [local viewer](../docs/match-look-review.md) presents one blinded assignment per participant and records complete playback, usability and preference. Choose the analysis scope before the study. The [mixed-input check](../docs/development-evidence.md#match-look-stages-6-to-11) independently replays the saved grade on each development export. Human acceptance and named camera calibration remain open.
+
+### Lighting and camera roadmap
+
+The aim is to keep the chosen look as a person moves from sunlight into shade, with the creator deciding which lighting changes to preserve. A fixed shot match remains the default. The development app can now measure a stable patch or approved track, adapt exposure and white balance, and store the approved result as replayable keyframes. The [full plan and input matrix](../docs/match-look-stage-plans.md#adaptive-lighting-and-camera-inputs) distinguish four direct SDR routes from 32 combinations that involve camera development.
+
+The [native integration](../docs/development-evidence.md#native-lighting-and-camera-integration) covers an experimental subset of TG-077. Technical cubes, Core Image DNG and fixed-rate silent CinemaDNG produce SDR media for the same matching and export path. Independent validation and the TG-071 release dependency remain open. The [offline exposure experiment](../docs/development-evidence.md#controlled-exposure-experiment) tests the Stage 7a hypothesis outside the app. Shipping requires independent approval of the extension. Keep the current SDR workflow and v1 replay stable. Start with the first lighting test on SDR, then qualify each camera route independently. Do not require a RAW decoder to improve ordinary footage.
+
+| Match Look stage | First demonstration | Condition for advancing |
+|---|---|---|
+| 7 · Adaptive lighting | Compare the fixed grade with a precomputed exposure curve on a known ramp in one shot. Add white balance and reviewed subject tracks separately. | Reduce measured drift without visible pumping. Prove cuts, intentional fades, pins, unselected ranges and playback order are safe. Keep weak intervals unchanged and flag them. |
+| 8 · Log photos and video | Show a documented profile and gamut with its technical conversion applied once. | Verify the still and clip independently against chart values, including wrong-profile and double-conversion failures. |
+| 9 · RAW photos | Develop one camera family and approve its reference rendering. | Reproduce the development offline and verify skin, swatches, highlights, orientation and the full-resolution file. |
+| 10 · RAW video | Decode one recording format using a pinned decoder and frame metadata. | Prove exact frame selection, audio sync, seek and export agreement, resource limits and cancellation. |
+| 11 · Mixed inputs | Match a Log clip to a RAW photo, then a RAW photo to a selected Log frame. Repeat for each eligible direction. | Compare against independently normalised controls. Record the supported profiles, actual exports and Stage 6 customer results per route. |
+| 12 · Advanced calibration | Fit one reviewed sRGB 3D LUT using aligned colour pairs or an explicitly labelled tonal palette estimate. Preserve manual controls, region locks and video lighting keys. | Check independent held-out colours, ambiguity, unseen hues, clipping and exact export after reopen. See the [Stage 12 checks](../docs/match-look-stage-plans.md#stage-12--advanced-reference-matching). |
+| 13 · Colour guides | Combine up to four paired swatches, with protection precedence. | Verify overlapping and incompatible shades, ordering, removal and a saved result. |
+| 14 · Local contrast | Estimate residual texture or tune three tonal bands before local layers and locks. | Check spatial boundaries, CPU and Metal agreement, portability and explicit limits on LUT export. |
+| 15 · Viewpoint and light | Align mild viewpoint changes and review two to five samples for one shared clip look. | Verify unrelated negatives, indexed timing, adaptation boundaries, saved keys and stale reviews. See [calibration checks](../docs/match-look-stage-plans.md#stages-1315--calibration-across-subjects-and-lighting). |
+| 16 · Before the look | Adjust light on a tracked subject before the creative grade. | Compare CPU and Metal with a nonlinear LUT and spatial contrast. Preserve old recipe bytes, lock order and replay. |
+| 17 · Subject selection | Offer on-device face and person boxes and let the editor review the track. | Reject stale selections. Support manual correction, no detection and cancelled review. Never approve a suggestion automatically. |
+| 18 · Mixed lighting | Measure one approved subject and a separate stationary background patch. | Avoid double correction and pause both readings on overlap, occlusion or weak evidence. Inspect both traces. |
+| 19 · Temporal smoothing | Adjust smoothing and subject tolerance over presentation time. | Check irregular timing, flashes, cuts, excluded ranges and anchors. Replay saved keys in any seek order. |
+| 20 · Camera latitude | Offer highlight roll-off and shadow lift during development. | Check DNG, CinemaDNG, Log and SDR inputs. Preserve originals and zero settings. Compare clipping and noise. |
+| 21 · Colour drift | Check every frame of a chosen shot against a reference, paused frame or stable area on demand. | Report colour, stops, clipping and unverified frames. Support cancellation, navigation and invalidation. |
+| 22 · Field checks | Measure a separate patch before and after adaptation using a fixed creative table. | Require declared thresholds and coverage. Record controlled runs separately from unmodified natural-light footage and reviewer decisions. |
+
+For new camera approvals the project retains a separate technical record per asset. Inspect Match Inputs shows the active pair after reopening. Keep existing references adds a camera target without replacing the set. Adaptive lighting checks patch spread and track coverage, marks uncertain frames, offers a subject tolerance and requires previewing an actual change.
+
+The creator can use a developed photo or a selected developed frame as the reference. Preview each technical transformation independently of the creative look. Explain missing profiles, lost highlight detail and conflicting light sources. Distinguish preserving a region as it looked in each original frame from actively stabilising it against a target. [Failure cases and checks](../docs/match-look-stage-plans.md#failure-cases-to-prioritise) cover the limits of both approaches.
+
+### Architecture upgrades
+
+The [12 December review](../docs/development-evidence.md#architecture-review-on-12-december-2026) reproduced five problems on `f66f16a`. [Local regression checks](../docs/development-evidence.md#export-recovery-and-preview-checkpoint) now pass for A1. A2–A4 have local implementations and [integration checks](../docs/development-evidence.md#native-lighting-and-camera-integration). A1–A4 give the recommended implementation order within the existing product phases. Keep the current task dependencies, release gates, recipe format, colour engine, exact frame index and sandboxed analysis process. The two A1 failures affect export and recovery acceptance under G-P2 and G-P4.
+
+| Order | Existing work affected | Result to demonstrate |
+|---|---|---|
+| [A1](#a1-protect-exports-and-live-jobs) | P1-D, P2-C/D, P4-C · TG-006, TG-026, TG-040–TG-042, TG-067 | Every successful export matches its receipt. Recovery leaves live work alone. |
+| [A2](#a2-separate-export-and-editing-lifetimes) | P1-A/D, P2-A/C · TG-010, TG-017, TG-025, TG-026, TG-033, TG-040 | Changing the selection preserves frozen exports and unsaved adjustments. |
+| [A3](#a3-keep-media-work-off-the-main-thread) | P1-A, P2-A, P4-C · TG-014, TG-015, TG-030, TG-031, TG-068 | Large imports and rapid selection changes leave the workspace responsive and show the correct preview. |
+| [A4](#a4-separate-workflows-from-storage) | P3-A/C, P4-C · TG-048, TG-049, TG-054, TG-065 | Tracking and evaluation run outside persistence while the coordinator retains sole authority to commit results. |
+
+#### A1 Protect exports and live jobs
+
+**Implemented and tested locally.** Both codecs now reject changed bytes and refuse replacement of a verified stage. Attempt ownership prevents a second updated process from interrupting a live writer. Real process death, snapshot retry, still and LUT recovery passed. Retain the cases below as regressions. Recheck on release hardware and distribution builds. Avoid simultaneous access from older versions.
+
+1. **Start with the failed MOV case.** In `VideoExportRecoveryTests.swift`, hash a staged ProRes fixture, truncate it, then call `completeVideoExport` with the original digest. Require rejection, no published file and no success receipt. Keep an unchanged MOV as the positive control. Run `xcrun swift test --filter VideoExportRecoveryTests` before and after the fix.
+2. **Verify at publication.** Share the single-file checks in `ExportRecovery.swift` across stills and videos. Verify the actual staged bytes off the main thread, recheck file identity and changes before exclusive rename, and bind the receipt to the verified digest. Keep the LUT directory checks and recovery journal. Avoid holding the library write lock during a full video hash.
+3. **Establish recovery ownership.** In `ProjectCoordinator`, `LibraryMaintenance` and `Jobs`, distinguish a live writer from an abandoned session before cleaning staging or interrupting jobs. Test with two real processes. A second opener must leave the first writer's jobs and files intact. After the writer exits unexpectedly, recover once and retry the original snapshot with a new attempt ID.
+
+**Exit evidence** (T-MEDIA-05/06, T-DATA-01/05/07, T-IPC-05). Cover ProRes and H.264 truncation, same-length changes, file replacement, cancellation, disk full and crashes either side of rename. Independently hash successful outputs and compare receipts after reopen. Preserve originals and existing destinations. Repeat PNG/JPEG and LUT recovery.
+
+#### A2 Separate export and editing lifetimes
+
+**Implemented subset.** Still and LUT exports have their own ticket and cancellation control. Analysis cancellation, clip changes and project changes leave publication intact. A cancelled video verification cannot clear the following retry. Video progress is scoped to the attempt. An in-memory exposure and saturation draft follows its clip occurrence, base grade, mapping and edit interval across seeking, playback, duplicate occurrences and project switches. Saving trims existing animation. Changing scope offers Save, Discard or Cancel. A stale draft cannot overwrite a newer grade. The existing frozen video export still defers a selection change until it finishes.
+
+Keep A1's publication and recovery cases as regressions. Verify video export navigation across occurrences and projects while monitoring cancellation and delayed progress.
+
+The app retains one interval per occurrence during this session. Save before quitting. Draft recovery after a crash remains a separate improvement. Keep mask drawing protection and block export of uncommitted adjustments.
+
+**Exit evidence** (T-UI-01/04, T-IPC-04/05, T-VIDEO-02, T-REPRO-01). Switch clips and projects during export. Compare the result with a run that stays on the original selection. Explicit cancellation must still work. Set +1 EV on frame 0, step to frame 1 and back, then repeat with playback and a second occurrence. Verify no draft loss, cross-scope change or new grade until Save. Check stale analysis cannot apply.
+
+#### A3 Keep media work off the main thread
+
+**Implemented subset.** Selecting an existing still reads, verifies, decodes and downsizes the original on a serial preview actor. Superseded work is cancelled and the result must match the active selection. Still export and video retry verify the source in background tasks. The [4K test](../docs/development-evidence.md#export-recovery-and-preview-checkpoint) measures selection return, preview readiness and main actor responsiveness separately.
+
+**New import path.** MediaIntake prepares still pixels, preview or reference PNG, hash and bookmark in the background. A profile declaration binds the exact JPEG bytes and original selection. Video import prepares the exact frame index, metadata and fingerprint off the main actor. Publication rechecks ownership and revision. The application benchmark reached 51.48 ms idle and 59.64 ms during UHD export at p95 on the M2 Pro, measured from a draft event to the matching WindowServer frame. This passes the 100 ms target for that workload. Physical scanout, memory pressure and slow storage remain separate checks. [Current measurement](../docs/development-evidence.md#local-release-verification-on-12-december-2026)
+
+**Exit evidence** (T-UI-04, T-PERF-01/02, T-MEDIA-07). Repeat the Release 3840 × 2160 PNG16 to 1280 × 720 measurement. The 556 ms baseline covers three synchronous calls only. Record main-thread stalls, elapsed processing and actual presentation separately. Trace rapid A → B → C selection, delayed reads, cancellation, source replacement and memory pressure during export. Only C may become current. Verify full-size output and timing remain unchanged. Use [12_PERFORMANCE_AND_RENDERING.md](#document-12) sections 7 and 8.2 for the separate 100-change warm preview test and its 100 ms p95 target.
+
+#### A4 Separate workflows from storage
+
+The new `ThemeGradeWorkflows` SwiftPM target owns worker dispatch for tracking chunks, their scheduling and ranker evaluation. A shared runner checks cancellation and closes failed attempts. Persistence freezes the inputs, checks source and revision ownership, verifies artifacts and publishes the result atomically. Ranker evaluation stays inactive.
+
+**Exit evidence** (T-VIDEO-05/06, T-IPC-04/05/06, T-LEARN-06/07, T-REPRO-01). Compare the same rotated VFR fixture before and after extraction. Check reviewed mask digests, exact frame intervals, offline replay, PCM sync and protected pixels at the same colour stage. Inject stale context, cancellation and worker failure. No failed attempt may publish a proposal or activate a model. Run the development worker tests and the packaged XPC tracking and recovery checks separately.
+
+Record each result against the tested commit and profile in [development evidence](../docs/development-evidence.md), including failed and skipped subcases. Update the [handoff](#document-17) with the next unverified case. Customer evaluation, accessibility, actual editor testing and signed distribution retain their own evidence requirements.
 
 ### P0 — prove offline replay
 
@@ -5918,14 +6234,14 @@ Use [25_ADVANCED_EXTENSIONS.md](#document-25) for extension readiness. Keep each
 
 | Task | First proof and required decision |
 |---|---|
-| TG-077 Camera Log, wide gamut and HDR | Choose one documented camera/profile and representative chart before generalizing. Validate transform order, viewing/output assumptions, metadata and reimport. Record supported profile pairs individually. |
+| TG-077 Adaptive lighting, camera inputs, wide gamut and HDR | Follow the [lighting and camera roadmap](#lighting-and-camera-roadmap). Version the lighting model and each camera adapter independently. Validate scene and display order, metadata and reimport. Keep HDR delivery a separate capability with its own viewing tests. |
 | TG-078 Texture | Freeze the seed/time/coordinate and tile/halo contract. Validate impulse/ramp, random-order and full-frame/tile parity. Record render/plugin and LUT representability separately. |
 | TG-079 Learned reference or local planner | Select a licensed, pinned and runnable adapter. Test output through bounded recipes and compare with the relevant deterministic baseline on the predeclared held-out set. |
 | TG-080 Windows feasibility | Prove portable recipe/bundle replay on the target OS and document the native shell, media, GPU, security and packaging capabilities that still need their own contracts. |
 
-### Out of scope for this planning revision
+### Current implementation boundary
 
-Implementation and application acceptance remain future work. Product scope continues to follow [02_SCOPE_AND_DECISIONS.md](#document-02). [17_CODEX_HANDOFF.md](#document-17) records the active stage and exact next evidence.
+The workspace changes preserve the existing fitter versions and SDR media boundary. Optional lighting uses global keys and masked exposure and white balance before the creative grade. Face and person suggestions remain editable drafts. Log and RAW development create separate SDR renditions. Automatic skin detection, automatic logo recognition, HDR, new host wrappers and distribution certification remain separate work. Product scope continues to follow [02_SCOPE_AND_DECISIONS.md](#document-02). [17_CODEX_HANDOFF.md](#document-17) records the current build and next evidence.
 
 ---
 
@@ -5993,6 +6309,12 @@ Owners are [05_COLOR_ENGINE.md](#document-05), [06_VIDEO_AND_MASKS.md](#document
 | LUT strength | **Proposed** `1` when explicitly attached. Finite [0,1]; `0` bypasses the full LUT stage. | Recipe, P1. Separate from reference fit strength. |
 | Reference source and frame | Initial selection null; explicitly saved empty selection valid. Attach a supported still or choose exact representative video frames. | Project, P1/P2. A selected reference records its own asset/interpretation; video binds index and source PTS. |
 | Reference method | Baseline deterministic fit uses one selected reference against the resolved base; the P2 planner can use up to three selected reference frames. Replay of an approved result is a separate action. | Job/project, P1/P2. Keep the chosen frame and options in frozen context. |
+| Calibrate Look | Automatic or Tonal palette. Strength, Colour and Tone start at 100%. Retain skin tones starts at zero. One protected sRGB swatch with adjustable tolerance and up to four paired colour guides. | Apply saves the resulting 33³ table and strength. The mix and guide pairs are session controls. Protection wins over guides and saved region locks apply last. |
+| Local contrast | Off by default. Match estimates residual texture on aligned training blocks. Manual gains range from −65% to +85% across shadows, midtones and highlights. | Both calibration sheets. The optional LUT manifest 1.1.0 carries spatial detail and colour protection for whole-frame rendering. Remove local contrast leaves the colour fit intact and is undoable. |
+| Calibrate Across Frames | Select two to five frames in one shot. Exposure starts on and white balance starts off. Measure a fixed patch or approved track. | The first selected frame anchors the interval. Review every selection after adjustments. Save one clip table with the lighting keys. |
+| Find faces and people | On demand on a paused source frame. | The selected box becomes a draft. Check edges, save and approve before tracking. |
+| Check colour drift | Choose the active reference, paused frame or a stable patch. Start with a colour distance of 4 in CIELAB a* and b* and an exposure tolerance of 0.25 stops. | Check up to 10,000 frames within a shot. Separate unverified matches from high drift and clipping. No grade changes. |
+| Camera development | Highlight roll-off and shadow lift both start at 0% and go up to 100%. | Retain the chosen settings with an approved SDR rendition. Keep the original for redevelopment. |
 | Reference facets | Default all six: `palette`, `exposure`, `contrast`, `shadow_depth`, `highlight_softness`, `saturation`. Any nonempty unique subset. | Project, P1. Palette → warmth/tint; shadow → curve y[1]; highlight → y[3]; remaining three → matching scalar. Automatic `skin_treatment` **gated**. |
 | Reference strength | `1`; finite [0,1]. `0` reproduces the resolved base. | Project, P1. Unmapped parameters freeze. The global fitter rejects bases with local layers or locks. |
 | Reference fitting policy | Derived 64×64 linear analysis, alpha threshold 0.99 and at least 1024 qualifying samples in each image. Search uses 5/9/17 probes per coordinate pass and at most 260 evaluations. | Build/job, P1. Only native-derived fit bounds may narrow the prescribed intervals while containing the base. Improvement below `1e-6` returns the base. |
@@ -6092,11 +6414,13 @@ Owners are [09_DATA_MODEL_AND_STORAGE.md](#document-09), [10_MEDIA_AND_EXPORT.md
 
 ### 8. Deferred settings by capability
 
-These settings become actionable when the corresponding capability contract defines version, defaults, bounds, tests and replay semantics. See [25_ADVANCED_EXTENSIONS.md](#document-25).
+The first three families have [opt-in development controls](../docs/match-look-stage-plans.md#adaptive-lighting-and-camera-inputs). Their defaults for release remain deferred until each capability has versioned settings, bounds, tests and replay semantics. See [25_ADVANCED_EXTENSIONS.md](#document-25).
 
 | Area | Settings to specify at its gate |
 |---|---|
-| Camera Log and wide gamut | Camera/profile pair; verified transform/config digest; scene/display processing order and working space; precision/interpolation; neutral chart and export/reimport validation. |
+| Adaptive lighting | Off by default. Measure a stable patch or an approved track. Correct a subject separately before the creative grade and optionally adapt a disjoint background patch. Smoothing spans 40–500 ms with 125 ms as the default radius. Preserve anchors, intentional ranges and pins. Review uncertain frames. |
+| Camera Log and wide gamut | Per-input camera, curve, gamut, range and conversion status. Verified transform/config digest, scene/display order and working space, precision, chart and export/reimport validation. |
+| RAW photo and video development | Separate decoder capabilities. Pin per-input decoder build, sensor interpretation, white balance, exposure, highlight handling and rendering. Show the approved reference view, video metadata changes and proxy status. |
 | HDR deliverables | PQ/HLG and supported metadata/profile variants; reference white and mastering peak; gamut/tone mapping; conversion and SDR preview behaviour; format-specific tags. |
 | Texture, halation, glow and dither | Grain seed, source-pixel size, amount, colour/mono mode, response, temporal sampling and algorithm. Halation threshold domain, radius/kernel, RGB weighting, intensity/blend and tile halo. Dither needs its own deterministic contract. |
 | Learned reference and segmentation | Checkpoint/build/license, supported prompts and profiles, resource cap, artifact outputs and fallback. A paired-mask reference adapter owns any automatic skin-treatment controls. |

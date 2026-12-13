@@ -71,6 +71,8 @@ definitions["LocalLayer"] = obj(
     layer_id=entity_id, mask_track_id=entity_id, mask_revision_digest=digest, source_range=ref("TimeRange"),
     opacity=num(0, 1), ops=ref("Ops"), keyframes=seq(ref("GradeAnchor"), 10000),
 )
+# Optional extension. Omitting placement retains the original post-grade semantics.
+definitions["LocalLayer"]["properties"]["placement"] = {"const": "before_grade"}
 definitions["AppearanceLock"] = obj(
     lock_id=entity_id, mask_track_id=entity_id, mask_revision_digest=digest, source_range=ref("TimeRange"),
     baseline_grade_version_id=entity_id, baseline_recipe_digest=digest, enforcement={"const": "restore_baseline"},

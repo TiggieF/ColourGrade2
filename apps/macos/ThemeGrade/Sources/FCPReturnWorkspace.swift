@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 
 extension VideoStudio {
     func exportFinalCutTimeline() {
-        guard let project = studio.project, studio.finalCutTimeline != nil, operation == nil,
+        guard let project = studio.project, studio.finalCutTimeline != nil, operation == nil, !projectHasDraft,
               let state = studio.coordinator, let renderer = studio.renderer else { return }
         do {
             let dtd = try FCPWorkspace.reviewedDTD()
@@ -20,7 +20,7 @@ extension VideoStudio {
             handles.sizeToFit()
             panel.accessoryView = handles
             panel.chooseWorkspaceURL { [weak self] target in
-                guard let self, self.studio.project?.id == project.id, self.operation == nil else { return }
+                guard let self, self.studio.project?.id == project.id, self.operation == nil, !self.projectHasDraft else { return }
                 let includeHandles = handles.state == .on
                 self.stop()
                 self.issue = nil
@@ -40,6 +40,7 @@ extension VideoStudio {
                     for cut in timeline.spine.compactMap(\.picture) {
                         authorize(try state.sourceURL(assetID: state.clip(id: cut.clipInstanceID).sourceAssetID))
                     }
+                    guard !video.hasDraft(in: project.id) else { throw CancellationError() }
                     let current = try state.project(id: project.id)
                     let requested = try RationalTime(ticks: includeHandles ? 1 : 0, timescale: 1)
                     let frozen = try FrozenEditorExport(timeline: timeline, project: current, state: state,

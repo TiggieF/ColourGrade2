@@ -21,40 +21,17 @@ public struct RankerEvaluationCompletion: Sendable {
     public let record: RankerEvaluationRecord?
 }
 
-struct PendingRankerFixtureEvaluation {
-    let ticket: JobTicket
-    let themeID: UUID
-    let versionID: UUID
-    let manifest: Data
-    let snapshot: Data
+package struct PendingRankerFixtureEvaluation {
+    package let ticket: JobTicket
+    package let themeID: UUID
+    package let versionID: UUID
+    package let manifest: Data
+    package let trainingGroups: [UUID]
+    package let validationGroups: [UUID]
+    fileprivate let snapshot: Data
 }
 
 extension ProjectCoordinator {
-    /// Preserve an offline fixture result for inspection. The worker and registry both hold this path inactive.
-    public func evaluateRankerFixture(
-        themeID: UUID, expectedVersionID: UUID, manifest: Data,
-        trainingGroups: [UUID], validationGroups: [UUID], worker: WorkerClient
-    ) throws -> RankerEvaluationCompletion {
-        let pending = try beginRankerFixtureEvaluation(themeID: themeID, expectedVersionID: expectedVersionID,
-            manifest: manifest, trainingGroups: trainingGroups, validationGroups: validationGroups)
-        do {
-            let result = try worker.runPreferenceFixture(
-                jobID: pending.ticket.jobID, attemptID: pending.ticket.attemptID, themeID: themeID,
-                versionID: expectedVersionID, manifest: manifest,
-                trainingGroups: trainingGroups, validationGroups: validationGroups
-            )
-            try Task.checkCancellation()
-            return try completeRankerFixtureEvaluation(pending, result: result)
-        } catch is CancellationError {
-            _ = try cancelJob(pending.ticket)
-            _ = try finishJob(pending.ticket)
-            throw CancellationError()
-        } catch {
-            _ = try finishJob(pending.ticket, error: "Preference fixture worker failed")
-            throw error
-        }
-    }
-
     public func rankerEvaluations(themeID: UUID) throws -> [RankerEvaluationRecord] {
         try locked {
             _ = try theme(id: themeID)
@@ -63,7 +40,7 @@ extension ProjectCoordinator {
         }
     }
 
-    func beginRankerFixtureEvaluation(
+    package func beginRankerFixtureEvaluation(
         themeID: UUID, expectedVersionID: UUID, manifest: Data, trainingGroups: [UUID], validationGroups: [UUID]
     ) throws -> PendingRankerFixtureEvaluation {
         guard !manifest.isEmpty, manifest.count <= 4 * 1024 * 1024,
@@ -86,10 +63,11 @@ extension ProjectCoordinator {
             }
         }
         return PendingRankerFixtureEvaluation(ticket: ticket, themeID: themeID, versionID: expectedVersionID,
-                                             manifest: manifest, snapshot: snapshot)
+                                             manifest: manifest, trainingGroups: trainingGroups,
+                                             validationGroups: validationGroups, snapshot: snapshot)
     }
 
-    func completeRankerFixtureEvaluation(
+    package func completeRankerFixtureEvaluation(
         _ pending: PendingRankerFixtureEvaluation, result: JSONValue
     ) throws -> RankerEvaluationCompletion {
         let ticket = pending.ticket
@@ -102,7 +80,7 @@ extension ProjectCoordinator {
                     throw PersistenceError.conflict("Preference worker snapshot does not match its job")
                 }
                 let now = Self.timestamp()
-                if live == .cancelRequested {
+                if live == .cancelRequested || (live == .running && Task.isCancelled) {
                     try updateJob(jobID: ticket.jobID, attemptID: ticket.attemptID, state: .cancelled, now: now)
                     return RankerEvaluationCompletion(state: .cancelled, record: nil)
                 }

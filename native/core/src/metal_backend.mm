@@ -34,6 +34,7 @@ struct Parameters {
     uint32_t outputProfile;
     uint32_t count;
     uint32_t layerCount;
+    uint32_t lightingCount;
     uint32_t sourceWidth;
     uint32_t sourceHeight;
     uint32_t sourceX;
@@ -45,7 +46,7 @@ struct Parameters {
 
 static_assert(sizeof(OpsParameters) == 16 * sizeof(float));
 static_assert(sizeof(LayerParameters) == 20 * sizeof(float));
-static_assert(sizeof(Parameters) == 29 * sizeof(float));
+static_assert(sizeof(Parameters) == 30 * sizeof(float));
 
 constexpr const char *shader = R"metal(
 #include <metal_stdlib>
@@ -78,6 +79,7 @@ struct Parameters {
     uint outputProfile;
     uint count;
     uint layerCount;
+    uint lightingCount;
     uint sourceWidth;
     uint sourceHeight;
     uint sourceX;
@@ -200,6 +202,30 @@ float maskCoverage(float2 point, constant LayerParameters &layer, const device u
     return clamp(mix(top, bottom, t.y) / 65535.0f, 0.0f, 1.0f);
 }
 
+uint applyLayers(thread float3 &c, uint x, constant Parameters &p, constant LayerParameters *layers,
+                 const device uchar *masks, uint first, uint end) {
+    uint error = 0;
+    if (first != end) {
+        uint2 pixel = uint2(p.sourceX + x % p.outputWidth, p.sourceY + x / p.outputWidth);
+        float2 point = (float2(pixel) + 0.5f) / float2(p.sourceWidth, p.sourceHeight);
+        for (uint i = first; i < end; ++i) {
+            constant LayerParameters &layer = layers[i];
+            if (layer.opacity == 0) continue;
+            float weight = maskCoverage(point, layer, masks) * layer.opacity;
+            if (weight == 0) continue;
+            float3 target = c;
+            if ((error = applyOps(target, layer.ops))) return error;
+            if (weight == 1) {
+                c = target;
+            } else if (any(target != c)) {
+                c = (1 - weight) * c + weight * target;
+                if ((error = workingError(c))) return error;
+            }
+        }
+    }
+    return 0;
+}
+
 kernel void renderStill(const device float4 *source [[buffer(0)]],
                         device float4 *result [[buffer(1)]],
                         device uint *flags [[buffer(2)]],
@@ -229,6 +255,7 @@ kernel void renderStill(const device float4 *source [[buffer(0)]],
         return;
     }
     if ((flags[x] = workingError(c))) return;
+    if ((flags[x] = applyLayers(c, x, p, layers, masks, 0, p.lightingCount))) return;
     if ((flags[x] = applyOps(c, p.globalOps))) return;
 
     if (p.strength != 0) {
@@ -241,24 +268,7 @@ kernel void renderStill(const device float4 *source [[buffer(0)]],
         }
         if ((flags[x] = workingError(c))) return;
     }
-    if (p.layerCount != 0) {
-        uint2 pixel = uint2(p.sourceX + x % p.outputWidth, p.sourceY + x / p.outputWidth);
-        float2 point = (float2(pixel) + 0.5f) / float2(p.sourceWidth, p.sourceHeight);
-        for (uint i = 0; i < p.layerCount; ++i) {
-            constant LayerParameters &layer = layers[i];
-            if (layer.opacity == 0) continue;
-            float weight = maskCoverage(point, layer, masks) * layer.opacity;
-            if (weight == 0) continue;
-            float3 target = c;
-            if ((flags[x] = applyOps(target, layer.ops))) return;
-            if (weight == 1) {
-                c = target;
-            } else if (any(target != c)) {
-                c = (1 - weight) * c + weight * target;
-                if ((flags[x] = workingError(c))) return;
-            }
-        }
-    }
+    if ((flags[x] = applyLayers(c, x, p, layers, masks, p.lightingCount, p.layerCount))) return;
     if (p.hasLocks != 0) {
         float4 lock = appearance[x];
         if (lock.w == 1) {
@@ -392,6 +402,7 @@ public:
             p.inputProfile = frame.inputProfile;
             p.outputProfile = frame.outputProfile;
             p.layerCount = static_cast<uint32_t>(layers.size());
+            p.lightingCount = frame.lightingCount;
             p.sourceWidth = static_cast<uint32_t>(input.width);
             p.sourceHeight = static_cast<uint32_t>(input.height);
             p.sourceX = static_cast<uint32_t>(frame.sourceX);

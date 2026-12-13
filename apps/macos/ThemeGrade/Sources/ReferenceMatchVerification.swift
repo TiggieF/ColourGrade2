@@ -345,8 +345,8 @@ enum ReferenceMatchVerification {
             details = try CanonicalJSON.decode(JSONValue.self, from: receipt)
         } else {
             studio.fitSelectedReference(version: version)
-            let fitTicket = studio.activeJob
-            await studio.currentOperation?.value
+            let fitTicket = studio.analysis?.ticket
+            await studio.analysis?.task.value
             guard studio.error == nil, try state.clip(id: clip.id).workingGradeID == clip.workingGradeID else {
                 throw ContractError.invalid(studio.error ?? "Fitting changed the saved still grade before apply.")
             }
@@ -373,7 +373,7 @@ enum ReferenceMatchVerification {
             }
             destination = root.appending(path: "matched.png")
             studio.exportStill(.png, to: destination)
-            await studio.currentOperation?.value
+            await studio.nativeExport?.task.value
             let image = try StillMedia.open(destination)
             guard studio.error == nil, image.width == studio.photo?.width, image.height == studio.photo?.height else {
                 throw ContractError.invalid(studio.error ?? "The still export did not retain its full resolution.")
@@ -480,7 +480,7 @@ enum ReferenceMatchVerification {
         } else {
             let studio = Studio(root: library) { try ColorRenderer(backend: .cpu) }
             studio.exportStill(.png, to: replay)
-            await studio.currentOperation?.value
+            await studio.nativeExport?.task.value
             guard studio.error == nil, try VideoMedia.sourceIdentity(author).digest == VideoMedia.sourceIdentity(replay).digest else {
                 throw ContractError.invalid("The editable starter did not reproduce the exact PNG16 export.")
             }

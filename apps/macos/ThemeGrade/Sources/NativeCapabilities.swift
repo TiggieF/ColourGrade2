@@ -135,7 +135,13 @@ enum NativeCapabilities {
     }
 
     static func openStillForImport(_ url: URL, declareSRGB: Bool, manifest: CapabilityManifest? = localRecord()) throws -> StillImage {
-        try StillMedia.open(url, declareSRGB: declareSRGB) { codec in
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        return try openStillForImport(Data(contentsOf: url, options: .mappedIfSafe), declareSRGB: declareSRGB, manifest: manifest)
+    }
+
+    static func openStillForImport(_ data: Data, declareSRGB: Bool, manifest: CapabilityManifest? = localRecord()) throws -> StillImage {
+        try StillMedia.open(data, declareSRGB: declareSRGB) { codec in
             guard let manifest else {
                 throw ContractError.unsupported("Wait for the local media capability check before importing.")
             }

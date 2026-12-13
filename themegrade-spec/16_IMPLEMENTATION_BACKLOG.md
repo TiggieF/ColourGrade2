@@ -124,7 +124,7 @@ TG-061's acceptance includes media fixture **M12** in document 10. The canonical
 | TG-074 | Optional FCP Workflow Extension for selection/handoff convenience; no duplicate colour engine or render-time agent. | TG-072 | Actual workflow capability test; extension cannot be claimed as an effect renderer. |
 | TG-075 | Cross-host conformance/packaging matrix and disabled-unsupported-host behaviour. | TG-072,TG-073 | CPU/Metal/host tolerance and project-save/reopen evidence. |
 | TG-076 | P5 release and editable-host limitations report. | TG-075 | G-P5; standalone remains usable without host plugins. |
-| TG-077 | Verified camera Log/wide-gamut/HDR adapter research and new colour contract. | TG-071 | 25 capability checklist; new profiles/fixtures/metadata tests before activation. |
+| TG-077 | Research separately versioned within-shot lighting correction, Log and RAW photo/video inputs, wide gamut and HDR. | TG-071 | [Match Look 7–11](27_STAGE_PLANS.md#lighting-and-camera-roadmap) and 25 capability checklist. Require lighting, profile, decoder, metadata, replay and export fixtures for each applicable route. Gate HDR delivery separately. |
 | TG-078 | Grain/halation effect mathematics, deterministic seed/time mapping and spatial render implementation. | TG-071 | New engine version; tile/random-order/temporal/representability tests. |
 | TG-079 | Learned reference or local VLM adapter with verified checkpoint/license/runtime and baseline comparison. | TG-056,TG-071 | Registry, held-out quality, hardware and no-content-change requirements. |
 | TG-080 | Windows shell/media/GPU/packaging feasibility with portable bundle exchange. | TG-071 | Independent platform spec and actual runtime test; no Mac-parity claim by assumption. |

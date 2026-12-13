@@ -14,9 +14,14 @@ struct VideoWorkspaceTransport {
     let drawing: VideoMaskEditor
 
     var canNavigate: Bool { video.canUseSource && !drawing.hasDrawing }
-    var canToggleMasks: Bool { canNavigate && !video.playing && video.operation == nil }
+    var canToggleMasks: Bool { canNavigate && !video.playing && video.operation == nil && !video.hasDraftControls }
     var drawingNotice: String? {
-        drawing.hasDrawing ? "Save or discard the mask drawing to change frames, play, or leave Masks." : nil
+        if drawing.hasDrawing { return "Save or discard the mask drawing to change frames, play, or leave Masks." }
+        if let draft = video.pendingDraft {
+            guard video.activeDraft != nil else { return "Draft belongs to a different saved grade. Restore the original grade or discard." }
+            return "Unsaved · frames \(draft.frames.lowerBound + 1)–\(draft.frames.upperBound)"
+        }
+        return nil
     }
 
     func seek(_ target: Int) {
@@ -60,8 +65,13 @@ extension VideoStudio {
 
 struct VideoWorkspace: View {
     let model: VideoStudio
+    var showsInspector = true
     @State private var sceneMatch: SceneMatchSelection?
     @State private var maskMode = false
+    @State private var resolveDraft = false
+    @State private var section = ToolPage.match
+    @State private var showScopes = false
+    @State private var pair = false
     @State private var maskEditor = VideoMaskEditor()
     @State private var trackedEditor = VideoTrackedMaskEditor()
 
@@ -85,31 +95,44 @@ struct VideoWorkspace: View {
         let announcement = video.workspaceSpokenContext
         let transport = VideoWorkspaceTransport(video: video, drawing: maskEditor)
         VStack(spacing: 0) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Video Grading").font(.headline)
-                    Text(video.workspaceClipName ?? "SDR Rec.709").font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                if video.source != nil && video.selectionMatches {
-                    Button("Detect Shots") { video.analyze() }
-                        .disabled(!video.canUseSource || video.operation != nil || video.reducesPreviewForMemoryPressure)
-                }
-            }.padding(14)
-            if video.sourceNeedsRelink {
-                HStack {
-                    Label("Video source unavailable. Locate the original to resume preview and export.",
-                          systemImage: "exclamationmark.triangle")
-                    Spacer()
-                    locateOriginal.disabled(!video.canLocateOriginal)
-                }.padding(.horizontal, 14).padding(.bottom, 10)
-            }
-            Divider()
             HSplitView {
                 VStack(spacing: 0) {
+                    HStack(spacing: 8) {
+                        Picker("Video comparison", selection: $video.previewMode) {
+                            Text("Original").tag(VideoStudio.PreviewMode.original)
+                            Text("Split").tag(VideoStudio.PreviewMode.split).disabled(maskMode)
+                            Text("Result").tag(VideoStudio.PreviewMode.result)
+                        }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                            .accessibilityLabel("Video comparison")
+                            .disabled(pair)
+                        if video.studio.referenceImage != nil {
+                            Button("Pair") {
+                                pair.toggle()
+                                if pair { video.previewMode = .result; video.setSourceInspection(false) }
+                            }.buttonStyle(DeskButton(selected: pair))
+                                .disabled(maskMode || video.playing || !video.canUseSource)
+                                .help("Compare the reference and result")
+                        }
+                        Spacer(minLength: 0)
+                        Button { showScopes.toggle() } label: { Image(systemName: "chart.bar.xaxis") }
+                            .buttonStyle(DeskButton(selected: showScopes)).disabled(video.playing)
+                            .help("Show RGB scopes while paused").accessibilityLabel("Toggle colour scopes")
+                        Menu(video.inspectSourcePixels ? "100%" : "Fit") {
+                            Button("Fit Preview") { video.setSourceInspection(false) }
+                            Button("Inspect Source Pixels") { video.setSourceInspection(true) }
+                        }.menuStyle(.borderlessButton).fixedSize()
+                            .disabled(!video.canUseSource || video.playing || maskMode || pair || video.reducesPreviewForMemoryPressure)
+                    }.padding(.horizontal, 13).frame(height: 48)
                     ZStack {
-                        Color.black
-                        if let image = video.previewing {
+                        Desk.canvas
+                        if video.sourceNeedsRelink {
+                            VStack(spacing: 12) {
+                                Label("Video source unavailable", systemImage: "link.badge.plus")
+                                locateOriginal.disabled(!video.canLocateOriginal)
+                            }
+                        } else if pair, let ref = video.studio.referenceImage, let result = video.image {
+                            ReferenceComparison(reference: ref, result: result)
+                        } else if let image = video.previewing {
                             if maskMode, let frame = video.manualMaskFrame,
                                !video.preparingPreview, !video.showingPreviousPreview, !video.playing,
                                !video.displayedSourcePixels {
@@ -134,7 +157,11 @@ struct VideoWorkspace: View {
                                 .allowsHitTesting(false)
                         }
                     }
-                    HStack {
+                    if showScopes && !video.playing && !video.showingPreviousPreview && !video.preparingPreview,
+                       let result = video.image, !video.sourceNeedsRelink {
+                        ScopeStrip(image: result, reference: video.studio.referenceImage)
+                    }
+                    HStack(spacing: 10) {
                         Group {
                             Button { transport.seek(max(0, video.sample - 1)) } label: { Image(systemName: "backward.end") }
                                 .accessibilityLabel("Previous presentation frame")
@@ -148,20 +175,22 @@ struct VideoWorkspace: View {
                                 .accessibilityValue(video.frameCount == 0 ? "No video loaded" :
                                     "Frame \(video.sample + 1) of \(video.frameCount), \(video.currentTimeLabel)")
                         }.disabled(!transport.canNavigate)
-                        Text(video.currentTimeLabel).monospacedDigit()
-                        Picker("Video comparison", selection: $video.previewMode) {
-                            Text("Original").tag(VideoStudio.PreviewMode.original)
-                            Text("Split").tag(VideoStudio.PreviewMode.split).disabled(maskMode)
-                            Text("Result").tag(VideoStudio.PreviewMode.result)
-                        }.pickerStyle(.segmented).labelsHidden().fixedSize()
-                            .accessibilityLabel("Video comparison")
+                        Text(video.currentTimeLabel).font(Desk.mono)
                         Toggle("Masks", isOn: transport.masksBinding($maskMode)).toggleStyle(.button)
                             .disabled(!transport.canToggleMasks)
                     }.padding(12).disabled(!video.canUseSource)
                     if let notice = transport.drawingNotice {
-                        Text(notice).font(.caption).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 12).padding(.bottom, 8)
+                        HStack {
+                            Text(notice).font(.caption).foregroundStyle(Desk.muted)
+                            Spacer()
+                            if let draft = video.activeDraft {
+                                if !draft.frames.contains(video.sample) {
+                                    Button("Return") { transport.seek(draft.anchor) }
+                                }
+                                Button("Save") { video.applyGrade() }
+                            }
+                            if video.hasDraftControls { Button("Discard") { video.discardControlDraft() } }
+                        }.padding(.horizontal, 12).padding(.bottom, 8)
                     }
                     if video.previewMode == .split && !maskMode {
                         HStack {
@@ -176,15 +205,6 @@ struct VideoWorkspace: View {
                     }
                     if let source = video.source, video.selectionMatches {
                         HStack {
-                            Picker("Preview zoom", selection: Binding(
-                                get: { video.inspectSourcePixels }, set: { video.setSourceInspection($0) }
-                            )) {
-                                Text("Fit").tag(false)
-                                Text("100%").tag(true)
-                            }
-                            .pickerStyle(.segmented)
-                            .fixedSize()
-                            .disabled(!video.canUseSource || video.playing || maskMode || video.reducesPreviewForMemoryPressure)
                             if let image = video.previewing {
                                 let scaled = image.width != source.orientedWidth || image.height != source.orientedHeight
                                 Text("\(scaled ? "Proxy" : "Source") · \(image.width) × \(image.height)")
@@ -198,71 +218,12 @@ struct VideoWorkspace: View {
                         }.padding(.horizontal, 12).padding(.bottom, 8)
                     }
                     if video.frameCount > 0 { timeline }
-                }.frame(minWidth: 460)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        if maskMode {
-                            Group {
-                                VideoTrackedMaskControls(editor: trackedEditor, drawing: maskEditor, video: video)
-                                if trackedEditor.selected == nil || maskEditor.correction != nil {
-                                    VideoMaskControls(editor: maskEditor, tracked: trackedEditor, video: video)
-                                }
-                            }.disabled(!video.canUseSource)
-                            Divider()
-                        }
-                        if maskMode || video.recipe?.localLayers.isEmpty == false {
-                            VideoLocalGradeControls(video: video, mask: localGradeMask)
-                        }
-                        if maskMode || video.recipe?.appearanceLocks.isEmpty == false {
-                            VideoAppearanceLockControls(video: video, mask: localGradeMask)
-                        }
-                        Picker("Adjustment scope", selection: $video.scope) {
-                            ForEach(VideoStudio.VideoEditScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                        }
-                        LabeledContent("Exposure", value: video.exposure.formatted(.number.precision(.fractionLength(2))) + " EV")
-                        Slider(value: Binding(get: { video.exposure }, set: { video.previewDraft(exposure: $0) }),
-                               in: -4...4).accessibilityLabel("Video exposure")
-                        LabeledContent("Saturation", value: video.saturation.formatted(.number.precision(.fractionLength(2))))
-                        Slider(value: Binding(get: { video.saturation }, set: { video.previewDraft(saturation: $0) }),
-                               in: 0...2).accessibilityLabel("Video saturation")
-                        Button("Save Scoped Grade") { video.applyGrade() }.buttonStyle(.borderedProminent)
-                        if video.hasDraftControls {
-                            Text("Unsaved adjustments").font(.caption).foregroundStyle(.secondary)
-                            Button("Discard Draft") { video.seek(video.sample) }
-                        }
-                        if !video.cuts.isEmpty {
-                            Button("Match Exposure Across Shots…") { sceneMatch = video.prepareSceneMatch() }
-                                .disabled(!video.canUseSource || video.operation != nil)
-                        }
-                        Divider()
-                        Button(video.cuts.contains(video.sample) ? "Remove Cut Here" : "Add Cut Here") { video.setCut() }
-                            .disabled(video.sample == 0)
-                        HStack {
-                            Button("Set In") { video.setRangeStart() }
-                            Button("Set Out") { video.setRangeEnd() }
-                        }
-                        if video.frameCount > 0 {
-                            Text("Frames \(video.rangeStart + 1)–\(video.rangeEnd ?? video.frameCount)").font(.caption)
-                        }
-                        Divider()
-                        if video.source?.audio == nil {
-                            Text("No source audio").font(.caption).foregroundStyle(.secondary)
-                        } else {
-                            Toggle("Preserve source audio", isOn: $video.preserveAudio)
-                        }
-                        Toggle("Review copy at 24 fps CFR", isOn: $video.reviewCFR)
-                        if video.reviewCFR { Text("Review export may repeat or drop frames.").font(.caption).foregroundStyle(.secondary) }
-                        Divider()
-                        VideoExportRecoveryView(video: video)
-                        ReferenceControls(studio: video.studio, targetScope: "Matches the current shot")
-                        VideoOfflineControls(video: video, reviewedMask: localGradeMask).disabled(video.hasDraftControls)
-                        Button("Add Another Occurrence") { video.duplicateOccurrence() }.disabled(video.operation != nil)
-                        #if THEMEGRADE_PROVIDER_UI
-                        VideoDirectionControls(video: video, cloud: cloud, region: localGradeMask).disabled(video.hasDraftControls)
-                        #endif
-                    }.padding(14)
-                }.frame(minWidth: 250, idealWidth: 300, maxWidth: 360)
-                    .disabled(video.source == nil || !video.selectionMatches)
+                }.frame(minWidth: 414)
+                inspector
+                    .frame(minWidth: showsInspector ? 305 : 0, idealWidth: showsInspector ? 332 : 0,
+                           maxWidth: showsInspector ? 362 : 0)
+                    .clipped().accessibilityHidden(!showsInspector)
+                    .disabled(video.source == nil || !video.selectionMatches || !showsInspector)
             }
             Divider()
             HStack {
@@ -274,7 +235,7 @@ struct VideoWorkspace: View {
                 if video.frameCount > 0 {
                     Text("Frame \(video.sample + 1) of \(video.frameCount)").monospacedDigit().foregroundStyle(.secondary)
                 }
-            }.font(.caption).padding(10)
+            }.font(.caption).padding(.vertical, 8).padding(.horizontal, 14).background(Desk.panel)
         }
         .task(id: announcement) {
             guard let announcement else { return }
@@ -287,10 +248,171 @@ struct VideoWorkspace: View {
             maskEditor.load(maskMode && !video.playing ? video.manualMaskFrame : nil, from: video)
             if maskMode && !video.playing { trackedEditor.load(in: video) }
         }
-        .onChange(of: maskMode) { if maskMode { trackedEditor.load(in: video, force: true) } }
+        .onChange(of: maskEditor.hasDrawing, initial: true) { video.drawingMask = maskEditor.hasDrawing }
+        .onChange(of: video.activeDraft?.clipID, initial: true) {
+            if video.activeDraft != nil { maskMode = false; section = .adjust }
+        }
+        .onChange(of: maskMode) {
+            if maskMode { pair = false; section = .protect; trackedEditor.load(in: video, force: true) }
+        }
+        .onChange(of: video.studio.primaryReference?.id) {
+            pair = video.studio.referenceImage != nil && !maskMode && !video.playing
+            if pair { video.previewMode = .result; video.setSourceInspection(false) }
+        }
+        .onChange(of: video.playing) { if video.playing { pair = false } }
+        .onChange(of: video.clip?.id) { pair = false }
+        .alert("Finish the previous adjustment before editing a different range", isPresented: $resolveDraft) {
+            Button("Save") { video.applyGrade() }
+            Button("Discard", role: .destructive) { video.discardControlDraft() }
+            Button("Cancel", role: .cancel) {}
+        }
         .sheet(item: $sceneMatch) { selection in
             SceneMatchSheet(selection: selection, confirm: video.matchSceneExposure)
         }
+    }
+
+    private var inspector: some View {
+        @Bindable var video = model
+        let transport = VideoWorkspaceTransport(video: video, drawing: maskEditor)
+        return VStack(spacing: 0) {
+            ToolTabs(selection: Binding(get: { section }, set: { page in
+                if page == .protect && !maskMode {
+                    video.stop()
+                    transport.masksBinding($maskMode).wrappedValue = true
+                }
+                section = page
+            }), video: true)
+            .disabled(maskEditor.hasDrawing || video.hasDraftControls)
+            Divider()
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Color.clear.frame(height: 0).id("top")
+                        if section == .match {
+                            ReferenceControls(studio: video.studio, targetScope: "Current shot", video: video)
+                                .disabled(video.hasDraftControls || video.operation != nil)
+                            if video.studio.reference != nil {
+                                MultiFrameCalibrationButton(video: video, reviewedMask: localGradeMask)
+                                    .disabled(maskEditor.hasDrawing || video.hasDraftControls || video.operation != nil)
+                                ReferenceDriftButton(video: video)
+                                    .disabled(maskEditor.hasDrawing || video.hasDraftControls || video.operation != nil)
+                            }
+                            Button { section = .protect; transport.masksBinding($maskMode).wrappedValue = true } label: {
+                                HStack {
+                                    Label("Protect colours", systemImage: "shield")
+                                    Spacer()
+                                    Text("\(video.recipe?.appearanceLocks.count ?? 0) / 4").font(Desk.mono)
+                                }
+                            }.buttonStyle(DeskButton())
+                        }
+                        // Keep review and direction drafts alive when inspecting another tab.
+                        VStack(alignment: .leading, spacing: 14) {
+                            VideoOfflineControls(video: video, reviewedMask: localGradeMask)
+                            VideoLightingControls(video: video, reviewedMask: localGradeMask, openTracking: {
+                                video.stop()
+                                section = .protect
+                                transport.masksBinding($maskMode).wrappedValue = true
+                            })
+                            #if THEMEGRADE_PROVIDER_UI
+                            VideoDirectionControls(video: video, cloud: cloud, region: localGradeMask)
+                            #endif
+                        }
+                        .frame(height: section == .match ? nil : 0, alignment: .top).clipped()
+                        .opacity(section == .match ? 1 : 0)
+                        .accessibilityHidden(section != .match)
+                        .disabled(section != .match || video.hasDraftControls)
+                        if section == .adjust { adjustControls }
+                        if section == .protect { protectionControls }
+                        if section == .shots { shotControls }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16).padding(.bottom, 16)
+                }.onChange(of: section) { proxy.scrollTo("top", anchor: .top) }
+            }
+        }.background(Desk.panel)
+    }
+
+    @ViewBuilder private var protectionControls: some View {
+        let video = model
+        DeskHeader("Protect colours", "shield")
+        Text("Draw around skin, a logo or another detail. Save and approve the mask, then pin its saved colours. Review tracking before protecting a moving subject.")
+            .font(.callout).foregroundStyle(Desk.muted)
+        if maskMode {
+            if trackedEditor.selected == nil || maskEditor.correction != nil {
+                VideoMaskControls(editor: maskEditor, tracked: trackedEditor, video: video).disabled(!video.canUseSource)
+            }
+            VideoTrackedMaskControls(editor: trackedEditor, drawing: maskEditor, video: video).disabled(!video.canUseSource)
+        } else {
+            Text("Pause playback and turn on Masks under the viewer to start drawing.")
+                .font(.callout).foregroundStyle(Desk.muted)
+        }
+        VideoAppearanceLockControls(video: video, mask: localGradeMask)
+        VideoLocalGradeControls(video: video, mask: localGradeMask)
+        if localGradeMask != nil {
+            Button("Match this mask to a reference…") { section = .match }.buttonStyle(DeskButton())
+        }
+    }
+
+    @ViewBuilder private var adjustControls: some View {
+        @Bindable var video = model
+        DeskHeader("Adjustments", "slider.horizontal.3")
+        Picker("Adjustment scope", selection: $video.scope) {
+            ForEach(VideoStudio.VideoEditScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        }.pickerStyle(.segmented).labelsHidden().disabled(video.hasDraftControls)
+        if video.hasDraftControls && video.activeDraft?.frames.contains(video.sample) != true {
+            if video.activeDraft != nil {
+                Button("Adjust a different range…") { resolveDraft = true }.buttonStyle(DeskButton())
+            }
+        } else {
+            adjustmentSliders
+        }
+        if !video.cuts.isEmpty {
+            Button("Match Exposure Across Shots…") { sceneMatch = video.prepareSceneMatch() }
+                .disabled(!video.canUseSource || video.operation != nil || video.hasDraftControls)
+        }
+    }
+
+    @ViewBuilder private var adjustmentSliders: some View {
+        let video = model
+        LabeledContent("Exposure", value: video.exposure.formatted(.number.precision(.fractionLength(2))) + " EV")
+        Slider(value: Binding(get: { video.exposure }, set: { video.previewDraft(exposure: $0) }),
+               in: -4...4).accessibilityLabel("Video exposure")
+        LabeledContent("Saturation", value: video.saturation.formatted(.number.precision(.fractionLength(2))))
+        Slider(value: Binding(get: { video.saturation }, set: { video.previewDraft(saturation: $0) }),
+               in: 0...2).accessibilityLabel("Video saturation")
+        Button("Save Scoped Grade") { video.applyGrade() }.buttonStyle(DeskButton(primary: true))
+            .disabled(!video.hasDraftControls)
+        if video.hasDraftControls {
+            Button("Discard Draft") { video.discardControlDraft() }
+        }
+    }
+
+    @ViewBuilder private var shotControls: some View {
+        @Bindable var video = model
+        DeskHeader("Shots and range", "film")
+        HStack {
+            Button("Detect Shots") { video.analyze() }
+                .disabled(!video.canUseSource || video.operation != nil || video.reducesPreviewForMemoryPressure)
+            Button(video.cuts.contains(video.sample) ? "Remove Cut Here" : "Add Cut Here") { video.setCut() }
+                .disabled(video.sample == 0)
+        }
+        HStack {
+            Button("Set In") { video.setRangeStart() }
+            Button("Set Out") { video.setRangeEnd() }
+        }
+        if video.frameCount > 0 {
+            Text("Frames \(video.rangeStart + 1)–\(video.rangeEnd ?? video.frameCount)").font(Desk.mono)
+        }
+        Button("Add Another Occurrence") { video.duplicateOccurrence() }.disabled(video.operation != nil)
+        Divider()
+        DeskHeader("Export options", "square.and.arrow.up")
+        if video.source?.audio == nil {
+            Text("No source audio").font(.caption).foregroundStyle(.secondary)
+        } else {
+            Toggle("Preserve source audio", isOn: $video.preserveAudio)
+        }
+        Toggle("Review copy at 24 fps CFR", isOn: $video.reviewCFR)
+        if video.reviewCFR { Text("Review export may repeat or drop frames.").font(.caption).foregroundStyle(.secondary) }
+        VideoExportRecoveryView(video: video)
     }
 
     private var locateOriginal: some View {
@@ -316,6 +438,12 @@ struct VideoWorkspace: View {
         GeometryReader { layout in
             ZStack(alignment: .leading) {
                 RoundedRectangle(cornerRadius: 4).fill(.quaternary)
+                if let draft = model.activeDraft {
+                    let scale = layout.size.width / CGFloat(model.frameCount)
+                    Rectangle().fill(Desk.accent.opacity(0.32))
+                        .frame(width: scale * CGFloat(draft.frames.count))
+                        .offset(x: scale * CGFloat(draft.frames.lowerBound))
+                }
                 if maskMode, let revision = trackedEditor.selected {
                     let scale = layout.size.width / CGFloat(model.frameCount)
                     Rectangle().fill(Color.accentColor.opacity(0.24))

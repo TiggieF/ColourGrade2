@@ -45,7 +45,7 @@ extension VideoStudio {
                                                       countStyle: .file)
             }
             let publish: @MainActor (URL) -> Void = { [weak self] target in
-                guard let self, self.canUseSource, self.clip?.id == clip.id, self.operation == nil else { return }
+                guard let self, self.canExportVideo, self.clip?.id == clip.id else { return }
                 do {
                     let options = VideoEncodeOptions(width: geometry.width, height: geometry.height,
                         range: CMTimeRange(start: start, end: end), preset: preset, preserveAudio: audioTrack != nil,
@@ -112,7 +112,7 @@ extension VideoStudio {
     }
 
     func retryVideoExport(_ previous: JobTicket) {
-        guard operation == nil, let state = studio.coordinator, let renderer = studio.renderer,
+        guard operation == nil, studio.nativeExport == nil, let state = studio.coordinator, let renderer = studio.renderer,
               previous.projectID == project?.id else { return }
         stop()
         do {
@@ -124,31 +124,24 @@ extension VideoStudio {
             }
             let lut = try studio.lut(for: recipe)
             let localGrade = try frozen.localPlan(state: state, recipe: recipe)
-            let stageInput = try state.sourceURL(assetID: frozen.asset.id)
-            let inspect = Task.detached(priority: .userInitiated) { [sourceDigest = frozen.asset.sha256] in
-                try await VideoMedia.inspect(stageInput, expectedManagedDigest: sourceDigest)
-            }
-            status = "Verifying the original source for export retry…"
-            operation = Task { [weak self] in
-                guard let self else { return }
+            let library = Studio.SourceLibrary(state)
+            launchOperation(status: "Verifying the original source for export retry…") { scoped, generation in
+                let inspect = Task.detached(priority: .userInitiated) { [asset = frozen.asset] in
+                    try await library.inspectVideo(assetID: asset.id, expectedDigest: asset.sha256)
+                }
+                let source = try await withTaskCancellationHandler { try await inspect.value } onCancel: { inspect.cancel() }
+                try scoped.checkOperation(generation)
+                guard scoped.project?.id == previous.projectID else { throw CancellationError() }
+                let plan = try frozen.rebuild(source)
+                let next = try state.retryVideoExport(previous)
                 do {
-                    let source = try await withTaskCancellationHandler { try await inspect.value } onCancel: { inspect.cancel() }
-                    try Task.checkCancellation()
-                    guard self.project?.id == previous.projectID else { throw CancellationError() }
-                    let plan = try frozen.rebuild(source)
-                    let next = try state.retryVideoExport(previous)
-                    do {
-                        let stage = try state.reserveVideoStage(next)
-                        self.runReservedVideoExport(source: source, recipe: recipe, renderer: renderer, lut: lut,
-                            options: plan.options, geometry: plan.geometry, job: next, stage: stage, state: state,
-                            localGrade: localGrade)
-                    } catch {
-                        try? state.failVideoExport(next, reason: error.localizedDescription)
-                        throw error
-                    }
+                    let stage = try state.reserveVideoStage(next)
+                    scoped.runReservedVideoExport(source: source, recipe: recipe, renderer: renderer, lut: lut,
+                        options: plan.options, geometry: plan.geometry, job: next, stage: stage, state: state,
+                        localGrade: localGrade)
                 } catch {
-                    self.operation = nil
-                    if !(error is CancellationError) { self.issue = error.localizedDescription }
+                    try? state.failVideoExport(next, reason: error.localizedDescription)
+                    throw error
                 }
             }
         } catch { issue = error.localizedDescription }
@@ -159,37 +152,39 @@ extension VideoStudio {
         geometry: VideoOutputGeometry, job: JobTicket, stage: ReservedVideoStage, state: ProjectCoordinator,
         localGrade: FrozenLocalGrade?, frameProcessed: (@Sendable (Int) -> Void)? = nil
     ) {
-        operationJob = job
+        bindReservedExport(job)
         status = "Rendering frozen \(options.preset == .masterProRes422HQ ? "master" : "review") export…"
         let render = Task.detached(priority: .userInitiated) {
             let access = stage.parent.startAccessingSecurityScopedResource()
             defer { if access { stage.parent.stopAccessingSecurityScopedResource() } }
-            return try Self.encodeVideo(source: source, recipe: recipe, renderer: renderer, lut: lut,
+            let output = try Self.encodeVideo(source: source, recipe: recipe, renderer: renderer, lut: lut,
                                         destination: stage.output, options: options, geometry: geometry,
                                         localGrade: localGrade, progress: { [weak self] processed, total in
                 Task { @MainActor [weak self] in
-                    guard let self, self.operationJob?.jobID == job.jobID else { return }
+                    guard let self, self.operationJob == job else { return }
                     self.status = "Rendering source frames \(processed) of \(total)…"
                 }
             }, frameProcessed: frameProcessed)
+            let verified = try VerifiedExportFile(staged: stage.output, expectedSHA256: output.outputSHA256)
+            return (output, verified)
         }
         operation = Task { [weak self] in
             defer {
-                if self?.operationJob?.jobID == job.jobID { self?.operation = nil; self?.operationJob = nil }
+                if self?.operationJob == job { self?.operation = nil; self?.operationJob = nil }
             }
             do {
-                let output = try await withTaskCancellationHandler { try await render.value } onCancel: { render.cancel() }
+                let (output, verified) = try await withTaskCancellationHandler { try await render.value } onCancel: { render.cancel() }
                 try Task.checkCancellation()
                 let receipt = try CanonicalJSON.encode(JSONValue.object([
                     "output_sha256": .string(output.outputSHA256), "frame_count": .number(Double(output.frameCount)),
                     "audio_samples": output.audio.map { .string(String($0.samplesAppended)) } ?? .null
                 ]))
-                try state.completeVideoExport(job, outputSHA256: output.outputSHA256, receipt: receipt)
+                try state.completeVideoExport(job, verified: verified, receipt: receipt)
                 try? state.discardVideoStage(job)
-                self?.status = "Exported \(stage.filename)"
+                if self?.operationJob == job { self?.status = "Exported \(stage.filename)" }
             } catch {
                 try? state.failVideoExport(job, reason: error.localizedDescription)
-                if !(error is CancellationError) { self?.issue = error.localizedDescription }
+                if self?.operationJob == job, !(error is CancellationError) { self?.issue = error.localizedDescription }
             }
         }
     }

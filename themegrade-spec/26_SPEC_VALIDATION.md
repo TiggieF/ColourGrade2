@@ -1,6 +1,6 @@
 # ThemeGrade — Specification Validation Report
 
-Planning revision 1.1.0. Checked **25 November 2026**. Sections 2–4 retain the original 1.0.0-spec evidence. Section 6 records the checks for this planning update.
+Planning revision 1.1.0. Fingerprints refreshed **12 December 2026**. Sections 2–4 retain the original 1.0.0-spec evidence. Section 6 records the 25 November planning checks.
 
 ## 1. What was checked
 
@@ -64,22 +64,22 @@ The table below fingerprints the 28 current design documents. This report and th
 |---|---|
 | 00_START_HERE.md | `c7aa5c482ce34cf80062d9824c91d78eb1b56ad0e142c80df9187a86fd8e2052` |
 | 01_PRD.md | `fbe716bc19ce7c8a4cd4361628524198271142c6b2844072b812e45cac7fb026` |
-| 02_SCOPE_AND_DECISIONS.md | `4b4652afca39e7ebbbf34c2c78aa4f6dc0dfaa9faab9ec5dedc3eddd95dc24cb` |
-| 03_UX_AND_WORKFLOWS.md | `963e225ba3cc23c0e494d56a0e31a8cbf88a478fd5377dd680595b30aeb5d857` |
+| 02_SCOPE_AND_DECISIONS.md | `972d7fe81193711b8b14a3b6dcc4c7ba7f237520d03b18b2c6b68e3be629426d` |
+| 03_UX_AND_WORKFLOWS.md | `dc9922653383795bd20cd76a0c7f84f6a1a39b7388fdddfac285b72c8dddda17` |
 | 04_SYSTEM_ARCHITECTURE.md | `619d9bde2ae9fc4c90f590160111b1e470492aff2e811fb414da7f5b0d8333dc` |
-| 05_COLOR_ENGINE.md | `de2155155d0856e99c3ac5eaa2ddaaa9b4c5dc2a40f6f4ba7c5b42ae5badd56e` |
-| 06_VIDEO_AND_MASKS.md | `f13edfcc97b574916dcb296e046692b45c8eb0875772c6559cb90af8e319f224` |
+| 05_COLOR_ENGINE.md | `906bec0390971bb70944213e0ddf4135d33299eab427c58a5ed837430542b7f4` |
+| 06_VIDEO_AND_MASKS.md | `38a29f52c253030f161ee612f19cc31a8ff465380a773664b2420aabf08e776a` |
 | 07_THEME_MEMORY_AND_LEARNING.md | `976692fb99e804cdf4422d4108ff6e0c325b5e4958a6e7b90eb6682ccbe01e9d` |
 | 08_AGENT_AND_MODEL_CONTRACTS.md | `79b3584ff71b6d0a60fc1ee116d8023e49dbe50d05a8da7cdf959d8504b51ea6` |
 | 09_DATA_MODEL_AND_STORAGE.md | `44b9c90145fc0fcb067e43a665e3f2c032f5b2eb81a944e7f33a754227b09b8b` |
-| 10_MEDIA_AND_EXPORT.md | `1aba16e5611a02dab465e9270a6b8dfd6f2963f2d5179d3d798f8ff1125b9223` |
+| 10_MEDIA_AND_EXPORT.md | `920d7346bb428d86c196331bd1c0f95f3a135377d8086d3b2c4124dd318b1f6d` |
 | 11_EDITOR_INTEGRATIONS.md | `6ee73c3aa3045e02c2a141c6a8c4a7ebfb7bc7b573d25da9c9ce7e0e24129393` |
 | 12_PERFORMANCE_AND_RENDERING.md | `e975a6b62e5d9d562e44bcfdf470b5f406e2773db6e85ba16b2e2f1dbe055dd6` |
 | 13_API_AND_JOB_PROTOCOL.md | `bd3dad5733289c1915a36616cda9ea004ff5923791aa0465daa81a5fdfb6ed7e` |
-| 14_QUALITY_AND_TEST_PLAN.md | `abbd8bd534922e47e69c81e3d6100febdcab68ca7332c3863aa1ea5e2da0bafc` |
-| 15_EVALUATION_AND_BENCHMARKS.md | `de7b2e73e3eac62c59147e02a966d00b42b353a4ba6282ce0de9686e321f051d` |
-| 16_IMPLEMENTATION_BACKLOG.md | `33acb4706699914f11c8b9abf08ddf861cbbc262e9cb16a22c39db9b916aac72` |
-| 17_CODEX_HANDOFF.md | `17bfe72f8df702ca99526c25109c8646abd82eddb1223c04669a50e9a00254d2` |
+| 14_QUALITY_AND_TEST_PLAN.md | `0728680f52510e712a350019928e619a0d2ae714254565a4de53d85015ab5929` |
+| 15_EVALUATION_AND_BENCHMARKS.md | `16d05ae8406807a60e8b14133ea7b0519855efda45215a845a4fac751d69447b` |
+| 16_IMPLEMENTATION_BACKLOG.md | `add03868f6abd58da57eb3ca40c257eabbcb4e2e563a0d733ff8200f06cf6d75` |
+| 17_CODEX_HANDOFF.md | `89c0957a10f08e9cf48c475a1864c9b1326434ba8178a3795d418a910d84b182` |
 | 18_RISK_REGISTER.md | `467c7f06d38c6369fb3c26bd4e528ad127eb531bace7776ff94a089ef67af943` |
 | 19_REFERENCE_FIXTURES.md | `f30025ec37da21f3881e450d41710605cb521ff09ef601cb05558a7d40c072ce` |
 | 20_RESEARCH_AND_SOURCE_REGISTER.md | `068c7468d050bb742713cb4694edc97402cb914b16545de6c8682b9b346d6eb8` |
@@ -87,9 +87,9 @@ The table below fingerprints the 28 current design documents. This report and th
 | 22_SECURITY_PRIVACY_AND_PACKAGING.md | `b5b4a1084a9993b5ee30fe75a8e7b033fcd2851d42cb8e4df0b7047ef37d04d1` |
 | 23_RELEASE_GATES.md | `b78a87197607897b936ae3c2ee8b399ca8d5da491460a29b90caba043e557711` |
 | 24_TRACEABILITY_MATRIX.md | `d0254e28cef549f519045de7555231487c58ebb15fee0fe92e389446247d32ca` |
-| 25_ADVANCED_EXTENSIONS.md | `1a0b9bd0ef80eb1f038494554cf0cf11a8a8bda02c9b3e1654547eaed04826f0` |
-| 27_STAGE_PLANS.md | `d8c1d6cbd5a95e5497196173a8012d8f045fe4f37ea00bd38af346aaa21c330c` |
-| 28_SETTINGS_CATALOGUE.md | `32cb4ae6f74cba8d15b31e77dc4fa724096b22fa6849c6e0f1dd300755cbec79` |
+| 25_ADVANCED_EXTENSIONS.md | `7be1c963e80fccab7bd540633348aad7ad9c0c97a54593d6de892b912ed7aa87` |
+| 27_STAGE_PLANS.md | `86a76da59a01e11d4d5f445743f02629bdd629183bb4565f4d926392b34a289b` |
+| 28_SETTINGS_CATALOGUE.md | `8ef28bb1ec3dcf4d0f7f26d684b5797c0b7045873dabddb0634f8578d06497f0` |
 
 ## 6. Planning revision verification
 
@@ -105,3 +105,7 @@ The revision check ran in the local workspace on Darwin arm64 with Python 3.9.0.
 | Consolidated edition | All 29 source documents appear in order, local anchors resolve and fenced content matches the source documents. All 28 current design-file hashes match the refreshed table. |
 
 At the planning checkpoint, the embedded-code experiments remained historical evidence and all implementation gates were open. Document 17 holds the current implementation checkpoint.
+
+## 7. December integration refresh
+
+The integration refresh incorporates the reference workspace, colour acceptance steps, export and preview checks, the [lighting and camera roadmap](27_STAGE_PLANS.md#lighting-and-camera-roadmap) and the offline lighting experiment. The current settings catalogue includes ten deferred capability families. The master was rebuilt in numbered order from local sources. Checks cover 28 design fingerprints, 29 source documents, balanced Markdown fences, local file and stage links, 81 backlog identifiers, eight Draft 2020-12 schemas and the canonical proposal fixture. The [handoff](17_CODEX_HANDOFF.md) distinguishes native development checks from planned research, customer evaluation and release acceptance.

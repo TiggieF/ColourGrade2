@@ -85,11 +85,11 @@ enum StillExportSafetyVerification {
         for alias in [original, hardLink, symbolicLink] {
             studio.error = nil
             studio.exportStill(.png, to: alias)
-            if let operation = studio.currentOperation {
+            if let operation = studio.nativeExport?.task {
                 await operation.value
                 throw ContractError.invalid("\(alias.lastPathComponent) entered rendering despite preflight.")
             }
-            guard studio.activeJob == nil, studio.error == "Choose an unused export filename." else {
+            guard studio.nativeExport?.ticket == nil, studio.error == "Choose an unused export filename." else {
                 throw ContractError.invalid(studio.error ?? "The existing alias was not refused at preflight.")
             }
             try verifyOriginal(filesExpected: initialNames)
@@ -113,7 +113,7 @@ enum StillExportSafetyVerification {
                       stagedIdentity.device == identity.device, stagedIdentity.inode != identity.inode,
                       stagedIdentity.mode & S_IFMT == S_IFREG,
                       stageDirectory.mode & S_IFMT == S_IFDIR, stageDirectory.mode & 0o777 == 0o700,
-                      !stagedBytes.isEmpty, let ticket = studio.activeJob, try state.jobState(ticket) == .running else {
+                      !stagedBytes.isEmpty, let ticket = studio.nativeExport?.ticket, try state.jobState(ticket) == .running else {
                     throw ContractError.invalid("The export has no private staged file under a running job.")
                 }
                 stagedDigest = ContentDigest.sha256(stagedBytes)
@@ -125,18 +125,18 @@ enum StillExportSafetyVerification {
                     guard !files.fileExists(atPath: target.path) else {
                         throw ContractError.invalid("The cancelled export published before cancellation.")
                     }
-                    studio.cancelAnalysis()
+                    studio.cancelExport()
                     guard try state.jobState(ticket) == .cancelRequested else {
                         throw ContractError.invalid("Studio did not request export cancellation.")
                     }
                 }
             }
-            guard let ticket = studio.activeJob, let operation = studio.currentOperation else {
+            guard let ticket = studio.nativeExport?.ticket, let operation = studio.nativeExport?.task else {
                 throw ContractError.invalid(studio.error ?? "The still export did not dispatch.")
             }
             await operation.value
             let actual = try state.jobState(ticket)
-            guard let stagedDigest, actual == expected, studio.currentOperation == nil, studio.activeJob == nil else {
+            guard let stagedDigest, actual == expected, studio.nativeExport == nil else {
                 throw ContractError.invalid("\(target.lastPathComponent) ended as \(actual.rawValue): \(studio.error ?? studio.status)")
             }
 
@@ -168,7 +168,7 @@ enum StillExportSafetyVerification {
                     }
                     try files.removeItem(at: target)
                 } else {
-                    guard studio.error == nil, studio.status == "Cancelled" else {
+                    guard studio.error == nil, studio.status == "Export cancelled" else {
                         throw ContractError.invalid(studio.error ?? "Studio did not report cancellation.")
                     }
                 }

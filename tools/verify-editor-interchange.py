@@ -348,18 +348,43 @@ def verify_rendered(source, output):
 
 
 def read_rgb(path, *, lut_directory=None):
-    filters = "format=gbrpf32le"
-    if lut_directory is not None:
-        filters += ",lut3d=grade.cube:interp=trilinear"
+    video = stream(path, "video")
+    expect(video is not None, "Expected a still image for LUT verification.")
+    width, height = video["width"], video["height"]
+    pixel_format = video["pix_fmt"]
+    # Keep the decoder's integer RGB codes. A direct swscale conversion to
+    # gbrpf32le can turn e.g. 100/255 into 100/256 before the LUT even runs.
+    if pixel_format not in ("rgb24", "rgba", "rgb48be", "rgba64be", "rgb48le", "rgba64le"):
+        # JPEG and palette stills need a colour conversion before normalization.
+        pixel_format = "rgb24" if video["codec_name"] == "mjpeg" or pixel_format == "pal8" else "rgb48le"
+    depth = 8 if pixel_format in ("rgb24", "rgba") else 16
+    stride = 4 if pixel_format.startswith("rgba") else 3
     raw = subprocess.check_output([
-        "ffmpeg", "-v", "error", "-filter_threads", "1", "-i", str(path), "-vf", filters,
-        "-frames:v", "1", "-c:v", "rawvideo", "-pix_fmt", "gbrpf32le", "-f", "rawvideo", "pipe:1"
-    ], cwd=lut_directory, timeout=60)
-    pixels = array.array("f")
-    pixels.frombytes(raw)
+        "ffmpeg", "-v", "error", "-i", str(path), "-frames:v", "1", "-c:v", "rawvideo",
+        "-pix_fmt", pixel_format, "-f", "rawvideo", "pipe:1"
+    ], timeout=60)
+    samples = array.array("B" if depth == 8 else "H")
+    samples.frombytes(raw)
+    expect(len(samples) == width * height * stride, "Unexpected decoded integer sample count.")
+    if depth == 16 and pixel_format.endswith("be") != (sys.byteorder == "big"):
+        samples.byteswap()
+    peak = (1 << depth) - 1
+    pixels = array.array("f", (code / peak for channel in (1, 2, 0) for code in samples[channel::stride]))
+    if lut_directory is None:
+        return pixels
+
     if sys.byteorder != "little":
         pixels.byteswap()
-    return pixels
+    filtered = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-filter_threads", "1", "-f", "rawvideo", "-pixel_format", "gbrpf32le",
+        "-video_size", f"{width}x{height}", "-i", "pipe:0", "-vf", "lut3d=grade.cube:interp=trilinear",
+        "-frames:v", "1", "-c:v", "rawvideo", "-pix_fmt", "gbrpf32le", "-f", "rawvideo", "pipe:1"
+    ], input=pixels.tobytes(), cwd=lut_directory, timeout=60)
+    result = array.array("f")
+    result.frombytes(filtered)
+    if sys.byteorder != "little":
+        result.byteswap()
+    return result
 
 
 def verify_lut(source, output, bundle):
@@ -370,16 +395,21 @@ def verify_lut(source, output, bundle):
            and manifest["grade_scope"] == "complete_grade"
            and manifest["input_profile_id"] == manifest["output_profile_id"] == "srgb_display_v1",
            "The LUT does not describe a verified complete sRGB-to-sRGB grade.")
+    original, graded = stream(source, "video"), stream(output, "video")
+    expect(original and graded and all(original[key] == graded[key] for key in ("width", "height")),
+           "LUT and rendered output geometries differ.")
     with tempfile.TemporaryDirectory(prefix="themegrade-lut-oracle-") as temporary:
         shutil.copyfile(cube, Path(temporary) / "grade.cube")
         external = read_rgb(source, lut_directory=temporary)
     rendered = read_rgb(output)
     expect(len(external) == len(rendered) and len(rendered) > 0, "LUT and rendered output geometries differ.")
+    expect(all(math.isfinite(value) for value in external), "LUT produced non-finite samples.")
     errors = sorted(abs(actual - grade) for actual, grade in zip(external, rendered))
     index = 0.99 * (len(errors) - 1)
     lower, upper = math.floor(index), math.ceil(index)
     p99 = errors[lower] + (index - lower) * (errors[upper] - errors[lower])
-    expect(errors[-1] <= 0.005 and p99 <= 0.0015, "External trilinear LUT output exceeds the colour error bounds.")
+    expect(errors[-1] <= 0.005 and p99 <= 0.0015,
+           f"External trilinear LUT output exceeds the colour error bounds (max {errors[-1]:.7g}, p99 {p99:.7g}).")
     return {"consumer": "FFmpeg lut3d trilinear", "grid_size": manifest["grid_size"], "channel_samples": len(errors),
             "max_abs_error": errors[-1], "p99_abs_error": p99}
 

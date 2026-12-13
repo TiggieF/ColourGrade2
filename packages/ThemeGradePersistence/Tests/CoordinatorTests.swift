@@ -1188,6 +1188,7 @@ final class CoordinatorTests: XCTestCase {
             XCTAssertEqual(try state.cancelJob(cancelled), .cancelled)
             let restarting = try state.beginJob(projectID: fixture.project.id, expectedRevision: 2,
                                                 method: "planner.propose", input: Data("{}".utf8))
+            _ = consume state
             let reopened = try ProjectCoordinator(root: root)
             XCTAssertEqual(try reopened.jobState(restarting), .interrupted)
             XCTAssertEqual(try reopened.finishJob(restarting, output: Data("late".utf8)), .interrupted)

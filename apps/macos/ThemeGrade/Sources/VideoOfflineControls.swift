@@ -25,14 +25,14 @@ struct VideoOfflineControls: View {
     }
 
     var body: some View {
-        GroupBox("Offline Grade and Theme") {
+        GroupBox("Match and review") {
             VStack(alignment: .leading, spacing: 8) {
                 VStack(alignment: .leading, spacing: 4) {
                     Button(usesEnhancedFit ? "Match Look (Experimental)" : "Match Selected Reference") {
                         if let reference = video.studio.reference, let primary = video.studio.primaryReference {
                             fit(reference, referenceID: primary.id, label: "Video reference match")
                         }
-                    }.disabled(!video.canFitCurrentFrame || video.studio.reference == nil)
+                    }.buttonStyle(DeskButton(primary: true)).disabled(!video.canFitCurrentFrame || video.studio.reference == nil)
                     if !usesEnhancedFit {
                         Button("Match Look (Experimental)") {
                             if let reference = video.studio.reference, let primary = video.studio.primaryReference {
@@ -96,6 +96,9 @@ struct VideoOfflineControls: View {
             referenceRegion = nil
         }
         .onChange(of: video.project?.revision) { discardMatch() }
+        .onChange(of: video.studio.hasLocalContrast) {
+            if error == LocalContrastRestriction.selectiveMatch.localizedDescription { error = nil }
+        }
         .onChange(of: reviewedMask?.manifestDigest) { discardMatch() }
         .onChange(of: video.source?.sha256) { discardMatch() }
         .onChange(of: video.sourceNeedsRelink) {
@@ -190,6 +193,7 @@ struct VideoReferenceMatch: Identifiable, Sendable {
     let label: String
     let sourceDigest: String
     let reviewSample: Int
+    let referenceID: UUID
 }
 
 extension VideoStudio {
@@ -259,7 +263,7 @@ extension VideoStudio {
         }
     }
 
-    nonisolated private static func rememberedLockInput(source: VideoSource, frame: VideoFrameSample, recipe: RecipeV1) async throws
+    nonisolated static func rememberedLockInput(source: VideoSource, frame: VideoFrameSample, recipe: RecipeV1) async throws
         -> (pixels: [Float], source: VideoSource)? {
         guard !recipe.appearanceLocks.isEmpty else { return nil }
         let decoder = try await VideoMedia.openFrameSource(source, startingAt: frame.time)
@@ -284,6 +288,7 @@ extension VideoStudio {
               let worker = studio.worker, let state = studio.coordinator, let frame = currentFrame(source) else {
             throw ContractError.invalid("Wait for the current source frame before matching a reference.")
         }
+        if studio.hasLocalContrast { throw LocalContrastRestriction.selectiveMatch }
         let range = try currentShot(source)
         let resolved = recipe.resolved(at: frame.pts)
         // A shot-wide replacement writes every global control. Even controls
@@ -320,7 +325,8 @@ extension VideoStudio {
                 provenance: version.rawValue, referenceFacetsByCandidate: [proposed.id: facets])
             guard let gradeID = receipt.candidateGrades[proposed.id] else { throw WorkerError.protocolFailure }
             onReady(VideoReferenceMatch(project: project, clip: clip, gradeID: gradeID, label: label,
-                                        sourceDigest: source.sha256, reviewSample: frame.sampleIndex))
+                                        sourceDigest: source.sha256, reviewSample: frame.sampleIndex,
+                                        referenceID: referenceID))
             model.status = "Reference match ready for review"
         }
     }

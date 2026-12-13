@@ -54,14 +54,17 @@ if hasSources("packages/ThemeGradePersistence/Sources") {
                             .unsafeFlags(["-O1"], .when(configuration: .release))]),
         .target(name: "ThemeGradePersistence", dependencies: ["CSQLite", "ThemeGradeContracts", "ThemeGradeMasks", "ThemeGradePlanning", "ThemeGradeFCPXML", "ThemeGradeMedia"],
                 path: "packages/ThemeGradePersistence/Sources"),
-        .testTarget(name: "ThemeGradePersistenceTests", dependencies: ["ThemeGradePersistence", "ThemeGradeContracts", "ThemeGradeMasks", "ThemeGradeFCPXML"],
+        .target(name: "ThemeGradeWorkflows",
+                dependencies: ["ThemeGradeContracts", "ThemeGradeMasks", "ThemeGradePersistence", "ThemeGradePlanning"],
+                path: "apps/macos/ThemeGrade/Workflows"),
+        .testTarget(name: "ThemeGradePersistenceTests", dependencies: ["ThemeGradePersistence", "ThemeGradeWorkflows", "ThemeGradeContracts", "ThemeGradeMasks", "ThemeGradeFCPXML"],
                     path: "packages/ThemeGradePersistence/Tests")
     ]
 }
 if hasSources("apps/macos/ThemeGrade/Sources/ThemeGradeApp.swift")
     && hasSources("native/core/src") && hasSources("packages/ThemeGradePersistence/Sources") {
     targets.append(.executableTarget(name: "ThemeGrade",
-        dependencies: ["ThemeGradeContracts", "ThemeGradeCore", "ThemeGradeFCPXML", "ThemeGradeMedia", "ThemeGradeMasks", "ThemeGradePlanning", "ThemeGradePersistence", "ThemeGradeCloud"],
+        dependencies: ["ThemeGradeContracts", "ThemeGradeCore", "ThemeGradeFCPXML", "ThemeGradeMedia", "ThemeGradeMasks", "ThemeGradePlanning", "ThemeGradePersistence", "ThemeGradeCloud", "ThemeGradeWorkflows"],
         path: "apps/macos/ThemeGrade/Sources",
         swiftSettings: hasSources("apps/macos/ThemeGrade/Sources/VideoDirectionControls.swift")
             ? [.define("THEMEGRADE_PROVIDER_UI")] : []))

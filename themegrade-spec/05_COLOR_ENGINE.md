@@ -83,7 +83,7 @@ An OpsV1 contains exactly six objects in the order below, with shape {op_id, par
 | 5 | split_tone | shadow_rgb, highlight_rgb | Each is three finite values, each in [-0.1,0.1] | Both [0,0,0] |
 | 6 | saturation | amount, dimensionless | [0,2] | 1 |
 
-The sequence is: decode → global OpsV1 → optional global LUT → ordered local layers → appearance locks → final gamut clamp → output encoding. No operation reordering is allowed. Identity operations SHOULD bypass computation, but bypasses MUST meet the same numerical gates.
+Decode → masked lighting → global OpsV1 → optional global LUT and local contrast → remaining local layers → appearance locks → final gamut clamp → output encoding. Keep the relative order of layers within each pass. Identity operations SHOULD bypass computation, but bypasses MUST meet the same numerical gates.
 
 ### 3.1 Exposure
 
@@ -187,7 +187,7 @@ m = clamp(M,0,1) * o
 C_next = (1-m)*C_current + m*F(C_current)
 ~~~
 
-Layer order is array order. A later layer sees earlier layers' result. Masks are sampled at source presentation time and normalized source coordinates according to 06_VIDEO_AND_MASKS.md. Global LUTs are not allowed inside local layers in v1. A layer inactive outside its half-open source range is an exact identity.
+A local layer with `placement` set to `before_grade` adjusts only exposure, warmth and tint on decoded linear pixels. This restriction applies to every keyframe. Omit `placement` for ordinary local layers to preserve existing canonical bytes. Reject other values. Each pass follows array order and a later layer sees the earlier result. Masks are sampled at source presentation time and normalized source coordinates according to 06_VIDEO_AND_MASKS.md. Global LUTs are not allowed inside local layers in v1. A layer inactive outside its half-open source range is an exact identity.
 
 Global and local keyframes contain source_time, a complete OpsV1 and an outgoing interpolation value of linear or hold. Numeric parameters interpolate component-wise. Interpolating two valid monotone curves this way preserves monotonicity. Before the first keyframe, use the static OpsV1. After the last, hold the last. Between anchors, use the earlier anchor's outgoing interpolation. The exact-time upper anchor takes precedence. Arrays, operation order and LUT artifact identity do not interpolate.
 

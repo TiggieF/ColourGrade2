@@ -45,7 +45,8 @@ struct VideoLocalGradeControls: View {
                     Picker("Layer", selection: $selectedID) {
                         Text("Choose Layer").tag(nil as UUID?)
                         ForEach(Array(layers.enumerated()), id: \.element.id) { index, layer in
-                            Text("Layer \(index + 1)").tag(Optional(layer.id))
+                            Text(layer.placement == .beforeGrade ? "Lighting \(index + 1) · before look" : "Layer \(index + 1)")
+                                .tag(Optional(layer.id))
                         }
                     }
                 }
@@ -54,8 +55,12 @@ struct VideoLocalGradeControls: View {
                     Slider(value: $controls.exposureEV, in: -4...4) { Text("Exposure") }
                     Slider(value: $controls.warmth, in: -1...1) { Text("Warmth") }
                     Slider(value: $controls.tint, in: -1...1) { Text("Tint · green ↔ magenta") }
-                    Slider(value: $controls.contrast, in: 0.5...1.5) { Text("Contrast") }
-                    Slider(value: $controls.saturation, in: 0...2) { Text("Saturation") }
+                    if layer.placement == .afterGrade {
+                        Slider(value: $controls.contrast, in: 0.5...1.5) { Text("Contrast") }
+                        Slider(value: $controls.saturation, in: 0...2) { Text("Saturation") }
+                    } else {
+                        Text("Lighting runs before the look. Saved pins apply last.").font(.caption)
+                    }
                     Button("Save Base Controls") {
                         change(layer.id, label: "Edit local layer") {
                             $0.ops = controls
@@ -83,8 +88,8 @@ struct VideoLocalGradeControls: View {
                         .disabled(!layer.keyframes.contains { $0.sourceTime == sourceTime })
                     }
                     HStack {
-                        Button("Move Earlier") { move(layer.id, by: -1) }.disabled(layers.first?.id == layer.id)
-                        Button("Move Later") { move(layer.id, by: 1) }.disabled(layers.last?.id == layer.id)
+                        Button("Move Earlier") { move(layer.id, by: -1) }.disabled(neighbour(of: layer, by: -1) == nil)
+                        Button("Move Later") { move(layer.id, by: 1) }.disabled(neighbour(of: layer, by: 1) == nil)
                         Button("Remove Layer") {
                             save(layers.filter { $0.id != layer.id }, label: "Remove local layer")
                         }
@@ -130,10 +135,18 @@ struct VideoLocalGradeControls: View {
         save(updated, label: label)
     }
 
+    private func neighbour(of layer: LocalLayerV1, by offset: Int) -> Int? {
+        let stage = layers.indices.filter { layers[$0].placement == layer.placement }
+        guard let index = stage.firstIndex(where: { layers[$0].id == layer.id }),
+              stage.indices.contains(index + offset) else { return nil }
+        return stage[index + offset]
+    }
+
     private func move(_ id: UUID, by offset: Int) {
         var updated = layers
-        guard let index = updated.firstIndex(where: { $0.id == id }), updated.indices.contains(index + offset) else { return }
-        updated.swapAt(index, index + offset)
+        guard let index = updated.firstIndex(where: { $0.id == id }),
+              let other = neighbour(of: updated[index], by: offset) else { return }
+        updated.swapAt(index, other)
         save(updated, label: "Reorder local layers")
     }
 

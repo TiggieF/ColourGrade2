@@ -133,7 +133,7 @@ enum FCPEditorExportVerification {
             document = try FCPXMLPreflight.read(originalXML, authorizedMediaRoots: mediaRoots, validatingWith: dtd)
         }
         let timeline = try await FCPXMLTimelineMapper.map(document)
-        let state = try publicationCoordinator(root: library)
+        let state = try ProjectCoordinator(root: library)
         let theme = try state.createTheme(name: "Final Cut fixture")
         let project = try state.createProject(name: "Repeated cuts", themeID: theme.id)
         _ = try state.importFCPXMLTimeline(projectID: project.id, expectedRevision: project.revision, timeline: timeline)
@@ -176,17 +176,19 @@ enum FCPEditorExportVerification {
         let target = delivery.folder.appendingPathComponent("Returned timeline.fcpxmld", isDirectory: true)
         let stage = try FCPXMLReturnBundleStage(destination: target)
         defer { try? stage.discard() }
-        let job = try receiver.beginFCPXMLReturnExport(projectID: project.id, expectedRevision: current.revision,
-                                                   plan: frozen.plan, stage: stage, dependencies: frozen.dependencyDigests)
+        let writer = try publicationCoordinator(root: delivery.library)
+        let job = try writer.beginFCPXMLReturnExport(projectID: project.id, expectedRevision: current.revision,
+                                                    plan: frozen.plan, stage: stage, dependencies: frozen.dependencyDigests)
         let renderer = try ColorRenderer()
         let file = try await frozen.render(in: stage, renderer: renderer, validatingWith: dtd)
         do {
-            try receiver.completeFCPXMLReturnExport(job, bundle: file)
+            try writer.completeFCPXMLReturnExport(job, bundle: file)
             throw ContractError.invalid("Expected an interruption immediately after publishing the directory.")
         } catch SimulatedCrash.afterRename {}
         guard try receiver.jobState(job) == .running else {
             throw ContractError.invalid("The interrupted writer committed the job prematurely.")
         }
+        _ = consume writer
         let reopened = try ProjectCoordinator(root: delivery.library)
         guard try reopened.jobState(job) == .succeeded else {
             throw ContractError.invalid("The verified published bundle did not reconcile on reopen.")
@@ -278,7 +280,7 @@ enum FCPEditorExportVerification {
         try FileManager.default.moveItem(at: projectBundle, to: deliveredProject)
 
         let library = folder.appendingPathComponent("Recipient Library", isDirectory: true)
-        let recipient = try publicationCoordinator(root: library)
+        let recipient = try ProjectCoordinator(root: library)
         let imported = try recipient.importBundle(from: deliveredProject)
         guard imported.projectID == projectID, imported.linkedAssetIDs.isEmpty,
               !FileManager.default.fileExists(atPath: source.url.path) else {
