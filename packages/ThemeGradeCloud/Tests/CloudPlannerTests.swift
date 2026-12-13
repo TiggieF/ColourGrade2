@@ -22,6 +22,8 @@ final class CloudPlannerTests: XCTestCase {
         let tools = try XCTUnwrap(body["tools"]?.arrayValue)
         XCTAssertEqual(tools.count, 1)
         XCTAssertEqual(tools[0]["name"], .string("propose_grade"))
+        XCTAssertEqual(body["tool_choice"]?["type"], .string("auto"))
+        XCTAssertNil(body["tool_choice"]?["name"])
         XCTAssertEqual(body["tool_choice"]?["disable_parallel_tool_use"], .bool(true))
         let blocks = try XCTUnwrap(body["messages"]?.arrayValue?.first?["content"]?.arrayValue)
         XCTAssertEqual(blocks.filter { $0["type"] == .string("image") }.count, 1)
@@ -192,6 +194,33 @@ final class CloudPlannerTests: XCTestCase {
         }
     }
 
+    func testThinkingBlocksBesideTheToolCallAreIgnored() async throws {
+        let mock = HTTPFixture([.thinking])
+        let planner = AnthropicPlanner(credentials: FixtureCredentials(), transport: mock)
+        let verified = try await planner.probe(configuration: configuration(), policy: permitted)
+        XCTAssertEqual(verified.resolvedModelID, "claude-fixture-frozen")
+    }
+
+    func testTextOnlyReplyRetriesOnceWithTheSameRequest() async throws {
+        let mock = HTTPFixture([.textOnly, .valid])
+        let planner = AnthropicPlanner(credentials: FixtureCredentials(), transport: mock)
+        _ = try await planner.probe(configuration: configuration(), policy: permitted)
+        let requests = await mock.recorded()
+        XCTAssertEqual(requests.count, 2)
+        XCTAssertEqual(requests[0].httpBody, requests[1].httpBody)
+
+        let repeated = HTTPFixture([.textOnly, .textOnly, .valid])
+        do {
+            _ = try await AnthropicPlanner(credentials: FixtureCredentials(), transport: repeated)
+                .probe(configuration: configuration(), policy: permitted)
+            XCTFail("A second text-only reply became a proposal")
+        } catch let error as CloudPlannerError {
+            XCTAssertEqual(error, .invalidProposal)
+        }
+        let repeatedRequests = await repeated.recorded()
+        XCTAssertEqual(repeatedRequests.count, 2)
+    }
+
     func testCancellationStopsWaitingForProvider() async throws {
         let mock = HTTPFixture([.hang])
         let planner = AnthropicPlanner(credentials: FixtureCredentials(), transport: mock)
@@ -253,6 +282,8 @@ private actor HTTPFixture: CloudHTTPTransport {
         case status(Int, retryAfter: String?)
         case truncated
         case multipleTools
+        case thinking
+        case textOnly
         case unapprovedEdit
         case proposedEdit(JSONValue)
         case invalidPrivacyClaim
@@ -321,9 +352,18 @@ private actor HTTPFixture: CloudHTTPTransport {
         }
         let use: JSONValue = .object(["type": .string("tool_use"), "name": .string("propose_grade"), "input": .object(proposal)])
         var blocks = [use]
-        if case .multipleTools = reply { blocks.append(use) }
-        let stop: String
-        if case .truncated = reply { stop = "max_tokens" } else { stop = "tool_use" }
+        var stop = "tool_use"
+        switch reply {
+        case .multipleTools: blocks.append(use)
+        case .truncated: stop = "max_tokens"
+        case .thinking:
+            blocks.insert(.object(["type": .string("thinking"), "thinking": .string(""),
+                                   "signature": .string("fixture-signature")]), at: 0)
+        case .textOnly:
+            blocks = [.object(["type": .string("text"), "text": .string("No change is needed.")])]
+            stop = "end_turn"
+        default: break
+        }
         let response = try CanonicalJSON.encode(JSONValue.object([
             "stop_reason": .string(stop),
             "model": .string("claude-fixture-frozen"),
