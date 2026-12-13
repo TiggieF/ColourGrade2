@@ -168,7 +168,7 @@ extension AdaptiveLightingTests {
             preset: .masterProRes422HQ, preserveAudio: true, expectedFrameRateNumerator: 24,
             sourcePixelFormat: source.decoderPixelFormat)
         let output = try await Task.detached {
-            try VideoStudio.encodeVideo(source: source, recipe: replay, renderer: renderer, lut: nil,
+            try await VideoStudio.encodeVideo(source: source, recipe: replay, renderer: renderer, lut: nil,
                                         destination: destination, options: options, geometry: geometry)
         }.value
         #expect(output.frameCount == samples.count)

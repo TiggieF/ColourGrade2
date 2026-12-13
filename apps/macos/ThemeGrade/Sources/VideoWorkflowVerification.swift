@@ -1,3 +1,4 @@
+#if THEMEGRADE_VERIFICATION
 import AppKit
 import AVFoundation
 import Foundation
@@ -127,7 +128,7 @@ enum VideoWorkflowVerification {
         let opts = VideoEncodeOptions(width: geometry.width, height: geometry.height, range: range, preset: .masterProRes422HQ,
             expectedFrameRateNumerator: Int32(source.nominalRate.rounded()), sourcePixelFormat: source.decoderPixelFormat)
         let exportStart = ContinuousClock.now
-        let rendered = try VideoStudio.encodeVideo(source: source, recipe: recipe, renderer: renderer, lut: nil,
+        let rendered = try await VideoStudio.encodeVideo(source: source, recipe: recipe, renderer: renderer, lut: nil,
                                                     destination: master, options: opts, geometry: geometry)
         let exportTime = exportStart.duration(to: .now)
         guard rendered.frameCount == samples.count,
@@ -139,7 +140,7 @@ enum VideoWorkflowVerification {
         let cfr = VideoEncodeOptions(width: fitted.width, height: fitted.height, range: range, preset: .reviewH264,
             expectedFrameRateNumerator: 24, timing: .cfrSampleHold(numerator: 24, denominator: 1),
             sourcePixelFormat: source.decoderPixelFormat, contentWidth: fitted.contentWidth, contentHeight: fitted.contentHeight)
-        let reviewReport = try VideoStudio.encodeVideo(source: source, recipe: recipe, renderer: renderer, lut: nil,
+        let reviewReport = try await VideoStudio.encodeVideo(source: source, recipe: recipe, renderer: renderer, lut: nil,
                                                         destination: review, options: cfr, geometry: fitted)
         guard reviewReport.samples.allSatisfy({ $0.duration == CMTime(value: 1, timescale: 24) }) else {
             throw ContractError.invalid("The review copy did not preserve explicit 24 fps output intervals.")
@@ -152,7 +153,7 @@ enum VideoWorkflowVerification {
             throw ContractError.invalid("Video replay changed the persisted grade.")
         }
         if ProcessInfo.processInfo.environment["THEMEGRADE_VERIFY_OCCURRENCES"] == "1" {
-            try verifyOccurrences(source: source, output: output, state: state, projectID: project.id,
+            try await verifyOccurrences(source: source, output: output, state: state, projectID: project.id,
                                   initialClip: clip, initialGrade: grade, master: rendered,
                                   renderer: renderer, options: opts, geometry: geometry)
         }
@@ -283,7 +284,7 @@ enum VideoWorkflowVerification {
         let rebuilt = try retry.rebuild(source)
         let next = try reopened.retryVideoExport(job)
         let stage = try reopened.reserveVideoStage(next)
-        let encoded = try VideoStudio.encodeVideo(source: source, recipe: recipe, renderer: metal, lut: nil,
+        let encoded = try await VideoStudio.encodeVideo(source: source, recipe: recipe, renderer: metal, lut: nil,
             destination: stage.output, options: rebuilt.options, geometry: rebuilt.geometry, localGrade: plan)
         let receipt = try CanonicalJSON.encode(["output_sha256": encoded.outputSHA256])
         try reopened.completeVideoExport(next, outputSHA256: encoded.outputSHA256, receipt: receipt)
@@ -315,7 +316,7 @@ enum VideoWorkflowVerification {
         source: VideoSource, output: URL, state: ProjectCoordinator, projectID: UUID,
         initialClip: ClipRecord, initialGrade: UUID, master: VideoEncodingResult,
         renderer: ColorRenderer, options: VideoEncodeOptions, geometry: VideoOutputGeometry
-    ) throws {
+    ) async throws {
         let project = try state.project(id: projectID)
         let receipt = try state.addVideoOccurrence(projectID: projectID, expectedRevision: project.revision, from: initialClip.id)
         guard let id = receipt.clipID, let gradeID = receipt.gradeID, gradeID != initialGrade,
@@ -325,7 +326,7 @@ enum VideoWorkflowVerification {
         }
         let original = try state.recipe(gradeID: gradeID)
         let name = "master-" + String(id.uuidString.suffix(8)) + ".mov"
-        let alternate = try VideoStudio.encodeVideo(source: source, recipe: original, renderer: renderer, lut: nil,
+        let alternate = try await VideoStudio.encodeVideo(source: source, recipe: original, renderer: renderer, lut: nil,
                                                     destination: output.appendingPathComponent(name),
                                                     options: options, geometry: geometry)
         guard alternate.outputSHA256 != master.outputSHA256, alternate.frameCount == master.frameCount else {
@@ -443,3 +444,4 @@ enum VideoWorkflowVerification {
         print("\(label): \(sorted.count) measured requests, median \(median) ms, p95 \(sorted[94]) ms, p99 \(sorted[98]) ms")
     }
 }
+#endif

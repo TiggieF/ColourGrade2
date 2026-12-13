@@ -7,8 +7,8 @@ import XCTest
 @testable import ThemeGradeMedia
 
 final class VideoEncoderTests: XCTestCase {
-    func testTrimmedProResPCMRetainsSampleRatePrecisionAndExactImpulse() throws {
-        try withFixtureDirectory { folder, ffmpeg in
+    func testTrimmedProResPCMRetainsSampleRatePrecisionAndExactImpulse() async throws {
+        try await withFixtureDirectory { folder, ffmpeg in
             let source = folder.appendingPathComponent("source.mov")
             let output = folder.appendingPathComponent("master.mov")
             try makeSource(ffmpeg: ffmpeg, at: source, audioRate: 44_100, impulseSample: 4_000)
@@ -18,7 +18,7 @@ final class VideoEncoderTests: XCTestCase {
                 range: CMTimeRange(start: time(1, 24), duration: time(8, 24)),
                 preset: .masterProRes422HQ, expectedFrameRateNumerator: 24
             )
-            let result = try VideoEncoder.encode(source: source, destination: output, options: options, transform: image)
+            let result = try await VideoEncoder.encode(source: source, destination: output, options: options, transform: image)
             XCTAssertEqual(result.samples.map(\.pts), (0..<8).map { time(Int64($0), 24) })
             XCTAssertEqual(result.samples.map(\.duration), Array(repeating: time(1, 24), count: 8))
             XCTAssertEqual(result.duration, time(8, 24))
@@ -37,8 +37,8 @@ final class VideoEncoderTests: XCTestCase {
         }
     }
 
-    func testReorderedH264AacInputUsesPresentationClockAndDoesNotDoubleTrimPriming() throws {
-        try withFixtureDirectory { folder, ffmpeg in
+    func testReorderedH264AacInputUsesPresentationClockAndDoesNotDoubleTrimPriming() async throws {
+        try await withFixtureDirectory { folder, ffmpeg in
             let source = folder.appendingPathComponent("input.mp4")
             try makeSource(ffmpeg: ffmpeg, at: source, audioRate: 48_000, impulseSample: 4_800, useAAC: true)
             let output = folder.appendingPathComponent("master.mov")
@@ -47,7 +47,7 @@ final class VideoEncoderTests: XCTestCase {
                 range: CMTimeRange(start: time(1, 24), duration: time(14, 24)),
                 preset: .masterProRes422HQ, expectedFrameRateNumerator: 24
             )
-            let result = try VideoEncoder.encode(source: source, destination: output, options: options, transform: image)
+            let result = try await VideoEncoder.encode(source: source, destination: output, options: options, transform: image)
             XCTAssertEqual(result.samples.map(\.pts), (0..<14).map { time(Int64($0), 24) })
             let pcm = try decodedPCM(ffmpeg: ffmpeg, url: output)
             XCTAssertEqual(pcm.count, 28_000)
@@ -56,8 +56,8 @@ final class VideoEncoderTests: XCTestCase {
         }
     }
 
-    func testReviewPreservesVfrOrExplicitlySamplesCfr() throws {
-        try withFixtureDirectory { folder, ffmpeg in
+    func testReviewPreservesVfrOrExplicitlySamplesCfr() async throws {
+        try await withFixtureDirectory { folder, ffmpeg in
             let source = folder.appendingPathComponent("source.mp4")
             _ = try ffmpegRun(ffmpeg, [
                 "-f", "lavfi", "-i", "testsrc2=size=64x96:rate=30:duration=1",
@@ -75,7 +75,7 @@ final class VideoEncoderTests: XCTestCase {
                     timing: timing, sourcePixelFormat: VideoEncodePreset.reviewH264.outputPixelFormat
                 )
                 let output = folder.appendingPathComponent("\(name).mp4")
-                let result = try VideoEncoder.encode(source: source, destination: output, options: options, transform: image)
+                let result = try await VideoEncoder.encode(source: source, destination: output, options: options, transform: image)
                 if name == "vfr" {
                     XCTAssertEqual(result.samples.map(\.pts), sourceTimes.map { time(Int64($0), 30) })
                     let sampleEnds = Array(sourceTimes.dropFirst()) + [30]
@@ -91,8 +91,8 @@ final class VideoEncoderTests: XCTestCase {
         }
     }
 
-    func testCancellationDoesNotPublishAndMultichannelRequiresExplicitOmission() throws {
-        try withFixtureDirectory { folder, ffmpeg in
+    func testCancellationDoesNotPublishAndMultichannelRequiresExplicitOmission() async throws {
+        try await withFixtureDirectory { folder, ffmpeg in
             let source = folder.appendingPathComponent("source.mov")
             _ = try ffmpegRun(ffmpeg, [
                 "-f", "lavfi", "-i", "testsrc2=size=64x64:rate=24:duration=1",
@@ -104,15 +104,15 @@ final class VideoEncoderTests: XCTestCase {
             let range = CMTimeRange(start: .zero, duration: time(1, 1))
             let preserving = VideoEncodeOptions(width: 64, height: 64, range: range, preset: .masterProRes422HQ,
                                                 expectedFrameRateNumerator: 24)
-            XCTAssertThrowsError(try VideoEncoder.encode(source: source, destination: output,
-                                                         options: preserving, transform: image)) { error in
+            await assertThrows(try await VideoEncoder.encode(source: source, destination: output,
+                                                             options: preserving, transform: image)) { error in
                 guard case VideoEncodingError.unsupported = error else { return XCTFail("Unexpected error: \(error)") }
             }
             let omitting = VideoEncodeOptions(width: 64, height: 64, range: range, preset: .masterProRes422HQ,
                                              preserveAudio: false, expectedFrameRateNumerator: 24)
             var visited = 0
-            XCTAssertThrowsError(try VideoEncoder.encode(source: source, destination: output, options: omitting,
-                                                         transform: { sample in
+            await assertThrows(try await VideoEncoder.encode(source: source, destination: output, options: omitting,
+                                                             transform: { sample in
                 visited += 1
                 if visited == 3 { throw CancellationError() }
                 return try image(sample)
@@ -123,11 +123,11 @@ final class VideoEncoderTests: XCTestCase {
             XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
             XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted(), ["source.mov"])
             XCTAssertEqual(try digest(source), original)
-            let result = try VideoEncoder.encode(source: source, destination: output, options: omitting, transform: image)
+            let result = try await VideoEncoder.encode(source: source, destination: output, options: omitting, transform: image)
             XCTAssertNil(result.audio)
             XCTAssertEqual(result.frameCount, 24)
-            XCTAssertThrowsError(try VideoEncoder.encode(source: source, destination: output,
-                                                         options: omitting, transform: image))
+            await assertThrows(try await VideoEncoder.encode(source: source, destination: output,
+                                                             options: omitting, transform: image))
             XCTAssertEqual(try digest(output), result.outputSHA256)
         }
     }
@@ -160,7 +160,7 @@ final class VideoEncoderTests: XCTestCase {
         let output = folder.appendingPathComponent("occurrence.mov")
         let options = VideoEncodeOptions(width: 64, height: 64, range: handles.timeRange, preset: .masterProRes422HQ,
                                          preserveAudio: false, expectedFrameRateNumerator: 24)
-        let result = try VideoEncoder.encode(source: source, destination: output, options: options, transform: image)
+        let result = try await VideoEncoder.encode(source: source, destination: output, options: options, transform: image)
         XCTAssertEqual(result.samples.map(\.pts), (0..<11).map { time(Int64($0), 24) })
         XCTAssertEqual(result.duration, time(11, 24))
         XCTAssertEqual(try digest(source), original)
@@ -176,10 +176,21 @@ final class VideoEncoderTests: XCTestCase {
         try XCTUnwrap(CMSampleBufferGetImageBuffer(sample))
     }
 
-    private func withFixtureDirectory(_ body: (URL, URL) throws -> Void) throws {
+    private func withFixtureDirectory(_ body: (URL, URL) async throws -> Void) async throws {
         let (directory, executable) = try fixtureDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        try body(directory, executable)
+        try await body(directory, executable)
+    }
+
+    // XCTAssertThrowsError takes only a synchronous expression.
+    private func assertThrows<T>(_ expression: @autoclosure () async throws -> T, file: StaticString = #filePath,
+                                 line: UInt = #line, _ handler: (Error) -> Void = { _ in }) async {
+        do {
+            _ = try await expression()
+            XCTFail("Expected an error.", file: file, line: line)
+        } catch {
+            handler(error)
+        }
     }
 
     private func fixtureDirectory() throws -> (URL, URL) {

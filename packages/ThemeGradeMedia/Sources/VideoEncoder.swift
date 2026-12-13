@@ -121,6 +121,15 @@ private func checkCancellation(_ isCancelled: () -> Bool) throws {
     if isCancelled() || Task.isCancelled { throw CancellationError() }
 }
 
+// The former synchronous AVFoundation queries returned an empty value when loading failed.
+// Keep that outcome so the existing checks report the failure, but let cancellation through.
+private func loaded<Value>(or fallback: Value, _ query: () async throws -> Value) async throws -> Value {
+    do { return try await query() } catch {
+        if Task.isCancelled { throw CancellationError() }
+        return fallback
+    }
+}
+
 private func exact(_ value: CMTime, on scale: Int32) throws -> CMTime {
     guard value.isNumeric, scale > 0 else {
         throw VideoEncodingError.unsupported("A presentation timestamp is invalid.")
@@ -160,8 +169,7 @@ private struct AudioFormat {
     let channels: UInt32
     let codec: FourCharCode
 
-    init(track: AVAssetTrack) throws {
-        let formats = track.formatDescriptions.map { $0 as! CMFormatDescription }
+    init(formats: [CMFormatDescription]) throws {
         guard let first = formats.first,
               let stream = CMAudioFormatDescriptionGetStreamBasicDescription(first)?.pointee,
               [kAudioFormatLinearPCM, kAudioFormatMPEG4AAC].contains(stream.mFormatID),
@@ -223,8 +231,8 @@ private final class AudioReader {
     private(set) var samplesAppended: Int64 = 0
     private var priorEnd: Int64?
 
-    init(asset: AVAsset, track: AVAssetTrack, range: CMTimeRange) throws {
-        format = try AudioFormat(track: track)
+    init(asset: AVAsset, track: AVAssetTrack, formats: [CMFormatDescription], range: CMTimeRange) throws {
+        format = try AudioFormat(formats: formats)
         reader = try AVAssetReader(asset: asset)
         output = AVAssetReaderTrackOutput(track: track, outputSettings: format.readerSettings)
         output.alwaysCopiesSampleData = false
@@ -327,11 +335,12 @@ private final class VideoReader {
     private var nextPTS = CMTime.zero
     private(set) var emitted = [VideoEncodedSample]()
 
-    init(asset: AVAsset, track: AVAssetTrack, options: VideoEncodeOptions, isCancelled: () -> Bool) throws {
+    init(asset: AVAsset, track: AVAssetTrack, timeScale: CMTimeScale, segments edits: [AVAssetTrackSegment],
+         options: VideoEncodeOptions, isCancelled: () -> Bool) throws {
         sourceRange = options.range
         sourceEnd = options.range.start
-        sourceTimeScale = track.naturalTimeScale
-        sourceDurations = try Self.readDurations(track: track, range: options.range,
+        sourceTimeScale = timeScale
+        sourceDurations = try Self.readDurations(track: track, edits: edits, range: options.range,
                                                 scale: sourceTimeScale, isCancelled: isCancelled)
         switch options.timing {
         case .preserveSource:
@@ -357,12 +366,11 @@ private final class VideoReader {
     }
 
     private static func readDurations(
-        track: AVAssetTrack, range: CMTimeRange, scale: Int32, isCancelled: () -> Bool
+        track: AVAssetTrack, edits: [AVAssetTrackSegment], range: CMTimeRange, scale: Int32, isCancelled: () -> Bool
     ) throws -> [Int64: CMTime] {
         // Decoder buffers may omit durations, and the compressed sample cursor
         // uses media time before the track edit. Apply the actual track mapping
         // rather than inferring an offset from the first decoded sample.
-        let edits = track.segments
         guard !edits.isEmpty, edits.allSatisfy({ !$0.isEmpty && $0.timeMapping.source.duration == $0.timeMapping.target.duration }),
               let cursor = track.makeSampleCursorAtFirstSampleInDecodeOrder() else {
             throw VideoEncodingError.unsupported("The source lacks an exact, supported unit-rate video sample mapping.")
@@ -481,7 +489,7 @@ public enum VideoEncoder {
         options: VideoEncodeOptions,
         transform: (CMSampleBuffer) throws -> CVPixelBuffer,
         isCancelled: @Sendable () -> Bool = { false }
-    ) throws -> VideoEncodingResult {
+    ) async throws -> VideoEncodingResult {
         let admission = try VideoDecodeAdmission.acquire(isCancelled: isCancelled)
         defer { withExtendedLifetime(admission) {} }
 
@@ -493,24 +501,63 @@ public enum VideoEncoder {
             throw VideoEncodingError.write("Choose a new output path separate from the original.")
         }
         let asset = VideoMedia.sourceAsset(source, preciseTiming: false)
-        let videoTracks = asset.tracks(withMediaType: .video)
+        let videoTracks = try await loaded(or: []) { try await asset.loadTracks(withMediaType: .video) }
         guard videoTracks.count == 1, let videoTrack = videoTracks.first else {
             throw VideoEncodingError.unsupported("Export requires one validated source video stream.")
         }
-        let audioTracks = options.preserveAudio ? asset.tracks(withMediaType: .audio) : []
+        var audioTracks: [AVAssetTrack] = []
+        if options.preserveAudio {
+            audioTracks = try await loaded(or: []) { try await asset.loadTracks(withMediaType: .audio) }
+        }
         guard audioTracks.count <= 1 else {
             throw VideoEncodingError.unsupported("This source has multiple audio programmes. Choose a supported source or omit audio explicitly.")
         }
+        var audioFormats: [CMFormatDescription] = []
+        if let audioTrack = audioTracks.first {
+            audioFormats = try await loaded(or: []) { try await audioTrack.load(.formatDescriptions) }
+        }
+        let timeScale = try await loaded(or: 0) { try await videoTrack.load(.naturalTimeScale) }
+        let segments = try await loaded(or: []) { try await videoTrack.load(.segments) }
 
         let stage = destination.deletingLastPathComponent().appendingPathComponent(
             ".themegrade-export-\(UUID().uuidString.lowercased()).\(options.preset.fileExtension)"
         )
         defer { try? FileManager.default.removeItem(at: stage) }
-        let audio = try audioTracks.first.map { try AudioReader(asset: asset, track: $0, range: options.range) }
+        let audio = try audioTracks.first.map {
+            try AudioReader(asset: asset, track: $0, formats: audioFormats, range: options.range)
+        }
         defer { audio?.reader.cancelReading() }
-        let video = try VideoReader(asset: asset, track: videoTrack, options: options, isCancelled: isCancelled)
+        let video = try VideoReader(asset: asset, track: videoTrack, timeScale: timeScale, segments: segments,
+                                    options: options, isCancelled: isCancelled)
         defer { video.reader.cancelReading() }
 
+        try write(to: stage, options: options, video: video, audio: audio, transform: transform,
+                  isCancelled: isCancelled)
+
+        try checkCancellation(isCancelled)
+        let bitrate = try await validateEncoded(
+            url: stage, options: options, expected: video.emitted, audio: audio, isCancelled: isCancelled
+        )
+        let hash = try sha256File(stage, isCancelled: isCancelled)
+        try checkCancellation(isCancelled)
+        guard renamex_np(stage.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
+            throw VideoEncodingError.write("Could not atomically publish the reserved video output.")
+        }
+        let audioInfo = audio.map {
+            VideoEncodedAudio(sampleRate: $0.format.rate, channels: $0.format.channels, samplesAppended: $0.samplesAppended,
+                              sourceCodec: $0.format.codec,
+                              outputCodec: options.preset == .masterProRes422HQ ? kAudioFormatLinearPCM : kAudioFormatMPEG4AAC,
+                              startRoundingDisplacement: $0.startDisplacement, endRoundingDisplacement: $0.endDisplacement)
+        }
+        return VideoEncodingResult(duration: video.resultDuration, samples: video.emitted, audio: audioInfo,
+                                   averageBitrate: bitrate, outputSHA256: hash)
+    }
+
+    // The writer polls and blocks, so it stays synchronous.
+    private static func write(
+        to stage: URL, options: VideoEncodeOptions, video: VideoReader, audio: AudioReader?,
+        transform: (CMSampleBuffer) throws -> CVPixelBuffer, isCancelled: () -> Bool
+    ) throws {
         let writer = try AVAssetWriter(outputURL: stage, fileType: options.preset.fileType)
         writer.movieTimeScale = try commonTimeScale(video.outputTimeScale, audio?.format.rate)
         let videoSettings = videoSettings(options: options)
@@ -600,24 +647,6 @@ public enum VideoEncoder {
             }
         }
         guard writer.status == .completed else { throw writer.error ?? VideoEncodingError.write("Encoding did not complete.") }
-
-        try checkCancellation(isCancelled)
-        let bitrate = try validateEncoded(
-            url: stage, options: options, expected: video.emitted, audio: audio, isCancelled: isCancelled
-        )
-        let hash = try sha256File(stage, isCancelled: isCancelled)
-        try checkCancellation(isCancelled)
-        guard renamex_np(stage.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
-            throw VideoEncodingError.write("Could not atomically publish the reserved video output.")
-        }
-        let audioInfo = audio.map {
-            VideoEncodedAudio(sampleRate: $0.format.rate, channels: $0.format.channels, samplesAppended: $0.samplesAppended,
-                              sourceCodec: $0.format.codec,
-                              outputCodec: options.preset == .masterProRes422HQ ? kAudioFormatLinearPCM : kAudioFormatMPEG4AAC,
-                              startRoundingDisplacement: $0.startDisplacement, endRoundingDisplacement: $0.endDisplacement)
-        }
-        return VideoEncodingResult(duration: video.resultDuration, samples: video.emitted, audio: audioInfo,
-                                   averageBitrate: bitrate, outputSHA256: hash)
     }
 
     private static func validate(_ options: VideoEncodeOptions) throws {
@@ -706,14 +735,13 @@ public enum VideoEncoder {
     private static func validateEncoded(
         url: URL, options: VideoEncodeOptions, expected: [VideoEncodedSample], audio: AudioReader?,
         isCancelled: () -> Bool
-    ) throws -> Double? {
+    ) async throws -> Double? {
         let asset = AVURLAsset(url: url)
-        let videoTracks = asset.tracks(withMediaType: .video)
+        let videoTracks = try await loaded(or: []) { try await asset.loadTracks(withMediaType: .video) }
         guard videoTracks.count == 1, let video = videoTracks.first,
-              let type = video.formatDescriptions.first else {
+              let description = (try await loaded(or: []) { try await video.load(.formatDescriptions) }).first else {
             throw VideoEncodingError.validation("Reopened export has no valid video programme.")
         }
-        let description = type as! CMFormatDescription
         let dimensions = CMVideoFormatDescriptionGetDimensions(description)
         let metadata = CMFormatDescriptionGetExtensions(description) as NSDictionary?
         guard CMFormatDescriptionGetMediaSubType(description) == options.preset.codecFourCC,
@@ -744,12 +772,12 @@ public enum VideoEncoder {
         }
         try validateDecodedFrames(asset: asset, track: video, expected: expected,
                                   format: options.preset.outputPixelFormat, isCancelled: isCancelled)
-        let program = asset.tracks(withMediaType: .audio)
+        let program = try await loaded(or: []) { try await asset.loadTracks(withMediaType: .audio) }
         if let audio {
-            guard program.count == 1, let track = program.first, let raw = track.formatDescriptions.first else {
+            guard program.count == 1, let track = program.first,
+                  let audioDescription = (try await loaded(or: []) { try await track.load(.formatDescriptions) }).first else {
                 throw VideoEncodingError.validation("Reopened export lost the selected audio programme.")
             }
-            let audioDescription = raw as! CMFormatDescription
             let codec = options.preset == .masterProRes422HQ ? kAudioFormatLinearPCM : kAudioFormatMPEG4AAC
             guard let stream = CMAudioFormatDescriptionGetStreamBasicDescription(audioDescription)?.pointee,
                   stream.mFormatID == codec, stream.mSampleRate == Double(audio.format.rate),
@@ -760,7 +788,7 @@ public enum VideoEncoder {
         } else if !program.isEmpty {
             throw VideoEncodingError.validation("Reopened export contains audio despite the selected audio policy.")
         }
-        let value = Double(video.estimatedDataRate)
+        let value = Double(try await loaded(or: 0) { try await video.load(.estimatedDataRate) })
         return value.isFinite && value > 0 ? value : nil
     }
 

@@ -1,3 +1,4 @@
+#if THEMEGRADE_VERIFICATION
 import AVFoundation
 import Foundation
 import ThemeGradeContracts
@@ -48,7 +49,7 @@ enum VideoPortableTransferVerification {
             recipeDigest: try state.grade(id: working.workingGradeID).recipeDigest,
             baselineDigest: try state.grade(id: tracked.workingGradeID).recipeDigest,
             maskDigest: layer.maskRevisionDigest)
-        try export(transfer, state: state, source: source, to: folder.appending(path: "Author.mov"))
+        try await export(transfer, state: state, source: source, to: folder.appending(path: "Author.mov"))
         try state.verifyIntegrity()
         _ = try state.exportProjectBundle(projectID: projectID, to: folder.appending(path: "Included.themegrade"),
                                           mediaPolicy: .includeSources)
@@ -92,7 +93,7 @@ enum VideoPortableTransferVerification {
                 throw ContractError.invalid("The recipient used a source outside the intended new location.")
             }
             let source = try await VideoMedia.inspect(boundURL, expectedManagedDigest: transfer.sourceDigest)
-            try export(transfer, state: state, source: source, to: folder.appending(path: "\(name).mov"))
+            try await export(transfer, state: state, source: source, to: folder.appending(path: "\(name).mov"))
             try state.verifyIntegrity()
             print("\(name) replay retained the approved grade, tracked mask, pinned baseline and exact video source.")
         }
@@ -106,7 +107,7 @@ enum VideoPortableTransferVerification {
     }
 
     private static func export(_ transfer: Transfer, state: ProjectCoordinator, source: VideoSource,
-                               to destination: URL) throws {
+                               to destination: URL) async throws {
         let clip = try state.clip(id: transfer.clipID)
         let asset = try state.asset(id: transfer.assetID)
         let grade = try state.grade(id: clip.workingGradeID)
@@ -128,7 +129,7 @@ enum VideoPortableTransferVerification {
         let options = VideoEncodeOptions(width: geometry.width, height: geometry.height, range: source.frameIndex.coverage,
             preset: .masterProRes422HQ, preserveAudio: true, expectedFrameRateNumerator: rate.0,
             expectedFrameRateDenominator: rate.1, sourcePixelFormat: source.decoderPixelFormat)
-        let result = try VideoStudio.encodeVideo(source: source, recipe: recipe, renderer: ColorRenderer(backend: .cpu), lut: nil,
+        let result = try await VideoStudio.encodeVideo(source: source, recipe: recipe, renderer: ColorRenderer(backend: .cpu), lut: nil,
             destination: destination, options: options, geometry: geometry, localGrade: plan)
         guard result.frameCount == source.frameIndex.samples.count,
               result.audio?.sampleRate == 48_000, result.audio?.channels == 1,
@@ -137,3 +138,4 @@ enum VideoPortableTransferVerification {
         }
     }
 }
+#endif

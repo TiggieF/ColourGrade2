@@ -1,3 +1,4 @@
+#if THEMEGRADE_VERIFICATION
 import Darwin
 import Foundation
 import ThemeGradeContracts
@@ -202,3 +203,4 @@ enum AnalysisIPCVerification {
             "candidate_ids": .array([.uuid(UUIDv7.make())])])
     }
 }
+#endif

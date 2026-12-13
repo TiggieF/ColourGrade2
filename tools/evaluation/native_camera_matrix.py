@@ -156,6 +156,12 @@ def run_pair(app, folder, source, reference, build, check_pixels):
             result[name]["reference_error"] = verify_sample(right, ref_id, frame, probe)
     return result
 
+def require_verification_modes(bundle):
+    info = bundle / "Contents/Resources/BuildInfo.json"
+    if info.is_file() and json.loads(info.read_bytes()).get("verificationModes") is False:
+        raise ValueError(f"{bundle} is a public package without verification modes. "
+                         "Build a development package with tools/themegrade package.")
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -165,6 +171,7 @@ def main():
     for key in ("developed", "photo", "video", "reference-photo", "reference-video", "out"):
         parser.add_argument("--" + key, type=Path, required=True)
     args = parser.parse_args()
+    require_verification_modes(args.bundle)
     app = (args.bundle / "Contents/MacOS/ThemeGrade").resolve(strict=True)
     build_path = args.bundle / "Contents/Resources/BuildInfo.json"
     build, build_digest = read_json(build_path)

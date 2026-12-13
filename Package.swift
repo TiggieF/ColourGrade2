@@ -61,13 +61,17 @@ if hasSources("packages/ThemeGradePersistence/Sources") {
                     path: "packages/ThemeGradePersistence/Tests")
     ]
 }
+// Development builds keep the exact-package verification launch modes that tools/themegrade runs.
+// Public packages set THEMEGRADE_PUBLIC_BUILD=1 and compile them out.
+let verificationModes = ProcessInfo.processInfo.environment["THEMEGRADE_PUBLIC_BUILD"] != "1"
 if hasSources("apps/macos/ThemeGrade/Sources/ThemeGradeApp.swift")
     && hasSources("native/core/src") && hasSources("packages/ThemeGradePersistence/Sources") {
     targets.append(.executableTarget(name: "ThemeGrade",
         dependencies: ["ThemeGradeContracts", "ThemeGradeCore", "ThemeGradeFCPXML", "ThemeGradeMedia", "ThemeGradeMasks", "ThemeGradePlanning", "ThemeGradePersistence", "ThemeGradeCloud", "ThemeGradeWorkflows"],
         path: "apps/macos/ThemeGrade/Sources",
-        swiftSettings: hasSources("apps/macos/ThemeGrade/Sources/VideoDirectionControls.swift")
-            ? [.define("THEMEGRADE_PROVIDER_UI")] : []))
+        swiftSettings: (hasSources("apps/macos/ThemeGrade/Sources/VideoDirectionControls.swift")
+            ? [.define("THEMEGRADE_PROVIDER_UI")] : [])
+            + (verificationModes ? [.define("THEMEGRADE_VERIFICATION")] : [])))
     targets.append(.testTarget(name: "ThemeGradeTests", dependencies: ["ThemeGrade"],
                                path: "apps/macos/ThemeGrade/Tests", resources: [.copy("Fixtures")]))
 }

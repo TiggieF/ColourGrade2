@@ -312,6 +312,12 @@ def verify(bundle, root, editable_follow_up=False):
     (root / "independent.json").write_text(json.dumps(report, indent=2) + "\n")
     print(f"Independently verified {len(rows)} typed-media Match Look exports.")
 
+def require_verification_modes(bundle):
+    info = bundle / "Contents/Resources/BuildInfo.json"
+    if info.is_file() and json.loads(info.read_bytes()).get("verificationModes") is False:
+        raise ValueError(f"{bundle} is a public package without verification modes. "
+                         "Build a development package with tools/themegrade package.")
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
@@ -321,6 +327,7 @@ if __name__ == "__main__":
                         help="also verify native editable study starters and their typed replays")
     args = parser.parse_args()
     try:
+        require_verification_modes(args.bundle)
         verify(args.bundle.resolve(strict=True), args.evidence.resolve(), args.editable_follow_up)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         sys.exit(str(error))

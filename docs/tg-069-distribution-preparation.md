@@ -36,7 +36,7 @@ Verification regenerates the document and compares the exact JSON bytes. Keep it
 
 ## Build a Developer ID candidate locally
 
-On a clean checkout with an installed Developer ID Application identity, pass its certificate SHA-1 and Team ID to the release packager. It uses the release configuration and writes to `dist/release/ThemeGrade.app` by default. Set `THEMEGRADE_PACKAGE_TRACKING=1` when preparing the tracking profile.
+On a clean checkout with an installed Developer ID Application identity, pass its certificate SHA-1 and Team ID to the release packager. It uses the release configuration, compiles out the verification modes and writes to `dist/release/ThemeGrade.app` by default. Set `THEMEGRADE_PACKAGE_TRACKING=1` when preparing the tracking profile.
 
 ```sh
 tools/themegrade package-release "$DEVELOPER_ID_CERTIFICATE_SHA1" "$APPLE_TEAM_ID"
@@ -56,6 +56,25 @@ THEMEGRADE_APP_BUNDLE=/path/to/stapled/ThemeGrade.app \
 ```
 
 The command records whether Apple ticket validation ran. Add `--validate-ticket` to invoke Apple's validator explicitly. That operation can contact Apple. For ZIP distribution, staple the app and then recreate the ZIP containing it. [Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
+
+## Open owner decisions
+
+**Project licence.** The owner has not chosen a licence. The public repository has no licence file, so all rights are reserved by default. The package manifest records the licence of each first-party component and the generated sample as `pending`. This record does not choose a licence.
+
+**Component redistribution.** The tracking package manifest records ten components whose redistribution status is `pending`. The core package has the same records without OpenCV. Each needs an owner decision before public distribution.
+
+| Component | Upstream owner | Declared licence | Open review |
+|---|---|---|---|
+| `themegrade` | ThemeGrade | Pending | Project owner release terms. |
+| `analysis-host` | ThemeGrade | Pending | Project owner release terms. |
+| `themegrade-worker` | ThemeGrade | Pending | Project owner release terms. |
+| `tagged-srgb-sample` | ThemeGrade | Pending | Owner permission to redistribute the generated sample. |
+| `sqlite` | SQLite project | Public domain dedication | Release verification of the pinned SQLite build. |
+| `cpython` | Python Software Foundation / Astral | PSF-2.0 with additional component terms | Full runtime component terms. |
+| `cpython-pip` | Python Packaging Authority | MIT | Bundled installer and vendored components. |
+| `cpython-setuptools` | Python Packaging Authority | MIT | Bundled installer and vendored components. |
+| `numpy` | NumPy developers | BSD-3-Clause with embedded library terms | Bundled OpenBLAS and compiler runtime terms. |
+| `opencv-python-headless` | opencv-python maintainers / OpenCV team | MIT packaging and Apache-2.0 OpenCV with third-party terms | Bundled FFmpeg build, codec libraries and other wheel components. Tracking profile only. |
 
 ## Distribution acceptance sequence
 

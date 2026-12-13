@@ -16,71 +16,7 @@ struct ThemeGradeApp: App {
     #endif
 
     init() {
-        if ProcessInfo.processInfo.arguments.dropFirst().first == "--verify-portable-bundle" {
-            PortableBundleVerification.run()
-        }
-        if ProcessInfo.processInfo.arguments.dropFirst().first == "--verify-still-regions" {
-            StillRegionVerification.run()
-        }
-        if ProcessInfo.processInfo.arguments.dropFirst().first == "--verify-reference-match" {
-            ReferenceMatchVerification.run()
-        }
-        if ProcessInfo.processInfo.arguments.contains("--probe-capabilities") {
-            NativeCapabilities.runCommand()
-        }
-        if ProcessInfo.processInfo.arguments.contains("--verify-diagnostics-export") {
-            DiagnosticsExportVerification.run()
-        }
-        if ProcessInfo.processInfo.arguments.dropFirst().first == "--verify-still-cpu-fallback" {
-            StillCPUFallbackVerification.run()
-        }
-        if ProcessInfo.processInfo.arguments.contains("--verify-still-workflow") {
-            StillWorkflowVerification.run()
-        }
-        if ProcessInfo.processInfo.arguments.dropFirst().first == "--verify-still-export-safety" {
-            StillExportSafetyVerification.run()
-        }
-        if ProcessInfo.processInfo.arguments.contains("--verify-concurrent-video") {
-            ConcurrentVideoVerification.run()
-        }
-        if ProcessInfo.processInfo.arguments.contains("--benchmark-video-export") {
-            ConcurrentVideoVerification.run(exportOnly: true)
-        }
-        if ProcessInfo.processInfo.arguments.contains("--verify-video-workflow") {
-            VideoWorkflowVerification.run()
-        }
-        if ProcessInfo.processInfo.arguments.contains("--verify-preview-cache") {
-            SpatialVideoBenchmark.run(mode: .cache)
-        }
-        if ProcessInfo.processInfo.arguments.contains("--verify-preview-pressure") {
-            SpatialVideoBenchmark.run(mode: .pressure)
-        }
-        if ProcessInfo.processInfo.arguments.contains("--benchmark-video-spatial") {
-            SpatialVideoBenchmark.run()
-        }
-        if ProcessInfo.processInfo.arguments.contains("--benchmark-video-preview") {
-            VideoWorkflowVerification.run(mode: .preview)
-        }
-        if ProcessInfo.processInfo.arguments.contains("--verify-scene-matching") {
-            VideoWorkflowVerification.run(mode: .sceneMatching)
-        }
-        if ProcessInfo.processInfo.arguments.dropFirst().first == "--verify-analysis-ipc" {
-            AnalysisIPCVerification.run()
-        }
-        if ProcessInfo.processInfo.arguments.contains("--verify-video-tracking") {
-            VideoTrackingVerification.run()
-        }
-        if ProcessInfo.processInfo.arguments.contains("--verify-final-cut-return") {
-            FCPEditorExportVerification.run()
-        }
-        if ProcessInfo.processInfo.arguments.contains("--verify-reopen") {
-            StillWorkflowVerification.reopen()
-        }
-        let studio = if ProcessInfo.processInfo.arguments.dropFirst().first == "--diagnostic-simulate-metal-unavailable" {
-            Studio(acquireMetalRenderer: StillCPUFallbackVerification.unavailableMetal)
-        } else {
-            Studio()
-        }
+        let studio = LaunchModes.studio()
         _studio = State(initialValue: studio)
         _video = State(initialValue: VideoStudio(studio: studio))
         #if THEMEGRADE_PROVIDER_UI

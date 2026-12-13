@@ -290,7 +290,7 @@ enum NativeCapabilities {
                 throw ContractError.invalid("The synthetic ProRes 422 seed reopened with an unexpected format.")
             }
             let picture = try await checkVideo(source, maximumMeanError: 0.003, maximumError: 0.02)
-            let audio = try checkAudio(proResSeed, allowedOffset: 1)
+            let audio = try await checkAudio(proResSeed, allowedOffset: 1)
             results.append(videoRecord(id: "prores422_video_import", source: source, output: nil,
                                        metrics: picture.merging(audio) { _, value in value }))
             seed = proResSeed
@@ -555,7 +555,7 @@ private extension NativeCapabilities {
         let geometry = try VideoOutputGeometry(sourceWidth: width, sourceHeight: height, review: false)
         let options = VideoEncodeOptions(width: width, height: height, range: range, preset: preset,
             expectedFrameRateNumerator: rate, sourcePixelFormat: source.decoderPixelFormat)
-        let result = try VideoEncoder.encode(source: seed, destination: destination, options: options) { buffer in
+        let result = try await VideoEncoder.encode(source: seed, destination: destination, options: options) { buffer in
             let time = CMSampleBufferGetPresentationTimeStamp(buffer)
             let index = CMTimeConvertScale(time, timescale: rate, method: .roundTowardZero)
             guard index == time, (0..<Int64(frameCount)).contains(index.value) else {
@@ -575,7 +575,7 @@ private extension NativeCapabilities {
         }
         let picture = try await checkVideo(reopened, maximumMeanError: master ? 0.003 : 0.015,
                                           maximumError: master ? 0.02 : 0.06)
-        let audioMetric = try checkAudio(destination, allowedOffset: master ? 1 : 1024)
+        let audioMetric = try await checkAudio(destination, allowedOffset: master ? 1 : 1024)
         return videoRecord(id: preset.rawValue, source: reopened, output: result,
                            metrics: picture.merging(audioMetric) { _, value in value })
     }
@@ -628,12 +628,13 @@ private extension NativeCapabilities {
                 "color_tags": "BT.709 primaries, transfer and matrix; limited range"]
     }
 
-    static func checkAudio(_ url: URL, allowedOffset: Int) throws -> [String: String] {
+    static func checkAudio(_ url: URL, allowedOffset: Int) async throws -> [String: String] {
         let asset = AVURLAsset(url: url)
-        let program = asset.tracks(withMediaType: .audio)
+        // A failed load yields the empty value the former synchronous queries returned.
+        let program = (try? await asset.loadTracks(withMediaType: .audio)) ?? []
         guard program.count == 1, let track = program.first,
-              let format = track.formatDescriptions.first,
-              let stream = CMAudioFormatDescriptionGetStreamBasicDescription(format as! CMFormatDescription)?.pointee,
+              let format = ((try? await track.load(.formatDescriptions)) ?? []).first,
+              let stream = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee,
               stream.mSampleRate == Double(sampleRate), stream.mChannelsPerFrame == 1 else {
             throw ContractError.invalid("The decoded fixture did not keep one 48 kHz mono audio programme.")
         }

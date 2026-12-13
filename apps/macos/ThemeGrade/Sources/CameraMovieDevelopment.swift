@@ -17,7 +17,7 @@ extension CameraDevelopment {
             preset: .masterProRes422HQ, preserveAudio: source.audio != nil,
             expectedFrameRateNumerator: rate.0, expectedFrameRateDenominator: rate.1,
             sourcePixelFormat: source.decoderPixelFormat)
-        let result = try VideoEncoder.encode(source: source.url, destination: output, options: options, transform: { sample in
+        let result = try await VideoEncoder.encode(source: source.url, destination: output, options: options, transform: { sample in
             guard let buffer = sample.imageBuffer,
                   CVPixelBufferGetPixelFormatType(buffer) == source.decoderPixelFormat,
                   CVPixelBufferGetWidth(buffer) == source.width, CVPixelBufferGetHeight(buffer) == source.height,

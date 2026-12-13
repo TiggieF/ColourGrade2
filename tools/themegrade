@@ -14,6 +14,14 @@ fixtures() {
   "$python" fixtures/generate_fixture_inputs.py --out .build/fixtures
 }
 
+# Exact-package checks launch the app's verification modes, which public packages omit.
+require_verification_modes() {
+  if grep -qE '"verificationModes": *false' "$bundle/Contents/Resources/BuildInfo.json" 2>/dev/null; then
+    printf '%s\n' "$bundle is a public package without verification modes. Build a development package with tools/themegrade package." >&2
+    exit 64
+  fi
+}
+
 case "${1:-}" in
   bootstrap) exec tools/bootstrap ;;
   contracts)
@@ -35,14 +43,22 @@ case "${1:-}" in
   test-native)
     xcrun swift test
     ;;
-  package|package-release)
+  package|package-public|package-release)
     provenance="$root/tools/package-provenance.py"
     release_identity=()
     source_commit=""
+    # Public and Developer ID packages compile out the verification modes; see Package.swift.
+    export THEMEGRADE_PUBLIC_BUILD=0
+    if [[ "$1" == package-public ]]; then
+      [[ "$#" == 1 ]] || { printf '%s\n' 'Usage: tools/themegrade package-public' >&2; exit 64; }
+      THEMEGRADE_PUBLIC_BUILD=1
+      bundle="${THEMEGRADE_APP_BUNDLE:-$root/dist/public/ThemeGrade.app}"
+    fi
     if [[ "$1" == package-release ]]; then
       [[ "$#" == 3 ]] || { printf '%s\n' 'Usage: tools/themegrade package-release CERTIFICATE_SHA1 TEAM_ID' >&2; exit 64; }
       release_identity=(--developer-id "$2" "$3")
       source_commit=$("$python" "$provenance" release-preflight "$root" "$configuration" "$2" "$3")
+      THEMEGRADE_PUBLIC_BUILD=1
       bundle="${THEMEGRADE_APP_BUNDLE:-$root/dist/release/ThemeGrade.app}"
     fi
     tracking=0
@@ -53,6 +69,14 @@ case "${1:-}" in
     xcrun swift build -c "$configuration" --jobs 2 --product AnalysisHost
     binaries="$(xcrun swift build -c "$configuration" --show-bin-path)"
     binary="$binaries/ThemeGrade"
+    modes=true
+    if [[ "$THEMEGRADE_PUBLIC_BUILD" == 1 ]]; then modes=false; fi
+    found=false
+    if grep -aqE -- '--(verify|benchmark|diagnostic)-' "$binary"; then found=true; fi
+    if [[ "$found" != "$modes" ]]; then
+      printf 'Expected verification modes %s in %s, found %s.\n' "$modes" "$binary" "$found" >&2
+      exit 1
+    fi
     package_parent="$(dirname "$bundle")"
     mkdir -p "$package_parent"
     package_staging="$(mktemp -d "$package_parent/.themegrade-package.XXXXXX")"
@@ -99,7 +123,7 @@ case "${1:-}" in
     install -m 644 apps/macos/ThemeGrade/Sample/sample-photo.jpg apps/macos/ThemeGrade/Sample/sample-reference.jpg \
       "$app/Contents/Resources/Sample/"
     install -m 644 apps/macos/ThemeGrade/Sample/NOTICE.txt "$app/Contents/Resources/Notices/Sample images.txt"
-    "$python" - "$binary" "${source_commit:-$(git rev-parse HEAD)}" > "$app/Contents/Resources/BuildInfo.json" <<'PY'
+    "$python" - "$binary" "${source_commit:-$(git rev-parse HEAD)}" "$modes" > "$app/Contents/Resources/BuildInfo.json" <<'PY'
 import hashlib
 import json
 from pathlib import Path
@@ -112,7 +136,8 @@ for path in sorted(Path("services/analysis/themegrade_worker").rglob("*.py")):
     worker.update(hashlib.sha256(path.read_bytes()).digest())
 dirty = bool(subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=normal"]))
 print(json.dumps({"buildID": hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest(),
-                  "commit": sys.argv[2], "workerVersion": worker.hexdigest(), "sourceTreeDirty": dirty}))
+                  "commit": sys.argv[2], "workerVersion": worker.hexdigest(), "sourceTreeDirty": dirty,
+                  "verificationModes": sys.argv[3] == "true"}))
 PY
     "$app/Contents/MacOS/ThemeGrade" --probe-capabilities "$package_staging/NativeCapabilities.json"
     install -m 644 "$package_staging/NativeCapabilities.json" "$app/Contents/Resources/NativeCapabilities.json"
@@ -154,17 +179,20 @@ PY
     ;;
   verify-migration)
     [[ "$#" == 4 ]] || { printf '%s\n' 'Usage: tools/themegrade verify-migration ARCHIVED_APP ARCHIVED_CHECKSUMS CANDIDATE_CHECKSUMS' >&2; exit 64; }
+    require_verification_modes
     trial="$(mktemp -d "$root/.build/evidence/package-migration.XXXXXX")"
     printf '%s\n' "Packaged migration evidence: $trial"
     "$python" tools/verify-library-migration.py "$2" "$3" "$bundle" "$4" "$trial"
     ;;
   smoke)
+    require_verification_modes
     app="$bundle/Contents/MacOS/ThemeGrade"
     trial="$(mktemp -d "$root/.build/workflow.XXXXXX")"
     "$app" --verify-still-workflow "$trial" ${2:+"$2"} ${3:+"$3"}
     "$app" --verify-reopen "$trial"
     ;;
   smoke-video)
+    require_verification_modes
     app="$bundle/Contents/MacOS/ThemeGrade"
     trial="$(mktemp -d "$root/.build/video-workflow.XXXXXX")"
     shift
@@ -176,6 +204,7 @@ PY
       printf '%s\n' 'Usage: tools/themegrade smoke-reference SOURCE_PHOTO REFERENCE_PHOTO SOURCE_VIDEO REFERENCE_VIDEO [--enhanced]' >&2
       exit 64
     fi
+    require_verification_modes
     app="$bundle/Contents/MacOS/ThemeGrade"
     trial="$(mktemp -d "$root/.build/reference-workflow.XXXXXX")"
     "$app" --verify-reference-match "$trial" "$@"
@@ -186,6 +215,7 @@ PY
       printf '%s\n' 'Usage: tools/themegrade smoke-portable <tagged-sdr-reference-video>' >&2
       exit 64
     fi
+    require_verification_modes
     trial="$(mktemp -d "$root/.build/portable-transfer.XXXXXX")"
     sender="$trial/Authoring Setup"
     receiver="$trial/Relocated Setup"
@@ -202,10 +232,12 @@ PY
     ;;
   smoke-still-regions)
     [[ "$#" == 1 ]] || { printf '%s\n' 'Usage: tools/themegrade smoke-still-regions' >&2; exit 64; }
+    require_verification_modes
     trial="$(mktemp -d "$root/.build/still-region-workflow.XXXXXX")"
     "$bundle/Contents/MacOS/ThemeGrade" --verify-still-regions "$trial"
     ;;
   benchmark)
+    require_verification_modes
     app="$bundle/Contents/MacOS/ThemeGrade"
     trial="$(mktemp -d "$root/.build/benchmark.XXXXXX")"
     "$app" --verify-still-workflow "$trial" ${2:+"$2"} ${3:+"$3"}
@@ -228,6 +260,7 @@ PY
     ;;
   benchmark-video)
     [[ "$#" == 2 && -f "$2" ]] || { printf '%s\n' 'Usage: tools/themegrade benchmark-video SOURCE' >&2; exit 64; }
+    require_verification_modes
     app="$bundle"
     trial="$(mktemp -d "$root/.build/benchmark-video.XXXXXX")"
     printf 'Video performance evidence in %s\n' "$trial"
@@ -239,11 +272,13 @@ PY
     ;;
   benchmark-video-preview)
     [[ "$#" == 2 && -f "$2" ]] || { printf '%s\n' 'Usage: tools/themegrade benchmark-video-preview SOURCE' >&2; exit 64; }
+    require_verification_modes
     trial="$(mktemp -d "$root/.build/benchmark-video-preview.XXXXXX")"
     "$bundle/Contents/MacOS/ThemeGrade" --benchmark-video-preview "$trial" "$2"
     ;;
   benchmark-video-spatial)
     [[ "$#" == 2 && -f "$2" ]] || { printf '%s\n' 'Usage: tools/themegrade benchmark-video-spatial SOURCE' >&2; exit 64; }
+    require_verification_modes
     trial="$(mktemp -d "$root/.build/benchmark-video-spatial.XXXXXX")"
     printf 'Spatial video evidence in %s\n' "$trial"
     cp "$bundle/Contents/Resources/BuildInfo.json" "$trial/build.json"
@@ -268,5 +303,5 @@ PY
       "$root/.build/evidence/native-capabilities.json"
     ;;
   check-spec-links) "$python" tools/check-spec.py ;;
-  *) printf '%s\n' 'Usage: tools/themegrade bootstrap|contracts|fixtures|test-core|test-worker|test-native|package|package-release|verify-package|audit-distribution|verify-stapled-release|verify-migration|smoke|smoke-video|smoke-reference|smoke-portable|smoke-still-regions|benchmark|benchmark-evaluation|benchmark-evaluation-report|benchmark-video|benchmark-video-preview|benchmark-video-spatial|probe-capabilities|check-spec-links' >&2; exit 64 ;;
+  *) printf '%s\n' 'Usage: tools/themegrade bootstrap|contracts|fixtures|test-core|test-worker|test-native|package|package-public|package-release|verify-package|audit-distribution|verify-stapled-release|verify-migration|smoke|smoke-video|smoke-reference|smoke-portable|smoke-still-regions|benchmark|benchmark-evaluation|benchmark-evaluation-report|benchmark-video|benchmark-video-preview|benchmark-video-spatial|probe-capabilities|check-spec-links' >&2; exit 64 ;;
 esac

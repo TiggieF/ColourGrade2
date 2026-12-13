@@ -10,6 +10,9 @@ tools/themegrade verify-package
 
 Set `THEMEGRADE_PACKAGE_TRACKING=1` while packaging to include the pinned OpenCV wheel.
 Verification uses the profile recorded in the app and works with either package.
+`tools/themegrade package-public` builds the same ad hoc package without verification
+modes, in `dist/public/ThemeGrade.app` by default. `BuildInfo.json` records the choice
+as `verificationModes`.
 
 The app contains `Contents/Resources/third_party_manifest.json`, sealed by the
 development signature. It records the native app and XPC helper, the Python runtime

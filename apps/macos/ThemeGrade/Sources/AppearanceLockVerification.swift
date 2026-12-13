@@ -1,3 +1,4 @@
+#if THEMEGRADE_VERIFICATION
 import AVFoundation
 import Foundation
 import ThemeGradeContracts
@@ -90,7 +91,7 @@ enum AppearanceLockVerification {
         let job = try state.beginVideoExport(projectID: projectID, expectedRevision: project.revision,
             snapshot: proof.snapshot, destination: destination, destinationToken: token)
         let stage = try state.reserveVideoStage(job)
-        let encoded = try VideoStudio.encodeVideo(source: source, recipe: locked, renderer: metal, lut: nil,
+        let encoded = try await VideoStudio.encodeVideo(source: source, recipe: locked, renderer: metal, lut: nil,
             destination: stage.output, options: options, geometry: geometry, localGrade: proof.localGrade)
         try state.completeVideoExport(job, outputSHA256: encoded.outputSHA256,
             receipt: CanonicalJSON.encode(["output_sha256": encoded.outputSHA256]))
@@ -346,3 +347,4 @@ enum AppearanceLockVerification {
         }) else { throw ContractError.invalid("The fitted master did not retain the regional treatment.") }
     }
 }
+#endif

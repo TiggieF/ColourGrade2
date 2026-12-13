@@ -1,3 +1,4 @@
+#if THEMEGRADE_VERIFICATION
 import Darwin
 import Foundation
 import ImageIO
@@ -260,3 +261,4 @@ enum StillRegionVerification {
         return peak
     }
 }
+#endif

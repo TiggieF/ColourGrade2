@@ -7,9 +7,11 @@ import UniformTypeIdentifiers
 @MainActor
 enum FCPWorkspace {
     static func reviewedDTD() throws -> FCPXMLDTD {
+        #if THEMEGRADE_VERIFICATION
         if let override = ProcessInfo.processInfo.environment["THEMEGRADE_FCPXML_DTD"] {
             return try FCPXMLDTD(contentsOf: URL(fileURLWithPath: override))
         }
+        #endif
         let file = "Contents/Frameworks/Interchange.framework/Versions/A/Resources/FCPXMLv1_10.dtd"
         let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.FinalCutApp")
         let applications = [installed, URL(fileURLWithPath: "/Applications/Final Cut Pro Creator Studio.app"),
