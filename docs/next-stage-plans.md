@@ -1,0 +1,242 @@
+# ThemeGrade next stage plans
+
+Planning date: 13 December 2026. These stages follow the [release readiness audit](tg-071-release-readiness.md) and sit alongside the [P0–P4 stage plans](../themegrade-spec/27_STAGE_PLANS.md) and the [Match Look stages](match-look-stage-plans.md). They make the existing app easier to use and add workflows people asked about. They do not reopen the colour engine, recipe format, exact frame index or release gates.
+
+## Decisions
+
+| Date | Decision | Effect |
+|---|---|---|
+| 13 Dec 2026 | Final Cut and Resolve plugins (P5, TG-072–TG-076) are deferred to a future release. | No plugin work starts. FCPXML exchange and rendered-media handoff remain the editor route. |
+| 13 Dec 2026 | Windows (TG-080) is deferred to a future release. | Keep the C++ core and recipes portable, but plan no Windows shell, packaging or tests. |
+| 13 Dec 2026 | Adopt the cleanup, crash-safe edits, batch grading, suggested protection, theme sharing and Apple Photos extension proposals. | Stages N1, N2 and N6–N9 below. |
+| 13 Dec 2026 | Make the interface easier to learn and navigate. | Stages N3–N5 below. |
+
+Colour profiles, Log, RAW and HDR stay on the existing [lighting and camera roadmap](../themegrade-spec/27_STAGE_PLANS.md#lighting-and-camera-roadmap) and are not repeated here.
+
+## Prerequisite
+
+**Xcode must be reinstalled.** `/Applications/Xcode.app` is missing on the development Mac. The Command Line Tools cannot expand SwiftUI macros or provide XCTest, so the app does not build and the native suites do not run. Every stage below except the N9 spike needs a working build. Restore Xcode, run `xcode-select -s /Applications/Xcode.app`, then confirm `tools/themegrade test-native` passes before starting N1.
+
+## Stage overview
+
+| Stage | Outcome | Depends on | Can run alongside |
+|---|---|---|---|
+| [N1](#n1--clean-the-release-app) | The public app ships without test harnesses or deprecated media calls. | Xcode | N2 |
+| [N2](#n2--never-lose-unsaved-edits) | Unsaved still and video edits survive a crash or quit. | Xcode | N1 |
+| [N3](#n3--one-clear-path-in-plain-language) | A new user can import, match and export without the guide. | N1 | — |
+| [N4](#n4--reorganise-panels-and-menus) | Each panel has one job and every command is in a menu. | N3 | — |
+| [N5](#n5--settings-help-and-readability) | Settings, help and text work like a standard Mac app. | N4 | N6, N7 |
+| [N6](#n6--batch-grading-for-photos) | One look applied to and exported from many photos at once. | N4, N2 | N5, N7 |
+| [N7](#n7--share-themes-and-ship-starter-looks) | Themes can be exported, imported and started from presets. | N4 | N5, N6 |
+| [N8](#n8--suggested-protection-areas) | The app proposes skin and logo areas to protect. | N4 | N9 spike |
+| [N9](#n9--apple-photos-editing-extension) | Saved looks can be applied from Apple Photos. | N1, spike | — |
+
+States follow the project convention: not started → implementing → validating → complete. All stages start as **not started**.
+
+## Usability review
+
+A walkthrough of the v0.1.0 build with an empty library on 13 December 2026 found the problems below. Each finding maps to the stage that fixes it.
+
+| Finding | Where it shows | Stage |
+|---|---|---|
+| Three different buttons start a match: **Calibrate Look**, **Match Reference** and **Match Look (Experimental)**. Video adds **Match Look Across Shots** and **Calibrate Across Frames**. Nothing says which to use. | Match tab | N3 |
+| Jargon replaces plain words: Calibrate, Selective match, Tonal palette, Pair, Ref, Source, Pinned theme, Inspect Match Inputs, ΔE76, sRGB preview, Metal. | Match tab, viewer bar, status bar | N3 |
+| Five actions commit work with different meanings: Apply, Save Grade, Approve This Grade, Remember for This Theme and Add to Theme. They sit in three tabs. | Adjust, History, Match | N3, N4 |
+| The Match tab scrolls through reference set, calibration, a strength slider, three presets, three modes, seven checkboxes, protection, four match buttons, regions and theme memory. About 37 buttons live in the still workspace file alone. | Match tab | N4 |
+| **Protect colours** appears in both the Match and Protect tabs. Theme memory is in Match while Approve and Remember are in Adjust. | Inspector | N4 |
+| The View menu holds only Enter Full Screen. Viewer modes, panel toggles and zoom have no menu items. File has no Export. There is no command to move to the next or previous photo. | Menu bar | N4 |
+| Settings replaces the viewer and inspector and opens on renderer, working space and media probe results. The user guide is a collapsed section inside Settings, and Help → ThemeGrade Guide opens Settings. | Settings | N5 |
+| Guidance is long grey caption text under almost every control. Small grey text on the dark background is hard to read. | All panels | N5 |
+| The sample project is called `tagged_srgb_2x2` and shows a 2 × 2 grey gradient, which teaches nothing about matching. | Open Sample | N3 |
+| Experimental tools sit beside the main ones with an "(Experimental)" suffix. | Match tab, video controls | N3 |
+
+These changes must keep the product rules in [02_SCOPE_AND_DECISIONS.md](../themegrade-spec/02_SCOPE_AND_DECISIONS.md). Apply, save, export, approval and theme learning stay separate actions (ADR-002, ADR-006). The interface may group them and explain them, but never merge them or approve on the user's behalf.
+
+## N1 — Clean the release app
+
+**Outcome.** The public package contains no hidden test modes and builds without deprecation warnings, while development packages keep every exact-package check.
+
+**Scope.** The 20 `--verify-*`, `--benchmark-*` and diagnostic launch modes in `ThemeGradeApp.swift`, about 5,300 lines of `*Verification.swift` and `*Benchmark.swift` code, the `THEMEGRADE_VERIFY_*` and `THEMEGRADE_FCPXML_DTD` environment switches, the 82 compiler warnings and the licence record. Exclusions: no behaviour change to grading or export.
+
+**Design.** `tools/themegrade` and seven scripts under `tools/` launch the packaged app with these modes to check the exact binary, so the modes cannot simply be deleted. Add a `THEMEGRADE_VERIFICATION` compilation condition that the development package profiles set and the release profile does not. Wrap each mode and its environment switches in that condition. Release checks run the same verifiers against a development package built from the identical commit, and the release audit compares the shared module hashes. Replace synchronous `AVAsset` track and format queries with the async `load` APIs.
+
+**Increments.**
+1. Add the compilation condition to `Package.swift` and the package profiles in `tools/themegrade`.
+2. Gate the launch modes and environment switches. Update the tools to fail clearly when run against a release package.
+3. Migrate the deprecated AVFoundation calls in `ThemeGradeMedia` and the app.
+4. Clear the remaining warnings. Record the owner's licence choice and the ten open component redistribution decisions in [distribution preparation](tg-069-distribution-preparation.md).
+
+| ID | Claim | Validation | Pass criterion |
+|---|---|---|---|
+| N1-T01 | The release package has no test modes. | Launch the release app with each former flag; search the binary for mode names. | Every flag is ignored or rejected; no mode name is found. |
+| N1-T02 | Development packages keep all exact-package checks. | Run `tools/themegrade smoke`, `smoke-video` and the seven scripts that use these modes. | All pass with the same results as before N1. |
+| N1-T03 | Media behaviour is unchanged. | Native suites plus the high-depth Match Look export matrix. | All pass; decoded export digests are unchanged. |
+| N1-T04 | The build is clean. | `xcrun swift build -c release` warning count. | Zero warnings in project code. |
+
+**Exit.** N1-T01–T04 pass on one commit. The licence decision is recorded, even if it is "all rights reserved".
+
+## N2 — Never lose unsaved edits
+
+**Outcome.** After a crash, forced quit or power loss, reopening the app offers to restore unsaved adjustments exactly as they were.
+
+**Scope.** Still slider drafts, video exposure and saturation drafts per clip occurrence (the A2 session drafts), and unfinished mask drawings. Also finish A2 by allowing selection changes during a video export. Exclusions: a draft never becomes a grade version, approval or theme evidence.
+
+**Design.** Write a small draft journal in the library, debounced to about one write per two seconds while editing. Each entry records the project revision, base grade ID, clip occurrence and edit interval it was made against, using the existing A2 draft keys. On launch, compare each entry with the current base. Offer **Restore** or **Discard** when the base is unchanged. When the base has moved on, offer to view the draft but not to apply it. Clear entries on Save, Discard or a successful restore. A failed journal write shows a status note and never blocks editing.
+
+**Increments.** Journal schema and writer; launch-time recovery sheet; mask-draft coverage; export navigation from the A2 plan in [27_STAGE_PLANS.md](../themegrade-spec/27_STAGE_PLANS.md#a2-separate-export-and-editing-lifetimes).
+
+| ID | Claim | Validation | Pass criterion |
+|---|---|---|---|
+| N2-T01 | A killed process loses nothing restorable. | Set +1 EV on a still and a video occurrence, `kill -9`, relaunch. | Restore reproduces both values exactly. |
+| N2-T02 | Stale drafts cannot overwrite newer work. | Change the base grade in a second process before relaunch. | The draft is offered for viewing only. |
+| N2-T03 | Drafts never count as history. | Restore, then inspect versions and theme evidence. | No new version or evidence until the user saves. |
+| N2-T04 | Journal failure is harmless. | Fill the volume during editing. | Editing continues; a status note appears; no library corruption. |
+| N2-T05 | Navigation works during video export. | Switch clips and projects mid-export. | Export completes with the frozen grade; navigation is not blocked. |
+
+**Exit.** N2-T01–T05 pass. The handoff records the remaining physical power-loss check under TG-067.
+
+## N3 — One clear path in plain language
+
+**Outcome.** A first-time user can import a photo, match it to a reference and export it without opening the guide.
+
+**Scope.** Wording, the primary match action, the sample, experimental tools and a step indicator. Layout moves belong to N4.
+
+**Design.**
+- **One match button.** Replace the competing buttons with a single **Match to Reference** button and a method menu beside it: **Quick match** (today's Match Reference), **Full look** (today's Calibrate Look) and, for video, **Across shots**. The default is Quick match. The sheet that opens for Full look keeps its current controls.
+- **Plain names.** Use a glossary applied across the app: Pair → **Side by side**, Ref → **Reference**, Split → **Before / after**, Calibrate Look → **Full look match**, Selective match → **Match options**, Inspect Match Inputs → **Check reference**, Pinned theme → **Current theme**, Remember for This Theme → **Teach this theme**. Move technical readouts such as `sRGB preview`, `Metal` and ΔE values behind an **Advanced details** disclosure.
+- **Clear commit actions.** Keep the separate actions but name them by outcome and explain each in one line: **Apply** (try it on the photo), **Save version** (keep it in History), **Approve** (mark as final for this project) and **Teach this theme** (use it as an example for future matches).
+- **A step indicator.** Show *Import → Reference → Match → Fine-tune → Export* above the viewer. Each step highlights the next action and links to the matching panel. Empty states say what to do next.
+- **A useful sample.** Replace the 2 × 2 grey sample with a rights-cleared photo pair, such as the two NASA Earth images used in the README, and name the project "Sample — match a look".
+- **Experimental tools off by default.** Add **Show experimental tools** in Settings. When off, Match Look (Experimental), adaptive lighting, camera development and shadow colour are hidden.
+
+| ID | Claim | Validation | Pass criterion |
+|---|---|---|---|
+| N3-T01 | First use needs no guide. | Five people new to the app import, match and export the sample, unassisted. | At least four finish within five minutes. |
+| N3-T02 | Only one match button is visible by default. | Inspect the still and video Match tabs with experimental tools off. | Exactly one primary match button per tab. |
+| N3-T03 | Wording is consistent. | Search UI strings for retired terms. | No retired term appears outside Advanced details. |
+| N3-T04 | Product rules are unchanged. | Existing approval, Remember and export tests. | All pass; approval and teaching remain separate explicit actions. |
+
+**Exit.** N3-T01–T04 pass. Record the test sessions anonymously in development evidence.
+
+## N4 — Reorganise panels and menus
+
+**Outcome.** Each inspector tab does one job, nothing appears twice and every command can be found in the menu bar.
+
+**Design.**
+- **Match** shows the reference picker, the match button and the strength slider. Match options, region matching and Check reference sit under **More options**, closed by default.
+- **Adjust** keeps manual sliders, curve, split tone and LUT import.
+- **Protect** is the only home for protected areas. Remove the duplicate from Match.
+- **History** combines saved versions with the Save version, Approve and Teach this theme actions, so all commit actions live together.
+- **Theme** moves out of the Match tab into the sidebar's Themes view, with the current theme and Find relevant examples.
+- **Menus.** View gets Original, Before / after, Result, Reference and Side by side (⌘1–⌘5), Show library and Show inspector (⌥⌘1, ⌥⌘2), and Fit and 100%. A new **Image** menu holds Match to Reference, Reset adjustments, Save version, Approve and Teach this theme. File gets Export (⌘E) and Export Selected. **Go** gets Next and Previous item (⌘] and ⌘[).
+- **Shortcut list.** Help → Keyboard Shortcuts shows every shortcut.
+
+| ID | Claim | Validation | Pass criterion |
+|---|---|---|---|
+| N4-T01 | No control appears in two tabs. | Inventory each tab's controls in the accessibility tree. | Zero duplicates. |
+| N4-T02 | Every primary action has a menu item. | Compare toolbar and inspector actions with the menu bar. | Each has a menu item; frequent ones have shortcuts. |
+| N4-T03 | The default Match tab fits without scrolling. | Open at 1440 × 900 and 1024 × 700. | No scroll at 1440 × 900 with More options closed. |
+| N4-T04 | Keyboard-only use works. | Complete the N3 task using only the keyboard. | Task completes; focus order follows the visual order. |
+| N4-T05 | The task got faster. | Repeat N3-T01 with new participants. | Median time is no worse than after N3. |
+
+**Exit.** N4-T01–T05 pass.
+
+## N5 — Settings, help and readability
+
+**Outcome.** Settings, help and text behave like a standard Mac app and are comfortable to read.
+
+**Design.**
+- **Settings window.** Open Settings in its own window with ⌘, instead of replacing the workspace. Tabs: **General** (default export folder, file naming, show experimental tools), **Export** (default formats and quality), **Cloud planner** (the existing optional provider settings) and **Advanced** (renderer, working space and the media capability table, moved from the top of today's page).
+- **Help window.** Help → ThemeGrade Guide opens the guide in its own searchable window, not inside Settings. Add **?** buttons on panels that link to the right guide section.
+- **Readable text.** Replace the long grey captions with one-line hints and hover help. Body and caption text meets a 4.5:1 contrast ratio and follows the system text size.
+- **Accessibility.** Finish the open FR-054 work as part of this stage: VoiceOver labels and speech for every control, system Reduce Motion and colour-independent states.
+
+| ID | Claim | Validation | Pass criterion |
+|---|---|---|---|
+| N5-T01 | Settings no longer hides the workspace. | Open Settings while a photo is shown. | The workspace stays visible; ⌘, opens and closes Settings. |
+| N5-T02 | Help is reachable from Help and from panels. | Use the menu and each **?** button. | Each opens the correct guide section. |
+| N5-T03 | Text is readable. | Measure contrast of body and caption styles. | Each is at least 4.5:1. |
+| N5-T04 | VoiceOver can complete the main task. | Import, match and export the sample with VoiceOver on. | Every control is announced with a useful name and state. |
+
+**Exit.** N5-T01–T04 pass. N5-T04 also closes the VoiceOver part of G-P1.
+
+## N6 — Batch grading for photos
+
+**Outcome.** A photographer can apply one look to many photos and export them all in one action.
+
+**Scope.** Stills only. Two modes: **Apply the same grade** (copy the global operations of the current grade) and **Match each to the reference** (run Quick match separately on every photo). Exclusions: video, regional masks and protected areas do not transfer because they are tied to their source pixels. The batch never approves or teaches a theme.
+
+**Design.** Allow multi-select in the sidebar media list. **Image → Apply to Selected…** asks for the mode and strength, then queues one job per photo through the existing `Jobs` coordinator. Each photo gets a new working grade version, so undo works per photo. **File → Export Selected…** asks for a folder, format and naming pattern such as `{name}-graded`, then publishes each file through the existing still publication journal with its own receipt. A progress sheet shows done, failed and remaining items, with cancel. When a selected photo has regions or locks, the sheet says they will not be copied.
+
+| ID | Claim | Validation | Pass criterion |
+|---|---|---|---|
+| N6-T01 | A batch applies the right grade to every photo. | Apply to 50 mixed-size photos. | Every photo has a new version whose global operations equal the source grade. |
+| N6-T02 | Failures stay isolated. | Include one corrupt and one unsupported file. | Those two fail with reasons; the rest succeed. |
+| N6-T03 | Cancel is clean. | Cancel an export halfway. | Finished files have receipts; no partial files remain. |
+| N6-T04 | Nothing is approved or taught. | Inspect approvals and theme evidence after a batch. | No change. |
+| N6-T05 | Memory stays bounded. | Batch 200 photos of 24 megapixels. | Peak memory stays below an agreed ceiling, measured before the stage starts. |
+| N6-T06 | Exports match single exports. | Compare a batch export with exporting the same photo alone. | Identical pixels and tags. |
+
+**Exit.** N6-T01–T06 pass.
+
+## N7 — Share themes and ship starter looks
+
+**Outcome.** People can send a theme to someone else, import one, or start from a built-in look.
+
+**Design.** Persistence already provides `exportThemeBundle` in `PortableBundle.swift`; the app has no button for it. Add **Export Theme…** and **Import Theme…** to the theme's actions menu. Before export, show what the bundle contains, including any example photos, with a **Look only** option that leaves the example images out. Imported themes arrive as a new theme with fresh evidence IDs, so they never merge into an existing one (FR-013, FR-015). Ship three to five starter themes built from rights-cleared images, marked as built-in and read-only until copied.
+
+| ID | Claim | Validation | Pass criterion |
+|---|---|---|---|
+| N7-T01 | A theme survives a round trip. | Export, import into a fresh library and match the same photo. | Identical grade. |
+| N7-T02 | Look only shares no photos. | Inspect a Look only bundle. | It contains no source or result images. |
+| N7-T03 | Imports stay isolated. | Import a theme with the same name as an existing one. | A separate theme is created; the existing one is unchanged. |
+| N7-T04 | Bad bundles are refused safely. | Tampered, truncated and oversized bundles. | Each is rejected with a reason and no partial import, using the existing bundle checks. |
+| N7-T05 | Starter themes are licensed. | Check the source record of each starter image. | Every image has a recorded licence that allows redistribution. |
+
+**Exit.** N7-T01–T05 pass.
+
+## N8 — Suggested protection areas
+
+**Outcome.** In Protect, the app suggests skin and logo or text areas, which the user can accept, adjust or ignore.
+
+**Design.** The app already uses on-device Vision for face and person boxes in `SubjectDetection.swift`. Extend it to stills and add text and logo candidates using Vision text detection. Add a **Suggest areas** button in Protect. Suggestions appear as editable draft boxes and are never saved or approved automatically (FR-031, Stage 17 rule). Everything runs on the Mac with no network.
+
+| ID | Claim | Validation | Pass criterion |
+|---|---|---|---|
+| N8-T01 | Suggestions are drafts only. | Accept none and export. | Output is unchanged; no lock is saved. |
+| N8-T02 | Accepted suggestions protect correctly. | Accept a face suggestion, change exposure, compare pixels. | Protected pixels match the saved appearance within the existing lock tolerance. |
+| N8-T03 | It works offline. | Run with the network disabled. | Suggestions appear; no network access is attempted. |
+| N8-T04 | It is fast enough. | Time suggestions on a 24-megapixel photo. | Under one second on the development Mac. |
+| N8-T05 | Stale suggestions are rejected. | Replace the source between suggestion and accept. | The suggestion is discarded with a message. |
+
+**Exit.** N8-T01–T05 pass.
+
+## N9 — Apple Photos editing extension
+
+**Outcome.** In Apple Photos, a user can choose **Edit → Extensions → ThemeGrade**, pick a saved theme or approved grade, adjust strength and save a reversible edit.
+
+**Scope.** Apply saved looks only. Matching to a new reference stays in the main app, which hosts the analysis service that matching relies on. Exclusions: video, regions and locks.
+
+**Spike first.** Before building, confirm three unknowns on macOS 14 and the current macOS: whether an ad hoc signed Photos editing extension is discovered and loads; the extension's memory limit for a 48-megapixel iPhone photo through the Metal renderer; and how the extension reads saved looks from the app's library without breaking the app's sandbox rules. Record the answers before committing to the design.
+
+**Design, if the spike passes.** Add a Photo Editing Extension target that embeds the native renderer. Store the recipe JSON as the Photos adjustment data so Photos can revert or re-edit the change. Read saved looks through a shared app group exported by the main app. Global operations and LUTs only.
+
+| ID | Claim | Validation | Pass criterion |
+|---|---|---|---|
+| N9-T01 | The extension appears and applies a look. | Edit a photo in Photos and save. | The saved photo matches the main app's export of the same look. |
+| N9-T02 | Edits are reversible. | Revert in Photos, then re-edit. | The original returns; re-editing restores the saved settings. |
+| N9-T03 | Large photos work. | Edit a 48-megapixel HEIC. | No crash; memory stays inside the extension limit found in the spike. |
+| N9-T04 | Colour matches the app. | Compare extension and app output on a Display P3 photo. | Differences are within the existing CPU and Metal tolerance. |
+
+**Exit.** Spike findings recorded, then N9-T01–T04 pass. If the spike shows ad hoc signing cannot load the extension, N9 waits for Developer ID signing under TG-069.
+
+## Deferred to a future release
+
+| Item | Previous plan | Status |
+|---|---|---|
+| Final Cut FxPlug plugin | P5-A, TG-072, optional TG-074 | Deferred by owner decision, 13 December 2026. |
+| DaVinci Resolve OFX plugin | P5-B, TG-073 | Deferred by owner decision, 13 December 2026. |
+| Plugin distribution and conformance | P5-C, TG-075, TG-076 | Deferred by owner decision, 13 December 2026. |
+| Windows | TG-080 | Deferred by owner decision, 13 December 2026. |
+
+The specifications for these items stay in [11_EDITOR_INTEGRATIONS.md](../themegrade-spec/11_EDITOR_INTEGRATIONS.md) and [25_ADVANCED_EXTENSIONS.md](../themegrade-spec/25_ADVANCED_EXTENSIONS.md) so they can be resumed without redesign.

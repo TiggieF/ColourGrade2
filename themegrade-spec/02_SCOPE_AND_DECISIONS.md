@@ -45,7 +45,7 @@ The product is an independent AI colourist for cinematic short videos and still 
 | P2 | Short video, exact timing/audio export, representative-frame analysis, real optional VLM adapter, scoped conversational revision and theme reuse. |
 | P3 | Tracked local adjustments, appearance locks, contextual preference ranking, temporal quality checks and evaluation. |
 | P4 | Tested FCPXML import/export subset with graded-media return and release hardening. P0–P4 define product v1.0. |
-| P5 | FxPlug and OFX wrappers, advanced editor workflow integration. Separately releasable after v1.0. |
+| P5 | FxPlug and OFX wrappers, advanced editor workflow integration. Separately releasable after v1.0. Deferred to a future release by owner decision on 13 December 2026. |
 | R | Optional research includes [within-shot lighting correction and Log and RAW inputs](27_STAGE_PLANS.md#lighting-and-camera-roadmap), HDR delivery, learned reference adapters, preference embeddings and additional platforms. Each requires its own verified contract and gate. |
 
 ## Contract ownership

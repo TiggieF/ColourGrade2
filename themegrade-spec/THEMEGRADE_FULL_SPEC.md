@@ -414,7 +414,7 @@ The product is an independent AI colourist for cinematic short videos and still 
 | P2 | Short video, exact timing/audio export, representative-frame analysis, real optional VLM adapter, scoped conversational revision and theme reuse. |
 | P3 | Tracked local adjustments, appearance locks, contextual preference ranking, temporal quality checks and evaluation. |
 | P4 | Tested FCPXML import/export subset with graded-media return and release hardening. P0–P4 define product v1.0. |
-| P5 | FxPlug and OFX wrappers, advanced editor workflow integration. Separately releasable after v1.0. |
+| P5 | FxPlug and OFX wrappers, advanced editor workflow integration. Separately releasable after v1.0. Deferred to a future release by owner decision on 13 December 2026. |
 | R | Optional research includes [within-shot lighting correction and Log and RAW inputs](#document-27), HDR delivery, learned reference adapters, preference embeddings and additional platforms. Each requires its own verified contract and gate. |
 
 ### Contract ownership
@@ -5872,6 +5872,8 @@ The optional RTX 2070 Super can be used for a separate research/evaluation worke
 
 ### 7. Windows and additional editors
 
+**Deferred.** The Windows port and new editor plugins are deferred to a future release by owner decision on 13 December 2026. Keep the core and recipes portable; plan no Windows work until this is revisited.
+
 The C++ core and JSON recipes are designed for portability; SwiftUI is a Mac shell. A Windows release requires a separate desktop UI, media/codec service, secure credential store, packaging, GPU backend and host test matrix. SQLite data and content-addressed assets can be portable, but macOS bookmarks are not. Project bundles resolve portable media references and request relinking on another OS.
 
 Resolve integration initially uses rendered media/LUT exchange and later OFX. Additional editors should use their documented effect APIs or validated interchange formats. Do not promise native editable colour-node conversion merely because an editor can load a LUT or render an OFX effect. Match the shared renderer first; add host-native parameter mapping only for a tested representable subset.
@@ -6068,7 +6070,7 @@ The [Match Look stage plans](../docs/match-look-stage-plans.md) cover reference 
 | P2 | Enter after TG-029. Once video import is verified, audio is its own branch. | Grade a short clip, compare a scoped revision and export an exact pinned version. TG-046 / G-P2. |
 | P3 | Local work starts after TG-046. Ranker eligibility/solver may start earlier once TG-021 and TG-022 pass. | Reviewed moving mask, lock proof, sound preference eligibility and honest evaluation. TG-058 / G-P3. |
 | P4 | XML parse/mapping can start after TG-046. Replacement rendering also needs TG-049. Full release needs TG-058 and the distribution evidence. | Certified Final Cut return, Resolve file/LUT check and clean Mac release install. TG-071 / G-P4. |
-| P5 | FxPlug and OFX independently become eligible after TG-071. | Per-wrapper native host proof. TG-076 / G-P5. |
+| P5 | **Deferred.** FxPlug and OFX independently become eligible after TG-071. | Per-wrapper native host proof. TG-076 / G-P5. |
 | R | After TG-071 and any task-specific dependency. | An independently validated capability contract for the chosen extension. |
 
 ### Reference workspace
@@ -6222,6 +6224,8 @@ Record each result against the tested commit and profile in [development evidenc
 
 ### P5 — editable host effects
 
+**Deferred.** Deferred to a future release by owner decision on 13 December 2026; see [next stage plans](../docs/next-stage-plans.md#deferred-to-a-future-release).
+
 | Slice and tasks | Build and demonstrate | Evidence, failure and handoff |
 |---|---|---|
 | P5-A Final Cut · TG-072, optional TG-074 | Load a saved grade in FxPlug with actual host profile/time/geometry mapping. If selected, validate a separate Workflow Extension handoff. | Exercise reopen, random-order requests, proxies, eligible recipe dependencies and installation on the named host. T-INTEG-04. |
@@ -6237,7 +6241,7 @@ Use [25_ADVANCED_EXTENSIONS.md](#document-25) for extension readiness. Keep each
 | TG-077 Adaptive lighting, camera inputs, wide gamut and HDR | Follow the [lighting and camera roadmap](#lighting-and-camera-roadmap). Version the lighting model and each camera adapter independently. Validate scene and display order, metadata and reimport. Keep HDR delivery a separate capability with its own viewing tests. |
 | TG-078 Texture | Freeze the seed/time/coordinate and tile/halo contract. Validate impulse/ramp, random-order and full-frame/tile parity. Record render/plugin and LUT representability separately. |
 | TG-079 Learned reference or local planner | Select a licensed, pinned and runnable adapter. Test output through bounded recipes and compare with the relevant deterministic baseline on the predeclared held-out set. |
-| TG-080 Windows feasibility | Prove portable recipe/bundle replay on the target OS and document the native shell, media, GPU, security and packaging capabilities that still need their own contracts. |
+| TG-080 Windows feasibility | **Deferred** to a future release by owner decision on 13 December 2026. Prove portable recipe/bundle replay on the target OS and document the native shell, media, GPU, security and packaging capabilities that still need their own contracts. |
 
 ### Current implementation boundary
 

@@ -70,6 +70,8 @@ The optional RTX 2070 Super can be used for a separate research/evaluation worke
 
 ## 7. Windows and additional editors
 
+**Deferred.** The Windows port and new editor plugins are deferred to a future release by owner decision on 13 December 2026. Keep the core and recipes portable; plan no Windows work until this is revisited.
+
 The C++ core and JSON recipes are designed for portability; SwiftUI is a Mac shell. A Windows release requires a separate desktop UI, media/codec service, secure credential store, packaging, GPU backend and host test matrix. SQLite data and content-addressed assets can be portable, but macOS bookmarks are not. Project bundles resolve portable media references and request relinking on another OS.
 
 Resolve integration initially uses rendered media/LUT exchange and later OFX. Additional editors should use their documented effect APIs or validated interchange formats. Do not promise native editable colour-node conversion merely because an editor can load a LUT or render an OFX effect. Match the shared renderer first; add host-native parameter mapping only for a tested representable subset.
