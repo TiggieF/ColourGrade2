@@ -32,7 +32,7 @@ The full Xcode app is required to build ThemeGrade. The Command Line Tools alone
 
 ## Branches and local checkouts
 
-`main` is the published branch. Day-to-day development happens on `p0-p4` in the `.worktrees/colourGrade-p0-p4` worktree, where the build environment and retained evidence live. Fast-forward `main` from `p0-p4` before pushing. Earlier lines of work are kept as `archive/*` tags.
+`main` is the published branch. Current development is on `next-stages` in the primary checkout. Fast-forward `main` from it before pushing. Earlier lines of work are kept as `archive/*` tags. The `p0-p4` branch is kept, but its `.worktrees/colourGrade-p0-p4` worktree was removed on 13 December 2026. [Development evidence](development-evidence.md) says where its records went.
 
 ## Development and public builds
 

@@ -34,7 +34,7 @@ PYTHONPATH=services/analysis .build/venv/bin/python -m unittest discover -s serv
 .build/venv/bin/python tools/p0-reference-fixtures.py --out .build/evidence/catalogue-replay
 ```
 
-Original logs and `catalogue-c478299/report.json` are in `.worktrees/colourGrade-p0-p4/.build/evidence/archived-worktrees/p0-colour-durability/`, copied from the retired colour/durability worktree. The archived migration report is in the integration worktree under `.build/evidence/p4-schema3-verified/migration.vYXVqv/`.
+Original logs and `catalogue-c478299/report.json` were in `.worktrees/colourGrade-p0-p4/.build/evidence/archived-worktrees/p0-colour-durability/`, copied from the retired colour/durability worktree. The archived migration report was in the integration worktree under `.build/evidence/p4-schema3-verified/migration.vYXVqv/`. The integration worktree was removed on 13 December 2026. Both sets of records are in the evidence archive described in [development evidence](development-evidence.md), under the same `.build/` paths.
 
 | Input or result | SHA-256 |
 |---|---|

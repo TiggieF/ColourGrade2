@@ -16,7 +16,7 @@ The [Stages 13–15 checks](development-evidence.md#calibration-stages-13-to-15)
 
 ## Evidence register
 
-The raw paths are relative to the primary integration checkout `.worktrees/colourGrade-p0-p4` or the original `p0-p2` checkout at the project root. These logs are local build outputs. The linked reports are tracked.
+The raw paths are relative to the primary integration checkout `.worktrees/colourGrade-p0-p4` or the original `p0-p2` checkout at the project root. These logs are local build outputs. The linked reports are tracked. The integration checkout was removed on 13 December 2026. Its logs are in the evidence archive described in [development evidence](development-evidence.md), under the same `.build/` paths.
 
 | Ref | Observed result and raw record |
 |---|---|

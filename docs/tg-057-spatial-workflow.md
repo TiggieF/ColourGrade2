@@ -6,6 +6,8 @@ The packaged command creates a disposable library from the supplied fixture and 
 
 Each recipe has a first export and two warmed repeats in the same process. Timings include freezing, staging, AVFoundation decode, grade, pack, encode, output validation and publication. The separate reopened-output verification and its pixel probes are outside export timing. The separate concurrency case verifies all six playback assignments and the reopened six-frame master. Cancellation uses the native cancel command after the graded sample is packed, records acknowledgement and settlement before checking that neither staging nor destination was left behind.
 
+Paths marked integration were in the `.worktrees/colourGrade-p0-p4` worktree, which was removed on 13 December 2026. Their text records are in the evidence archive described in [development evidence](development-evidence.md), under the same `.build/` paths.
+
 ## Reproduce
 
 Use the existing `NeutralSDR1600.mp4` from the previous appearance-lock check, or reconstruct the same decoded fixture with Python and FFmpeg. The container and source hash can vary with encoder versions.
