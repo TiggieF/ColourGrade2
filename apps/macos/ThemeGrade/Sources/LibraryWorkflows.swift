@@ -33,7 +33,11 @@ extension Studio {
                 let imported = try $0.importBundle(from: url)
                 refreshLibrary()
                 if let id = imported.projectID { selectProject(id) }
-                status = imported.linkedAssetIDs.isEmpty ? "Bundle restored." : "Bundle restored. Locate the linked originals."
+                if imported.projectID == nil {
+                    status = "Theme imported. Choose it under Themes to use it."
+                } else {
+                    status = imported.linkedAssetIDs.isEmpty ? "Bundle restored." : "Bundle restored. Locate the linked originals."
+                }
             }
         }
     }
