@@ -30,9 +30,14 @@ extension Studio {
         panel.chooseWorkspaceURL { [weak self] url in
             guard let self else { return }
             let known = Set(projects.map(\.id))
-            perform {
+            perform { coordinator in
                 let imported: PortableBundleResult
-                do { imported = try $0.importBundle(from: url) } catch { throw Self.bundleOpenIssue(error) }
+                do { imported = try coordinator.importBundle(from: url) } catch {
+                    let removed = Self.bundleProjectID(at: url).flatMap { id in
+                        (try? coordinator.removedProjects())?.first { $0.id == id }
+                    }
+                    throw Self.bundleOpenIssue(error, removedName: removed?.name)
+                }
                 refreshLibrary()
                 if let id = imported.projectID { selectProject(id) }
                 status = Self.bundleOpenStatus(imported, alreadyHere: imported.projectID.map(known.contains) ?? false)
@@ -47,9 +52,11 @@ extension Studio {
     }
 
     /// A bundle whose records differ from the same project already here is refused as a whole.
-    nonisolated static func bundleOpenIssue(_ error: Error) -> Error {
+    /// That includes a project removed from this library, which keeps its records but isn't listed.
+    nonisolated static func bundleOpenIssue(_ error: Error, removedName: String? = nil) -> Error {
         switch error {
         case let PersistenceError.conflict(reason) where reason.hasPrefix("BUNDLE_ID_COLLISION"):
+            if let removedName { return BundleOpenIssue.removedHere(removedName) }
             return BundleOpenIssue.differentVersionHere
         case let PersistenceError.invalid(reason) where reason.hasSuffix("."):
             return error
@@ -61,14 +68,27 @@ extension Studio {
     }
 }
 
+/// The project a bundle holds, read from its manifest without importing anything.
+extension Studio {
+    nonisolated static func bundleProjectID(at url: URL) -> UUID? {
+        guard let data = try? Data(contentsOf: url.appending(path: "manifest.json")),
+              let manifest = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let id = manifest["project_id"] as? String else { return nil }
+        return UUID(uuidString: id)
+    }
+}
+
 enum BundleOpenIssue: LocalizedError {
     case differentVersionHere
+    case removedHere(String)
     case failedChecks(String)
 
     var errorDescription: String? {
         switch self {
         case .differentVersionHere:
             "A different version of this project is already in this library, so the bundle wasn’t opened. Your project is unchanged."
+        case let .removedHere(name):
+            "“\(name)” was removed from this library, and a removed project can’t be opened here again. Nothing changed."
         case let .failedChecks(detail):
             "Nothing was opened. The project file didn’t pass ThemeGrade’s checks: it may be damaged, changed since it was saved, or need a newer ThemeGrade.\n\n\(detail)"
         }

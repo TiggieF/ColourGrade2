@@ -93,6 +93,18 @@ struct LibraryCopyTests {
         }
         #expect(try state.project(id: project.id).revision == revision)
 
+        #expect(Studio.bundleProjectID(at: bundle) == project.id)
+        let current = try state.project(id: project.id)
+        _ = try state.removeProject(projectID: project.id, expectedRevision: current.revision)
+        do {
+            _ = try state.importBundle(from: bundle)
+            Issue.record("A bundle of a removed project must be refused")
+        } catch {
+            let removed = try state.removedProjects().first { $0.id == Studio.bundleProjectID(at: bundle) }
+            let shown = Studio.bundleOpenIssue(error, removedName: removed?.name)
+            #expect(shown.localizedDescription.hasPrefix("“Bundled” was removed from this library"))
+        }
+
         let plain = PersistenceError.invalid("Choose a .themegrade file on this Mac.")
         #expect(Studio.bundleOpenIssue(plain).localizedDescription == "Choose a .themegrade file on this Mac.")
         let damaged = Studio.bundleOpenIssue(PersistenceError.corrupt("Bundle manifest or entity checksum mismatch"))
