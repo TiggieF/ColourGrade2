@@ -397,6 +397,7 @@ struct VideoWorkspace: View {
     @ViewBuilder private var shotControls: some View {
         @Bindable var video = model
         DeskHeader("Shots and range", "film")
+        DeskHint("Detect Shots finds the cuts in this clip; Add Cut Here marks one by hand. Set In and Set Out choose the frames a This Shot change covers.")
         HStack {
             Button("Detect Shots") { video.analyze() }
                 .disabled(!video.canUseSource || video.operation != nil || video.reducesPreviewForMemoryPressure)
@@ -410,7 +411,9 @@ struct VideoWorkspace: View {
         if video.frameCount > 0 {
             Text("Frames \(video.rangeStart + 1)–\(video.rangeEnd ?? video.frameCount)").font(Desk.mono)
         }
-        Button("Add Another Occurrence") { video.duplicateOccurrence() }.disabled(video.operation != nil)
+        Button("Use This Clip Again") { video.duplicateOccurrence() }.disabled(video.operation != nil)
+            .help("Add this clip to the project a second time")
+        DeskHint("Adds the same clip to the project again, so it can have a second grade. The file isn’t copied.")
         Divider()
         DeskHeader("Export options", "square.and.arrow.up")
         if video.source?.audio == nil {
