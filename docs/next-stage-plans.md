@@ -60,6 +60,13 @@ States follow the project convention: not started → implementing → validatin
   * The batch export sheet shows the folder with `~` for the home folder.
   * A restored photo change is announced in a strip along the bottom of the window, instead of a floating note over the colour strip.
   * The Guide explains **Unsaved changes** and **Moved or changed originals**.
+  * The Teach This Theme confirmation, hints and Guide say that teaching also approves the version. Persistence has always run approval as its first step, so the History panel showed **Approved** afterwards without warning.
+  * **Keep Current** and discarding restored or unsaved changes now update the status bar instead of leaving an old message.
+  * The Shots panel explains its buttons. **Add Another Occurrence** is now **Use This Clip Again**, with a note that the file isn't copied.
+  * The video footer shows clipping counts only with **Show technical details** on, as photos already did, and says "variable frame rate" instead of "VFR".
+  * Clicking a folded section's label (**Other ways to match**, **More options**, **Tone Curve** and others) opens it. Before, only the small arrow did.
+  * Saving a project bundle says whether original files are copied in. Opening a bundle of a project that is already here says nothing changed. An older copy of a changed project is refused with a plain message instead of `BUNDLE_ID_COLLISION`.
+  * Stale-context and repeated-action errors explain what happened instead of showing `E_STALE_CONTEXT` or a revision number alone.
 
 **Added: wider photo import.**
 

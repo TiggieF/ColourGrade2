@@ -13,15 +13,26 @@ public enum PersistenceError: Error, LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case let .invalid(reason): "Invalid request: \(reason)"
-        case let .missing(reason): "Missing data: \(reason)"
+        // Reasons written as whole sentences are meant for people and read better without a prefix.
+        case let .invalid(reason): Self.sentence(reason) ? reason : "Invalid request: \(reason)"
+        case let .missing(reason): Self.sentence(reason) ? reason : "Missing data: \(reason)"
         case let .corrupt(reason): "Integrity check failed: \(reason)"
-        case let .conflict(reason): "The request conflicts with saved data: \(reason)"
-        case let .stale(expected, actual): "This request is for revision \(expected), but the project is at revision \(actual)."
+        case .conflict("E_STALE_CONTEXT"):
+            "The photo, video or project changed while this was being prepared, so it wasn’t applied. Try again."
+        case .conflict("IDEMPOTENCY_MISMATCH"):
+            "This action was already started with different details, so it wasn’t repeated. Try again."
+        case let .conflict(reason): Self.sentence(reason) ? reason : "The request conflicts with saved data: \(reason)"
+        case let .stale(expected, actual):
+            "The project changed while this was running (revision \(expected) → \(actual)), so nothing was saved. Try again."
         case let .database(reason): "Database error: \(reason)"
         case let .version(version): "Database version \(version) requires a compatible app. This database was left unchanged."
         case .diskFull: "There is insufficient disk space."
         }
+    }
+
+    private static func sentence(_ reason: String) -> Bool {
+        guard let first = reason.first, first.isUppercase else { return false }
+        return reason.hasSuffix(".") || reason.hasSuffix("…") || reason.hasSuffix("?")
     }
 }
 

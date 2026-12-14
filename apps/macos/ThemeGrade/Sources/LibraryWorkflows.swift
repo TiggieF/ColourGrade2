@@ -48,14 +48,28 @@ extension Studio {
 
     /// A bundle whose records differ from the same project already here is refused as a whole.
     nonisolated static func bundleOpenIssue(_ error: Error) -> Error {
-        guard case let PersistenceError.conflict(reason) = error, reason.hasPrefix("BUNDLE_ID_COLLISION") else { return error }
-        return BundleOpenIssue()
+        switch error {
+        case let PersistenceError.conflict(reason) where reason.hasPrefix("BUNDLE_ID_COLLISION"):
+            return BundleOpenIssue.differentVersionHere
+        case PersistenceError.corrupt, PersistenceError.invalid:
+            return BundleOpenIssue.failedChecks(error.localizedDescription)
+        default:
+            return error
+        }
     }
 }
 
-struct BundleOpenIssue: LocalizedError {
+enum BundleOpenIssue: LocalizedError {
+    case differentVersionHere
+    case failedChecks(String)
+
     var errorDescription: String? {
-        "A different version of this project is already in this library, so the bundle wasn’t opened. Your project is unchanged."
+        switch self {
+        case .differentVersionHere:
+            "A different version of this project is already in this library, so the bundle wasn’t opened. Your project is unchanged."
+        case let .failedChecks(detail):
+            "Nothing was opened. The project file didn’t pass ThemeGrade’s checks: it may be damaged, changed since it was saved, or need a newer ThemeGrade.\n\n\(detail)"
+        }
     }
 }
 

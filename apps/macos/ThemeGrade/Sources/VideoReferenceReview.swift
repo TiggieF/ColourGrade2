@@ -149,6 +149,6 @@ extension VideoStudio {
         clip = studio.clip
         recipe = studio.recipe
         seek(sample)
-        status = "Applied the scoped reference match"
+        status = "Applied the reference match"
     }
 }

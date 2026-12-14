@@ -224,8 +224,8 @@ extension Studio {
             cancelDraft()
         }
         if selection.pair != nil { status = "Comparison ready" }
-        else if selection.visibleGradeIDs.isEmpty { status = "No eligible comparison candidates" }
-        else { status = "Candidate preview ready" }
+        else if selection.visibleGradeIDs.isEmpty { status = "No other treatments to compare yet" }
+        else { status = "Preview ready. Use This keeps it; Keep Current goes back." }
     }
 
     func showComparisonCandidate(_ id: UUID) {
@@ -271,7 +271,7 @@ extension Studio {
             _ = try state.applyCandidate(projectID: project.id, expectedRevision: project.revision,
                 clipID: request.binding.clipID, baseGradeID: request.binding.workingGradeID, gradeID: item.gradeID)
             try refreshProject()
-            status = "Candidate applied"
+            status = "Applied the version you chose"
         }
     }
 

@@ -87,10 +87,14 @@ struct LibraryCopyTests {
             Issue.record("An older copy of a project that is already here must be refused")
         } catch {
             let shown = Studio.bundleOpenIssue(error)
-            #expect(shown is BundleOpenIssue)
+            #expect((shown as? BundleOpenIssue).map { if case .differentVersionHere = $0 { true } else { false } } == true)
             #expect(shown.localizedDescription.contains("already in this library"))
             #expect(!shown.localizedDescription.contains("BUNDLE_ID_COLLISION"))
         }
         #expect(try state.project(id: project.id).revision == revision)
+
+        let damaged = Studio.bundleOpenIssue(PersistenceError.corrupt("Bundle manifest or entity checksum mismatch"))
+        #expect(damaged.localizedDescription.hasPrefix("Nothing was opened."))
+        #expect(Studio.bundleOpenIssue(PersistenceError.diskFull).localizedDescription == PersistenceError.diskFull.localizedDescription)
     }
 }
