@@ -35,10 +35,12 @@ States follow the project convention: not started → implementing → validatin
 
 **Current state, 13 December 2026.**
 
-* **N1 and N2: implementing,** each on its own branch.
+* **N1: complete.** N1-T01–T04 pass: no mode names in the public binary, all 20 former flags exit with status 64, development smoke checks pass, and the release build has 0 warnings. Merged into `next-stages`.
+* **N2: validating.** Merged into `next-stages`. Native tests cover N2-T02–T05. N2-T01 still needs a person to set +1 EV in the running app before `kill -9`.
 * **N3, N4 and N5: validating.** The changes are in place. Native tests pass, apart from a timing flake in two video-mask tests that only fails under heavy parallel load. An on-screen walkthrough of the sample (import, match, Use This, Adjust, History, Settings, Guide and the menu commands) found no blocking issues.
 * **Checks that need people:** N3-T01 and N4-T05 are timed sessions with new users, and N5-T04 is a VoiceOver pass. They stay open until those sessions run.
-* **N6–N9: not started.**
+* **N6, N7 and N8: implementing,** each on its own branch.
+* **N9: not started.**
 
 **Added: wider photo import.**
 
