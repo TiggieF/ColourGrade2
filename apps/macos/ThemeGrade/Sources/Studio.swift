@@ -729,6 +729,8 @@ final class Studio {
     }
 
     func cancelAnalysis() {
+        // A running photo batch also counts as busy; its Cancel stops after the current photo.
+        if let photoBatch, photoBatch.isRunning { photoBatch.cancel(); return }
         guard let analysis else { return }
         _ = try? coordinator?.cancelJob(analysis.ticket)
         analysis.task.cancel()

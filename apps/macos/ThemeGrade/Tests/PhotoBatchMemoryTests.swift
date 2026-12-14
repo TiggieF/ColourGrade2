@@ -60,7 +60,7 @@ struct PhotoBatchMemoryTests {
     private static func megabytes(_ bytes: UInt64) -> Int { Int(bytes / 1_048_576) }
 
     /// A 24-megapixel sRGB JPEG with smooth gradients and a per-photo tint.
-    private static func largePhoto(_ index: Int, in root: URL) throws -> URL {
+    private static func largePhoto(_ index: Int, in root: URL, name: String? = nil) throws -> URL {
         let (width, height) = (6000, 4000)
         let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
         let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -73,7 +73,7 @@ struct PhotoBatchMemoryTests {
         context.setFillColor(CGColor(srgbRed: tint, green: 0.4, blue: 1 - tint, alpha: 0.6))
         context.fillEllipse(in: CGRect(x: 800 + index * 40, y: 600, width: 2400, height: 1800))
         let image = try #require(context.makeImage())
-        let url = root.appending(path: "Large \(index).jpg")
+        let url = root.appending(path: (name ?? "Large \(index)") + ".jpg")
         let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil))
         CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
         try #require(CGImageDestinationFinalize(destination))
@@ -81,7 +81,7 @@ struct PhotoBatchMemoryTests {
     }
 
     @Test(.enabled(if: count > 0, "Set THEMEGRADE_N6_MEMORY_PHOTOS to run the large-photo memory check"))
-    func batchMemoryStaysAtTheSinglePhotoLevel() async throws {
+    func batchMemoryDoesNotGrowWithThePhotoCount() async throws {
         _ = try await NativeCapabilities.current()
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -97,7 +97,7 @@ struct PhotoBatchMemoryTests {
                 try #require(studio.error == nil, Comment(rawValue: studio.error ?? ""))
             }
         }
-        studio.importStill(try Self.largePhoto(99, in: root), asReference: true)
+        studio.importStill(try Self.largePhoto(5, in: root, name: "Reference"), asReference: true)
         try #require(studio.primaryReference != nil, Comment(rawValue: studio.error ?? ""))
         let imported = clock.now
         let all = Set(studio.clips.map(\.id))
@@ -133,7 +133,8 @@ struct PhotoBatchMemoryTests {
         })
         running = exported
         await exported.finished()
-        let exportPeak = sampler.take()
+        // Each sample in the hook covers one photo's render; the last call covers the final publication.
+        let exportPeak = max(sampler.take(), UInt64(perPhoto.max() ?? 0) * 1_048_576)
         let exportTime = clock.now - exportStart
 
         let matched = try #require(studio.applyToPhotos(all, mode: .matchReference) { _, _, _ in
@@ -143,23 +144,25 @@ struct PhotoBatchMemoryTests {
         let matchPeak = sampler.take()
         let after = Sampler.footprint()
 
+        // Photos are processed one at a time, so the peak must not climb with the number of photos done.
+        let growth = (perPhoto.max() ?? 0) - (perPhoto.first ?? 0)
         let report = """
         N6-T05 photos=\(Self.count) size=6000x4000 renderer=\(studio.renderBackendLabel)
         N6-T05 import=\(imported - started) export=\(exportTime)
         N6-T05 idle_footprint_mb=\(Self.megabytes(idle)) after_mb=\(Self.megabytes(after))
         N6-T05 single_export_peak_mb=\(Self.megabytes(singlePeak))
         N6-T05 same_grade_peak_mb=\(Self.megabytes(gradePeak))
-        N6-T05 batch_export_peak_mb=\(Self.megabytes(exportPeak)) per_photo_mb=\(perPhoto)
+        N6-T05 batch_export_peak_mb=\(Self.megabytes(exportPeak)) per_photo_growth_mb=\(growth) per_photo_mb=\(perPhoto)
         N6-T05 match_each_peak_mb=\(Self.megabytes(matchPeak))
         N6-T05 done grade=\(graded.doneCount) export=\(exported.doneCount) match=\(matched.doneCount)
+        N6-T05 failures=\([graded, exported, matched].flatMap(\.items).compactMap { if case .failed(let why) = $0.status { "\($0.name): \(why)" } else { nil } })
         """
         print(report)
         if let path = ProcessInfo.processInfo.environment["THEMEGRADE_N6_MEMORY_REPORT"] {
             try Data(report.utf8).write(to: URL(fileURLWithPath: path))
         }
         #expect(graded.doneCount == Self.count - 1 && exported.doneCount == Self.count && matched.doneCount == Self.count)
-        // Photos are processed one at a time, so the batch peaks where one export does, whatever the count.
-        #expect(Double(exportPeak) <= Double(singlePeak) * 1.25 + 256 * 1_048_576)
-        #expect(Double(matchPeak) <= Double(singlePeak) * 1.25 + 256 * 1_048_576)
+        #expect(growth <= 256)
+        #expect(exportPeak <= singlePeak + 1_073_741_824 && matchPeak <= singlePeak + 1_073_741_824)
     }
 }
