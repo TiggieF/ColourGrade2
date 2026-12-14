@@ -262,6 +262,8 @@ struct BrowserRow: View {
     let selected: Bool
     var detail: String?
     var thumbnail: CGImage?
+    /// File names keep their extension; project and theme names read from the start.
+    var truncation: Text.TruncationMode = .middle
     let action: () -> Void
 
     var body: some View {
@@ -277,7 +279,7 @@ struct BrowserRow: View {
                         .background(detail == nil ? Color.clear : Desk.raised, in: RoundedRectangle(cornerRadius: 4))
                 }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                    Text(title).font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(truncation)
                     if let detail { Text(detail).font(.caption).foregroundStyle(Desk.muted).lineLimit(1) }
                 }
                 Spacer(minLength: 0)

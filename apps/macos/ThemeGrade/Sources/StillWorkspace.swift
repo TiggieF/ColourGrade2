@@ -386,7 +386,8 @@ struct StillWorkspace: View {
                     HStack {
                         Button("Preview") { studio.viewerMode = .result; studio.previewVersion(grade.id) }
                         Button("Use") { studio.applyVersion(grade.id) }
-                            .help("Make this version current")
+                            .disabled(grade.id == studio.clip?.workingGradeID)
+                            .help(grade.id == studio.clip?.workingGradeID ? "This version is already current" : "Make this version current")
                     }
                     Divider()
                 }

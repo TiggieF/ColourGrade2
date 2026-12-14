@@ -24,6 +24,11 @@ public struct KeychainCloudCredentials: CloudCredentialStore {
         return secret
     }
 
+    /// Whether a key is stored, without reading the key itself.
+    public func hasCredential(configurationID: UUID) -> Bool {
+        SecItemCopyMatching(selector(configurationID) as CFDictionary, nil) == errSecSuccess
+    }
+
     public func setCredential(_ secret: String, configurationID: UUID) throws {
         guard Self.isCredentialValue(secret) else { throw CloudPlannerError.authentication }
         let bytes = Data(secret.utf8)

@@ -36,6 +36,7 @@ final class CloudSettingsModel {
     private(set) var checking = false
     private(set) var status = ""
     private(set) var issue: String?
+    private(set) var keyStored = false
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -43,6 +44,7 @@ final class CloudSettingsModel {
             .flatMap { try? UUIDv7.parse($0) } ?? UUIDv7.make()
         defaults.set(configurationID.uuidString.lowercased(), forKey: Preference.configurationID)
         allowedProjects = Set((defaults.stringArray(forKey: Preference.projects) ?? []).compactMap { try? UUIDv7.parse($0) })
+        keyStored = credentials.hasCredential(configurationID: configurationID)
         if let model = defaults.string(forKey: Preference.model) {
             configuration = try? CloudPlannerConfiguration(
                 configurationID: configurationID, modelID: model,
@@ -110,6 +112,7 @@ final class CloudSettingsModel {
         do {
             try credentials.setCredential(key.trimmingCharacters(in: .whitespacesAndNewlines), configurationID: configurationID)
             invalidateCapability()
+            keyStored = true
             issue = nil
             status = "Provider key saved in macOS Keychain."
             return true
@@ -123,6 +126,7 @@ final class CloudSettingsModel {
         do {
             try credentials.removeCredential(configurationID: configurationID)
             invalidateCapability()
+            keyStored = false
             issue = nil
             status = "Provider credential removed. Manual grading remains available."
         } catch { issue = error.localizedDescription }
@@ -239,12 +243,13 @@ struct CloudSettings: View {
             TextField("API version", text: $apiVersion)
             Stepper("Timeout: \(timeout) seconds", value: $timeout, in: 1...60)
             Stepper("Output budget: \(tokens) tokens", value: $tokens, in: 256...4096, step: 256)
-            SecureField("Provider key", text: $key)
+            SecureField("Provider key", text: $key, prompt: Text(model.keyStored ? "Stored in Keychain" : "Paste a key"))
                 .textFieldStyle(.roundedBorder)
             HStack {
                 Button("Store Key") { if model.saveCredential(key) { key = "" } }
                     .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button("Remove Key") { model.removeCredential(); key = "" }
+                    .disabled(!model.keyStored)
                 Spacer()
                 Button("Save") { _ = save() }
                 Button("Check Model") { if save() { model.check() } }

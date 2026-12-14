@@ -53,6 +53,13 @@ States follow the project convention: not started → implementing → validatin
 * **The sample is copied into the library.** It used to be linked to the file inside the app, so replacing the app (every update) made the sample project ask for a relink.
 * **The missing-original message is plain.** It names the photo and points to **Locate Original…**, without mentioning SHA-256.
 * **The viewer picker always uses the Desk accent.** **Reference** and **Side by Side** used to appear in the system accent colour.
+* **Smaller fixes from the same walkthrough:**
+  * Project and theme names in the sidebar now cut at the end ("Sample — match a…").
+  * **Use** is off for the version that is already current.
+  * Settings shows whether a provider key is stored, and **Remove Key** is off when none is.
+  * The batch export sheet shows the folder with `~` for the home folder.
+  * A restored photo change is announced in a strip along the bottom of the window, instead of a floating note over the colour strip.
+  * The Guide explains **Unsaved changes** and **Moved or changed originals**.
 
 **Added: wider photo import.**
 

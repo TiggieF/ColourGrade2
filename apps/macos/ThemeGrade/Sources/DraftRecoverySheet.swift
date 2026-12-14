@@ -15,8 +15,9 @@ private struct DraftRecoveryHook: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .overlay(alignment: .bottom) {
-                if let recovery { DraftRecoveryBanner(recovery: recovery, studio: studio).padding(.bottom, 40) }
+            // A strip along the bottom edge rather than a floating note, so it never covers the colour strip.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let recovery { DraftRecoveryBanner(recovery: recovery, studio: studio) }
             }
             .sheet(isPresented: Binding(get: { recovery?.presentingOffers == true },
                                         set: { if !$0 { recovery?.decideLater() } })) {
@@ -114,7 +115,10 @@ private struct DraftRecoveryBanner: View {
             }
         } else if recovery.showsRestoredStillActions {
             note("Restored changes are not saved yet.", symbol: "clock.arrow.circlepath") {
-                Button("Discard") { studio.cancelDraft() }.buttonStyle(DeskButton())
+                Button("Discard") {
+                    studio.cancelDraft()
+                    studio.status = "Discarded the restored changes."
+                }.buttonStyle(DeskButton())
                 Button("Save") { studio.commitDraft(label: "Restored adjustment") }.buttonStyle(DeskButton(primary: true))
             }
         }
@@ -122,15 +126,18 @@ private struct DraftRecoveryBanner: View {
 
     private func note(_ text: String, symbol: String,
                       @ViewBuilder actions: () -> some View = { EmptyView() }) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: symbol).foregroundStyle(Desk.accent)
-            Text(text).font(.caption).lineLimit(2)
-            actions()
+        VStack(spacing: 0) {
+            Divider()
+            HStack(spacing: 10) {
+                Label { Text(text).font(.callout).lineLimit(2) } icon: {
+                    Image(systemName: symbol).foregroundStyle(Desk.accent)
+                }
+                Spacer(minLength: 12)
+                actions()
+            }
+            .padding(.horizontal, 16).padding(.vertical, 9)
         }
-        .padding(.horizontal, 14).padding(.vertical, 8)
-        .background(Desk.panel, in: RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Desk.rule))
-        .frame(maxWidth: 620)
+        .background(Desk.panel)
         .preferredColorScheme(.dark)
     }
 }

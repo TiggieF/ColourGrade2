@@ -114,7 +114,9 @@ enum GuideContent {
             .init(heading: "Teach This Theme",
                   text: "Teach This Theme adds the photo and its result to the current theme as an example for future matches. ThemeGrade only learns when you choose this."),
             .init(heading: "Export",
-                  text: "Export writes a file from the current version. It doesn't approve the grade or teach the theme.")
+                  text: "Export writes a file from the current version. It doesn't approve the grade or teach the theme."),
+            .init(heading: "Unsaved changes",
+                  text: "If ThemeGrade closes before you save a change, the next launch offers it back. Restore puts the change back on the photo or clip, still unsaved. Decide Later keeps it for the next launch, and Discard deletes it.")
         ]
         case .themes: [
             .init(heading: "What a theme is",
@@ -150,7 +152,9 @@ enum GuideContent {
             .init(heading: "Save a bundle",
                   text: "File → Save Project Bundle. Linked Originals makes a smaller bundle; the other Mac needs its own copy of the original files. Include Original Sources copies them in."),
             .init(heading: "Open a bundle",
-                  text: "File → Open ThemeGrade Bundle opens a bundle as a project on this Mac.")
+                  text: "File → Open ThemeGrade Bundle opens a bundle as a project on this Mac."),
+            .init(heading: "Moved or changed originals",
+                  text: "ThemeGrade links to photos and videos where they are. If one is moved, renamed or edited elsewhere, the viewer says it can't find the original. Choose Locate Original… and pick the same file. The sample is copied into the library, so it always opens.")
         ]
         case .experimental: [
             .init(heading: "Turning them on",

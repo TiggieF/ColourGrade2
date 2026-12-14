@@ -254,8 +254,10 @@ struct PhotoBatchExportSheet: View {
                 GridRow {
                     DeskCaption("Folder")
                     HStack {
-                        Text(folder?.path ?? "No folder chosen").lineLimit(1).truncationMode(.middle)
+                        Text(folder.map { ($0.path as NSString).abbreviatingWithTildeInPath } ?? "No folder chosen")
+                            .lineLimit(1).truncationMode(.middle)
                             .foregroundStyle(folder == nil ? Desk.muted : .primary)
+                            .help(folder?.path ?? "")
                         Spacer(minLength: 6)
                         Button("Choose…") { chooseFolder() }.buttonStyle(DeskButton())
                     }

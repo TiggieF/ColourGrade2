@@ -129,7 +129,10 @@ struct Workspace: View {
         .onChange(of: studio.clip?.workingGradeID) { video.synchronizeGrade() }
         .onDisappear { video.close() }
         .onExitCommand {
-            if !showsVideo { studio.cancelDraft() }
+            guard !showsVideo else { return }
+            let hadDraft = studio.draft != nil
+            studio.cancelDraft()
+            if hadDraft { studio.status = "Discarded unsaved changes." }
         }
     }
 
@@ -338,7 +341,7 @@ struct Workspace: View {
         ForEach(projects, id: \.id) { item in
             HStack(spacing: 4) {
                 BrowserRow(title: item.name, symbol: "folder", selected: studio.project?.id == item.id,
-                           detail: video.hasDraft(in: item.id) ? "Unsaved video adjustments" : nil) {
+                           detail: video.hasDraft(in: item.id) ? "Unsaved video adjustments" : nil, truncation: .tail) {
                     studio.selectProject(item.id)
                 }
                 ProjectRemovalButton(studio: studio, project: item,
@@ -407,7 +410,7 @@ struct Workspace: View {
             HStack {
                 BrowserRow(title: item.name, symbol: item.archived ? "archivebox" : "swatchpalette",
                            selected: item.id == studio.currentTheme?.id,
-                           detail: item.id == studio.currentTheme?.id ? "Current theme" : nil) { studio.pinTheme(item.id) }
+                           detail: item.id == studio.currentTheme?.id ? "Current theme" : nil, truncation: .tail) { studio.pinTheme(item.id) }
                     .disabled(item.archived || studio.project == nil)
                 Menu {
                     Button("Show Versions and Examples…") { inspectedTheme = item }
