@@ -17,7 +17,9 @@ struct DraftRecoveryTests {
         return url
     }
 
-    private func photo(in root: URL) throws -> URL {
+    /// Still imports need the local media capability check, which another test may not have finished yet.
+    private func photo(in root: URL) async throws -> URL {
+        _ = try await NativeCapabilities.current()
         let url = root.appending(path: "Source.png")
         var pixels = [Float]()
         for i in 0..<(32 * 32) { pixels += [0.6, Float(i % 32) / 32, 0.4, 1] }
@@ -64,8 +66,8 @@ struct DraftRecoveryTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = root.appending(path: "Library")
         let (studio, video, _) = launch(library)
-        studio.importStill(try photo(in: root))
-        let clip = try #require(studio.clip)
+        studio.importStill(try await photo(in: root))
+        let clip = try #require(studio.clip, "Import failed: \(studio.error ?? "no error")")
         // A keyboard change or an unreleased drag leaves a draft until Save Grade.
         studio.edit { $0.exposureEV = 1; $0.saturation = 0.1 + 0.2 }
         endSession(studio, video)
@@ -104,7 +106,8 @@ struct DraftRecoveryTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = root.appending(path: "Library")
         let (studio, video, _) = launch(library)
-        studio.importStill(try photo(in: root))
+        studio.importStill(try await photo(in: root))
+        try #require(studio.clip != nil, "Import failed: \(studio.error ?? "no error")")
         studio.edit { $0.exposureEV = 1 }
         endSession(studio, video)
 
@@ -204,7 +207,8 @@ struct DraftRecoveryTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = root.appending(path: "Library")
         let (studio, _, recovery) = launch(library)
-        studio.importStill(try photo(in: root))
+        studio.importStill(try await photo(in: root))
+        try #require(studio.clip != nil, "Import failed: \(studio.error ?? "no error")")
         let folder = library.appending(path: DraftJournal.folderName)
         try #require(chmod(folder.path, 0o500) == 0)
         defer { _ = chmod(folder.path, 0o700) }
