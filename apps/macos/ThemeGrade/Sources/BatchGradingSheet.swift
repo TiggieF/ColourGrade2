@@ -1,0 +1,452 @@
+import AppKit
+import SwiftUI
+import ThemeGradeMedia
+import ThemeGradePersistence
+
+/// Media marked in the library with ⌘-click and ⇧-click, and the batch sheet being set up (N6).
+/// The open photo or clip always counts as selected; a plain click opens one item and clears the rest.
+@MainActor @Observable
+final class MediaSelection {
+    enum Sheet { case apply, export }
+
+    /// Items marked besides the open one.
+    var marked: Set<UUID> = []
+    var anchor: UUID?
+    var sheet: Sheet?
+
+    /// The open item and every marked item, in media order.
+    func selected(in studio: Studio) -> [ClipRecord] {
+        studio.clips.filter { $0.id == studio.clip?.id || marked.contains($0.id) }
+    }
+
+    func ids(in studio: Studio) -> Set<UUID> { Set(selected(in: studio).map(\.id)) }
+
+    func photos(in studio: Studio) -> [ClipRecord] {
+        selected(in: studio).filter { studio.mediaLibrary[$0.sourceAssetID]?.mediaKind == .still }
+    }
+
+    /// Several items are selected and at least one of them is a photo.
+    func allowsBatch(in studio: Studio) -> Bool {
+        selected(in: studio).count > 1 && !photos(in: studio).isEmpty && studio.photoBatch?.isRunning != true
+    }
+
+    /// ⌘-click adds or removes an item, ⇧-click selects a run of items, a plain click opens one.
+    func click(_ id: UUID, in studio: Studio, order: [UUID], modifiers: NSEvent.ModifierFlags = NSEvent.modifierFlags) {
+        if modifiers.contains(.command) {
+            toggle(id, in: studio)
+        } else if modifiers.contains(.shift), let start = anchor ?? studio.clip?.id,
+                  let from = order.firstIndex(of: start), let to = order.firstIndex(of: id) {
+            marked = Set(order[min(from, to)...max(from, to)])
+        } else {
+            marked = []
+            anchor = id
+            studio.selectClip(id)
+        }
+    }
+
+    func toggle(_ id: UUID, in studio: Studio) {
+        anchor = id
+        guard id != studio.clip?.id else { return }
+        if marked.contains(id) { marked.remove(id) } else { marked.insert(id) }
+    }
+
+    func clear() {
+        marked = []
+        anchor = nil
+    }
+}
+
+extension View {
+    /// Presents the batch sheets for the selected photos.
+    func photoBatches(studio: Studio) -> some View { modifier(PhotoBatchHost(studio: studio)) }
+
+    /// Shows that a library row is part of the selection without being the open item.
+    func mediaMark(_ marked: Bool, name: String, toggle: @escaping () -> Void) -> some View {
+        background(marked ? Desk.accent.opacity(0.05) : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .overlay {
+                if marked { RoundedRectangle(cornerRadius: 6).stroke(Desk.accent.opacity(0.4), lineWidth: 1) }
+            }
+            .accessibilityAddTraits(marked ? .isSelected : [])
+            .accessibilityAction(named: Text(marked ? "Remove \(name) from selection" : "Add \(name) to selection"), toggle)
+    }
+}
+
+private struct PhotoBatchHost: ViewModifier {
+    let studio: Studio
+    @Environment(WorkspaceUI.self) private var ui
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: Binding(get: { ui.media.sheet != nil || studio.photoBatch != nil },
+                                        set: { if !$0 { close() } })) {
+                Group {
+                    if let batch = studio.photoBatch {
+                        PhotoBatchProgressSheet(batch: batch, close: close)
+                    } else if ui.media.sheet == .export {
+                        PhotoBatchExportSheet(studio: studio, media: ui.media, capabilities: ui.capabilities)
+                    } else {
+                        PhotoBatchApplySheet(studio: studio, media: ui.media)
+                    }
+                }
+                .interactiveDismissDisabled(studio.photoBatch?.isRunning == true)
+            }
+            .onChange(of: studio.project?.id) { ui.media.clear() }
+    }
+
+    private func close() {
+        ui.media.sheet = nil
+        if studio.photoBatch?.isRunning == false { studio.photoBatch = nil }
+    }
+}
+
+/// Shared frame for the batch sheets: dark Desk panel, header, body and a button row.
+private struct BatchSheetFrame<Content: View, Buttons: View>: View {
+    let title: String
+    let symbol: String
+    @ViewBuilder let content: Content
+    @ViewBuilder let buttons: Buttons
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            DeskHeader(title, symbol)
+            content
+            HStack(spacing: 8) { buttons }
+        }
+        .padding(20)
+        .frame(width: 500, alignment: .leading)
+        .background(Desk.panel)
+        .preferredColorScheme(.dark)
+        .tint(Desk.accent)
+    }
+}
+
+private struct BatchNote: View {
+    let text: String
+    var symbol = "info.circle"
+    var body: some View {
+        Label { DeskHint(text) } icon: { Image(systemName: symbol).foregroundStyle(Desk.muted) }
+    }
+}
+
+/// Lists videos in the selection that the batch leaves out.
+private struct SkippedVideos: View {
+    let studio: Studio
+    let selection: [ClipRecord]
+
+    var body: some View {
+        let videos = selection.filter { studio.mediaLibrary[$0.sourceAssetID]?.mediaKind == .video }.map(studio.clipName)
+        if !videos.isEmpty {
+            BatchNote(text: "Skipped: \(videos.joined(separator: ", ")). Videos are graded and exported one at a time.",
+                      symbol: "film")
+        }
+    }
+}
+
+struct PhotoBatchApplySheet: View {
+    let studio: Studio
+    let media: MediaSelection
+    @State private var mode = PhotoBatchMode.sameGrade
+    @State private var strength = 1.0
+
+    var body: some View {
+        let selection = media.selected(in: studio)
+        let photos = media.photos(in: studio)
+        let source = studio.asset?.mediaKind == .still ? studio.clip : nil
+        let targets = mode == .sameGrade ? photos.filter { $0.id != source?.id } : photos
+        let spatial = studio.photosWithSpatialEdits(photos)
+        let blocker = reason(targets: targets, source: source)
+        BatchSheetFrame(title: "Apply to Selected Photos", symbol: "square.stack.3d.down.right") {
+            DeskHint("Each photo gets a new version, so Undo works photo by photo. Nothing is approved or taught to the theme.")
+            Picker("Mode", selection: $mode) {
+                ForEach(PhotoBatchMode.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.radioGroup).labelsHidden()
+            .accessibilityLabel("How to grade the selected photos")
+            Group {
+                switch mode {
+                case .sameGrade:
+                    DeskHint(source.map {
+                        "Copies the saved exposure, white balance, contrast, curve, colour and any LUT of “\(studio.clipName($0))” to each photo."
+                    } ?? "Open the photo whose grade you want to copy.")
+                case .matchReference:
+                    DeskHint("Matches every photo to the active reference on its own, as Match to Reference does, with the current match settings.")
+                    HStack {
+                        Text("Strength").font(.system(size: 12, weight: .medium))
+                        Slider(value: $strength, in: 0...1)
+                            .accessibilityLabel("Match strength")
+                            .accessibilityValue(strength.formatted(.percent.precision(.fractionLength(0))))
+                        Text(strength.formatted(.percent.precision(.fractionLength(0))))
+                            .font(Desk.mono).foregroundStyle(Desk.accent).frame(width: 44, alignment: .trailing)
+                    }
+                }
+            }
+            if !spatial.isEmpty || (mode == .sameGrade && studio.recipe?.hasSpatialEdits == true) {
+                BatchNote(text: "Regions and protected areas are not copied. Each photo keeps its own.",
+                          symbol: "shield.lefthalf.filled")
+            }
+            SkippedVideos(studio: studio, selection: selection)
+            if let blocker { BatchNote(text: blocker, symbol: "exclamationmark.circle") }
+        } buttons: {
+            Spacer()
+            Button("Cancel") { media.sheet = nil }
+                .buttonStyle(DeskButton()).keyboardShortcut(.cancelAction)
+            Button(targets.count == 1 ? "Apply to 1 Photo" : "Apply to \(targets.count) Photos") {
+                if studio.applyToPhotos(Set(targets.map(\.id)), mode: mode,
+                                        strength: mode == .matchReference ? strength : nil) != nil {
+                    media.sheet = nil
+                }
+            }
+            .buttonStyle(DeskButton(primary: true)).keyboardShortcut(.defaultAction)
+            .disabled(blocker != nil)
+        }
+        .onAppear { strength = studio.strength }
+    }
+
+    private func reason(targets: [ClipRecord], source: ClipRecord?) -> String? {
+        if let blocker = studio.photoBatchBlocker { return blocker }
+        switch mode {
+        case .sameGrade where source == nil: return "Open the photo whose grade you want to copy."
+        case .matchReference where studio.reference == nil: return "Choose a reference in Match first."
+        default: break
+        }
+        return targets.isEmpty ? "Select at least one other photo." : nil
+    }
+}
+
+struct PhotoBatchExportSheet: View {
+    let studio: Studio
+    let media: MediaSelection
+    let capabilities: CapabilityManifest?
+    @AppStorage("photoBatchExportFolder") private var folderPath = ""
+    @AppStorage("photoBatchExportFormat") private var format = PhotoBatchFormat.png
+    @AppStorage("photoBatchExportNaming") private var naming = PhotoBatchNaming.defaultPattern
+
+    private var folder: URL? {
+        var directory: ObjCBool = false
+        guard !folderPath.isEmpty, FileManager.default.fileExists(atPath: folderPath, isDirectory: &directory),
+              directory.boolValue else { return nil }
+        return URL(fileURLWithPath: folderPath, isDirectory: true)
+    }
+
+    var body: some View {
+        let selection = media.selected(in: studio)
+        let photos = media.photos(in: studio)
+        let supported = capabilities?.supports(preset: format.preset.rawValue) == true
+        let blocker = studio.photoBatchBlocker ?? (photos.isEmpty ? "Select at least one photo." : nil)
+            ?? (folder == nil ? "Choose a folder for the files." : nil)
+            ?? (supported ? nil : "This format isn't available on this Mac.")
+            ?? (naming.trimmingCharacters(in: .whitespaces).isEmpty ? "Enter a name pattern." : nil)
+        BatchSheetFrame(title: "Export Selected Photos", symbol: "square.and.arrow.up.on.square") {
+            DeskHint("Each file uses the photo’s current version. Exporting doesn’t approve a grade or teach the theme.")
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
+                GridRow {
+                    DeskCaption("Folder")
+                    HStack {
+                        Text(folder?.path ?? "No folder chosen").lineLimit(1).truncationMode(.middle)
+                            .foregroundStyle(folder == nil ? Desk.muted : .primary)
+                        Spacer(minLength: 6)
+                        Button("Choose…") { chooseFolder() }.buttonStyle(DeskButton())
+                    }
+                }
+                GridRow {
+                    DeskCaption("Format")
+                    Picker("Format", selection: $format) {
+                        ForEach(PhotoBatchFormat.allCases) { Text($0.rawValue).tag($0) }
+                    }.labelsHidden().fixedSize()
+                }
+                GridRow {
+                    DeskCaption("Name")
+                    VStack(alignment: .leading, spacing: 5) {
+                        TextField(PhotoBatchNaming.defaultPattern, text: $naming)
+                            .textFieldStyle(.roundedBorder).accessibilityLabel("Name pattern")
+                        DeskHint("{name} is the photo’s name and {number} its place in the list.")
+                        if let first = photos.first.flatMap({ studio.mediaLibrary[$0.sourceAssetID] }) {
+                            Text("Example: " + PhotoBatchNaming.stem(pattern: naming, photoName: first.name, number: 1,
+                                                                    count: photos.count) + "." + format.preset.fileExtension)
+                                .font(Desk.mono).foregroundStyle(Desk.accent).lineLimit(1).truncationMode(.middle)
+                        }
+                    }
+                }
+            }
+            BatchNote(text: "Existing files are never replaced. If a name is taken, a number is added.")
+            SkippedVideos(studio: studio, selection: selection)
+            if let blocker { BatchNote(text: blocker, symbol: "exclamationmark.circle") }
+        } buttons: {
+            Spacer()
+            Button("Cancel") { media.sheet = nil }
+                .buttonStyle(DeskButton()).keyboardShortcut(.cancelAction)
+            Button(photos.count == 1 ? "Export 1 Photo" : "Export \(photos.count) Photos") {
+                guard let folder else { return }
+                if studio.exportPhotos(Set(photos.map(\.id)), to: folder, format: format, naming: naming) != nil {
+                    media.sheet = nil
+                }
+            }
+            .buttonStyle(DeskButton(primary: true)).keyboardShortcut(.defaultAction)
+            .disabled(blocker != nil)
+        }
+    }
+
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Choose"
+        panel.message = "Choose a folder for the exported photos."
+        if let folder { panel.directoryURL = folder }
+        panel.chooseWorkspaceURL { url in folderPath = url.path }
+    }
+}
+
+struct PhotoBatchProgressSheet: View {
+    let batch: PhotoBatch
+    let close: () -> Void
+
+    var body: some View {
+        BatchSheetFrame(title: batch.title, symbol: symbol) {
+            ProgressView(value: Double(batch.photoCount - batch.remainingCount), total: Double(max(batch.photoCount, 1)))
+                .tint(Desk.accent)
+                .accessibilityLabel("Progress")
+                .accessibilityValue("\(batch.photoCount - batch.remainingCount) of \(batch.photoCount) photos")
+            HStack(spacing: 18) {
+                count("Done", batch.doneCount)
+                count("Failed", batch.failedCount)
+                count("Remaining", batch.remainingCount)
+                if batch.cancelledCount > 0 { count("Not started", batch.cancelledCount) }
+                if batch.skippedCount > 0 { count("Skipped", batch.skippedCount) }
+            }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 4) {
+                    ForEach(batch.items) { row($0) }
+                }
+            }
+            .frame(maxHeight: 300)
+            if batch.isRunning && batch.stopping {
+                DeskHint("Stopping after the current photo. Finished photos keep their results.")
+            }
+        } buttons: {
+            if case .export(let folder) = batch.kind, !batch.isRunning {
+                Button("Show in Finder") {
+                    let files = batch.items.compactMap(\.output)
+                    if files.isEmpty { _ = NSWorkspace.shared.open(folder) }
+                    else { NSWorkspace.shared.activateFileViewerSelecting(files) }
+                }.buttonStyle(DeskButton())
+            }
+            Spacer()
+            if batch.isRunning {
+                Button(batch.stopping ? "Stopping…" : "Cancel") { batch.cancel() }
+                    .buttonStyle(DeskButton()).disabled(batch.stopping)
+                    .help("Stop after the photo in progress")
+            } else {
+                Button("Done", action: close)
+                    .buttonStyle(DeskButton(primary: true)).keyboardShortcut(.defaultAction)
+            }
+        }
+    }
+
+    private var symbol: String {
+        if case .export = batch.kind { return "square.and.arrow.up.on.square" }
+        return "square.stack.3d.down.right"
+    }
+
+    private func count(_ title: String, _ value: Int) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            DeskCaption(title)
+            Text("\(value)").font(.system(size: 17, weight: .semibold)).monospacedDigit()
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title): \(value)")
+    }
+
+    private func row(_ item: PhotoBatch.Item) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 9) {
+            icon(item.status).frame(width: 16)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.name).font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                if let detail = detail(item.status) {
+                    Text(detail).font(.caption).foregroundStyle(Desk.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 5).padding(.horizontal, 8)
+        .background(item.status == .working ? Desk.raised : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private func icon(_ status: PhotoBatch.Status) -> some View {
+        switch status {
+        case .waiting: Image(systemName: "circle").foregroundStyle(Desk.muted).accessibilityLabel("Waiting")
+        case .working: WorkspaceActivityIndicator().accessibilityLabel("In progress")
+        case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(Desk.accent).accessibilityLabel("Done")
+        case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Desk.spectrum[3])
+            .accessibilityLabel("Failed")
+        case .skipped: Image(systemName: "minus.circle").foregroundStyle(Desk.muted).accessibilityLabel("Skipped")
+        case .cancelled: Image(systemName: "circle.slash").foregroundStyle(Desk.muted).accessibilityLabel("Not started")
+        }
+    }
+
+    private func detail(_ status: PhotoBatch.Status) -> String? {
+        switch status {
+        case .waiting: nil
+        case .working: "In progress…"
+        case .done(let detail), .failed(let detail), .skipped(let detail): detail
+        case .cancelled: "Not started"
+        }
+    }
+}
+
+/// The selection count and batch actions above the media list.
+struct MediaSelectionBar: View {
+    let studio: Studio
+    @Environment(WorkspaceUI.self) private var ui
+
+    var body: some View {
+        let count = ui.media.selected(in: studio).count
+        if count > 1 {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack {
+                    Text("\(count) selected").font(.system(size: 12, weight: .semibold))
+                    Spacer()
+                    Button("Clear") { ui.media.clear() }.buttonStyle(.plain).font(.caption).foregroundStyle(Desk.muted)
+                        .accessibilityLabel("Clear selection")
+                }
+                HStack(spacing: 6) {
+                    Button("Apply…") { ui.media.sheet = .apply }
+                        .help("Apply to Selected Photos…").accessibilityLabel("Apply to Selected Photos")
+                    Button("Export…") { ui.media.sheet = .export }
+                        .help("Export Selected Photos…").accessibilityLabel("Export Selected Photos")
+                }
+                .buttonStyle(DeskButton()).disabled(!ui.media.allowsBatch(in: studio))
+            }
+            .padding(9).background(Desk.raised, in: RoundedRectangle(cornerRadius: 6))
+        } else if studio.clips.filter({ studio.mediaLibrary[$0.sourceAssetID]?.mediaKind == .still }).count > 1 {
+            DeskHint("⌘-click or ⇧-click to select several photos.").padding(.horizontal, 5)
+        }
+    }
+}
+
+/// Grade → Apply to Selected Photos…
+struct ApplyToSelectedPhotosItem: View {
+    let studio: Studio
+    let ui: WorkspaceUI
+
+    var body: some View {
+        Button("Apply to Selected Photos…") { ui.media.sheet = .apply }
+            .disabled(!ui.media.allowsBatch(in: studio))
+    }
+}
+
+/// File → Export Selected Photos…
+struct ExportSelectedPhotosItem: View {
+    let studio: Studio
+    let ui: WorkspaceUI
+
+    var body: some View {
+        Button("Export Selected Photos…") { ui.media.sheet = .export }
+            .disabled(!ui.media.allowsBatch(in: studio))
+    }
+}

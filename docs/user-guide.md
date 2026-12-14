@@ -6,6 +6,16 @@ Open ThemeGrade and choose **Try the sample**. It opens a project with a photo a
 
 **One reference, many photos.** References belong to the project. Choose **Import Photo** and select several photos at once; each one can be matched to the same reference without choosing it again.
 
+## Grade and export many photos
+
+1. In the library, ⌘-click photos to add or remove them, or ⇧-click to select a run of photos. A plain click opens one photo and clears the rest. The open photo always counts as selected.
+2. Choose **Grade → Apply to Selected Photos…** (or **Apply…** above the media list). **Apply the same grade** copies the open photo's saved adjustments — exposure, white balance, contrast, curve, colour and any LUT — to every other selected photo. **Match each to the reference** runs **Match to Reference** on each photo separately at the strength you set, using the current match settings and theme rules.
+3. Choose **File → Export Selected Photos…** (or **Export…** above the media list). Pick a folder, a format (**PNG, 16-bit**, **JPEG**, or JPEG on black or white) and a name pattern. `{name}` is the photo's name and `{number}` its place in the list, so `{name}-graded` turns `Beach.jpg` into `Beach-graded.png`. Each file uses that photo's current version and is published with its own export receipt, exactly as a single export. Existing files are never replaced; a number is added instead.
+
+A progress sheet shows what is done, what failed and why, and what remains. A photo that fails, for example because its original is missing, doesn't stop the others. **Cancel** stops after the photo in progress: finished photos keep their new versions or files, and no partial file is left behind.
+
+Every photo gets a new version, so **Undo** works photo by photo. Regions and protected areas belong to their own photo's pixels, so they are never copied; each photo keeps its own. Videos in the selection are skipped and listed. A batch never approves a grade, never teaches a theme and never counts as a choice the theme learns from.
+
 ## Match a reference
 
 1. Import a photo or clip. In **Match**, choose **Photo…** or **Video Frame…**. You can keep up to three references; click one to make it the active reference. **Side by Side** (⌘5) shows the reference next to the result. **Before / After** (⌘2) compares the original with the result.

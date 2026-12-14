@@ -117,14 +117,7 @@ extension Studio {
         let sample = preview.preview(maxEdge: 256)
         let original = try StillMedia.displayImage(sample.rgba, width: sample.width, height: sample.height)
         let source = try PreferenceFeatures.sourceContext(encodedRGBA: sample.rgba, profile: base.inputProfileID)
-        let light = source.meanLuminance < 0.1 ? "dark" : source.meanLuminance > 0.55 ? "bright" : "mid"
-        let pinnedRules = try state.themeRules(themeID: project.themeID, versionID: project.themeVersionID)
-        let rules = pinnedRules.map(\.input).filter { rule in
-            let mediaMatches = rule.mediaKind.map { $0 == "still" } ?? true
-            let profileMatches = rule.sourceProfileID.map { $0 == asset.profile } ?? true
-            let lightMatches = rule.luminance.map { $0 == light } ?? true
-            return mediaMatches && profileMatches && lightMatches && rule.tags.isEmpty
-        }
+        let rules = try Self.stillThemeRules(project: project, asset: asset, meanLuminance: source.meanLuminance, state: state)
         let anchor = first.recipe
         var sharedRecipe = anchor
         sharedRecipe.globalOps = base.globalOps
@@ -300,7 +293,20 @@ extension Studio {
         compareForTheme = false
     }
 
-    private static func honors(_ rule: ThemeRuleInput, operations: OpsV1) throws -> Bool {
+    /// The pinned theme's rules that apply to this photo's media kind, profile and light.
+    static func stillThemeRules(project: ProjectRecord, asset: AssetRecord, meanLuminance: Double,
+                                state: ProjectCoordinator) throws -> [ThemeRuleInput] {
+        let light = meanLuminance < 0.1 ? "dark" : meanLuminance > 0.55 ? "bright" : "mid"
+        let pinnedRules = try state.themeRules(themeID: project.themeID, versionID: project.themeVersionID)
+        return pinnedRules.map(\.input).filter { rule in
+            let mediaMatches = rule.mediaKind.map { $0 == "still" } ?? true
+            let profileMatches = rule.sourceProfileID.map { $0 == asset.profile } ?? true
+            let lightMatches = rule.luminance.map { $0 == light } ?? true
+            return mediaMatches && profileMatches && lightMatches && rule.tags.isEmpty
+        }
+    }
+
+    static func honors(_ rule: ThemeRuleInput, operations: OpsV1) throws -> Bool {
         guard let path = rule.parameterPath, let limit = rule.constraintValue else { return true }
         let current: Double
         switch PlannerGradeParameter(rawValue: path) {

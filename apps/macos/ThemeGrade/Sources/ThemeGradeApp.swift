@@ -137,6 +137,7 @@ struct Workspace: View {
         @Bindable var ui = ui
         layout
         .draftRecovery(studio: studio, video: video)
+        .photoBatches(studio: studio)
         .sheet(isPresented: $ui.showsCameraDevelopment) {
             CameraDevelopmentSheet(studio: studio, video: video)
         }
@@ -366,6 +367,7 @@ struct Workspace: View {
         if !clips.isEmpty {
             Divider().padding(.vertical, 8)
             DeskCaption("Media  \(clips.count)").padding(.leading, 5)
+            MediaSelectionBar(studio: studio)
             ForEach(clips, id: \.id) { item in
                 if let entry = studio.mediaLibrary[item.sourceAssetID], visible(entry.name) {
                     let selected = studio.clip?.id == item.id
@@ -376,7 +378,10 @@ struct Workspace: View {
                     BrowserRow(title: entry.name, symbol: movie ? "film" : "photo", selected: selected,
                                detail: unsaved ? "Unsaved adjustments" : (approved ? "Approved · \(movie ? "Video" : "Photo")" : info),
                                thumbnail: selected && !movie ? studio.originalImage : nil) {
-                        studio.selectClip(item.id)
+                        ui.media.click(item.id, in: studio, order: clips.map(\.id))
+                    }
+                    .mediaMark(!selected && ui.media.marked.contains(item.id), name: entry.name) {
+                        ui.media.toggle(item.id, in: studio)
                     }
                 }
             }
