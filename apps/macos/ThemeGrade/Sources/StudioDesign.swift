@@ -256,6 +256,21 @@ struct ExportMenuStyle: ViewModifier {
     }
 }
 
+/// The standard disclosure arrow, with the label text opening and closing the section too.
+struct DeskDisclosureStyle: DisclosureGroupStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        DisclosureGroup(isExpanded: configuration.$isExpanded) {
+            configuration.content
+        } label: {
+            configuration.label
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture { withAnimation(.easeInOut(duration: 0.15)) { configuration.isExpanded.toggle() } }
+        }
+        .disclosureGroupStyle(.automatic)
+    }
+}
+
 struct BrowserRow: View {
     let title: String
     let symbol: String

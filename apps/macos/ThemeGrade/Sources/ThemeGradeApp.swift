@@ -139,6 +139,7 @@ struct Workspace: View {
     var body: some View {
         @Bindable var ui = ui
         layout
+        .disclosureGroupStyle(DeskDisclosureStyle())
         .draftRecovery(studio: studio, video: video)
         .photoBatches(studio: studio)
         .sheet(isPresented: $ui.showsCameraDevelopment) {
