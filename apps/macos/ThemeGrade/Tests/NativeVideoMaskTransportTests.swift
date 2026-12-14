@@ -16,8 +16,7 @@ struct NativeVideoMaskTransportTests {
         let studio = Studio(root: root, acquireMetalRenderer: { try ColorRenderer(backend: .cpu) })
         let video = VideoStudio(studio: studio)
         video.open(fixture)
-        await video.operation?.value
-        await video.frameTask?.value
+        await video.settle()
         try #require(video.readyForMaskDrawing, Comment(rawValue: video.issue ?? studio.error ?? "Video was not ready."))
 
         let drawing = VideoMaskEditor()
@@ -30,7 +29,7 @@ struct NativeVideoMaskTransportTests {
         #expect(masksEnabled && video.previewMode == .result)
 
         transport.seek(2)
-        await video.frameTask?.value
+        await video.settle()
         try #require(video.readyForMaskDrawing)
         let drawingFrame = try #require(video.manualMaskFrame)
         let nextFrame = try #require(video.manualMaskFrame(at: 3))

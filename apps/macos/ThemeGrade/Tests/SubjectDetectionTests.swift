@@ -45,8 +45,7 @@ struct SubjectDetectionTests {
         let video = VideoStudio(studio: studio)
         defer { video.close() }
         video.open(fixture)
-        await video.operation?.value
-        await video.frameTask?.value
+        await video.settle()
         try #require(video.readyForMaskDrawing)
         let editor = VideoMaskEditor()
         let tracked = VideoTrackedMaskEditor()
