@@ -112,7 +112,7 @@ enum GuideContent {
             .init(heading: "Approve",
                   text: "Approve marks the current version as final for this photo or clip. Saving or exporting never approves anything."),
             .init(heading: "Teach This Theme",
-                  text: "Teach This Theme adds the photo and its result to the current theme as an example for future matches. ThemeGrade only learns when you choose this."),
+                  text: "Teach This Theme approves the current version and adds the photo and its result to the current theme as an example for future matches. ThemeGrade only learns when you choose this."),
             .init(heading: "Export",
                   text: "Export writes a file from the current version. It doesn't approve the grade or teach the theme."),
             .init(heading: "Unsaved changes",

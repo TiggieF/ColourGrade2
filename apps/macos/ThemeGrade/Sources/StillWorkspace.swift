@@ -374,7 +374,7 @@ struct StillWorkspace: View {
             DeskHint("Marks the current version as final for this photo. Saving or exporting never approves.")
             Button("Teach This Theme…") { ui.confirmTeach = true }.buttonStyle(DeskButton())
                 .disabled(studio.isBusy || !studio.canReviewStillGrade)
-            DeskHint("Adds this photo and its result to \(studio.currentTheme?.name ?? "the current theme") as an example for future matches.")
+            DeskHint("Approves this version and adds the photo and its result to \(studio.currentTheme?.name ?? "the current theme") as an example for future matches.")
             Divider()
             DeskHeader("Versions", "clock.arrow.circlepath")
             DeskHint("Every change is kept. Preview a version, then choose Use to make it current.")
@@ -431,7 +431,10 @@ struct StillWorkspace: View {
                     }
                 }.buttonStyle(DeskButton(primary: true)).help("Save the previewed option as a new version")
                     .disabled(!studio.candidates.contains { $0.gradeID == studio.activeCandidate } || studio.bypass)
-                Button("Keep Current") { studio.keepCurrentTreatment() }.buttonStyle(DeskButton())
+                Button("Keep Current") {
+                    studio.keepCurrentTreatment()
+                    studio.status = "Kept the current grade."
+                }.buttonStyle(DeskButton())
             }
             if studio.comparisonPair != nil {
                 HStack(spacing: 7) {

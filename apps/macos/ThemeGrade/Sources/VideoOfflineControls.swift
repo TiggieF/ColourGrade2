@@ -76,7 +76,7 @@ struct VideoOfflineControls: View {
             Button("Teach Theme") { remember() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This frame and its saved grade become an example the theme uses for future matches.")
+            Text("This frame and its saved grade become an example the theme uses for future matches. Teaching also approves this grade.")
         }
     }
 
@@ -163,7 +163,7 @@ struct VideoOfflineControls: View {
                     video.stop()
                     confirmRemember = true
                 }.buttonStyle(DeskButton()).disabled(!video.canRememberWorkingFrame)
-                DeskHint("Adds this frame and its grade to the current theme as an example for future matches.")
+                DeskHint("Approves this grade and adds the frame to the current theme as an example for future matches.")
                 DisclosureGroup("Theme examples") {
                     ApprovedOutcomesView(studio: video.studio, outcomes: video.studio.approvedOutcomes,
                             themeName: video.studio.currentTheme?.name ?? "Unavailable",

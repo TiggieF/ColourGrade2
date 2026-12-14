@@ -185,7 +185,7 @@ struct Workspace: View {
             Button("Teach Theme") { studio.rememberWorking() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This photo and its result become an example the theme uses for future matches in this project. Existing versions don’t change.")
+            Text("This photo and its result become an example the theme uses for future matches in this project. Teaching also approves this version. Other versions don’t change.")
         }
         .alert("ThemeGrade", isPresented: Binding(
             get: { !errorMessage.isEmpty }, set: { if !$0 { studio.error = nil; video.issue = nil } }
