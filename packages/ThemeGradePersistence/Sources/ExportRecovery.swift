@@ -169,7 +169,7 @@ extension ProjectCoordinator {
             throw PersistenceError.invalid("Export snapshot and destination reservation do not agree")
         }
         guard destination.isFileURL, kind.acceptsExtension(destination.pathExtension.lowercased(), preset: preset) else {
-            throw PersistenceError.invalid("Choose a local output with the extension required by the frozen preset")
+            throw PersistenceError.invalid("Choose a file on this Mac whose name ends with the format’s extension.")
         }
         let name = destination.lastPathComponent
         guard Self.validExportFilename(name) else {

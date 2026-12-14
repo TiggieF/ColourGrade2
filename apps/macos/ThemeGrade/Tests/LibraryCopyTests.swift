@@ -93,6 +93,8 @@ struct LibraryCopyTests {
         }
         #expect(try state.project(id: project.id).revision == revision)
 
+        let plain = PersistenceError.invalid("Choose a .themegrade file on this Mac.")
+        #expect(Studio.bundleOpenIssue(plain).localizedDescription == "Choose a .themegrade file on this Mac.")
         let damaged = Studio.bundleOpenIssue(PersistenceError.corrupt("Bundle manifest or entity checksum mismatch"))
         #expect(damaged.localizedDescription.hasPrefix("Nothing was opened."))
         #expect(Studio.bundleOpenIssue(PersistenceError.diskFull).localizedDescription == PersistenceError.diskFull.localizedDescription)

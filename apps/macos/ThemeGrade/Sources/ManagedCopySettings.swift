@@ -194,7 +194,7 @@ extension Studio {
                 do {
                     try refreshAfterExternalStillLink(projectID: project.id, assetID: asset.id)
                 } catch {
-                    self.error = "The external original was linked. The workspace could not refresh. \(error.localizedDescription)"
+                    self.error = "The original file is linked, but the photo couldn’t be shown again. Open it from the media list. \(error.localizedDescription)"
                 }
             }
         }

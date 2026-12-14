@@ -68,7 +68,7 @@ struct NativeSourceRelinkTests {
         #expect(video.sourceNeedsRelink && video.showingPreviousPreview && !video.canUseSource)
         let rejected = try #require(studio.relink(to: wrong) { reopened += 1 })
         await rejected.value
-        #expect(studio.error == PersistenceError.conflict("Relink candidate differs from the original media").localizedDescription)
+        #expect(studio.error == PersistenceError.conflict("That file isn’t the same as the original. Choose the original, unedited file.").localizedDescription)
         #expect(!studio.isRelinkingCurrentSource && reopened == 1)
         #expect(video.sourceNeedsRelink && video.showingPreviousPreview)
         #expect(try pixels(of: video.image) == lastPreview)

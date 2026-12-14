@@ -88,7 +88,7 @@ public final class ProjectCoordinator {
     static func validatedName(_ input: String, max: Int) throws -> String {
         let name = input.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
         guard !name.isEmpty, name.unicodeScalars.count <= max, !name.contains("\u{0}") else {
-            throw PersistenceError.invalid("Name must contain 1 to \(max) characters")
+            throw PersistenceError.invalid("A name needs 1 to \(max) characters.")
         }
         return name
     }
@@ -293,7 +293,7 @@ public final class ProjectCoordinator {
                 SELECT 1 FROM jobs WHERE project_id=? AND state IN ('queued','running','cancel_requested') LIMIT 1
                 """, [.uuid(projectID)])
             guard activeJobs.isEmpty else {
-                throw PersistenceError.conflict("Finish or cancel the project's active jobs before removing it")
+                throw PersistenceError.conflict("Finish or cancel this project’s running tasks before removing it.")
             }
             return Mutation(bindings: ["project": projectID], semantic: true, removesProject: true)
         }
@@ -331,7 +331,7 @@ public final class ProjectCoordinator {
                          payload: ["name": .string(name), "theme_id": .uuid(themeID),
                                    "theme_version_id": .uuid(themeVersionID)]) { _, now in
             let theme = try self.theme(id: themeID)
-            guard !theme.archived else { throw PersistenceError.invalid("Choose an active theme for a new project") }
+            guard !theme.archived else { throw PersistenceError.invalid("Choose a theme that isn’t archived for the new project.") }
             let target = themeVersionID ?? theme.currentVersionID
             _ = try requireThemeVersion(target, themeID: themeID)
             try db.execute("""

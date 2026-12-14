@@ -92,7 +92,7 @@ extension ProjectCoordinator {
                               mediaPolicy: BundleMediaPolicy) throws -> PortableBundleResult {
         guard destination.isFileURL, destination.pathExtension.lowercased() == "themegrade",
               !FileManager.default.fileExists(atPath: destination.path) else {
-            throw PersistenceError.invalid("Choose an unused local .themegrade destination")
+            throw PersistenceError.invalid("A file with that name is already there. Choose another name or folder on this Mac.")
         }
         try recoverManagedCopyRetirements()
         let (snapshot, originals) = try bundleSnapshot(projectID: projectID, themeID: themeID, versionID: versionID,
@@ -240,7 +240,7 @@ extension ProjectCoordinator {
     private func importPortableBundle(from source: URL, maxBytes: Int64, themeOnly: Bool) throws -> PortableBundleResult {
         try locked {
             guard source.isFileURL, source.pathExtension.lowercased() == "themegrade", maxBytes > 0 else {
-                throw PersistenceError.invalid("Select a portable .themegrade directory bundle")
+                throw PersistenceError.invalid("Choose a .themegrade file on this Mac.")
             }
             let selected = source.standardizedFileURL
             let scoped = selected.startAccessingSecurityScopedResource()

@@ -64,7 +64,7 @@ extension ProjectCoordinator {
     public func exportThemeLookBundle(themeID: UUID, versionID: UUID, to destination: URL) throws -> PortableBundleResult {
         guard destination.isFileURL, destination.pathExtension.lowercased() == "themegrade",
               !FileManager.default.fileExists(atPath: destination.path) else {
-            throw PersistenceError.invalid("Choose an unused local .themegrade destination")
+            throw PersistenceError.invalid("A file with that name is already there. Choose another name or folder on this Mac.")
         }
         let (name, rules) = try locked {
             let theme = try self.theme(id: themeID)

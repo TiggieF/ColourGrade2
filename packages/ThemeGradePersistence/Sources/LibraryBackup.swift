@@ -35,7 +35,7 @@ enum LibraryBackup {
 
     static func publish(from source: SQLiteConnection, store: ContentStore, to destination: URL) throws {
         guard destination.isFileURL, !FileManager.default.fileExists(atPath: destination.path) else {
-            throw PersistenceError.invalid("Choose an unused local backup directory")
+            throw PersistenceError.invalid("A folder with that name is already there. Choose another name or folder on this Mac.")
         }
         let parent = destination.deletingLastPathComponent().resolvingSymlinksInPath()
         let parentFD = open(parent.path, O_DIRECTORY | O_NOFOLLOW | O_RDONLY | O_CLOEXEC)

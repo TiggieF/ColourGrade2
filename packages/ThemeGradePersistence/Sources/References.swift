@@ -23,7 +23,7 @@ extension ProjectCoordinator {
     public func setReferenceSelection(projectID: UUID, expectedRevision: Int64, references: [ReferenceInput],
                                       commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
         guard references.count <= 3, Set(references.map(\.id)).count == references.count else {
-            throw PersistenceError.invalid("Choose at most three distinct reference frames")
+            throw PersistenceError.invalid("Choose up to three different reference frames.")
         }
         let items: [[String: WireValue]] = try references.map { item in
             try Self.validateID(item.id)

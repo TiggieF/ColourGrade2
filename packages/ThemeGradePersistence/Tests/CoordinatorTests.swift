@@ -526,7 +526,7 @@ final class CoordinatorTests: XCTestCase {
                 try (fixture.png + Data([0])).write(to: different)
                 XCTAssertThrowsError(try state.relinkAsset(projectID: fixture.project.id, expectedRevision: revision,
                     assetID: assetID, url: different)) {
-                    XCTAssertEqual($0 as? PersistenceError, .conflict("Relink candidate differs from the original media"))
+                    XCTAssertEqual($0 as? PersistenceError, .conflict("That file isn’t the same as the original. Choose the original, unedited file."))
                 }
                 _ = try state.relinkAsset(projectID: fixture.project.id, expectedRevision: revision,
                                           assetID: assetID, url: replacement)

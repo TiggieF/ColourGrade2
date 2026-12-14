@@ -376,12 +376,12 @@ extension ProjectCoordinator {
                                           url: URL) throws -> CommandReceipt {
         try locked {
             guard try asset(id: assetID).mediaKind == .still, url.isFileURL else {
-                throw PersistenceError.invalid("Choose a local still original outside the library")
+                throw PersistenceError.invalid("Choose the photo’s original file on this Mac.")
             }
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             guard try !store.containsLibraryFile(url) else {
-                throw PersistenceError.conflict("Choose an original file outside the ThemeGrade library")
+                throw PersistenceError.conflict("That file is inside the ThemeGrade library. Choose the original file outside it.")
             }
             return try relinkAsset(projectID: projectID, expectedRevision: expectedRevision, assetID: assetID, url: url)
         }
@@ -393,7 +393,7 @@ extension ProjectCoordinator {
         let checked = try fingerprintFile(url)
         let digest = checked.digest
         guard checked.length == original.byteLength, digest == original.sha256 else {
-            throw PersistenceError.conflict("Relink candidate differs from the original media")
+            throw PersistenceError.conflict("That file isn’t the same as the original. Choose the original, unedited file.")
         }
         let bookmark = try bookmarkForSource(url)
         return try mutation(commandID: commandID, type: "RelinkAsset", projectID: projectID, expectedRevision: expectedRevision,

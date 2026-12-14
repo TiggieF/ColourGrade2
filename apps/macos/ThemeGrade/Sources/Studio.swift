@@ -481,7 +481,7 @@ final class Studio {
                     self.status = "Source relinked"
                     onCompletion()
                 } catch {
-                    self.error = "The source was relinked. The workspace could not reopen it. \(error.localizedDescription)"
+                    self.error = "Found the original file, but it couldn’t be opened again. Open it from the media list. \(error.localizedDescription)"
                 }
             } catch {
                 guard let self, self.relinkTarget == target, !Task.isCancelled else { return }

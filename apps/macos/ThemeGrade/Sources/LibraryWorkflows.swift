@@ -51,6 +51,8 @@ extension Studio {
         switch error {
         case let PersistenceError.conflict(reason) where reason.hasPrefix("BUNDLE_ID_COLLISION"):
             return BundleOpenIssue.differentVersionHere
+        case let PersistenceError.invalid(reason) where reason.hasSuffix("."):
+            return error
         case PersistenceError.corrupt, PersistenceError.invalid:
             return BundleOpenIssue.failedChecks(error.localizedDescription)
         default:
