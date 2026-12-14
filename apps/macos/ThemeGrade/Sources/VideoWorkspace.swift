@@ -72,6 +72,7 @@ struct VideoWorkspace: View {
     @State private var section = ToolPage.match
     @Environment(WorkspaceUI.self) private var ui
     @AppStorage(Preference.experimental) private var experimental = false
+    @AppStorage(Preference.technical) private var technical = false
 
     private var showScopes: Bool {
         get { ui.videoScopes }
@@ -241,7 +242,7 @@ struct VideoWorkspace: View {
                 Text(video.studio.isRelinkingCurrentSource ? "Verifying original…" : video.status).foregroundStyle(Desk.muted)
                 Spacer()
                 if video.operation != nil { Button("Cancel") { video.cancel() } }
-                if !video.diagnostics.isEmpty { Text(video.diagnostics).monospacedDigit() }
+                if technical && !video.diagnostics.isEmpty { Text(video.diagnostics).monospacedDigit() }
                 if video.frameCount > 0 {
                     Text("Frame \(video.sample + 1) of \(video.frameCount)").monospacedDigit().foregroundStyle(Desk.muted)
                 }
@@ -421,8 +422,8 @@ struct VideoWorkspace: View {
         } else {
             Toggle("Preserve source audio", isOn: $video.preserveAudio)
         }
-        Toggle("Review copy at 24 fps CFR", isOn: $video.reviewCFR)
-        if video.reviewCFR { Text("Review export may repeat or drop frames.").font(.caption).foregroundStyle(Desk.muted) }
+        Toggle("Review copy at a steady 24 fps", isOn: $video.reviewCFR)
+        if video.reviewCFR { Text("The review copy may repeat or drop frames to keep 24 fps.").font(.caption).foregroundStyle(Desk.muted) }
         VideoExportRecoveryView(video: video)
     }
 

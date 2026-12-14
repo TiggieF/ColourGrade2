@@ -330,7 +330,7 @@ final class VideoStudio {
             rangeEnd = nil
         }
         if operationJob?.method != "export" {
-            status = "\(inspected.codec.uppercased()) · \(inspected.bitDepth)-bit · \(inspected.frameIndex.isVariableFrameRate ? "VFR" : "CFR")"
+            status = "\(inspected.codec.uppercased()) · \(inspected.bitDepth)-bit · \(inspected.frameIndex.isVariableFrameRate ? "variable frame rate" : "constant frame rate")"
         }
         let drawing = pendingMaskDrawing.flatMap { pending -> Int? in
             pending.frame.clipID == clip?.id && pending.frame.frameIndexDigest == frameIndexDigest ? pending.frame.sampleIndex : nil
