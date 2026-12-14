@@ -132,11 +132,11 @@ The [12 December review](../docs/development-evidence.md#architecture-review-on-
 
 ### A2 Separate export and editing lifetimes
 
-**Implemented subset.** Still and LUT exports have their own ticket and cancellation control. Analysis cancellation, clip changes and project changes leave publication intact. A cancelled video verification cannot clear the following retry. Video progress is scoped to the attempt. An in-memory exposure and saturation draft follows its clip occurrence, base grade, mapping and edit interval across seeking, playback, duplicate occurrences and project switches. Saving trims existing animation. Changing scope offers Save, Discard or Cancel. A stale draft cannot overwrite a newer grade. The existing frozen video export still defers a selection change until it finishes.
+**Implemented subset.** Still and LUT exports have their own ticket and cancellation control. Analysis cancellation, clip changes and project changes leave publication intact. A cancelled video verification cannot clear the following retry. Video progress is scoped to the attempt. An in-memory exposure and saturation draft follows its clip occurrence, base grade, mapping and edit interval across seeking, playback, duplicate occurrences and project switches. Saving trims existing animation. Changing scope offers Save, Discard or Cancel. A stale draft cannot overwrite a newer grade. Changing clip or project during a video export opens the new selection beside the frozen export.
 
 Keep A1's publication and recovery cases as regressions. Verify video export navigation across occurrences and projects while monitoring cancellation and delayed progress.
 
-The app retains one interval per occurrence during this session. Save before quitting. Draft recovery after a crash remains a separate improvement. Keep mask drawing protection and block export of uncommitted adjustments.
+The app retains one interval per occurrence during this session. The [draft journal](../docs/next-stage-plans.md#n2--never-lose-unsaved-edits) keeps these drafts across a crash or forced quit and offers them again on launch. Keep mask drawing protection and block export of uncommitted adjustments.
 
 **Exit evidence** (T-UI-01/04, T-IPC-04/05, T-VIDEO-02, T-REPRO-01). Switch clips and projects during export. Compare the result with a run that stays on the original selection. Explicit cancellation must still work. Set +1 EV on frame 0, step to frame 1 and back, then repeat with playback and a second occurrence. Verify no draft loss, cross-scope change or new grade until Save. Check stale analysis cannot apply.
 

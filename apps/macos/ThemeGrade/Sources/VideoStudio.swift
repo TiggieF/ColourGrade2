@@ -43,7 +43,9 @@ final class VideoStudio {
     var shotMapDigest: String?
     var exposure = 0.0
     var saturation = 1.0
-    var controlDrafts: [UUID: VideoControlDraft] = [:]
+    var controlDrafts: [UUID: VideoControlDraft] = [:] { didSet { studio.drafts?.changed() } }
+    /// A restored mask drawing waits here until the mask editor opens its frame.
+    var pendingMaskDrawing: PendingMaskDrawing? { didSet { studio.drafts?.changed() } }
     var drawingMask = false
     var preserveAudio = true
     var reviewCFR = false
@@ -57,7 +59,7 @@ final class VideoStudio {
     private var displayedSample: Int?
     private var displayedGeneration: UUID?
     private var operationGeneration: UUID?
-    private var selectionDeferred = false
+    @ObservationIgnored private var selectionLoad: (generation: UUID, task: Task<Void, Never>)?
     private var playGeneration: UUID?
     private var pendingPreview: PreviewRequest?
     private let viewportDecoder = VideoViewportDecoder()
@@ -194,14 +196,12 @@ final class VideoStudio {
     }
 
     func synchronizeSelection() {
-        guard studio.clip?.id != clip?.id else { selectionDeferred = false; return }
-        selectionDeferred = operationJob?.method == "export"
-        if !selectionDeferred { reopenSelected() }
+        guard studio.clip?.id != clip?.id else { return }
+        reopenSelected()
     }
 
-    func resumeDeferredSelection() {
-        if selectionDeferred && operation == nil { synchronizeSelection() }
-    }
+    /// The read of a selection made while a frozen export holds the operation.
+    var selectionLoading: Task<Void, Never>? { selectionLoad?.task }
 
     func synchronizeGrade() {
         guard selectionMatches, let current = studio.clip, let recipe = studio.recipe,
@@ -214,15 +214,21 @@ final class VideoStudio {
     func close() {
         stop()
         invalidatePreview()
+        selectionLoad?.task.cancel()
+        selectionLoad = nil
         cancel()
     }
 
     func reopenSelected() {
         stop()
         invalidatePreview()
+        selectionLoad?.task.cancel()
+        selectionLoad = nil
+        // A frozen export owns its source, recipe and output. The new selection opens beside it.
+        let besideExport = operationJob?.method == "export"
         guard let item = studio.clip, let asset = studio.asset, asset.mediaKind == .video,
               let coordinator = studio.coordinator else {
-            cancel()
+            if !besideExport { cancel() }
             source = nil
             unavailableSourceClipIDs.removeAll()
             sourceFrameIndexDigest = nil
@@ -238,11 +244,11 @@ final class VideoStudio {
             shotMapDigest = nil
             sample = 0
             diagnostics = ""
-            status = ""
+            if !besideExport { status = "" }
             return
         }
         let library = Studio.SourceLibrary(coordinator)
-        launchOperation(status: "Reading saved video…") { scoped, id in
+        let load: @MainActor (VideoStudio, () throws -> Void) async throws -> Void = { scoped, checkCurrent in
             let inspected: VideoSource
             let indexDigest: String
             do {
@@ -255,15 +261,37 @@ final class VideoStudio {
                     throw VideoMediaError.read("The saved source or exact frame index cannot be verified.")
                 }
             } catch {
-                try scoped.checkOperation(id)
+                try checkCurrent()
                 guard scoped.studio.clip?.id == item.id else { throw CancellationError() }
                 scoped.markSourceUnavailable(clipID: item.id)
                 throw error
             }
-            try scoped.checkOperation(id)
+            try checkCurrent()
             guard scoped.studio.clip?.id == item.id else { throw CancellationError() }
             try scoped.activate(inspected, frameIndexDigest: indexDigest)
         }
+        guard besideExport else {
+            launchOperation(status: "Reading saved video…") { scoped, id in
+                try await load(scoped) { try scoped.checkOperation(id) }
+            }
+            return
+        }
+        let generation = UUID()
+        let task = Task { [weak self] in
+            guard let self else { return }
+            defer { if self.selectionLoad?.generation == generation { self.selectionLoad = nil } }
+            do {
+                try await load(self) {
+                    try Task.checkCancellation()
+                    guard self.selectionLoad?.generation == generation else { throw CancellationError() }
+                }
+            } catch {
+                guard !Task.isCancelled, !(error is CancellationError),
+                      self.selectionLoad?.generation == generation else { return }
+                self.issue = error.localizedDescription
+            }
+        }
+        selectionLoad = (generation, task)
     }
 
     private func activate(_ inspected: VideoSource, frameIndexDigest: String) throws {
@@ -300,8 +328,13 @@ final class VideoStudio {
             rangeStartWasSet = false
             rangeEnd = nil
         }
-        status = "\(inspected.codec.uppercased()) · \(inspected.bitDepth)-bit · \(inspected.frameIndex.isVariableFrameRate ? "VFR" : "CFR")"
-        seek(recovering ? sample : (activeDraft?.anchor ?? 0))
+        if operationJob?.method != "export" {
+            status = "\(inspected.codec.uppercased()) · \(inspected.bitDepth)-bit · \(inspected.frameIndex.isVariableFrameRate ? "VFR" : "CFR")"
+        }
+        let drawing = pendingMaskDrawing.flatMap { pending -> Int? in
+            pending.frame.clipID == clip?.id && pending.frame.frameIndexDigest == frameIndexDigest ? pending.frame.sampleIndex : nil
+        }
+        seek(recovering ? sample : (activeDraft?.anchor ?? drawing ?? 0))
     }
 
     func seek(_ target: Int) {

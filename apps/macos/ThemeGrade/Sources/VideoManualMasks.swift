@@ -43,17 +43,19 @@ final class VideoMaskEditor {
     var tool = ManualMaskTool.box
     var subtract = false
     var brushRadius = 0.05
-    var featherRadius = 0.0
-    var name = ""
+    var featherRadius = 0.0 { didSet { recovery?.changed() } }
+    var name = "" { didSet { recovery?.changed() } }
     private(set) var frame: ManualMaskFrame?
-    private(set) var correction: ManualMaskCorrection?
+    private(set) var correction: ManualMaskCorrection? { didSet { recovery?.changed() } }
     private(set) var saved: [SavedManualMask] = []
     private(set) var overlay: CGImage?
     private(set) var error: String?
-    private(set) var edits: [ManualMaskEdit] = []
-    private(set) var vertices: [MaskPoint] = []
+    private(set) var edits: [ManualMaskEdit] = [] { didSet { recovery?.changed() } }
+    private(set) var vertices: [MaskPoint] = [] { didSet { recovery?.changed() } }
     @ObservationIgnored var subjectRequestID: UUID?
-    private var viewport: MaskViewRect?
+    /// Mirrors an unfinished drawing into the draft journal.
+    @ObservationIgnored private(set) weak var recovery: DraftRecovery?
+    private(set) var viewport: MaskViewRect?
     private var draftHasCoverage = false
     private var renderedFeatherRadius = 0.0
 
@@ -65,6 +67,8 @@ final class VideoMaskEditor {
     var canSave: Bool { draftHasCoverage && vertices.isEmpty && renderedFeatherRadius == featherRadius }
 
     func load(_ nextFrame: ManualMaskFrame?, from video: VideoStudio, force: Bool = false) {
+        recovery = video.studio.drafts
+        recovery?.maskEditor = self
         guard force || frame != nextFrame else { return }
         frame = nextFrame
         saved = []
@@ -78,6 +82,28 @@ final class VideoMaskEditor {
         } catch {
             self.error = error.localizedDescription
         }
+        if let restored = video.pendingMaskDrawing, restored.frame == nextFrame {
+            do {
+                try adopt(restored.values)
+                video.pendingMaskDrawing = nil
+                video.status = "Restored the unsaved mask drawing. Save or discard it."
+            } catch {
+                self.error = "The restored mask drawing could not be read."
+            }
+        }
+    }
+
+    /// Continues a drawing restored from the draft journal. It stays unsaved until Save Mask.
+    private func adopt(_ drawing: DraftJournalEntry.Mask) throws {
+        let restored = (edits: try drawing.edits(), vertices: try drawing.vertices(), viewport: try drawing.maskViewport())
+        selectedID = nil
+        correction = drawing.correction
+        name = drawing.name
+        featherRadius = drawing.featherRadius
+        viewport = restored.viewport
+        vertices = restored.vertices
+        edits = restored.edits
+        updateOverlay()
     }
 
     func add(_ shape: ManualMaskShape, viewport: MaskViewRect) {

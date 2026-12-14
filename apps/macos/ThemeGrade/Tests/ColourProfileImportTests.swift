@@ -17,7 +17,7 @@ struct ColourProfileImportTests {
     }
 
     private func rgb(_ space: CFString?, _ type: UTType, components: [CGFloat] = [0.65, 0.3, 0.2]) throws -> Data {
-        let colourSpace = try #require(space.flatMap { CGColorSpace(name: $0) } ?? CGColorSpaceCreateDeviceRGB())
+        let colourSpace = space.flatMap { CGColorSpace(name: $0) } ?? CGColorSpaceCreateDeviceRGB()
         let context = try #require(CGContext(data: nil, width: 32, height: 24, bitsPerComponent: 8, bytesPerRow: 0,
             space: colourSpace, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
         context.setFillColor(try #require(CGColor(colorSpace: colourSpace, components: components + [1])))

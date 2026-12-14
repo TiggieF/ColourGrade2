@@ -118,16 +118,19 @@ struct VideoControlDraftTests {
         video.exportVideo(.masterProRes422HQ, to: switched)
         let frozen = try #require(video.operationJob)
         let render = try #require(video.operation)
+        // The new occurrence opens beside the frozen export and shows its own draft.
         studio.selectClip(second.id)
         video.synchronizeSelection()
-        #expect(video.operationJob == frozen && video.hasDraftControls && video.activeDraft == nil)
+        #expect(video.operationJob == frozen && video.operation == render && video.selectionLoading != nil)
+        await video.selectionLoading?.value
+        await video.frameTask?.value
+        #expect(video.clip?.id == second.id && video.canUseSource)
+        #expect(video.activeDraft?.clipID == second.id && video.exposure == -0.5)
         studio.createProject("During export")
         video.synchronizeSelection()
-        #expect(video.operationJob == frozen && !video.hasDraftControls)
+        #expect(video.clip == nil && video.source == nil && !video.hasDraftControls)
         await render.value
         try #require(try state.jobState(frozen) == .succeeded)
-        video.resumeDeferredSelection()
-        #expect(video.clip == nil && video.source == nil)
         await select(video, second)
         #expect(video.activeDraft?.clipID == second.id && video.exposure == -0.5)
 
@@ -146,6 +149,34 @@ struct VideoControlDraftTests {
         #expect(left.count == one.frameIndex.samples.count)
         #expect(left == right)
         try state.verifyIntegrity()
+    }
+
+    @Test func explicitCancellationStopsAnExportAfterNavigation() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let video = try await opened(folder)
+        defer { video.close() }
+        let studio = video.studio
+        let state = try #require(studio.coordinator)
+        let first = try #require(video.clip)
+        video.duplicateOccurrence()
+        await video.operation?.value
+        await video.frameTask?.value
+        let second = try #require(video.clip)
+        await select(video, first)
+        let destination = folder.appending(path: "Cancelled.mov")
+        video.exportVideo(.masterProRes422HQ, to: destination)
+        let job = try #require(video.operationJob)
+        let render = try #require(video.operation)
+        studio.selectClip(second.id)
+        video.synchronizeSelection()
+        #expect(video.operationJob == job)
+        video.cancel()
+        await render.value
+        await video.selectionLoading?.value
+        #expect(try state.jobState(job) == .cancelled)
+        #expect(!FileManager.default.fileExists(atPath: destination.path))
+        #expect(video.clip?.id == second.id && video.operation == nil)
     }
 
     @Test func staleDraftCannotOverwriteNewBaseAndTrimKeepsAnimation() async throws {

@@ -126,7 +126,6 @@ struct Workspace: View {
         }
         .onChange(of: studio.clip?.id, initial: true) { video.synchronizeSelection() }
         .onChange(of: studio.clip?.workingGradeID) { video.synchronizeGrade() }
-        .onChange(of: video.operation == nil) { video.resumeDeferredSelection() }
         .onDisappear { video.close() }
         .onExitCommand {
             if !showsVideo { studio.cancelDraft() }
@@ -136,6 +135,7 @@ struct Workspace: View {
     var body: some View {
         @Bindable var ui = ui
         layout
+        .draftRecovery(studio: studio, video: video)
         .sheet(isPresented: $ui.showsCameraDevelopment) {
             CameraDevelopmentSheet(studio: studio, video: video)
         }
