@@ -101,6 +101,8 @@ enum GuideContent {
         case .protect: [
             .init(heading: "Photos",
                   text: "Open Protect before matching. Mark skin, a brand colour or another area. Colours inside a protected box stay the same when the grade changes. You can keep up to four."),
+            .init(heading: "Suggest areas",
+                  text: "Suggest areas looks for faces and text in the photo on this Mac. Each suggestion is a draft box: Use opens it so you can adjust it before protecting it, and Dismiss removes it. Nothing is protected until you save a box. Suggestions clear if the photo or its grade changes."),
             .init(heading: "Video",
                   text: "Pause, open Protect and choose Find faces and people, or draw a mask. Save and approve the mask, then track it through the shot. Review the tracking before you protect a moving subject.")
         ]
@@ -118,9 +120,11 @@ enum GuideContent {
             .init(heading: "What a theme is",
                   text: "A theme is a collection of looks you have taught it. Each project uses one current theme, shown at the bottom of the library."),
             .init(heading: "Switch or create",
-                  text: "Open Themes in the library to choose another theme or create a new one. The ⋯ menu renames, archives or duplicates a theme."),
+                  text: "Open Themes in the library to choose another theme or create a new one. The ⋯ menu renames, archives, duplicates or exports a theme."),
             .init(heading: "Use examples",
-                  text: "In History, Theme examples lists the photos you taught. Find Similar puts the closest ones first. Adapt gives your photo the same look.")
+                  text: "In History, Theme examples lists the photos you taught. Find Similar puts the closest ones first. Adapt gives your photo the same look."),
+            .init(heading: "Share a theme",
+                  text: "Choose Export Theme… in the theme's ⋯ menu. The file includes each example photo and its result at preview size, but not your original files. Turn on Look only to leave every picture out and share only the theme's rules; the copy can then match differently. To add a theme someone sent you, choose File → Import Theme…. It arrives as a new theme. If you already have one with the same name, the new one is called “Name (imported)” and yours is unchanged. Damaged or altered files are refused, and exporting or importing never approves or teaches anything.")
         ]
         case .video: [
             .init(heading: "Play and scrub",

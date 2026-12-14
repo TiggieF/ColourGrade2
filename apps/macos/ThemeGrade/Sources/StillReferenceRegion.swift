@@ -83,6 +83,7 @@ struct StillReferenceRegionControls: View {
         let workingGradeID: UUID
         let referenceID: UUID?
         let referenceDigest: String?
+        let suggestion: ProtectionSuggestion?
     }
 
     var body: some View {
@@ -174,6 +175,10 @@ struct StillReferenceRegionControls: View {
         if !studio.canProtectStill && locks.count < 4 {
             DeskHint("Go back to the current version and let its preview finish before protecting an area.")
         }
+        ProtectionSuggestionList(studio: studio) { suggestion in
+            guard let checked = studio.checkedProtectionSuggestion(suggestion.id) else { return }
+            open(.protect(checked.subject), picture: studio.resultImage, initial: checked.bounds, suggestion: checked)
+        }
         Divider()
         DeskCaption("Protected areas   \(locks.count) / 4")
         ForEach(Array(locks.enumerated()), id: \.element.id) { index, lock in
@@ -191,12 +196,14 @@ struct StillReferenceRegionControls: View {
         DeskHint("Keep each box tight so nearby colours can still change.")
     }
 
-    private func open(_ action: Action, picture: CGImage?, initial: StillReferenceRectangle? = nil) {
+    private func open(_ action: Action, picture: CGImage?, initial: StillReferenceRectangle? = nil,
+                      suggestion: ProtectionSuggestion? = nil) {
         guard let picture, let project = studio.project, let clip = studio.clip,
               let digest = studio.asset?.sha256 else { return }
         request = Request(action: action, picture: picture, initial: initial,
             projectID: project.id, clipID: clip.id, sourceDigest: digest, workingGradeID: clip.workingGradeID,
-            referenceID: studio.primaryReference?.id, referenceDigest: studio.primaryReference?.imageDigest)
+            referenceID: studio.primaryReference?.id, referenceDigest: studio.primaryReference?.imageDigest,
+            suggestion: suggestion)
     }
 
     private func save(_ rectangle: StillReferenceRectangle, request: Request) throws {
@@ -218,7 +225,11 @@ struct StillReferenceRegionControls: View {
                   studio.resultImage === request.picture else {
                 throw ContractError.invalid("The saved treatment changed. Open the region picker again.")
             }
-            try studio.protectStillRegion(rectangle, subject: subject)
+            if let suggestion = request.suggestion {
+                try studio.protectSuggestedArea(rectangle, suggestion: suggestion)
+            } else {
+                try studio.protectStillRegion(rectangle, subject: subject)
+            }
         }
     }
 }

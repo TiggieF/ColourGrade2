@@ -19,7 +19,7 @@ Every photo gets a new version, so **Undo** works photo by photo. Regions and pr
 ## Match a reference
 
 1. Import a photo or clip. In **Match**, choose **Photo…** or **Video Frame…**. You can keep up to three references; click one to make it the active reference. **Side by Side** (⌘5) shows the reference next to the result. **Before / After** (⌘2) compares the original with the result.
-2. If skin, a logo or a brand colour must stay as it is, open **Protect** first. On a photo, a protected box keeps every colour inside it. On video, draw a mask, save and approve it, then pin it. Review any tracking before you rely on it.
+2. If skin, a logo or a brand colour must stay as it is, open **Protect** first. On a photo, a protected box keeps every colour inside it. **Suggest areas** looks for faces and text on your Mac and lists them as draft boxes: **Use** opens a box so you can adjust it before protecting it, and **Dismiss** removes it. Nothing is protected until you save a box, and the suggestions clear if the photo or its grade changes. On video, draw a mask, save and approve it, then pin it. Review any tracking before you rely on it.
 3. Set the strength with the slider or **Subtle**, **Balanced** and **Strong**, then choose **Match to Reference** (⇧⌘M). On a photo, the match appears next to your current version: choose **Use This** under the one you prefer. On video, choose **Review Match…** and apply it.
 4. To change what is borrowed from the reference, open **More options** and choose **Full look**, **Colour** or **Tone**, or untick individual items. Under **More options** you can also mark matching areas in both pictures so only that part of the photo changes.
 5. **Other ways to match** has more tools. **Full Look Match…** opens a review sheet that fits the whole look into a colour table. When both pictures show the same scene it uses matching colours; otherwise it uses **Palette only**. There you can set colour and tone separately, keep warm skin tones, protect one colour or add up to four colour pairs. **Try Three Strengths** previews 40%, 70% and 100% side by side. **Compare Treatments** puts the current version next to other looks.
@@ -50,6 +50,10 @@ These [development features](match-look-stage-plans.md#adaptive-lighting-and-cam
 The [offline Mac reviewer](match-look-review.md) supports blinded photo and video comparisons. Development rehearsals are kept separate from customer feedback.
 
 The [workspace plan](../themegrade-spec/27_STAGE_PLANS.md#reference-workspace) tracks the remaining [colour acceptance checks](match-look-stage-plans.md#reference-first-acceptance-sequence) and [architecture upgrades](../themegrade-spec/27_STAGE_PLANS.md#architecture-upgrades).
+
+## Share a theme
+
+To send a theme to someone, open **Themes** in the library, choose the theme's **⋯** menu, then **Export Theme…**. The sheet shows the theme, its version, its rules and its example photos. The file includes each example photo and its result at preview size, and any reference picture they used. Your original files stay on this Mac. Turn on **Look only** to leave every picture out. The file then holds only the theme's rules, so the copy can match differently from yours. Look only needs at least one rule. To add a theme someone sent you, choose **File → Import Theme…**. It arrives as a new theme, and no project switches to it until you choose it. If you already have a theme with the same name, the new one is called "Name (imported)" and yours stays unchanged. A theme that is already in your library isn't imported again. A damaged, altered or oversized file is refused and nothing is imported. Exporting and importing never approve a grade or teach a theme, and nothing is uploaded.
 
 ## Sample images
 
