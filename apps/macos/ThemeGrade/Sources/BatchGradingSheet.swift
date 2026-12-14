@@ -101,6 +101,8 @@ private struct PhotoBatchHost: ViewModifier {
                 .interactiveDismissDisabled(studio.photoBatch?.isRunning == true)
             }
             .onChange(of: studio.project?.id) { ui.media.clear() }
+            // A new import opens the new item; keep only what the person chose after that.
+            .onChange(of: studio.clips.count) { ui.media.clear() }
     }
 
     private func close() {
@@ -331,7 +333,8 @@ struct PhotoBatchProgressSheet: View {
                     ForEach(batch.items) { row($0) }
                 }
             }
-            .frame(maxHeight: 300)
+            // Show up to six photos before scrolling; a sheet otherwise squeezes the list to two rows.
+            .frame(minHeight: CGFloat(min(batch.items.count, 6)) * 44, maxHeight: 300)
             if batch.isRunning && batch.stopping {
                 DeskHint("Stopping after the current photo. Finished photos keep their results.")
             }
@@ -416,14 +419,23 @@ struct MediaSelectionBar: View {
 
     var body: some View {
         let count = ui.media.selected(in: studio).count
-        if count > 1 {
+        let photos = studio.clips.filter { studio.mediaLibrary[$0.sourceAssetID]?.mediaKind == .still }.count
+        // The bar keeps one height whether or not anything is selected, so the list below never moves
+        // under the pointer between one ⌘-click and the next.
+        if count > 1 || photos > 1 {
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
-                    Text("\(count) selected").font(.system(size: 12, weight: .semibold))
-                    Spacer()
-                    Button("Clear") { ui.media.clear() }.buttonStyle(.plain).font(.caption).foregroundStyle(Desk.muted)
-                        .accessibilityLabel("Clear selection")
-                }
+                    if count > 1 {
+                        Text("\(count) selected").font(.system(size: 12, weight: .semibold))
+                        Spacer()
+                        Button("Clear") { ui.media.clear() }.buttonStyle(.plain).font(.caption).foregroundStyle(Desk.muted)
+                            .accessibilityLabel("Clear selection")
+                    } else {
+                        Text("⌘-click or ⇧-click to select photos").font(.system(size: 11)).foregroundStyle(Desk.muted)
+                            .lineLimit(1).minimumScaleFactor(0.85)
+                        Spacer(minLength: 0)
+                    }
+                }.frame(height: 16)
                 HStack(spacing: 6) {
                     Button("Apply…") { ui.media.sheet = .apply }
                         .help("Apply to Selected Photos…").accessibilityLabel("Apply to Selected Photos")
@@ -433,8 +445,6 @@ struct MediaSelectionBar: View {
                 .buttonStyle(DeskButton()).disabled(!ui.media.allowsBatch(in: studio))
             }
             .padding(9).background(Desk.raised, in: RoundedRectangle(cornerRadius: 6))
-        } else if studio.clips.filter({ studio.mediaLibrary[$0.sourceAssetID]?.mediaKind == .still }).count > 1 {
-            DeskHint("⌘-click or ⇧-click to select several photos.").padding(.horizontal, 5)
         }
     }
 }

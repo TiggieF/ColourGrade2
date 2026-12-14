@@ -58,6 +58,8 @@ struct DraftRecoverySheet: View {
         }
         .padding(20)
         .defaultFocus($focused, firstRestorable)
+        // A sheet starts its key loop at the first button, Discard; move focus once the sheet is up.
+        .onAppear { DispatchQueue.main.async { focused = firstRestorable } }
         .frame(width: 520)
         .background(Desk.panel)
         .preferredColorScheme(.dark)

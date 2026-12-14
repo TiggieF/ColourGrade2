@@ -150,6 +150,7 @@ final class VideoStudio {
         let picker = NSOpenPanel()
         picker.allowedContentTypes = [.movie, .mpeg4Movie, .quickTimeMovie]
         picker.allowsMultipleSelection = false
+        picker.message = "Choose a video to grade. It shares this project's reference."
         picker.chooseWorkspaceURL { [weak self] url in
             self?.open(url)
         }

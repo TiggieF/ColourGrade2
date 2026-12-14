@@ -72,7 +72,6 @@ struct StillWorkspace: View {
             }
             if studio.approvedExampleImage != nil { Text("Example").tag("Approved Example") }
         }.labelsHidden().accessibilityLabel("Viewer")
-        // Segments come and go with the reference; keep the Desk accent on every rebuild.
         .tint(Desk.accent)
     }
 
@@ -93,6 +92,9 @@ struct StillWorkspace: View {
                     modePicker.pickerStyle(.segmented).fixedSize()
                     modePicker.pickerStyle(.menu).fixedSize()
                 }
+                // A segment added to an existing control takes the system accent instead of the tint,
+                // so build the control again whenever its segments change.
+                .id("\(comparisonTarget != nil)-\(studio.approvedExampleImage != nil)")
                 Spacer(minLength: 0)
                 Button { ui.stillScopes.toggle() } label: { Image(systemName: "chart.bar.xaxis") }
                     .buttonStyle(DeskButton(selected: ui.stillScopes))
