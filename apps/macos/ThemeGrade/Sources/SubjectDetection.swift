@@ -7,7 +7,7 @@ import ThemeGradePersistence
 
 /// Detections live only for this preview. They identify rectangles, never people.
 struct SubjectCandidate: Sendable, Equatable {
-    enum Kind: String, Sendable { case face = "Face", person = "Person" }
+    enum Kind: String, Sendable { case face = "Face", person = "Person", text = "Text or logo" }
     let kind: Kind
     let bounds: StillReferenceRectangle
     let confidence: Float

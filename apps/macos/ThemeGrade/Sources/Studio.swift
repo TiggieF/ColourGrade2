@@ -81,6 +81,10 @@ final class Studio {
     @ObservationIgnored var stillPreviewGrade: (id: UUID, plan: FrozenLocalGrade)?
     var stillRegionMarks = StillRegionMarks()
     var stagedStillRegionFit: StillRegionFit?
+    /// Draft boxes from Suggest areas. They are kept in memory only.
+    var protectionSuggestions: ProtectionSuggestionSet?
+    var protectionSuggestionNotice: String?
+    var protectionSuggestionRun: ProtectionSuggestionRun?
     var compareReason = ""
     var compareForTheme = false
     var diagnosticCounts = ""
@@ -190,6 +194,7 @@ final class Studio {
         clearApprovedExampleReplay()
         activeCandidate = nil
         resetComparison()
+        retireStaleProtectionSuggestions()
     }
 
     func selectProject(_ id: UUID) {
@@ -247,6 +252,7 @@ final class Studio {
         }
         let record = try coordinator.asset(id: item.sourceAssetID)
         asset = record
+        retireStaleProtectionSuggestions()
         if let project, let comparisonRequest,
            comparisonRequest.binding != StillComparisonRequest.Binding(project: project, clip: item, sourceDigest: record.sha256) {
             resetComparison()
