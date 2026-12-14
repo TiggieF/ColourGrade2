@@ -258,7 +258,7 @@ struct Workspace: View {
                 Menu {
                     Button("Link External Original…") { studio.linkExternalStillOriginal() }
                         .help("Link this photo to its original file outside the library, so the library copy can be deleted later")
-                } label: { Image(systemName: "link") }
+                } label: { Label("Original file", systemImage: "link").labelStyle(.iconOnly) }
                     .menuStyle(.borderlessButton).fixedSize()
                     .help("Link this photo to its original file").accessibilityLabel("Original file")
                     .disabled(studio.isBusy || studio.linkingExternalOriginal)
@@ -421,7 +421,7 @@ struct Workspace: View {
                     Button("Duplicate Confirmed Rules") { studio.duplicateTheme(item) }
                     Divider()
                     Button("Export Theme…") { exportingTheme = item }
-                } label: { Image(systemName: "ellipsis.circle") }
+                } label: { Label("Theme actions for \(item.name)", systemImage: "ellipsis.circle").labelStyle(.iconOnly) }
                     .menuStyle(.borderlessButton).fixedSize()
                     .accessibilityLabel("Theme actions for \(item.name)")
             }
