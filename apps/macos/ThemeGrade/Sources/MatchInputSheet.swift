@@ -42,11 +42,11 @@ struct MatchInputSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("Match inputs").font(.title2.weight(.semibold))
+                Text("Reference Details").font(.title2.weight(.semibold))
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }
-            Text("The selected reference sets the look. Converted photos and developed camera media use a saved SDR rendition.")
+            Text("How each picture was prepared for matching. The reference sets the look. Photos in another colour profile, and camera files developed here, are matched from a saved standard (SDR) version.")
                 .foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
             if let pair {
                 ScrollView {
@@ -55,7 +55,7 @@ struct MatchInputSheet: View {
                         card(pair.reference, title: "Reference", selection: reference)
                     }
                 }
-                Text("A project with included media keeps the SDR renditions. Keep the originals and any technical cubes for redevelopment.")
+                Text("A project bundle with its original files keeps these SDR versions. Keep camera originals and their technical LUTs if you may want to develop them again.")
                     .foregroundStyle(Desk.muted).font(.callout).fixedSize(horizontal: false, vertical: true)
             } else if let issue {
                 Text(issue).foregroundStyle(.orange)
@@ -108,8 +108,8 @@ struct MatchInputSheet: View {
                     Text("Check that the selected profile and cube match your camera.").foregroundStyle(Desk.muted)
                 }
             } else {
-                Text("SDR input").font(.callout.weight(.semibold))
-                Text("No camera development was recorded at import.").foregroundStyle(Desk.muted)
+                Text("Standard photo or video").font(.callout.weight(.semibold))
+                Text("Used as imported; no camera development was needed.").foregroundStyle(Desk.muted)
             }
             DisclosureGroup("File identities") {
                 VStack(alignment: .leading, spacing: 6) {

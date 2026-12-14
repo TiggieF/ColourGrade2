@@ -112,7 +112,7 @@ struct ThemeEvidenceView: View {
     @State private var section = Section.evidence
 
     private enum Section: String, CaseIterable {
-        case evidence = "Evidence"
+        case evidence = "What It Learned"
         case approved = "Approved Examples"
     }
 
@@ -142,7 +142,7 @@ struct ThemeEvidenceView: View {
                 Button("Make Current Theme Version") { activate() }
                     .disabled(!canRollback)
             }
-            Text("The current theme version is the default for future use. Each project keeps its own pin.")
+            Text("New projects use the current version. Each project keeps the version it uses until you choose another with Use Version in Project.")
                 .font(.caption).foregroundStyle(Desk.muted)
             if let error { Text(error).font(.callout).foregroundStyle(.red) }
             Picker("Inspect", selection: $section) {
@@ -220,8 +220,8 @@ struct ThemeEvidenceView: View {
 
     private func versionLabel(_ version: ThemeVersionRecord) -> String {
         var label = "Version \(version.ordinal)"
-        if version.id == currentVersion { label += " (Current theme default)" }
-        if version.id == studio.project?.themeVersionID { label += " (Project pin)" }
+        if version.id == currentVersion { label += " (current)" }
+        if version.id == studio.project?.themeVersionID { label += " (used by this project)" }
         return label
     }
 
