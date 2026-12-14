@@ -24,7 +24,7 @@ Every photo gets a new version, so **Undo** works photo by photo. Regions and pr
 4. To change what is borrowed from the reference, open **More options** and choose **Full look**, **Colour** or **Tone**, or untick individual items. Under **More options** you can also mark matching areas in both pictures so only that part of the photo changes.
 5. **Other ways to match** has more tools. **Full Look Match…** opens a review sheet that fits the whole look into a colour table. When both pictures show the same scene it uses matching colours; otherwise it uses **Palette only**. There you can set colour and tone separately, keep warm skin tones, protect one colour or add up to four colour pairs. **Try Three Strengths** previews 40%, 70% and 100% side by side. **Compare Treatments** puts the current version next to other looks.
 6. Turn on the **Colour readout** (⌥⌘3) for a histogram and the colour swatches. **Close to reference** scores the preview against the reference and can change with framing, so always look at the result yourself. On a photo you can enter a target hex value to compare an area with a brand colour.
-7. **Approve** marks the current version as final. **Teach This Theme…** adds the photo and its result to the current theme as an example for later matches. ThemeGrade does neither of these for you, and saving or exporting never does them.
+7. **Approve** marks the current version as final. **Teach This Theme…** approves the current version and adds the photo and its result to the current theme as an example for later matches. ThemeGrade does neither of these for you, and saving or exporting never does them.
 
 **Choosing a method.** Full Look Match ignores the ticks under More options. It uses one photo or paused video frame and one reference. For different scenes, choose **Add colour guide**, sample the same material in both pictures and choose **Add pair**. Pairs that conflict need separate regions. If a logo and the sky share a colour, protect the logo. The colour table changes every similar colour in the picture. The ΔE76 reading measures matched samples before any mix or local adjustments; lower is closer. No grade can bring back clipped highlights.
 
@@ -41,7 +41,7 @@ Pause and set the range of one shot in **Shots**. Choose the route that fits you
 
 [Lighting and camera tests](development-evidence.md#lighting-and-camera-stages-16-to-22) include a controlled lighting change on moving footage. Changes in light direction, clipped detail and moving shadows can still require manual corrections.
 
-Use **Adjust** for manual edits, **History** for versions, approval and theme examples, and **Shots** for video cuts, ranges and output options. While paused, choose **Fit → Actual Pixels (100%)**. Unsaved video exposure and saturation changes stay with each clip while you play or switch projects; choose **Save Adjustment** (⌘S) before exporting or quitting. Show or hide the library and inspector with **⌥⌘1** and **⌥⌘2**. **Help → Keyboard Shortcuts** lists the rest.
+Use **Adjust** for manual edits, **History** for versions, approval and theme examples, and **Shots** for video cuts, ranges and output options. **Use This Clip Again** in Shots adds the same clip to the project a second time, so another part of it can have its own grade; the file isn't copied. While paused, choose **Fit → Actual Pixels (100%)**. Unsaved video exposure and saturation changes stay with each clip while you play or switch projects; choose **Save Adjustment** (⌘S) before exporting or quitting. Show or hide the library and inspector with **⌥⌘1** and **⌥⌘2**. **Help → Keyboard Shortcuts** lists the rest.
 
 **Camera originals.** Turn on experimental tools, then use **Import → Develop Camera Media** for the source or reference. Log requires a confirmed curve and gamut, a matching technical 3D cube and a compatible file. RAW development covers compatible mosaiced DNG photos and silent numbered CinemaDNG sequences at a fixed frame rate. Try **Highlight roll-off** and **Shadow lift** on camera media or ordinary SDR inputs. Both start at zero. Check bright detail and shadow noise in the SDR rendition before accepting it. Clipped information cannot be recreated. For Log video confirm the file’s range. A developed video reference uses one chosen frame. Leave **Keep existing references** on to add it to your set. **Match → More options → Check Reference Details** shows how the active pair was prepared and the exact reference frame. Keep the camera originals and technical cubes separately for redevelopment.
 
@@ -50,6 +50,16 @@ These [development features](match-look-stage-plans.md#adaptive-lighting-and-cam
 The [offline Mac reviewer](match-look-review.md) supports blinded photo and video comparisons. Development rehearsals are kept separate from customer feedback.
 
 The [workspace plan](../themegrade-spec/27_STAGE_PLANS.md#reference-workspace) tracks the remaining [colour acceptance checks](match-look-stage-plans.md#reference-first-acceptance-sequence) and [architecture upgrades](../themegrade-spec/27_STAGE_PLANS.md#architecture-upgrades).
+
+## Unsaved changes and moved originals
+
+If ThemeGrade closes before you save a change, for example after a crash or power cut, the next launch offers it back. **Restore** (Return) puts the change back on the photo or clip, still unsaved; save or discard it from the strip at the bottom of the window. **Decide Later** (Esc) keeps it for the next launch, and **Discard** deletes it.
+
+ThemeGrade links to photos and videos where they are, so the library stays small. If a linked file is moved, renamed or edited in another app, the viewer says it can't find the original. Choose **Locate Original…** and pick the same file. The sample is copied into the library, so it always opens.
+
+## Move a project to another Mac
+
+Choose **File → Save Project Bundle**. **Include Original Sources…** copies the original files in; **Linked Originals…** makes a smaller bundle, and the other Mac asks you to locate each original. On the other Mac, choose **File → Open ThemeGrade Bundle…**. A bundle appears as a folder named `.themegrade`. Opening a bundle of a project that is already in the library changes nothing, and an older copy of a project that has changed since is refused.
 
 ## Share a theme
 
