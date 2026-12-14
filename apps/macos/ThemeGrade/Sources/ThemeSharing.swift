@@ -104,7 +104,7 @@ extension Studio {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
-        panel.message = "Choose a .themegrade theme file."
+        panel.message = "Choose a .themegrade theme. It appears as a folder."
         panel.chooseWorkspaceURL { [weak self] url in
             guard let self, let state = coordinator else { return }
             do {

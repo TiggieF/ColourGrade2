@@ -245,7 +245,7 @@ struct PhotoBatchTests {
         #expect(graded.doneCount == 3 && graded.failedCount == 1 && graded.skippedCount == 1)
         let failure = try #require(graded.items.first { $0.id == corrupt.id })
         guard case .failed(let reason) = failure.status else { Issue.record("The corrupt photo did not fail"); return }
-        #expect(reason.contains("Relink Photo 3.png"))
+        #expect(reason.contains("original of Photo 3.png"))
         #expect(graded.items.first { $0.id == videoClip.id }?.status
                 == .skipped("Videos aren't included. Grade and export videos one at a time."))
         #expect(try state.clip(id: corrupt.id).workingGradeID == corrupt.workingGradeID)
@@ -262,7 +262,7 @@ struct PhotoBatchTests {
             Issue.record("The corrupt photo was exported")
             return
         }
-        #expect(exportReason.contains("Relink Photo 3.png"))
+        #expect(exportReason.contains("original of Photo 3.png"))
         let files = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
         #expect(files == ["Photo 0-graded.jpg", "Photo 1-graded.jpg", "Photo 2-graded.jpg", "Photo 4-graded.jpg"])
 

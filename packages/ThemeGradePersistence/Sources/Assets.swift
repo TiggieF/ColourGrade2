@@ -100,7 +100,7 @@ extension ProjectCoordinator {
             return url
         }
         try Task.checkCancellation()
-        throw PersistenceError.missing("Relink \(original.name) to a file matching its original SHA-256")
+        throw PersistenceError.missing("Can’t find the original of \(original.name), or it has changed. Use Locate Original… to choose the same file.")
     }
 
     // Only the metadata snapshot needs the library lock. A slow volume must not
@@ -171,7 +171,7 @@ extension ProjectCoordinator {
                 return bytes
             }
         }
-        throw PersistenceError.missing("Relink \(original.name) to a file matching its original SHA-256")
+        throw PersistenceError.missing("Can’t find the original of \(original.name), or it has changed. Use Locate Original… to choose the same file.")
     }
 
     package func prepareStillImport(_ asset: StillAssetInput, rendition: Data? = nil) throws -> PreparedStillImport {

@@ -17,6 +17,8 @@ final class WorkspaceUI {
     var capabilities: CapabilityManifest?
     /// Photos marked with ⌘-click or ⇧-click and the batch sheet being set up.
     let media = MediaSelection()
+    /// Small pictures for the media list.
+    let thumbnails = MediaThumbnails()
 }
 
 enum Preference {

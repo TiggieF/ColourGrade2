@@ -31,7 +31,7 @@ final class MediaSelection {
     }
 
     /// ⌘-click adds or removes an item, ⇧-click selects a run of items, a plain click opens one.
-    func click(_ id: UUID, in studio: Studio, order: [UUID], modifiers: NSEvent.ModifierFlags = NSEvent.modifierFlags) {
+    func click(_ id: UUID, in studio: Studio, order: [UUID], modifiers: NSEvent.ModifierFlags = MediaSelection.clickModifiers) {
         if modifiers.contains(.command) {
             toggle(id, in: studio)
         } else if modifiers.contains(.shift), let start = anchor ?? studio.clip?.id,
@@ -42,6 +42,16 @@ final class MediaSelection {
             anchor = id
             studio.selectClip(id)
         }
+    }
+
+    /// The modifier keys of the click being handled. The click's own event is exact; the keyboard's
+    /// current state can miss modifiers that arrive with the click, as assistive tools send them.
+    static var clickModifiers: NSEvent.ModifierFlags {
+        if let event = NSApp?.currentEvent,
+           [.leftMouseDown, .leftMouseUp, .keyDown, .keyUp].contains(event.type) {
+            return event.modifierFlags
+        }
+        return NSEvent.modifierFlags
     }
 
     func toggle(_ id: UUID, in studio: Studio) {

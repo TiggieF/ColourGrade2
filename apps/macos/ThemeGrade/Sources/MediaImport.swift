@@ -178,14 +178,16 @@ extension Studio {
     }
 
     @discardableResult
+    /// `copyIntoLibrary` keeps a copy of the original in the library instead of a link to it, for files
+    /// whose location can disappear, such as the sample inside the app, which every update replaces.
     func startStillImport(_ url: URL, asReference: Bool = false, declareSRGB: Bool = false,
                           appendReference: Bool = false, expectedDigest: String? = nil,
-                          development: Data? = nil) -> Task<Void, Never>? {
+                          development: Data? = nil, copyIntoLibrary: Bool = false) -> Task<Void, Never>? {
         guard let coordinator else { return nil }
         cancelImport()
         let assumeSRGB = UserDefaults.standard.bool(forKey: Preference.assumeSRGB)
         let request = StillIntake(url: url, library: SourceLibrary(coordinator),
-                                  managed: url.deletingLastPathComponent() == root,
+                                  managed: copyIntoLibrary || url.deletingLastPathComponent() == root,
                                   asReference: asReference, appendReference: appendReference,
                                   declareSRGB: declareSRGB || assumeSRGB,
                                   expectedDigest: expectedDigest, project: project, clipID: clip?.id, development: development)

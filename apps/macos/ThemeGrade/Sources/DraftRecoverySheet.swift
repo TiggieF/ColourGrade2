@@ -31,6 +31,10 @@ private struct DraftRecoveryHook: ViewModifier {
 
 struct DraftRecoverySheet: View {
     let recovery: DraftRecovery
+    /// Keyboard focus starts on Restore, never on Discard, so Space or Return cannot throw work away.
+    @FocusState private var focused: DraftRecovery.Offer.ID?
+
+    private var firstRestorable: DraftRecovery.Offer.ID? { recovery.offers.first { $0.outdated == nil }?.id }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -48,10 +52,12 @@ struct DraftRecoverySheet: View {
             HStack {
                 Spacer()
                 Button("Decide Later") { recovery.decideLater() }.buttonStyle(DeskButton())
+                    .keyboardShortcut(.cancelAction)
                     .help("Keep these changes and ask again next time ThemeGrade opens")
             }
         }
         .padding(20)
+        .defaultFocus($focused, firstRestorable)
         .frame(width: 520)
         .background(Desk.panel)
         .preferredColorScheme(.dark)
@@ -80,6 +86,8 @@ struct DraftRecoverySheet: View {
                 if offer.outdated == nil {
                     Button("Restore") { recovery.restore(offer) }.buttonStyle(DeskButton(primary: true))
                         .accessibilityLabel("Restore unsaved changes to \(offer.title)")
+                        .focused($focused, equals: offer.id)
+                        .keyboardShortcut(offer.id == firstRestorable ? .defaultAction : nil)
                 }
             }
         }

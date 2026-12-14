@@ -72,6 +72,8 @@ struct StillWorkspace: View {
             }
             if studio.approvedExampleImage != nil { Text("Example").tag("Approved Example") }
         }.labelsHidden().accessibilityLabel("Viewer")
+        // Segments come and go with the reference; keep the Desk accent on every rebuild.
+        .tint(Desk.accent)
     }
 
     private var previewLabel: String {

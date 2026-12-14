@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ImageIO
 import Observation
 import ThemeGradeContracts
 import ThemeGradeCore
@@ -336,12 +337,13 @@ final class Studio {
         } else {
             createProject(Self.sampleProjectName)
         }
-        guard project?.name == Self.sampleProjectName, let task = startStillImport(photo) else { return }
+        // The sample lives inside the app, which every update replaces, so the library keeps its own copy.
+        guard project?.name == Self.sampleProjectName, let task = startStillImport(photo, copyIntoLibrary: true) else { return }
         Task { [weak self] in
             await task.value
             guard let self, self.error == nil, self.project?.name == Self.sampleProjectName,
                   self.clip != nil, self.primaryReference == nil else { return }
-            self.startStillImport(look, asReference: true)
+            self.startStillImport(look, asReference: true, copyIntoLibrary: true)
         }
     }
 
@@ -410,6 +412,22 @@ final class Studio {
                 throw ContractError.invalid("The source file has changed.")
             }
             return source
+        }
+
+        /// A small picture of a photo for the media list, read from the library's checked source.
+        /// The source's own orientation is applied; nothing is written.
+        func thumbnail(_ asset: AssetRecord, maxPixelSize: Int) throws -> CGImage? {
+            guard asset.mediaKind == .still else { return nil }
+            let url = try coordinator.sourceURL(assetID: asset.id)
+            try Task.checkCancellation()
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
+            else { return nil }
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+            ] as CFDictionary)
         }
 
         func inspectVideo(assetID: UUID, expectedDigest: String) async throws -> VideoSource {
