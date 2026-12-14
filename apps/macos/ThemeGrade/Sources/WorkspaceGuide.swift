@@ -83,6 +83,8 @@ enum GuideContent {
                   text: "Keep up to three references. Click a thumbnail to choose which one drives the match. Each keeps its own strength and settings."),
             .init(heading: "One reference for many photos",
                   text: "References belong to the project. Import more photos into the same project and match each one to the same reference without choosing it again."),
+            .init(heading: "Grade and export many photos",
+                  text: "In the library, ⌘-click or ⇧-click to select several photos. Grade → Apply to Selected Photos… either applies the same grade, copying the open photo's adjustments and LUT, or matches each photo to the reference on its own. Every photo gets a new version, so Undo works photo by photo. Regions and protected areas are not copied; each photo keeps its own. Videos are skipped. Nothing is approved or taught to the theme."),
             .init(heading: "Colour readout",
                   text: "The strip under the viewer shows a histogram, colour swatches and how close the result is to the reference. A high score can't check faces, logos or every frame of a video, so always look for yourself.")
         ]
@@ -135,6 +137,8 @@ enum GuideContent {
                   text: "PNG, 16-bit keeps every detail. JPEG makes a smaller file. JPEG with Background fills transparent areas. Look as 3D LUT saves the grade as a .cube for other apps when it uses no local edits."),
             .init(heading: "Video",
                   text: "ProRes 422 HQ Master keeps full quality for editing. H.264 Review Copy makes a smaller file for sharing."),
+            .init(heading: "Several photos",
+                  text: "Select several photos in the library, then choose File → Export Selected Photos…. Pick a folder, a format and a name such as {name}-graded. Each file uses that photo's current version and gets its own receipt. Existing files are never replaced. If one photo fails, the rest still export, and Cancel stops after the photo in progress."),
             .init(heading: "Before exporting",
                   text: "Export uses the current version. Finish or discard any preview, region match or unsaved change first.")
         ]

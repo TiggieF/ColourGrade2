@@ -63,6 +63,8 @@ final class Studio {
     }
     var analysis: RunningJob?
     var nativeExport: RunningJob?
+    /// Several photos graded or exported in one action (N6). It runs one photo at a time.
+    var photoBatch: PhotoBatch?
     var profileRequest: StillProfileRequest?
     var importing: Task<Void, Never>?
     @ObservationIgnored var importGeneration = UUID()
@@ -128,7 +130,7 @@ final class Studio {
     }
 
     var visibleOps: OpsV1 { (draft ?? recipe)?.globalOps ?? .identity }
-    var isBusy: Bool { analysis != nil }
+    var isBusy: Bool { analysis != nil || photoBatch?.isRunning == true }
     var currentTheme: ThemeRecord? { themes.first { $0.id == project?.themeID } }
     var workingVersion: GradeRecord? { versions.first { $0.id == clip?.workingGradeID } }
 
@@ -386,6 +388,11 @@ final class Studio {
 
         func prepare(_ input: VideoAssetInput) throws -> PreparedVideoImport {
             try coordinator.prepareVideoImport(input)
+        }
+
+        /// Finds the original and checks its full content hash without decoding it.
+        func verifyOriginal(_ asset: AssetRecord) throws {
+            _ = try coordinator.sourceURL(assetID: asset.id)
         }
 
         func readStill(_ asset: AssetRecord) throws -> StillImage {

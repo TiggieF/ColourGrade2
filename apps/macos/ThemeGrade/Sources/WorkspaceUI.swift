@@ -15,6 +15,8 @@ final class WorkspaceUI {
     var showsCameraDevelopment = false
     var helpTopic: GuideTopic = .start
     var capabilities: CapabilityManifest?
+    /// Photos marked with ⌘-click or ⇧-click and the batch sheet being set up.
+    let media = MediaSelection()
 }
 
 enum Preference {

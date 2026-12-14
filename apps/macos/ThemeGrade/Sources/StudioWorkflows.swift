@@ -123,48 +123,65 @@ extension Studio {
         }
     }
 
+    /// The worker request for one reference fit. Match to Reference and the photo batch both send this.
+    struct ReferenceFitRequest {
+        let fields: [String: JSONValue]
+        let inputs: [WorkerInput]
+        let version: ReferenceFitVersion
+    }
+
+    func referenceFitRequest(base recipe: RecipeV1, gradeID: UUID, sample image: StillImage, reference target: StillImage,
+                             referenceID id: UUID, allowed: Set<ReferenceFacet>, strength: Double,
+                             version requested: ReferenceFitVersion, state: ProjectCoordinator) throws -> ReferenceFitRequest {
+        let version: ReferenceFitVersion = allowed.contains(.shadowColour) || recipe.hasSpatialEdits ? .enhanced : requested
+        let lookup = try lut(for: recipe)
+        guard lookup?.localContrast == nil else { throw LocalContrastRestriction.selectiveMatch }
+        let range = try state.clipSourceRange(clipID: recipe.clipInstanceID)
+        let time = range.start
+        let spatial = try recipe.hasSpatialEdits
+            ? state.freezeLocalGrade(gradeID: gradeID, sourceRange: range)
+            : nil
+        let prepared = try ReferenceFitRegion.prepare(sample: image, resolved: recipe, time: time, sampleIndex: 0, plan: spatial)
+        let source = WorkerInput(filename: "source.rgba", bytes: prepared.rgba,
+                                 mediaType: "application/x-themegrade-rgbaf32le", role: "source")
+        let reference = Self.workerImage("reference.rgba", target, role: "reference")
+        let encoded = try CanonicalJSON.encode(prepared.recipe)
+        var inputs = [source, reference]
+        var globalLUT: JSONValue = .null
+        if let lookup {
+            let vertices = WorkerInput(filename: "lut.rgb", bytes: lookup.canonicalVertices,
+                                       mediaType: "application/x-themegrade-lut-rgbf32le", role: "source")
+            inputs.append(vertices)
+            globalLUT = .object([
+                "manifest": try CanonicalJSON.decode(JSONValue.self, from: lookup.manifest),
+                "artifact": vertices.reference
+            ])
+        }
+        var fields: [String: JSONValue] = [
+            "source_image": source.image(width: image.width, height: image.height, profile: .sRGB),
+            "reference_image": reference.image(width: target.width, height: target.height, profile: .sRGB),
+            "base_recipe": try CanonicalJSON.decode(JSONValue.self, from: encoded),
+            "base_recipe_digest": .string(ContentDigest.sha256(encoded)), "reference_id": .uuid(id),
+            "options": .object(["allowed_facets": .array(allowed.map(\.rawValue).sorted().map(JSONValue.string)),
+                                "strength": .number(strength)]),
+            "fit_bounds": .object([:]), "source_time": try CanonicalJSON.value(time),
+            "global_lut_vertices": globalLUT
+        ]
+        if version == .enhanced { fields["fit_version"] = .string(version.rawValue) }
+        return ReferenceFitRequest(fields: fields, inputs: inputs, version: version)
+    }
+
     private func fitReference(_ target: StillImage, id: UUID, label: String,
                               version requested: ReferenceFitVersion, example: ApprovedExampleRecord? = nil,
                               alternatives: Bool = false, run: AnalysisRunner?) {
-        guard canFitStillReference, let recipe, let image = preview, worker != nil else { return }
+        guard canFitStillReference, let recipe, let image = preview, worker != nil, let clip else { return }
         let allowed = facets
-        let version: ReferenceFitVersion = allowed.contains(.shadowColour) || recipe.hasSpatialEdits ? .enhanced : requested
         perform { state in
-            let lookup = try lut(for: recipe)
-            guard lookup?.localContrast == nil else { throw LocalContrastRestriction.selectiveMatch }
+            let request = try referenceFitRequest(base: recipe, gradeID: clip.workingGradeID, sample: image, reference: target,
+                                                  referenceID: id, allowed: allowed, strength: strength,
+                                                  version: requested, state: state)
             let current = try refreshScope()
-            let range = try state.clipSourceRange(clipID: current.clipInstanceID)
-            let time = range.start
-            let spatial = try recipe.hasSpatialEdits
-                ? state.freezeLocalGrade(gradeID: current.gradeID, sourceRange: range)
-                : nil
-            let prepared = try ReferenceFitRegion.prepare(sample: image, resolved: recipe, time: time, sampleIndex: 0, plan: spatial)
-            let source = WorkerInput(filename: "source.rgba", bytes: prepared.rgba,
-                                     mediaType: "application/x-themegrade-rgbaf32le", role: "source")
-            let reference = Self.workerImage("reference.rgba", target, role: "reference")
-            let encoded = try CanonicalJSON.encode(prepared.recipe)
-            var inputs = [source, reference]
-            var globalLUT: JSONValue = .null
-            if let lookup {
-                let vertices = WorkerInput(filename: "lut.rgb", bytes: lookup.canonicalVertices,
-                                           mediaType: "application/x-themegrade-lut-rgbf32le", role: "source")
-                inputs.append(vertices)
-                globalLUT = .object([
-                    "manifest": try CanonicalJSON.decode(JSONValue.self, from: lookup.manifest),
-                    "artifact": vertices.reference
-                ])
-            }
-            var fields: [String: JSONValue] = [
-                "source_image": source.image(width: image.width, height: image.height, profile: .sRGB),
-                "reference_image": reference.image(width: target.width, height: target.height, profile: .sRGB),
-                "base_recipe": try CanonicalJSON.decode(JSONValue.self, from: encoded),
-                "base_recipe_digest": .string(ContentDigest.sha256(encoded)), "reference_id": .uuid(id),
-                "options": .object(["allowed_facets": .array(allowed.map(\.rawValue).sorted().map(JSONValue.string)),
-                                    "strength": .number(strength)]),
-                "fit_bounds": .object([:]), "source_time": try CanonicalJSON.value(time),
-                "global_lut_vertices": globalLUT
-            ]
-            if version == .enhanced { fields["fit_version"] = .string(version.rawValue) }
+            let (fields, inputs, version) = (request.fields, request.inputs, request.version)
             if alternatives {
                 let request = StrengthPreview(scope: current, fields: fields, inputs: inputs, base: recipe,
                                               allowed: allowed, version: version, run: run)
@@ -419,39 +436,73 @@ extension Studio {
         _ preset: StillExportPreset, to target: URL, background: [Double]? = nil,
         beforePublication: (@MainActor (URL) throws -> Void)? = nil
     ) {
-        guard let recipe, let asset, let renderer, let project, let clip else { return }
+        guard let recipe, let asset, renderer != nil, let project, let clip else { return }
         perform { state in
-            try Self.requireUnusedExportDestination(target)
-            // Freeze the immutable recipe, source binding, dimensions and encoder choices at enqueue.
-            let library = SourceLibrary(state)
-            let lookup = try lut(for: recipe)
-            var outputBinding = OutputBinding(preset: preset.rawValue, outputProfile: .sRGB, mediaKind: "still",
-                container: preset == .png ? "png" : "jpeg", contentWidth: asset.width, contentHeight: asset.height,
-                encodedWidth: asset.width, encodedHeight: asset.height, alphaPolicy: preset == .png ? "preserve" : "opaque",
-                background: background, imageQuality: preset == .jpeg ? 0.95 : nil, video: .null, audio: .null, frameRate: .null,
-                platform: .object(["bit_depth": .number(preset == .png ? 16 : 8)]))
-            let token = UUIDv7.make()
-            if recipe.hasSpatialEdits { outputBinding.sourceRange = try state.clipSourceRange(clipID: clip.id) }
-            let export = try NativeExportSnapshot.prepare(state: state, project: project, clip: clip, asset: asset,
-                                                           recipe: recipe, output: outputBinding, destinationToken: token)
-            let localPlan = outputBinding.sourceRange.flatMap { range in
-                export.localGrade.map { StillGradeFramePlan(grade: $0, time: range.start) }
-            }
-            let job = try state.beginStillExport(projectID: project.id, expectedRevision: project.revision,
-                                                  snapshot: export.snapshot, destination: target, destinationToken: token)
-            try launchNativeStillExport(state: state, ticket: job, target: target, beforePublication: beforePublication) { staged in
-                let source = try library.readStill(asset)
-                try Task.checkCancellation()
-                let output = try StillGradeFramePlan.render(source, recipe: recipe, lut: lookup, renderer: renderer,
-                                                            plan: localPlan)
-                try Task.checkCancellation()
-                let bytes = try StillMedia.encode(output.rgba, width: source.width, height: source.height,
-                                                  preset: preset, background: background)
-                try Task.checkCancellation()
-                // The staging lease owns this private file. The coordinator verifies and flushes it before rename.
-                try bytes.write(to: staged, options: .withoutOverwriting)
-                return ContentDigest.sha256(bytes)
-            }
+            let job = try prepareStillExport(preset, to: target, background: background, project: project, clip: clip,
+                                             asset: asset, recipe: recipe, state: state)
+            runNativeExport(ticket: job.ticket, target: target, staged: job.staged, beforePublication: beforePublication,
+                            prepare: { url in
+                let digest = try job.render(url)
+                return try VerifiedExportFile(staged: url, expectedSHA256: digest)
+            }, publish: { verified in
+                try state.completeStillExport(job.ticket, verified: verified)
+            }, fail: { issue in
+                try state.failStillExport(job.ticket, reason: issue.localizedDescription)
+            })
+        }
+    }
+
+    /// A reserved still export: its journal ticket, private staging file and the render that fills it.
+    struct PreparedStillExport: Sendable {
+        let ticket: JobTicket
+        let staged: URL
+        let render: @Sendable (URL) throws -> String
+    }
+
+    /// Freezes one photo's saved grade and reserves its destination in the still publication journal.
+    /// Single exports and the photo batch both use this, so each file gets the same pixels and its own receipt.
+    func prepareStillExport(
+        _ preset: StillExportPreset, to target: URL, background: [Double]?, project: ProjectRecord,
+        clip: ClipRecord, asset: AssetRecord, recipe: RecipeV1, state: ProjectCoordinator
+    ) throws -> PreparedStillExport {
+        guard let renderer else { throw ContractError.unsupported("The renderer could not start.") }
+        try Self.requireUnusedExportDestination(target)
+        // Freeze the immutable recipe, source binding, dimensions and encoder choices at enqueue.
+        let library = SourceLibrary(state)
+        let lookup = try lut(for: recipe)
+        var outputBinding = OutputBinding(preset: preset.rawValue, outputProfile: .sRGB, mediaKind: "still",
+            container: preset == .png ? "png" : "jpeg", contentWidth: asset.width, contentHeight: asset.height,
+            encodedWidth: asset.width, encodedHeight: asset.height, alphaPolicy: preset == .png ? "preserve" : "opaque",
+            background: background, imageQuality: preset == .jpeg ? 0.95 : nil, video: .null, audio: .null, frameRate: .null,
+            platform: .object(["bit_depth": .number(preset == .png ? 16 : 8)]))
+        let token = UUIDv7.make()
+        if recipe.hasSpatialEdits { outputBinding.sourceRange = try state.clipSourceRange(clipID: clip.id) }
+        let export = try NativeExportSnapshot.prepare(state: state, project: project, clip: clip, asset: asset,
+                                                       recipe: recipe, output: outputBinding, destinationToken: token)
+        let localPlan = outputBinding.sourceRange.flatMap { range in
+            export.localGrade.map { StillGradeFramePlan(grade: $0, time: range.start) }
+        }
+        let job = try state.beginStillExport(projectID: project.id, expectedRevision: project.revision,
+                                              snapshot: export.snapshot, destination: target, destinationToken: token)
+        let staged: URL
+        do {
+            staged = try state.reserveStillStage(job)
+        } catch {
+            _ = try? state.failStillExport(job, reason: error.localizedDescription)
+            throw error
+        }
+        return PreparedStillExport(ticket: job, staged: staged) { staged in
+            let source = try library.readStill(asset)
+            try Task.checkCancellation()
+            let output = try StillGradeFramePlan.render(source, recipe: recipe, lut: lookup, renderer: renderer,
+                                                        plan: localPlan)
+            try Task.checkCancellation()
+            let bytes = try StillMedia.encode(output.rgba, width: source.width, height: source.height,
+                                              preset: preset, background: background)
+            try Task.checkCancellation()
+            // The staging lease owns this private file. The coordinator verifies and flushes it before rename.
+            try bytes.write(to: staged, options: .withoutOverwriting)
+            return ContentDigest.sha256(bytes)
         }
     }
 
@@ -506,28 +557,6 @@ extension Studio {
         guard errno == ENOENT else {
             throw StillMediaError.exportFailed("The export destination could not be inspected.")
         }
-    }
-
-    private func launchNativeStillExport(
-        state: ProjectCoordinator, ticket: JobTicket, target: URL,
-        beforePublication: (@MainActor (URL) throws -> Void)? = nil,
-        prepare: @escaping @Sendable (URL) throws -> String
-    ) throws {
-        let staged: URL
-        do {
-            staged = try state.reserveStillStage(ticket)
-        } catch {
-            _ = try? state.failStillExport(ticket, reason: error.localizedDescription)
-            throw error
-        }
-        runNativeExport(ticket: ticket, target: target, staged: staged, beforePublication: beforePublication, prepare: { url in
-            let digest = try prepare(url)
-            return try VerifiedExportFile(staged: url, expectedSHA256: digest)
-        }, publish: { verified in
-            try state.completeStillExport(ticket, verified: verified)
-        }, fail: { issue in
-            try state.failStillExport(ticket, reason: issue.localizedDescription)
-        })
     }
 
     private func launchNativeLUTExport(

@@ -48,6 +48,7 @@ struct ThemeGradeCommands: Commands {
                 Menu("Export") { StillExportItems(studio: studio, capabilities: ui.capabilities) }
                     .disabled(!studio.canExportStill)
             }
+            ExportSelectedPhotosItem(studio: studio, ui: ui)
         }
         CommandGroup(replacing: .undoRedo) {
             Button("Undo") { studio.history(redo: false) }.keyboardShortcut("z")
@@ -87,6 +88,7 @@ struct ThemeGradeCommands: Commands {
             Button("Match to Reference") { ui.stillPage = .match; studio.fitSelectedReference() }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
                 .disabled(!isStill || studio.reference == nil || !studio.canFitStillReference)
+            ApplyToSelectedPhotosItem(studio: studio, ui: ui)
             Button(studio.primaryReference == nil ? "Choose Reference Photo…" : "Add Reference Photo…") {
                 studio.pickStill(asReference: true, appendReference: studio.primaryReference != nil)
             }
