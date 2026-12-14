@@ -71,6 +71,23 @@ extension ProjectCoordinator {
         }
     }
 
+    /// What a full theme bundle of this version would carry, for review before export. Reads only.
+    public func themeBundleContents(themeID: UUID, versionID: UUID) throws -> ThemeBundleContents {
+        try locked {
+            let theme = try self.theme(id: themeID)
+            let version = try requireThemeVersion(versionID, themeID: themeID)
+            let members = try themeMembers(themeID: themeID, versionID: versionID)
+            let (snapshot, _) = try bundleSnapshot(projectID: nil, themeID: themeID, versionID: versionID, mediaPolicy: .linked)
+            let images = snapshot.rows("blob_records").filter { row in
+                ThemeBundleContents.isImage(mediaType: row["media_type"]?.stringValue ?? "")
+            }
+            return ThemeBundleContents(themeName: theme.name, versionOrdinal: try version.int("ordinal"),
+                                       isCurrentVersion: theme.currentVersionID == versionID,
+                                       exampleCount: members.examples.count, ruleCount: members.rules.count,
+                                       imageCount: images.count)
+        }
+    }
+
     private func exportBundle(projectID: UUID?, themeID: UUID, versionID: UUID, destination: URL,
                               mediaPolicy: BundleMediaPolicy) throws -> PortableBundleResult {
         guard destination.isFileURL, destination.pathExtension.lowercased() == "themegrade",
@@ -78,36 +95,8 @@ extension ProjectCoordinator {
             throw PersistenceError.invalid("Choose an unused local .themegrade destination")
         }
         try recoverManagedCopyRetirements()
-        // All selections and pointers are frozen in one read transaction. Large objects are immutable.
-        try db.script("BEGIN")
-        let snapshot: BundleRows
-        let originals: [PortableOriginal]
-        do {
-            var rows = try BundleRows(db: db, mediaPolicy: mediaPolicy, projectID: projectID,
-                                     supportingTheme: (themeID, versionID))
-            if let projectID {
-                try rows.start(table: "projects", sql: "SELECT * FROM projects WHERE id=? AND deleted_at IS NULL",
-                               values: [.uuid(projectID)])
-            }
-            try rows.start(table: "theme_versions", sql: "SELECT * FROM theme_versions WHERE id=? AND theme_id=?",
-                           values: [.uuid(versionID), .uuid(themeID)])
-            try rows.complete(gradeDependencies: { id in
-                let (recipe, unlockEvent) = try verifyStoredAppearanceGrade(id)
-                let masks = Set(recipe.localLayers.map(\.maskRevisionDigest) + recipe.appearanceLocks.map(\.maskRevisionDigest))
-                return (masks, unlockEvent)
-            }, maskReviewEvent: { row in
-                try maskBundle(row).samples.first?.provenance.reviewEventID
-            })
-            snapshot = rows
-            originals = try rows.rows("source_assets").map { item in
-                guard let id = item["id"]?.uuidValue else { throw PersistenceError.corrupt("Invalid source row identity") }
-                return try PortableOriginal(asset: asset(id: id))
-            }.sorted { $0.id.uuidString < $1.id.uuidString }
-            try db.script("COMMIT")
-        } catch {
-            try? db.script("ROLLBACK")
-            throw error
-        }
+        let (snapshot, originals) = try bundleSnapshot(projectID: projectID, themeID: themeID, versionID: versionID,
+                                                       mediaPolicy: mediaPolicy)
         let artifacts = try snapshot.rows("blob_records").map { row -> (digest: String, length: Int64) in
             guard let digest = row["sha256"]?.stringValue, ContentDigest.isValid(digest),
                   let bytes = row["byte_length"]?.stringValue, let length = Int64(bytes), length >= 0 else {
@@ -164,6 +153,39 @@ extension ProjectCoordinator {
                                     linkedAssetIDs: mediaPolicy == .linked ? originals.map(\.id) : [])
     }
 
+    /// Freezes the entity closure of one theme version, and of its project when given, in one read transaction.
+    private func bundleSnapshot(projectID: UUID?, themeID: UUID, versionID: UUID,
+                                mediaPolicy: BundleMediaPolicy) throws -> (rows: BundleRows, originals: [PortableOriginal]) {
+        // All selections and pointers are frozen in one read transaction. Large objects are immutable.
+        try db.script("BEGIN")
+        do {
+            var rows = try BundleRows(db: db, mediaPolicy: mediaPolicy, projectID: projectID,
+                                     supportingTheme: (themeID, versionID))
+            if let projectID {
+                try rows.start(table: "projects", sql: "SELECT * FROM projects WHERE id=? AND deleted_at IS NULL",
+                               values: [.uuid(projectID)])
+            }
+            try rows.start(table: "theme_versions", sql: "SELECT * FROM theme_versions WHERE id=? AND theme_id=?",
+                           values: [.uuid(versionID), .uuid(themeID)])
+            try rows.complete(gradeDependencies: { id in
+                let (recipe, unlockEvent) = try verifyStoredAppearanceGrade(id)
+                let masks = Set(recipe.localLayers.map(\.maskRevisionDigest) + recipe.appearanceLocks.map(\.maskRevisionDigest))
+                return (masks, unlockEvent)
+            }, maskReviewEvent: { row in
+                try maskBundle(row).samples.first?.provenance.reviewEventID
+            })
+            let originals = try rows.rows("source_assets").map { item in
+                guard let id = item["id"]?.uuidValue else { throw PersistenceError.corrupt("Invalid source row identity") }
+                return try PortableOriginal(asset: asset(id: id))
+            }.sorted { $0.id.uuidString < $1.id.uuidString }
+            try db.script("COMMIT")
+            return (rows, originals)
+        } catch {
+            try? db.script("ROLLBACK")
+            throw error
+        }
+    }
+
     private static func validateBundleObjectCount(_ count: Int) throws {
         guard count <= portableObjectLimit else {
             throw PersistenceError.invalid("Portable bundles support up to 100,000 objects")
@@ -176,6 +198,46 @@ extension ProjectCoordinator {
 
     public func importBundle(from source: URL,
                              maxBytes: Int64 = 50 * 1024 * 1024 * 1024) throws -> PortableBundleResult {
+        try locked {
+            let result = try importPortableBundle(from: source, maxBytes: maxBytes, themeOnly: false)
+            if result.projectID == nil { _ = try separateImportedThemeName(result.themeID) }
+            return result
+        }
+    }
+
+    /// Imports a theme bundle as a new theme. A project bundle, or a theme this library already holds, is refused
+    /// before anything is copied. When another theme already uses the name, the new theme is renamed so both stay
+    /// distinguishable; the existing theme is never changed.
+    public func importThemeBundle(from source: URL,
+                                  maxBytes: Int64 = 50 * 1024 * 1024 * 1024) throws -> ThemeImportResult {
+        try locked {
+            let result = try importPortableBundle(from: source, maxBytes: maxBytes, themeOnly: true)
+            let renamedFrom = try separateImportedThemeName(result.themeID)
+            let theme = try self.theme(id: result.themeID)
+            return ThemeImportResult(theme: theme, renamedFrom: renamedFrom,
+                                     exampleCount: try approvedExamples(themeID: theme.id, versionID: theme.currentVersionID).count,
+                                     ruleCount: try themeMembers(themeID: theme.id, versionID: theme.currentVersionID).rules.count)
+        }
+    }
+
+    /// Gives a newly imported theme a distinct name when another theme already uses its name. Returns the bundle's name.
+    private func separateImportedThemeName(_ themeID: UUID) throws -> String? {
+        let imported = try theme(id: themeID)
+        let others = Set(try themes(includeArchived: true).filter { $0.id != themeID }.map { $0.name.lowercased() })
+        guard others.contains(imported.name.lowercased()) else { return nil }
+        var attempt = 1
+        var name: String
+        repeat {
+            let suffix = attempt == 1 ? " (imported)" : " (imported \(attempt))"
+            let base = String(String.UnicodeScalarView(imported.name.unicodeScalars.prefix(120 - suffix.unicodeScalars.count)))
+            name = base.trimmingCharacters(in: .whitespaces) + suffix
+            attempt += 1
+        } while others.contains(name.lowercased())
+        _ = try renameTheme(themeID: themeID, expectedMetadataRevision: imported.metadataRevision, name: name)
+        return imported.name
+    }
+
+    private func importPortableBundle(from source: URL, maxBytes: Int64, themeOnly: Bool) throws -> PortableBundleResult {
         try locked {
             guard source.isFileURL, source.pathExtension.lowercased() == "themegrade", maxBytes > 0 else {
                 throw PersistenceError.invalid("Select a portable .themegrade directory bundle")
@@ -244,6 +306,11 @@ extension ProjectCoordinator {
             }
             guard engineNames == [RecipeV1.engineVersion] else {
                 throw PersistenceError.invalid("This bundle requires a colour engine unavailable in this build")
+            }
+            if themeOnly, kind != "theme" { throw ThemeBundleIssue.notATheme }
+            // Theme records are immutable history bound to their IDs, so a theme already here is never merged or remapped.
+            if kind == "theme", let existing = try findTheme(themeID) {
+                throw ThemeBundleIssue.alreadyInLibrary(name: existing.name)
             }
             try Self.validateBundleObjectCount(objectValues.count)
             let digests = objectValues.compactMap(\.stringValue)
