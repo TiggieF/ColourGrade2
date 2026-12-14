@@ -227,7 +227,7 @@ struct CloudSettings: View {
             Toggle("Enable optional cloud planning", isOn: Binding(
                 get: { model.enabled }, set: { value in model.setEnabled(value) }
             ))
-            Text("Cloud planning sends selected sRGB previews, your instruction, the scoped grade and relevant theme context to Anthropic. Requests may incur provider charges. Each project must opt in.")
+            Text("Cloud planning sends small previews of the pictures you choose, your instruction, the grade you’re working on and related theme examples to Anthropic. Requests may incur provider charges. Each project must opt in.")
                 .font(.caption)
                 .foregroundStyle(Desk.muted)
             DisclosureGroup("Example request contents") {

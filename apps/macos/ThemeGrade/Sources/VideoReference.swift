@@ -338,7 +338,7 @@ private struct VideoReferencePicker: View {
                        in: 0...Double(count - 1), step: 1)
                     .accessibilityLabel("Reference presentation frame")
             }
-            Text("Frame \(index + 1) of \(count) · \(time.ticks)/\(time.timescale) s").font(.caption)
+            Text("Frame \(index + 1) of \(count) · \(time.secondsLabel)").font(.caption)
             if mode == .segment {
                 HStack {
                     Button(inFrame.map { "Set In (\($0 + 1))" } ?? "Set In") { inFrame = index; primary = nil }
@@ -455,5 +455,13 @@ private struct VideoReferencePicker: View {
         runID = UUID()
         work?.cancel()
         work = nil
+    }
+}
+
+extension RationalTime {
+    /// "1.042 s" instead of the exact fraction, which only tools need.
+    var secondsLabel: String {
+        guard timescale > 0 else { return "0 s" }
+        return (Double(ticks) / Double(timescale)).formatted(.number.precision(.fractionLength(3))) + " s"
     }
 }

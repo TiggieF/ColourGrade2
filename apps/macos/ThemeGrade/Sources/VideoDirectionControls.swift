@@ -83,7 +83,7 @@ struct VideoDirectionControls: View {
                     }
                 }
                 if let project = video.project, cloud.canPropose(project: project.id) {
-                    Text("Generate sends your instruction, scoped grade and selected proxy frames, references and relevant theme examples to Anthropic.")
+                    Text("Generate sends your instruction, the grade you’re working on, small previews of the chosen frames and references, and related theme examples to Anthropic.")
                         .font(.caption)
                         .foregroundStyle(Desk.muted)
                 } else {

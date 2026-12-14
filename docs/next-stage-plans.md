@@ -67,6 +67,8 @@ States follow the project convention: not started → implementing → validatin
   * Clicking a folded section's label (**Other ways to match**, **More options**, **Tone Curve** and others) opens it. Before, only the small arrow did.
   * Saving a project bundle says whether original files are copied in. Opening a bundle of a project that is already here says nothing changed. An older copy of a changed project is refused with a plain message instead of `BUNDLE_ID_COLLISION`.
   * Stale-context and repeated-action errors explain what happened instead of showing `E_STALE_CONTEXT` or a revision number alone.
+  * **Settings → Storage** now calls the removed-project section **Copies from Removed Projects** and explains how to free the space. Each kept copy gives a plain reason, and the raw reason and digest appear only with technical details on. The Remove Project warning says what stays. Frame times show seconds instead of fractions such as `1001/24000 s`.
+* **Known limit found on screen.** A copy can only be deleted once its original is linked, but the backend also keeps every copy while the library holds any saved file of a kind it cannot trace, such as reference frames, previews or export records. In the sample library this kept all seven copies, including the one whose original had just been linked. The rule is deliberately cautious and was left unchanged; widening it needs its own stage with dependency tests.
 
 **Added: wider photo import.**
 

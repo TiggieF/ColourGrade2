@@ -244,7 +244,7 @@ struct VideoTrackedMaskControls: View {
             Text("Frame \(sample.sampleIndex + 1) · \(sample.visibility.rawValue.capitalized) · Confidence \(confidence)")
                 .font(.caption)
         } else {
-            Text("Playhead outside this tracked interval").font(.caption).foregroundStyle(Desk.muted)
+            Text("The playhead is outside this tracked range").font(.caption).foregroundStyle(Desk.muted)
         }
         if revision.frameRange.count >= 2 {
             Button("Draw Correction Anchor") {

@@ -81,7 +81,7 @@ struct MatchInputSheet: View {
             Text(asset.name).font(.body.weight(.medium)).lineLimit(2).truncationMode(.middle)
             Text("\(asset.width) × \(asset.height) · \(item.colourSpace)").font(Desk.mono)
             if let frame = selection?.sampleIndex, let time = selection?.sourceTime {
-                Text("Frame \(frame + 1) at \(time.ticks)/\(time.timescale) s").font(Desk.mono)
+                Text("Frame \(frame + 1) at \(time.secondsLabel)").font(Desk.mono)
             }
             if let selection {
                 Text("Match sample \(selection.width) × \(selection.height) · sRGB").font(Desk.mono)

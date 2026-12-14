@@ -25,7 +25,7 @@ struct ProjectRemovalButton: View {
                 .disabled(busy)
             Button("Cancel", role: .cancel) {}
         } message: { reviewed in
-            Text("“\(reviewed.name)” will be removed from the library. Original files, managed copies, and saved evidence will be kept.")
+            Text("“\(reviewed.name)” will be removed from the library. Your original files aren’t touched, themes keep anything taught from this project, and photos copied into the library stay until you delete them in Settings → Storage.")
         }
     }
 }

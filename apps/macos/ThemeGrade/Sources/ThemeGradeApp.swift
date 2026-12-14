@@ -257,6 +257,7 @@ struct Workspace: View {
             if studio.asset?.mediaKind == .still {
                 Menu {
                     Button("Link External Original…") { studio.linkExternalStillOriginal() }
+                        .help("Link this photo to its original file outside the library, so the library copy can be deleted later")
                 } label: { Image(systemName: "link") }
                     .menuStyle(.borderlessButton).fixedSize()
                     .help("Link this photo to its original file").accessibilityLabel("Original file")

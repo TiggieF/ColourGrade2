@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 
 struct ManagedCopySettings: View {
     let studio: Studio
+    @AppStorage(Preference.technical) private var technical = false
     @State private var projects: [ProjectRecord]?
     @State private var selectedProjectID: UUID?
     @State private var copies: [ManagedCopyRetirementCandidate]?
@@ -25,11 +26,11 @@ struct ManagedCopySettings: View {
     }
 
     var body: some View {
-        Section("Managed Source Copies") {
-            Text("Link an external original from the still viewer before removing its project.")
+        Section("Copies from Removed Projects") {
+            Text("Photos copied into the library stay after you remove their project. To free that space, open the photo first and choose Link External Original… from the link button in the toolbar, then remove the project and delete the copy here.")
                 .font(.caption).foregroundStyle(Desk.muted)
             if let projects, !projects.isEmpty {
-                Picker("Removed Project", selection: $selectedProjectID) {
+                Picker("Removed project", selection: $selectedProjectID) {
                     Text("Choose a project").tag(Optional<UUID>.none)
                     ForEach(projects) { project in
                         Text(projectLabel(project)).tag(Optional(project.id))
@@ -40,12 +41,12 @@ struct ManagedCopySettings: View {
                     message = nil
                     error = nil
                 }
-                Button("Check Managed Copies") {
+                Button("Show Library Copies") {
                     if let selectedProject { checkCopies(for: selectedProject) }
                 }
                 .disabled(selectedProject == nil)
                 if let copies, let selectedProject {
-                    if copies.isEmpty { Text("No managed source copies to review for this project.") }
+                    if copies.isEmpty { Text("This project has no photo copies in the library.") }
                     ForEach(copies, id: \.assetID) { copy in
                         copyRow(copy, project: selectedProject)
                     }
@@ -62,14 +63,14 @@ struct ManagedCopySettings: View {
         }
         .disabled(operation != nil)
         .task(id: studio.projects.map(\.id)) { await reloadProjects() }
-        .alert("Remove Managed Source Copy?", isPresented: Binding(
+        .alert("Delete Library Copy?", isPresented: Binding(
             get: { pending != nil },
             set: { if !$0 { pending = nil } }
         ), presenting: pending) { reviewed in
-            Button("Remove Managed Copy", role: .destructive) { retire(reviewed) }
+            Button("Delete Copy", role: .destructive) { retire(reviewed) }
             Button("Cancel", role: .cancel) {}
         } message: { reviewed in
-            Text("Permanently remove the library copy of “\(reviewed.copy.displayName)” from “\(projectLabel(reviewed.project))”? Size: \(fileSize(reviewed.copy)). The verified external original and saved project evidence will be kept.")
+            Text("Delete the library’s copy of “\(reviewed.copy.displayName)” from “\(projectLabel(reviewed.project))” to free \(fileSize(reviewed.copy))? This can’t be undone. Your original file outside the library isn’t touched.")
         }
     }
 
@@ -77,13 +78,16 @@ struct ManagedCopySettings: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(copy.displayName).font(.headline)
             LabeledContent("Size", value: fileSize(copy))
-            LabeledContent("Source SHA-256", value: copy.sourceSHA256).textSelection(.enabled)
+            if technical {
+                LabeledContent("Source SHA-256", value: copy.sourceSHA256).textSelection(.enabled)
+            }
             if let reason = copy.blockReason {
-                Text("Removal blocked. \(reason)")
+                Text("Kept. \(Self.plainReason(reason))").foregroundStyle(Desk.muted)
+                if technical { Text(reason).font(.caption).foregroundStyle(Desk.muted) }
             } else {
-                Text("Eligible for removal")
-                Button("Review Removal…") { pending = Confirmation(project: project, copy: copy) }
-                    .accessibilityLabel("Review removal of \(copy.displayName)")
+                Text("Can be deleted. The original file is linked.")
+                Button("Delete Copy…") { pending = Confirmation(project: project, copy: copy) }
+                    .accessibilityLabel("Delete the library copy of \(copy.displayName)")
             }
         }
         .padding(.vertical, 3)
@@ -94,6 +98,21 @@ struct ManagedCopySettings: View {
             return "\(project.name) (\(project.id.uuidString.suffix(8)))"
         }
         return project.name
+    }
+
+    /// The block reasons name database records; people need to know why the copy stays and whether that can change.
+    static func plainReason(_ reason: String) -> String {
+        let text = reason.lowercased()
+        if text.contains("relink the source") { return "Its original file wasn’t linked before the project was removed, so this copy is the only one." }
+        if text.contains("approved") || text.contains("evidence") { return "An approved grade or theme example uses this photo." }
+        if text.contains("reference") || text.contains("another project") { return "Another project or a reference uses this photo." }
+        if text.contains("predates") || text.contains("migrated library") { return "It was added by an older version of ThemeGrade." }
+        if text.contains("job") || text.contains("workflow") || text.contains("retirement must finish") { return "A task that may use it hasn’t finished. Try again later." }
+        if text.contains("still originals") { return "Only photo copies can be deleted here." }
+        if text.contains("cannot be proven") {
+            return "This library holds files ThemeGrade can’t yet trace back to their photos, so every copy is kept to be safe."
+        }
+        return "Something else in the library still uses it."
     }
 
     private func fileSize(_ copy: ManagedCopyRetirementCandidate) -> String {
@@ -117,7 +136,7 @@ struct ManagedCopySettings: View {
 
     private func checkCopies(for project: ProjectRecord) {
         copies = nil
-        work("Checking managed copies…") {
+        work("Checking library copies…") {
             let candidates = try await withManagedCopyLibrary(studio.coordinator) {
                 try $0.managedCopiesForRetirement(projectID: project.id)
             }
@@ -127,12 +146,12 @@ struct ManagedCopySettings: View {
 
     private func retire(_ reviewed: Confirmation) {
         copies = nil
-        work("Removing managed copy…") {
+        work("Deleting the copy…") {
             try await withManagedCopyLibrary(studio.coordinator) {
                 try $0.retireManagedCopy(projectID: reviewed.project.id, confirmed: reviewed.copy,
                                          commandID: reviewed.commandID)
             }
-            message = "Removed the managed copy of “\(reviewed.copy.displayName)”."
+            message = "Deleted the library copy of “\(reviewed.copy.displayName)”."
         }
     }
 
@@ -154,11 +173,11 @@ extension Studio {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = StillMedia.importTypes
         panel.allowsMultipleSelection = false
-        panel.message = "Choose the original still outside the ThemeGrade library. Its bytes must exactly match the imported source."
+        panel.message = "Choose this photo’s original file outside the ThemeGrade library. It must be the same, unedited file."
         panel.chooseWorkspaceURL { [weak self] url in
             guard let self, self.project?.id == project.id, self.clip?.id == clip.id else { return }
             linkingExternalOriginal = true
-            status = "Verifying external original…"
+            status = "Checking the original file…"
             Task {
                 defer { linkingExternalOriginal = false }
                 do {
@@ -166,12 +185,12 @@ extension Studio {
                         try $0.linkExternalStillOriginal(project: project, assetID: asset.id, url: url)
                     }
                 } catch {
-                    status = "External original link failed."
+                    status = "Couldn’t link the original file."
                     self.error = error.localizedDescription
                     return
                 }
 
-                status = "Linked the verified external original “\(url.lastPathComponent)”."
+                status = "Linked the original file “\(url.lastPathComponent)”."
                 do {
                     try refreshAfterExternalStillLink(projectID: project.id, assetID: asset.id)
                 } catch {
