@@ -58,4 +58,39 @@ struct LibraryCopyTests {
             #expect(!error.localizedDescription.contains("SHA-256"))
         }
     }
+
+    @Test func reopeningABundleThatIsAlreadyHereSaysSoInPlainWords() async throws {
+        _ = try await NativeCapabilities.current()
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let studio = Studio(root: root.appending(path: "Library"), acquireMetalRenderer: { try ColorRenderer(backend: .cpu) })
+        studio.createProject("Bundled")
+        await studio.startStillImport(try photo("Photo.png", in: root), copyIntoLibrary: true)?.value
+        let state = try #require(studio.coordinator)
+        let project = try #require(studio.project, Comment(rawValue: studio.error ?? "Import failed"))
+        let bundle = root.appending(path: "Bundled.themegrade")
+        _ = try state.exportProjectBundle(projectID: project.id, to: bundle, mediaPolicy: .includeSources)
+
+        let same = try state.importBundle(from: bundle)
+        #expect(Studio.bundleOpenStatus(same, alreadyHere: true) == "This project is already in the library. Nothing changed.")
+        #expect(Studio.bundleOpenStatus(same, alreadyHere: false) == "Project opened.")
+
+        let clip = try #require(studio.clip)
+        var recipe = try state.recipe(gradeID: clip.workingGradeID)
+        recipe.globalOps.contrast = 1.2
+        _ = try state.commitManualGrade(projectID: project.id, expectedRevision: state.project(id: project.id).revision,
+                                        clipID: clip.id, baseGradeID: clip.workingGradeID, recipe: recipe, label: "Later edit")
+        let revision = try state.project(id: project.id).revision
+        do {
+            _ = try state.importBundle(from: bundle)
+            Issue.record("An older copy of a project that is already here must be refused")
+        } catch {
+            let shown = Studio.bundleOpenIssue(error)
+            #expect(shown is BundleOpenIssue)
+            #expect(shown.localizedDescription.contains("already in this library"))
+            #expect(!shown.localizedDescription.contains("BUNDLE_ID_COLLISION"))
+        }
+        #expect(try state.project(id: project.id).revision == revision)
+    }
 }

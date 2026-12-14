@@ -9,8 +9,8 @@ extension Studio {
         guard let project else { return }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = project.name + ".themegrade"
-        panel.message = includingSources ? "Export the project with authorized original sources." :
-            "Export a linked project and relink original media by its exact hash when restoring."
+        panel.message = includingSources ? "Save the project with copies of its original files, to open on another Mac." :
+            "Save the project without its original files. The other Mac asks you to locate each one."
         panel.chooseWorkspaceURL { [weak self] destination in
             guard let self else { return }
             perform {
@@ -26,20 +26,36 @@ extension Studio {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
-        panel.message = "Select the .themegrade project folder."
+        panel.message = "Choose a .themegrade project. It appears as a folder."
         panel.chooseWorkspaceURL { [weak self] url in
             guard let self else { return }
+            let known = Set(projects.map(\.id))
             perform {
-                let imported = try $0.importBundle(from: url)
+                let imported: PortableBundleResult
+                do { imported = try $0.importBundle(from: url) } catch { throw Self.bundleOpenIssue(error) }
                 refreshLibrary()
                 if let id = imported.projectID { selectProject(id) }
-                if imported.projectID == nil {
-                    status = "Theme imported. Choose it under Themes to use it."
-                } else {
-                    status = imported.linkedAssetIDs.isEmpty ? "Bundle restored." : "Bundle restored. Locate the linked originals."
-                }
+                status = Self.bundleOpenStatus(imported, alreadyHere: imported.projectID.map(known.contains) ?? false)
             }
         }
+    }
+
+    nonisolated static func bundleOpenStatus(_ imported: PortableBundleResult, alreadyHere: Bool) -> String {
+        if imported.projectID == nil { return "Theme imported. Choose it under Themes to use it." }
+        if alreadyHere { return "This project is already in the library. Nothing changed." }
+        return imported.linkedAssetIDs.isEmpty ? "Project opened." : "Project opened. Use Locate Original… for each photo or video."
+    }
+
+    /// A bundle whose records differ from the same project already here is refused as a whole.
+    nonisolated static func bundleOpenIssue(_ error: Error) -> Error {
+        guard case let PersistenceError.conflict(reason) = error, reason.hasPrefix("BUNDLE_ID_COLLISION") else { return error }
+        return BundleOpenIssue()
+    }
+}
+
+struct BundleOpenIssue: LocalizedError {
+    var errorDescription: String? {
+        "A different version of this project is already in this library, so the bundle wasn’t opened. Your project is unchanged."
     }
 }
 
