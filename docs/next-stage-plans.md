@@ -38,11 +38,11 @@ States follow the project convention: not started → implementing → validatin
 * **N1: complete.** N1-T01–T04 pass: no mode names in the public binary, all 20 former flags exit with status 64, development smoke checks pass, and the release build has 0 warnings. Merged into `next-stages`.
 * **N2: validating.** Merged into `next-stages`. Native tests cover N2-T02–T05. N2-T01 still needs a person to set +1 EV in the running app before `kill -9`.
 * **N3, N4 and N5: validating.** The changes are in place. Native tests pass, apart from a timing flake in two video-mask tests that only fails under heavy parallel load. An on-screen walkthrough of the sample (import, match, Use This, Adjust, History, Settings, Guide and the menu commands) found no blocking issues.
-* **Checks that need people:** N3-T01 and N4-T05 are timed sessions with new users, and N5-T04 is a VoiceOver pass. They stay open until those sessions run.
+* **Checks that need people:** N3-T01 and N4-T05 are timed sessions with new users, and N5-T04 is a VoiceOver pass. They stay open until those sessions run. A code check on 14 December 2026 found that every icon-only button already has a spoken label.
 * **N6: implementing,** on its own branch.
 * **N7: validating** (14 December 2026). Export Theme…, Look only and Import Theme… are in place and N7-T01–T04 pass in native tests. N7-T05 stays open: there are no rights-cleared images to build starter looks from. The export sheet and menu items still need an on-screen check.
 * **N8: validating** (14 December 2026). **Suggest areas** in the still Protect panel proposes face and text boxes as drafts, and N8-T01–T05 pass in native tests. Real face detection on a portrait and the viewer outlines still need an on-screen check.
-* **N9: not started.**
+* **N9: not started.** Its spike loads an extension into Apple Photos and edits photos there, so it waits until the owner can supervise it with a library they choose.
 
 **Added: wider photo import.**
 
