@@ -87,6 +87,7 @@ struct Workspace: View {
     @State private var name = ""
     @State private var rename: ThemeRecord?
     @State private var inspectedTheme: ThemeRecord?
+    @State private var exportingTheme: ThemeRecord?
     @State private var nameAction: NameAction?
     @State private var reviewRemember = false
     @State private var search = ""
@@ -146,6 +147,9 @@ struct Workspace: View {
                     Button("Done") { self.inspectedTheme = nil }.padding(.bottom, 12)
                 }
             }
+        }
+        .sheet(item: $exportingTheme) { theme in
+            ThemeExportSheet(studio: studio, theme: theme).environment(ui)
         }
         .alert(nameAction?.rawValue ?? "Name", isPresented: Binding(
             get: { nameAction != nil }, set: { if !$0 { nameAction = nil } }
@@ -402,6 +406,8 @@ struct Workspace: View {
                     Button("Rename…") { rename = item; name = item.name; nameAction = .rename }
                     Button(item.archived ? "Unarchive" : "Archive") { studio.archiveTheme(item) }
                     Button("Duplicate Confirmed Rules") { studio.duplicateTheme(item) }
+                    Divider()
+                    Button("Export Theme…") { exportingTheme = item }
                 } label: { Image(systemName: "ellipsis.circle") }
                     .menuStyle(.borderlessButton).fixedSize()
                     .accessibilityLabel("Theme actions for \(item.name)")

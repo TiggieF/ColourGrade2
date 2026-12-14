@@ -23,6 +23,7 @@ struct ThemeGradeCommands: Commands {
             Divider()
             Button("Open Sample") { studio.openSample() }.disabled(video.drawingMask || studio.importing != nil)
             Button("Open ThemeGrade Bundle…") { studio.importProjectBundle() }.disabled(video.drawingMask)
+            Button("Import Theme…") { studio.importTheme() }.disabled(video.drawingMask)
             Menu("Save Project Bundle") {
                 Button("Linked Originals…") { studio.exportProjectBundle(includingSources: false) }
                 Button("Include Original Sources…") { studio.exportProjectBundle(includingSources: true) }

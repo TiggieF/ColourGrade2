@@ -41,6 +41,10 @@ The [offline Mac reviewer](match-look-review.md) supports blinded photo and vide
 
 The [workspace plan](../themegrade-spec/27_STAGE_PLANS.md#reference-workspace) tracks the remaining [colour acceptance checks](match-look-stage-plans.md#reference-first-acceptance-sequence) and [architecture upgrades](../themegrade-spec/27_STAGE_PLANS.md#architecture-upgrades).
 
+## Share a theme
+
+To send a theme to someone, open **Themes** in the library, choose the theme's **⋯** menu, then **Export Theme…**. The sheet shows the theme, its version, its rules and its example photos. The file includes each example photo and its result at preview size, and any reference picture they used. Your original files stay on this Mac. Turn on **Look only** to leave every picture out. The file then holds only the theme's rules, so the copy can match differently from yours. Look only needs at least one rule. To add a theme someone sent you, choose **File → Import Theme…**. It arrives as a new theme, and no project switches to it until you choose it. If you already have a theme with the same name, the new one is called "Name (imported)" and yours stays unchanged. A theme that is already in your library isn't imported again. A damaged, altered or oversized file is refused and nothing is imported. Exporting and importing never approve a grade or teach a theme, and nothing is uploaded.
+
 ## Sample images
 
 The sample photo is NASA's Apollo 17 "Blue Marble" and the reference is NASA's "Blue Marble 2002". Both are NASA public-domain images; their use does not imply endorsement by NASA.

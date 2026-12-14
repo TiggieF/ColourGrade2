@@ -9,7 +9,7 @@ public struct ThemeVersionRecord: Identifiable, Equatable, Sendable {
     public let createdAt: String
 }
 
-private struct ThemeRuleManifest: Codable {
+struct ThemeRuleManifest: Codable {
     struct CopyOrigin: Codable {
         let themeID: UUID
         let themeVersionID: UUID
@@ -22,6 +22,12 @@ private struct ThemeRuleManifest: Codable {
     let input: ThemeRuleInput
     let copiedFrom: CopyOrigin?
     let supersedes: UUID?
+}
+
+/// A confirmed rule and the rule it is copied from, for a rules-only copy of a theme.
+struct ThemeRuleCopy {
+    let input: ThemeRuleInput
+    let origin: ThemeRuleManifest.CopyOrigin
 }
 
 extension ProjectCoordinator {
@@ -147,28 +153,54 @@ extension ProjectCoordinator {
                          payload: ["source_theme_id": .uuid(sourceThemeID), "source_theme_version_id": .uuid(sourceVersionID),
                                    "theme_id": .uuid(destination), "name": .string(name), "duplicate_mode": "rules_only"]) { _, now in
             guard try findTheme(destination) == nil else { throw PersistenceError.conflict("Destination theme already exists") }
-            let source = try themeMembers(themeID: sourceThemeID, versionID: sourceVersionID)
-            try db.execute("INSERT INTO themes(id,name,created_at) VALUES(?,?,?)", [.uuid(destination), .text(name), .text(now)])
-            let rootVersion = try insertThemeVersion(themeID: destination, parentID: nil, evidence: [], examples: [], rules: [],
-                                                     revocations: [], now: now)
-            var rules: [UUID] = []
-            var evidence: [UUID] = []
-            for ruleID in source.rules {
-                let rule = try ruleManifest(themeID: sourceThemeID, ruleID: ruleID)
-                let origin = ThemeRuleManifest.CopyOrigin(themeID: sourceThemeID, themeVersionID: sourceVersionID,
-                                                          ruleID: ruleID, feedbackEventID: rule.sourceFeedbackID)
-                let copied = try insertRule(themeID: destination, evidenceVersionID: rootVersion, rule: rule.input,
-                                            copied: origin, supersedes: nil, at: now)
-                rules.append(copied.ruleID)
-                evidence.append(copied.evidenceID)
-            }
-            let version = rules.isEmpty ? rootVersion
-                : try insertThemeVersion(themeID: destination, parentID: rootVersion, evidence: evidence, examples: [],
-                                         rules: rules, revocations: [], now: now)
-            try db.execute("UPDATE themes SET current_version_id=? WHERE id=?", [.uuid(version), .uuid(destination)])
+            let rules = try ruleCopies(themeID: sourceThemeID, versionID: sourceVersionID)
+            let version = try insertRulesOnlyTheme(destination, name: name, rules: rules, now: now)
             return Mutation(bindings: ["theme": destination, "theme_version": version])
         }
         return try theme(id: destination)
+    }
+
+    /// Copies of a version's confirmed rules, each recording the rule and confirmation it came from.
+    func ruleCopies(themeID: UUID, versionID: UUID) throws -> [ThemeRuleCopy] {
+        try themeMembers(themeID: themeID, versionID: versionID).rules.map { ruleID in
+            let rule = try ruleManifest(themeID: themeID, ruleID: ruleID)
+            return ThemeRuleCopy(input: rule.input, origin: .init(themeID: themeID, themeVersionID: versionID,
+                                                                  ruleID: ruleID, feedbackEventID: rule.sourceFeedbackID))
+        }
+    }
+
+    /// Creates a theme in this library from rules copied out of another library, as in a rules-only duplicate.
+    func createRulesOnlyCopy(name: String, sourceThemeID: UUID, sourceVersionID: UUID, rules: [ThemeRuleCopy],
+                             commandID: UUID = UUIDv7.make()) throws -> ThemeRecord {
+        let destination = commandID
+        let name = try Self.validatedName(name, max: 120)
+        _ = try mutation(commandID: commandID, type: "CopyThemeLook", themeID: destination,
+                         payload: ["source_theme_id": .uuid(sourceThemeID), "source_theme_version_id": .uuid(sourceVersionID),
+                                   "theme_id": .uuid(destination), "name": .string(name), "duplicate_mode": "rules_only"]) { _, now in
+            guard try findTheme(destination) == nil else { throw PersistenceError.conflict("Destination theme already exists") }
+            let version = try insertRulesOnlyTheme(destination, name: name, rules: rules, now: now)
+            return Mutation(bindings: ["theme": destination, "theme_version": version])
+        }
+        return try theme(id: destination)
+    }
+
+    private func insertRulesOnlyTheme(_ destination: UUID, name: String, rules copies: [ThemeRuleCopy], now: String) throws -> UUID {
+        try db.execute("INSERT INTO themes(id,name,created_at) VALUES(?,?,?)", [.uuid(destination), .text(name), .text(now)])
+        let rootVersion = try insertThemeVersion(themeID: destination, parentID: nil, evidence: [], examples: [], rules: [],
+                                                 revocations: [], now: now)
+        var rules: [UUID] = []
+        var evidence: [UUID] = []
+        for copy in copies {
+            let copied = try insertRule(themeID: destination, evidenceVersionID: rootVersion, rule: copy.input,
+                                        copied: copy.origin, supersedes: nil, at: now)
+            rules.append(copied.ruleID)
+            evidence.append(copied.evidenceID)
+        }
+        let version = rules.isEmpty ? rootVersion
+            : try insertThemeVersion(themeID: destination, parentID: rootVersion, evidence: evidence, examples: [],
+                                     rules: rules, revocations: [], now: now)
+        try db.execute("UPDATE themes SET current_version_id=? WHERE id=?", [.uuid(version), .uuid(destination)])
+        return version
     }
 
     public func confirmThemeRule(themeID: UUID, expectedVersionID: UUID, rule: ThemeRuleInput, supersedesRuleID: UUID? = nil,
