@@ -153,6 +153,12 @@ struct StillWorkspace: View {
                             viewerPhoto(studio.resultImage ?? studio.originalImage)
                         }
                     }
+                    if ui.stillPage == .protect, ui.showsInspector, !studio.fullResolution,
+                       studio.viewerMode == .result || studio.viewerMode == .original,
+                       let shown = studio.viewerMode == .result ? studio.resultImage : studio.originalImage {
+                        ProtectionSuggestionOutlines(suggestions: studio.currentProtectionSuggestions,
+                                                     imageWidth: shown.width, imageHeight: shown.height)
+                    }
                     if studio.preparingStillPreview {
                         VStack {
                             HStack {

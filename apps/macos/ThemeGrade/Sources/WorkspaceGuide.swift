@@ -99,6 +99,8 @@ enum GuideContent {
         case .protect: [
             .init(heading: "Photos",
                   text: "Open Protect before matching. Mark skin, a brand colour or another area. Colours inside a protected box stay the same when the grade changes. You can keep up to four."),
+            .init(heading: "Suggest areas",
+                  text: "Suggest areas looks for faces and text in the photo on this Mac. Each suggestion is a draft box: Use opens it so you can adjust it before protecting it, and Dismiss removes it. Nothing is protected until you save a box. Suggestions clear if the photo or its grade changes."),
             .init(heading: "Video",
                   text: "Pause, open Protect and choose Find faces and people, or draw a mask. Save and approve the mask, then track it through the shot. Review the tracking before you protect a moving subject.")
         ]
