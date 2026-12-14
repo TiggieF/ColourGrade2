@@ -2,6 +2,8 @@
 
 Recorded 25 November 2026. The development application runs on the local Apple Silicon Mac. The phase verdict depends on the latest results below and the required checks in [23_RELEASE_GATES.md](spec/23_RELEASE_GATES.md).
 
+The `.build/evidence/` paths below were local working records and were never in Git. On 13 December 2026 the logs, JSON reports, notes and scripts from them were archived as `colourGrade-evidence-records-2026-12-13.tar.gz` beside the repository. The packaged apps, rendered media and workflow scratch were deleted. Paths inside the archive keep the `.build/` prefix.
+
 ## iPhone photo import
 
 13 December 2026 · Apple Silicon · macOS 27.0.1. [Stages 23 and 25](match-look-stage-plans.md#colour-managed-import-stages-23-to-26). Review the working records under `.build/evidence/iphone-20261213/`.
