@@ -159,7 +159,7 @@ struct PhotoBatchTests {
             return try .object(["candidate_ops": CanonicalJSON.value(OpsV1(contrast: 1.3))])
         }
         await studio.analysis?.task.value
-        #expect(studio.candidates.contains { $0.label == "Reference match" })
+        #expect(studio.candidates.contains { $0.label == "Reference match 60%" })
         studio.keepCurrentTreatment()
         studio.strength = 1
         let feedback = try state.feedback(projectID: project.id)
@@ -175,17 +175,21 @@ struct PhotoBatchTests {
 
         #expect(batch.doneCount == 8 && batch.failedCount == 0 && batched.count == 8)
         #expect(batched.payload(probe.id) == single.payload(probe.id))
-        #expect(batched.payload(probe.id)?["options"]?["strength"] == .number(0.6))
+        // Both ask for the full-strength fit; the 60% is applied in the app (N11).
+        #expect(batched.payload(probe.id)?["options"]?["strength"] == .number(1))
         for clip in clips {
             let current = try state.clip(id: clip.id)
             let grade = try state.grade(id: current.workingGradeID)
             #expect(grade.parentID == before[clip.id] && grade.label == "Batch match to reference")
             #expect(grade.provenance == ReferenceFitVersion.baseline.rawValue)
-            #expect(try state.recipe(gradeID: current.workingGradeID).globalOps == OpsV1(contrast: contrast[clip.id] ?? 0))
+            let original = try state.recipe(gradeID: try #require(before[clip.id])).globalOps
+            let expected = LiveMatch.blend(base: original, full: OpsV1(contrast: contrast[clip.id] ?? 0), strength: 0.6)
+            #expect(try state.recipe(gradeID: current.workingGradeID).globalOps == expected)
         }
         // Selecting a batch result records no choice: the theme cannot learn from photos nobody reviewed.
         #expect(try state.feedback(projectID: project.id) == feedback)
-        #expect(studio.strength == 1 && studio.primaryReference?.strength == 1)
+        // The batch strength changes neither the slider nor the saved reference, which starts at Balanced.
+        #expect(studio.strength == 1 && studio.primaryReference?.strength == MatchIntensity.balanced.strength)
     }
 
     @Test func regionsAndProtectedAreasStayWithTheirOwnPhoto() async throws {

@@ -84,6 +84,69 @@ class ReferenceTests(unittest.TestCase):
         self.assertEqual(unchanged["edits"], [])
 
 
+class StrengthBlendTests(unittest.TestCase):
+    """N11-T01: the app shows strength live by blending the full-strength fit itself.
+    That is only honest if the worker's fit at strength s is exactly base + s * (fit(1) - base)."""
+
+    CONTROLS = [(0, "ev", None), (1, "warmth", None), (1, "tint", None), (2, "amount", None),
+                (3, "y", 1), (3, "y", 3), (4, "shadow_rgb", 0), (4, "shadow_rgb", 1), (4, "shadow_rgb", 2),
+                (5, "amount", None)]
+
+    def value(self, ops, control):
+        index, name, component = control
+        values = ops[index]["params"][name]
+        return values if component is None else values[component]
+
+    def check(self, payload, scope, access):
+        base = payload["base_recipe"]["global_ops"]
+        payload["options"]["strength"] = 1
+        full = fit(payload, scope, access, no_cancel)["candidate_ops"]
+        self.assertTrue(any(self.value(full, c) != self.value(base, c) for c in self.CONTROLS))
+        for strength in (0.4, 0.7):
+            payload["options"]["strength"] = strength
+            blended = fit(payload, scope, access, no_cancel)["candidate_ops"]
+            for control in self.CONTROLS:
+                low, high = self.value(base, control), self.value(full, control)
+                self.assertAlmostEqual(self.value(blended, control), low + strength * (high - low), delta=1e-12,
+                                       msg=f"{control} at {strength}")
+
+    def test_baseline_fit_blends_linearly(self):
+        scope = suite_scope()
+        access = InMemoryDerivatives()
+        recipe = make_recipe(scope, exposure=0.25)
+        recipe["global_ops"][2]["params"]["amount"] = 1.1
+        source = access.rgba("source", [(0.2 + 0.6 * (i % 8) / 7, 0.35, 0.3 + 0.2 * (i % 3) / 2, 1) for i in range(256)],
+                             16, 16)
+        reference = access.rgba("reference", [(0.45, 0.4 + 0.5 * (i % 8) / 7, 0.6, 1) for i in range(256)], 16, 16)
+        payload = {
+            "source_image": source, "reference_image": reference,
+            "base_recipe": recipe, "base_recipe_digest": canonical_digest(recipe),
+            "reference_id": uid(900),
+            "options": {"allowed_facets": ["contrast", "exposure", "palette", "saturation"], "strength": 1},
+            "fit_bounds": {}, "source_time": {"ticks": "0", "timescale": 1}, "global_lut_vertices": None,
+        }
+        self.check(payload, scope, access)
+
+    def test_look_fit_blends_linearly(self):
+        scope = suite_scope()
+        access = InMemoryDerivatives()
+        recipe = make_recipe(scope)
+        source = access.rgba("source", [(0.15 + 0.7 * (i % 16) / 15, 0.3 + 0.4 * (i % 5) / 4, 0.35, 1)
+                                        for i in range(4096)], 64, 64)
+        reference = access.rgba("reference", [(0.3, 0.2 + 0.6 * (i % 16) / 15, 0.55 + 0.3 * (i % 7) / 6, 1)
+                                              for i in range(4096)], 64, 64)
+        payload = {
+            "source_image": source, "reference_image": reference,
+            "base_recipe": recipe, "base_recipe_digest": canonical_digest(recipe),
+            "reference_id": uid(900),
+            "options": {"allowed_facets": ["contrast", "exposure", "palette", "saturation", "shadow_colour"],
+                        "strength": 1},
+            "fit_bounds": {}, "source_time": {"ticks": "0", "timescale": 1}, "global_lut_vertices": None,
+            "fit_version": LOOK_FIT_VERSION,
+        }
+        self.check(payload, scope, access)
+
+
 class LookFitTests(unittest.TestCase):
     def setUp(self):
         self.scope = suite_scope()

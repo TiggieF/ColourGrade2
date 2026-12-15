@@ -20,8 +20,8 @@ enum MatchIntensity: String, CaseIterable, Identifiable {
 extension Studio {
     func selectIntensity(_ option: MatchIntensity) {
         guard !isBusy, primaryReference != nil, strength != option.strength else { return }
-        strength = option.strength
-        perform { _ in try saveReferenceOptions() }
+        setMatchStrength(option.strength)
+        finishStrengthChange()
     }
 
     /// Selection order is durable. The first item drives offline fitting and the

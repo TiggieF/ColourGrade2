@@ -73,14 +73,16 @@ struct ReferenceToolsTests {
         #expect(studio.reference?.floatData == pixels)
         studio.fitSelectedReference { _, payload, inputs in
             #expect(payload["reference_id"] == .uuid(warm.id))
-            #expect(payload["options"]?["strength"] == .number(0.4))
+            // The worker always fits at full strength; the preview blends to the saved 40% (N11).
+            #expect(payload["options"]?["strength"] == .number(1))
             #expect(inputs.last?.reference["sha256"] == .string(ContentDigest.sha256(pixels)))
             return try .object(["candidate_ops": CanonicalJSON.value(OpsV1(contrast: 1.1))])
         }
         let fit = try #require(studio.analysis?.task)
         await fit.value
         try #require(studio.error == nil, Comment(rawValue: studio.error ?? ""))
-        #expect(studio.candidates.contains { $0.label == "Reference match" })
+        #expect(studio.candidates.contains { $0.label == "Reference match 40%" })
+        #expect(studio.liveMatch?.recipe(at: studio.strength).globalOps.contrast == 1 + 0.4 * (1.1 - 1))
         studio.removeSelectedReference()
         #expect(studio.candidates.isEmpty && studio.selectedReferences == [frame, cool])
         #expect(studio.facets == [.palette] && studio.strength == 1)
@@ -131,46 +133,10 @@ struct ReferenceToolsTests {
                 try #require(studio.error == nil, Comment(rawValue: studio.error ?? ""))
                 #expect(studio.relevantOutcomeIDs == [example.id])
                 #expect(studio.comparisonRequest?.exampleImage != nil && studio.primaryReference == nil)
-                #expect(studio.candidates.contains { $0.label == "Adapt approved look" })
+                #expect(studio.candidates.contains { $0.label.hasPrefix("Adapt approved look") })
             }
         }
         #expect(try state.approvedExamples(projectID: project.id) == [example])
-        try state.verifyIntegrity()
-    }
-
-    @Test func threeStrengthsUseIndependentFitsAndApplyOnlyTheChosenRecipe() async throws {
-        _ = try await NativeCapabilities.current()
-        let root = try makeRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let studio = Studio(root: root.appending(path: "Library"), acquireMetalRenderer: { try ColorRenderer(backend: .cpu) })
-        studio.importStill(try photo("Source", red: 0.3, in: root))
-        studio.facets = [.exposure]
-        studio.strength = 0.2
-        studio.importStill(try photo("Target", red: 0.65, in: root), asReference: true)
-        let state = try #require(studio.coordinator)
-        let base = try #require(studio.clip)
-        let project = try #require(studio.project)
-        studio.fitSelectedReference(alternatives: true) { scope, payload, _ in
-            guard case .number(let strength) = payload["options"]?["strength"] else {
-                throw WorkerError.protocolFailure
-            }
-            #expect(scope.gradeID == base.workingGradeID && scope.revision == project.revision)
-            return try .object(["candidate_ops": CanonicalJSON.value(OpsV1(exposureEV: strength))])
-        }
-        while let task = studio.analysis?.task { await task.value }
-        try #require(studio.error == nil, Comment(rawValue: studio.error ?? ""))
-        #expect(studio.clip == base && studio.comparisonPair == nil && !studio.canCompareAgain)
-        let choices = studio.candidates
-        try #require(choices.count == 3)
-        for (choice, option) in zip(choices, MatchIntensity.allCases) {
-            #expect(choice.label.hasPrefix(option.rawValue))
-            #expect(try state.recipe(gradeID: choice.gradeID).globalOps.exposureEV == option.strength)
-        }
-        studio.showComparisonCandidate(choices[1].gradeID)
-        studio.applyCandidate(choices[1])
-        #expect(studio.recipe?.globalOps.exposureEV == 0.7)
-        #expect(studio.strength == 0.2 && studio.candidates.isEmpty)
-        #expect(try state.approvedExamples(projectID: project.id).isEmpty)
         try state.verifyIntegrity()
     }
 

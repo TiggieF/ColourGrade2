@@ -64,7 +64,7 @@ enum GuideContent {
             .init(heading: "2. Choose a reference",
                   text: "In the Match panel, choose Photo… or Video Frame… and pick an image with the colours and light you want."),
             .init(heading: "3. Match",
-                  text: "Set the strength, then choose Match to Reference (⇧⌘M). The match opens as a preview beside the reference (Side by Side, ⌘5), with a tray under the photo: choose Use This to keep it or Keep Current to go back."),
+                  text: "Set the strength, then choose Match to Reference (⇧⌘M). The match opens as a preview beside the reference (Side by Side, ⌘5). Move Strength under the photo to see more or less of it, then choose Keep Match (⌘Return) to save it as a new version or Discard to go back. Keeping never approves."),
             .init(heading: "4. Fine-tune",
                   text: "Open Adjust to change exposure, warmth, contrast and saturation by hand."),
             .init(heading: "5. Export",
@@ -72,9 +72,9 @@ enum GuideContent {
         ]
         case .match: [
             .init(heading: "Strength",
-                  text: "Strength sets how far your photo moves towards the reference. Subtle, Balanced and Strong are quick presets."),
+                  text: "Strength sets how far your photo moves towards the reference. Balanced (70%) is where a new reference starts. While a match preview is open, moving Strength changes the preview at once."),
             .init(heading: "Other ways to match",
-                  text: "Full Look Match opens a review where you can compare before saving. Choose Palette only when the reference shows a different kind of scene. Try Three Strengths previews 40%, 70% and 100% side by side."),
+                  text: "Full Look Match opens a review where you can compare before saving. Choose Palette only when the reference shows a different kind of scene."),
             .init(heading: "More options",
                   text: "Choose what to borrow from the reference: the full look, only colour, or only tone. Untick an item to leave it as it is. Check Reference Details shows exactly which files and settings are used."),
             .init(heading: "Match a region",
@@ -108,7 +108,7 @@ enum GuideContent {
         ]
         case .decisions: [
             .init(heading: "Versions",
-                  text: "Every change is kept as a version. History lists them. Preview a version, then choose Use to make it current."),
+                  text: "Every change is kept as a version. History lists them with a small picture and a time; a run of slider changes shows as one Adjustments row you can open. Click a version to preview it, then choose Use This Version to make it current. Match previews you discarded are under Tried, not kept."),
             .init(heading: "Approve",
                   text: "Approve marks the current version as final for this photo or clip. Saving or exporting never approves anything."),
             .init(heading: "Teach This Theme",

@@ -59,6 +59,7 @@ States follow the project convention: not started → implementing → validatin
 * **N7: validating** (14 December 2026). Export Theme…, Look only and Import Theme… are in place and N7-T01–T04 pass in native tests. N7-T05 stays open: there are no rights-cleared images to build starter looks from. The 14 December on-screen check covered the export sheet, export and Import Theme… (a duplicate is refused with a clear message). The import panel now says a theme appears as a folder.
 * **N8: validating** (14 December 2026). **Suggest areas** in the still Protect panel proposes face and text boxes as drafts, and N8-T01–T05 pass in native tests. On screen on 14 December, a photo with two text signs got two numbered outlines that match the list. **Use** opened the box for adjustment and saved one protected area, and **Dismiss** cleared the other. Real face detection on a portrait still needs a licensed portrait.
 * **N10: complete** (15 December 2026). Quick fixes from the [UI review](ui-review-2026-12-15.md); see [N10](#n10--quick-fixes-from-the-ui-review).
+* **N11: complete** (15 December 2026). Live strength, one Keep Match or Discard per match, and a History of what was used; see [N11](#n11--one-decision-per-match).
 * **N9: not started.** Its spike loads an extension into Apple Photos and edits photos there, so it waits until the owner can supervise it with a library they choose.
 
 **Also fixed on 14 December.**
@@ -410,6 +411,19 @@ These changes must keep the product rules in [02_SCOPE_AND_DECISIONS.md](../them
 | N11-T08 | Approve waits for a change. | Unit test on the style rule. | Plain on the original, primary otherwise. |
 
 **Exit.** N11-T01–T08 pass and the native and worker suites pass. Then the N3-T01 sessions with new users can run.
+
+**State.** Complete (15 December 2026). The blend lives in `LiveMatch.swift`, the History list in `VersionHistory.swift`, and the query for previews that were never kept is `ProjectCoordinator.neverCurrentCandidates(clipID:)`. **Match Each** in a photo batch now sends the same full-strength request as **Match to Reference** and blends each photo to the batch strength, so the two still give the same result. Adapting an approved example uses the same tray. Native suites pass: XCTest with 0 failures (17 skipped, as before) and 173 Swift Testing cases; the worker suite passes 58 tests.
+
+| ID | State | Evidence |
+|---|---|---|
+| N11-T01 | Pass | `StrengthBlendTests` in `services/analysis/tests/test_reference.py`: baseline and look fits at 40% and 70% equal `base + s × (fit(1) − base)` to 1e-12. `LiveMatchTests.blendMatchesTheWorkerFormulaForEveryControl` checks every control, and that 0% and 100% give the base and the fit exactly. |
+| N11-T02 | Pass | `strengthIsLiveAndKeepSavesOneVersionAtTheShownStrength`: one worker call at strength 1; moving Strength to 40% changes the preview recipe, saves nothing and keeps the project revision. Render `n11-02`: the preview label and tray read 30% after moving the slider. |
+| N11-T03 | Pass | The same test: a new reference is saved at 0.7. `ReferenceToolsTests.mixedSetPersistsAndSendsSelectedPixelsAndStrengthToFit`: choosing a saved reference restores its 40%. |
+| N11-T04 | Pass | Keep at 40% after a 70% fit adds exactly one version, current, labelled "Reference match 40%", with the fit provenance and facets; nothing approved, no example added. Keep at the fitted strength makes the stored preview current and adds no version. |
+| N11-T05 | Pass | Discard after moving Strength to 90%: the working grade and project revision are unchanged and Strength returns to the saved 40%. |
+| N11-T06 | Pass | The test's Tried set holds the 70% preview, then also the discarded one; the main list is the kept match and the original. `historyFoldsSliderSavesAndApproveWaitsForAChange`: four slider saves fold into one row, and a save after Undo starts a new row. Render `n11-03`: Adjustments (3 steps, current), Reference match 30%, Original, and "Tried, not kept 2". |
+| N11-T07 | Pass | Render `n11-01`/`n11-02`: the tray holds Strength, Discard and Keep Match (⌘Return), with no Back to Current Grade; the step bar says "Keep or discard this match". **Try Three Strengths** and its preview-only comparison mode are removed. Render `n11-04`: clicking a History row previews it, with Use This Version on that row only. |
+| N11-T08 | Pass | The History test: `approveIsProminent` is false on the original and true after a saved change. Render `n11-03` shows the primary Approve after a change. |
 
 ## N12 — Mac habits
 

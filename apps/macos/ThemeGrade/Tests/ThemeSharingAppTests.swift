@@ -104,7 +104,7 @@ struct ThemeSharingAppTests {
         let fit = try #require(studio.analysis?.task)
         await fit.value
         try #require(studio.error == nil, Comment(rawValue: studio.error ?? ""))
-        let candidate = try #require(studio.candidates.first { $0.label == "Adapt approved look" })
+        let candidate = try #require(studio.candidates.first { $0.label.hasPrefix("Adapt approved look") })
         let recipe = try state.recipe(gradeID: candidate.gradeID)
         let sample = try #require(studio.preview)
         let frame = try StillGradeFramePlan.render(sample, recipe: recipe, lut: nil, renderer: ColorRenderer(backend: .cpu),

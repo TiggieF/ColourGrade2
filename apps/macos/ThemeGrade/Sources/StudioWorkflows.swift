@@ -104,11 +104,9 @@ extension Studio {
 
     var canFitStillReference: Bool { photo != nil && draft == nil && pendingStillRegionFit == nil && !isBusy }
 
-    func fitSelectedReference(version: ReferenceFitVersion = .baseline, alternatives: Bool = false,
-                              run: AnalysisRunner? = nil) {
+    func fitSelectedReference(version: ReferenceFitVersion = .baseline, run: AnalysisRunner? = nil) {
         guard let reference, let primaryReference else { return }
-        fitReference(reference, id: primaryReference.id, label: "Reference match", version: version,
-                     alternatives: alternatives, run: run)
+        fitReference(reference, id: primaryReference.id, label: "Reference match", version: version, run: run)
     }
 
     func fitApprovedExample(_ example: ApprovedExampleRecord, run: AnalysisRunner? = nil) {
@@ -173,21 +171,16 @@ extension Studio {
 
     private func fitReference(_ target: StillImage, id: UUID, label: String,
                               version requested: ReferenceFitVersion, example: ApprovedExampleRecord? = nil,
-                              alternatives: Bool = false, run: AnalysisRunner?) {
+                              run: AnalysisRunner?) {
         guard canFitStillReference, let recipe, let image = preview, worker != nil, let clip else { return }
         let allowed = facets
         perform { state in
+            // Fit once at full strength. The preview shows `strength` by blending, so the slider stays live (N11).
             let request = try referenceFitRequest(base: recipe, gradeID: clip.workingGradeID, sample: image, reference: target,
-                                                  referenceID: id, allowed: allowed, strength: strength,
+                                                  referenceID: id, allowed: allowed, strength: 1,
                                                   version: requested, state: state)
             let current = try refreshScope()
             let (fields, inputs, version) = (request.fields, request.inputs, request.version)
-            if alternatives {
-                let request = StrengthPreview(scope: current, fields: fields, inputs: inputs, base: recipe,
-                                              allowed: allowed, version: version, run: run)
-                previewStrengths(request, remaining: MatchIntensity.allCases[...], fitted: [])
-                return
-            }
             launchWorker(method: "reference.fit", scope: current, payload: .object(fields), inputs: inputs,
                          status: "Matching reference…", run: run) { [weak self] output, state, scope in
                 guard let self else { return }
@@ -198,56 +191,24 @@ extension Studio {
                     }
                     examplePreview = try StillMedia.displayImage(target.rgba, width: target.width, height: target.height)
                 }
+                let full = try version.candidate(from: output)
+                try self.assertValidFacets(base: recipe.globalOps, fit: full, allowed: allowed)
+                guard full != recipe.globalOps else { self.status = version.noChangeMessage(for: output); return }
+                let shown = self.strength
                 var fitted = recipe
-                fitted.globalOps = try version.candidate(from: output)
-                try self.assertValidFacets(base: recipe.globalOps, fit: fitted.globalOps, allowed: allowed)
-                guard fitted != recipe else { self.status = version.noChangeMessage(for: output); return }
-                let fit = ProposedGrade(recipe: fitted, label: label)
+                fitted.globalOps = LiveMatch.blend(base: recipe.globalOps, full: full, strength: shown)
+                let fit = ProposedGrade(recipe: fitted, label: LiveMatch.label(label, strength: shown))
                 let current = ProposedGrade(recipe: recipe, label: "Current treatment")
                 try self.prepareStillComparison([fit, current], provenance: version.rawValue, state: state,
                                                 referenceFacetsByCandidate: [fit.id: allowed], exampleImage: examplePreview)
-            }
-        }
-    }
-
-    private struct StrengthPreview {
-        let scope: WorkerScope
-        let fields: [String: JSONValue]
-        let inputs: [WorkerInput]
-        let base: RecipeV1
-        let allowed: Set<ReferenceFacet>
-        let version: ReferenceFitVersion
-        let run: AnalysisRunner?
-    }
-
-    /// Submit each strength against one frozen source and base recipe. Publish
-    /// only after the complete run, so cancellation cannot create a partial set.
-    private func previewStrengths(_ request: StrengthPreview, remaining: ArraySlice<MatchIntensity>,
-                                  fitted: [ProposedGrade]) {
-        guard let option = remaining.first else { return }
-        var fields = request.fields
-        fields["options"] = .object([
-            "allowed_facets": .array(request.allowed.map(\.rawValue).sorted().map(JSONValue.string)),
-            "strength": .number(option.strength)
-        ])
-        launchWorker(method: "reference.fit", scope: request.scope, payload: .object(fields), inputs: request.inputs,
-                     status: "Matching \(option.rawValue.lowercased()) look…", run: request.run) { [weak self] output, state, _ in
-            guard let self, self.canFitStillReference, self.recipe == request.base else { return }
-            var result = request.base
-            result.globalOps = try request.version.candidate(from: output)
-            try self.assertValidFacets(base: request.base.globalOps, fit: result.globalOps, allowed: request.allowed)
-            var options = fitted
-            if result != request.base && !options.contains(where: { $0.recipe == result }) {
-                options.append(ProposedGrade(recipe: result, label: "\(option.rawValue) \(option.strength.formatted(.percent))"))
-            }
-            if remaining.count > 1 {
-                self.previewStrengths(request, remaining: remaining.dropFirst(), fitted: options)
-            } else if options.isEmpty {
-                self.status = request.version.noChangeMessage(for: output)
-            } else {
-                let facets = Dictionary(uniqueKeysWithValues: options.map { ($0.id, request.allowed) })
-                try self.prepareStillComparison(options, provenance: request.version.rawValue, state: state,
-                                                referenceFacetsByCandidate: facets, previewOnly: true)
+                // Recorded after preparing, which resets any earlier comparison and its live match.
+                self.liveMatch = LiveMatch(base: recipe, full: full, label: label, provenance: version.rawValue,
+                                           facets: allowed, candidateID: fit.id, storedStrength: shown)
+                if self.liveMatchGradeID == nil {
+                    self.liveMatch = nil
+                } else if self.isPreviewingLiveMatch {
+                    try self.renderViewer()
+                }
             }
         }
     }

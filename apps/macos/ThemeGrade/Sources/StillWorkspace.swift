@@ -32,7 +32,11 @@ struct StillWorkspace: View {
                     viewerControls
                 }
                 viewer
-                if !studio.candidates.isEmpty { candidateTray }
+                if studio.liveMatchGradeID != nil && !studio.candidates.isEmpty {
+                    matchTray
+                } else if !studio.candidates.isEmpty {
+                    candidateTray
+                }
                 if ui.stillScopes, let result = studio.resultImage {
                     Divider()
                     ScopeStrip(image: result, reference: comparisonTarget,
@@ -92,6 +96,9 @@ struct StillWorkspace: View {
     private var previewLabel: String {
         if studio.bypass { return "Bypass" }
         if studio.pendingStillRegionFit != nil { return "Regional match · preview" }
+        if studio.isPreviewingLiveMatch, let live = studio.liveMatch {
+            return LiveMatch.label(live.label, strength: studio.strength) + " · preview"
+        }
         if let id = studio.activeCandidate {
             let title = studio.candidates.first { $0.gradeID == id }?.label ?? studio.versions.first { $0.id == id }?.label
             return (title ?? "Grade") + " · preview"
@@ -125,15 +132,20 @@ struct StillWorkspace: View {
                     Label(previewLabel, systemImage: "eye").lineLimit(1)
                         .font(.caption).foregroundStyle(Desk.accent)
                     Spacer()
+                    // A match preview ends with Keep Match or Discard in the tray, so it has no second way back (N11).
+                    if !studio.isPreviewingLiveMatch || studio.bypass { backToCurrent }
+                }.padding(.horizontal, 14).padding(.bottom, 9)
+            }
+        }
+    }
+
+    private var backToCurrent: some View {
                     Button("Back to Current Grade") {
                         if studio.bypass { studio.toggleBypass() }
                         studio.discardStillRegionFit()
                         studio.cancelDraft()
                         studio.viewerMode = .result
                     }.buttonStyle(.plain).foregroundStyle(Desk.accent)
-                }.padding(.horizontal, 14).padding(.bottom, 9)
-            }
-        }
     }
 
     private func selectView(_ name: String) {
@@ -350,9 +362,6 @@ struct StillWorkspace: View {
         DisclosureGroup(isExpanded: $showsOtherMatches) {
             VStack(alignment: .leading, spacing: 10) {
                 CalibrateLookButton(studio: studio, video: nil)
-                Button("Try Three Strengths") { studio.fitSelectedReference(alternatives: true) }
-                    .buttonStyle(DeskButton()).disabled(!studio.canFitStillReference)
-                DeskHint("Preview 40%, 70% and 100% side by side. Your strength setting stays the same.")
                 Button("Compare Treatments") { studio.compareTreatments() }
                     .buttonStyle(DeskButton()).disabled(!studio.canCompareTreatments)
                 DeskHint("See other treatments beside your current grade and keep the one you prefer.")
@@ -387,40 +396,37 @@ struct StillWorkspace: View {
                 Spacer()
                 HelpLink(.decisions)
             }
-            Button("Approve") { studio.approveWorking() }.buttonStyle(DeskButton(primary: true))
+            Button("Approve") { studio.approveWorking() }
+                .buttonStyle(DeskButton(primary: studio.approveIsProminent))
                 .disabled(!studio.canReviewStillGrade)
-                .help("Mark the current version as final for this photo")
+                .help(studio.hasSavedGrade ? "Mark the current version as final for this photo"
+                      : "The current version is the original. Approve it if it needs no grade.")
             DeskHint("Marks the current version as final for this photo. Saving or exporting never approves.")
             Button("Teach This Theme…") { ui.confirmTeach = true }.buttonStyle(DeskButton())
                 .disabled(studio.isBusy || !studio.canReviewStillGrade)
             DeskHint("Approves this version and adds the photo and its result to \(studio.currentTheme?.name ?? "the current theme") as an example for future matches.")
             Divider()
             DeskHeader("Versions", "clock.arrow.circlepath")
-            DeskHint("Every change is kept. Preview a version, then choose Use to make it current.")
-            ForEach(studio.versions, id: \.id) { grade in
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(grade.label).font(.headline)
-                    if grade.id == studio.clip?.workingGradeID { Label("Current", systemImage: "circle.fill").font(.caption).foregroundStyle(Desk.accent) }
-                    if grade.id == studio.clip?.acceptedGradeID { Label("Approved", systemImage: "checkmark.seal").font(.caption).foregroundStyle(Desk.accent) }
-                    HStack {
-                        Button("Preview") { studio.viewerMode = .result; studio.previewVersion(grade.id) }
-                        Button("Use") { studio.applyVersion(grade.id) }
-                            .disabled(grade.id == studio.clip?.workingGradeID)
-                            .help(grade.id == studio.clip?.workingGradeID ? "This version is already current" : "Make this version current")
-                    }
-                    Divider()
-                }
-            }
-            HStack {
+            DeskHint("Every change is kept. Click a version to preview it.")
+            VersionHistory(studio: studio)
+            Divider()
+            if studio.approvedOutcomes.isEmpty {
                 DeskHeader("Theme examples", "bookmark")
-                Spacer()
-                Button("Find Similar") { studio.suggestExamples() }.disabled(studio.photo == nil || studio.isBusy)
-                    .help("Show the examples closest to this photo first")
+                DeskHint("Teach This Theme adds this photo and its result as an example. Examples appear here, and future matches in this theme use them.")
+            } else {
+                HStack {
+                    DeskHeader("Theme examples", "bookmark")
+                    Spacer()
+                    Button("Find Similar") { studio.suggestExamples() }.disabled(studio.photo == nil || studio.isBusy)
+                        .help("Show the examples closest to this photo first")
+                }
+                DeskHint("Photos you taught \(studio.currentTheme?.name ?? "this theme"). Adapt one to give this photo the same look.")
+                Button("Preview Closest Example") { studio.suggestExamples(previewClosest: true) }
+                    .buttonStyle(DeskButton()).disabled(!studio.canFitStillReference)
             }
-            DeskHint("Photos you taught \(studio.currentTheme?.name ?? "this theme"). Adapt one to give this photo the same look.")
-            Button("Preview Closest Example") { studio.suggestExamples(previewClosest: true) }
-                .buttonStyle(DeskButton()).disabled(!studio.canFitStillReference || studio.approvedOutcomes.isEmpty)
-            if let ranked = studio.relevantOutcomeIDs {
+            if studio.approvedOutcomes.isEmpty {
+                EmptyView()
+            } else if let ranked = studio.relevantOutcomeIDs {
                 Button("Show All Examples") { studio.relevantOutcomeIDs = nil }
                 approvedOutcomes(ranked.compactMap { id in studio.approvedOutcomes.first { $0.id == id } },
                                  emptyMessage: "No similar examples.")
@@ -428,6 +434,50 @@ struct StillWorkspace: View {
                 approvedOutcomes(studio.approvedOutcomes, emptyMessage: "No examples in this theme yet. Use Teach This Theme to add one.")
             }
         }
+    }
+
+    /// One decision for a match: the strength to keep it at, Discard or Keep Match (N11).
+    private var matchTray: some View {
+        let percent = studio.strength.formatted(.percent.precision(.fractionLength(0)))
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 10) {
+                Text("Strength").fontWeight(.medium)
+                Slider(value: Binding(get: { studio.strength }, set: { studio.setMatchStrength($0) }), in: 0...1)
+                    .accessibilityLabel("Match strength").accessibilityValue(percent)
+                    .disabled(studio.bypass)
+                Text(percent).font(Desk.mono).foregroundStyle(Desk.accent).frame(width: 44, alignment: .trailing)
+                Button("Discard") { studio.discardMatch() }
+                    .buttonStyle(DeskButton())
+                    .help("Close the preview. Nothing is saved.")
+                Button("Keep Match") { studio.keepMatch() }
+                    .buttonStyle(DeskButton(primary: true))
+                    .keyboardShortcut(.return, modifiers: [.command])
+                    .disabled(studio.bypass || studio.draft != nil || studio.isBusy)
+                    .help(studio.bypass ? "Show the grade again to keep the match."
+                          : "Save the match at \(percent) as a new version (⌘Return). Approving stays a separate step.")
+            }
+            if studio.comparisonPair != nil {
+                comparisonButtons.disabled(studio.strength != studio.liveMatch?.storedStrength)
+                if studio.strength != studio.liveMatch?.storedStrength {
+                    DeskHint("A and B compare the match at the strength it was made at. Move Strength back to compare them.")
+                }
+            }
+        }.padding(12).background(Desk.panel)
+    }
+
+    @ViewBuilder private var comparisonButtons: some View {
+        HStack(spacing: 7) {
+            Button("Prefer A") { studio.compare(.left) }
+            Button("Prefer B") { studio.compare(.right) }
+            Button("Equal") { studio.compare(.tie) }
+            Button("Neither") { studio.compare(.neither) }
+            Button("Skip") { studio.skipComparison() }
+        }.controlSize(.small)
+        HStack {
+            TextField("Optional comparison reason", text: $studio.compareReason)
+                .accessibilityLabel("Comparison reason")
+            Toggle("Teach Theme", isOn: $studio.compareForTheme)
+        }.controlSize(.small)
     }
 
     private var candidateTray: some View {
@@ -459,18 +509,7 @@ struct StillWorkspace: View {
                 }.buttonStyle(DeskButton())
             }
             if studio.comparisonPair != nil {
-                HStack(spacing: 7) {
-                    Button("Prefer A") { studio.compare(.left) }
-                    Button("Prefer B") { studio.compare(.right) }
-                    Button("Equal") { studio.compare(.tie) }
-                    Button("Neither") { studio.compare(.neither) }
-                    Button("Skip") { studio.skipComparison() }
-                }.controlSize(.small)
-                HStack {
-                    TextField("Optional comparison reason", text: $studio.compareReason)
-                        .accessibilityLabel("Comparison reason")
-                    Toggle("Teach Theme", isOn: $studio.compareForTheme)
-                }.controlSize(.small)
+                comparisonButtons
             } else if studio.canCompareAgain {
                 Button("Next Comparison") { studio.requestNextComparison() }
             }

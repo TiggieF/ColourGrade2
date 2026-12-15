@@ -24,6 +24,11 @@ final class Studio {
     var finalCutTimeline: ImportedFCPXMLTimeline?
     var finalCutAudioBundles: [UUID: URL] = [:]
     var versions: [GradeRecord] = []
+    /// Match and comparison previews of this clip that were never kept. History groups them under Tried (N11).
+    var triedVersionIDs: Set<UUID> = []
+    /// Small pictures of saved versions for History. Versions never change, so each is drawn once.
+    @ObservationIgnored var versionThumbnails: [UUID: CGImage] = [:]
+    @ObservationIgnored var thumbnailSample: StillImage?
     var project: ProjectRecord?
     var clip: ClipRecord?
     var asset: AssetRecord?
@@ -71,8 +76,11 @@ final class Studio {
     @ObservationIgnored var importGeneration = UUID()
     let mediaIntake = MediaIntake()
     var facets = Set(ReferenceInput.allFacets.compactMap(ReferenceFacet.init(rawValue:)))
-    var strength = 1.0
+    /// The reference strength. Balanced is the default for a new reference (N11).
+    var strength = MatchIntensity.balanced.strength
     var comparisonRequest: StillComparisonRequest?
+    /// The full-strength fit behind the open match preview, shown at `strength` (N11).
+    var liveMatch: LiveMatch?
     /// Counts prepared comparisons, so the viewer can switch to a comparison once for each new one (N10).
     var comparisonSerial = 0
     var comparisonSelection: ComparisonSelection?
@@ -196,6 +204,9 @@ final class Studio {
         hasLocalContrast = false
         draft = nil
         versions = []
+        triedVersionIDs = []
+        versionThumbnails = [:]
+        thumbnailSample = nil
         clearApprovedExampleReplay()
         activeCandidate = nil
         resetComparison()
@@ -243,6 +254,7 @@ final class Studio {
         draft = nil
         activeCandidate = nil
         versions = try coordinator.grades(clipID: item.id)
+        triedVersionIDs = try coordinator.neverCurrentCandidates(clipID: item.id)
         hasLocalContrast = false
         recipe = try coordinator.recipe(gradeID: item.workingGradeID)
         // Read only the small manifest when loading a grade. The inspector
@@ -665,7 +677,10 @@ final class Studio {
     func renderViewer(override: RecipeV1? = nil, savedGradeID: UUID? = nil) throws {
         displayedGradeID = nil
         var comparisonRecipe: RecipeV1?
-        if override == nil, draft == nil, let activeCandidate, let comparisonRequest,
+        if override == nil, draft == nil, let liveMatch, let activeCandidate, activeCandidate == liveMatchGradeID {
+            // A match preview follows the strength slider, rendered like any saved grade.
+            comparisonRecipe = liveMatch.recipe(at: strength)
+        } else if override == nil, draft == nil, let activeCandidate, let comparisonRequest,
            let candidate = comparisonRequest.candidates.first(where: { $0.row.gradeID == activeCandidate }) {
             if !fullResolution {
                 showFrozenComparisonPreview(original: comparisonRequest.original,
@@ -775,6 +790,7 @@ final class Studio {
         reference = nil
         referenceImage = nil
         selectedReferences = []
+        strength = MatchIntensity.balanced.strength
     }
 
     func clearApprovedExampleReplay() {

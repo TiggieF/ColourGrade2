@@ -107,9 +107,9 @@ struct ReferenceControls<Actions: View>: View {
                     Spacer()
                     Text(strength).font(Desk.mono).foregroundStyle(Desk.accent)
                 }
-                Slider(value: $studio.strength, in: 0...1, onEditingChanged: { editing in
-                    if !editing { studio.perform { _ in try studio.saveReferenceOptions() } }
-                }).accessibilityLabel("Match strength").accessibilityValue(strength)
+                Slider(value: Binding(get: { studio.strength }, set: { studio.setMatchStrength($0) }), in: 0...1,
+                       onEditingChanged: { editing in if !editing { studio.finishStrengthChange() } })
+                    .accessibilityLabel("Match strength").accessibilityValue(strength)
                 HStack(spacing: 5) {
                     ForEach(MatchIntensity.allCases) { intensity in
                         let selected = studio.strength == intensity.strength

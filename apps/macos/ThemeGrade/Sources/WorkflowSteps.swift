@@ -23,8 +23,8 @@ struct WorkflowSteps: View {
         }
     }
 
-    private var labels: [String] { studio.versions.map { $0.label.lowercased() } }
-    private var matched: Bool { studio.versions.contains { Studio.isMatchLabel($0.label) } }
+    private var labels: [String] { studio.keptVersions.map { $0.label.lowercased() } }
+    private var matched: Bool { studio.keptVersions.contains { Studio.isMatchLabel($0.label) } }
     private var adjusted: Bool { labels.contains { $0.contains("manual") || $0.contains("lut") || $0.contains("reset") } }
 
     /// The Match panel already shows the primary button, so the bar only repeats it when the panel is out of view.
@@ -95,6 +95,14 @@ struct WorkflowSteps: View {
     }
 
     @ViewBuilder private var nextAction: some View {
+        if studio.liveMatchGradeID != nil && !studio.candidates.isEmpty {
+            hint("Next: keep or discard this match, below the photo", short: "Keep or discard this match")
+        } else {
+            stepAction
+        }
+    }
+
+    @ViewBuilder private var stepAction: some View {
         switch current {
         case .importing: EmptyView()
         case .reference:

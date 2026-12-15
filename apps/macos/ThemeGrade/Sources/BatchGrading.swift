@@ -205,7 +205,9 @@ extension Studio {
         }
         if draft != nil { return "Save or discard the changes to the open photo first." }
         if activeCandidate != nil || pendingStillRegionFit != nil {
-            return "Choose Use This or Keep Current for the open photo first."
+            return activeCandidate != nil && liveMatchGradeID != nil
+                ? "Keep or discard the match on the open photo first."
+                : "Finish the preview on the open photo first: use it or go back."
         }
         return nil
     }
@@ -393,7 +395,7 @@ extension Studio {
         let sample = try await Self.offMain { try library.readStill(asset).preview() }
         let request = try referenceFitRequest(base: base, gradeID: clip.workingGradeID, sample: sample,
                                               reference: match.reference, referenceID: match.referenceID,
-                                              allowed: match.allowed, strength: match.strength,
+                                              allowed: match.allowed, strength: 1,
                                               version: .baseline, state: state)
         let project = try state.project(id: projectID)
         let payload = JSONValue.object(request.fields)
@@ -419,10 +421,14 @@ extension Studio {
         guard outcome == .succeeded else {
             throw ContractError.invalid("The match didn't finish because the photo changed.")
         }
+        // Fitted at full strength like Match to Reference, then blended to the batch strength (N11).
+        let full = try request.version.candidate(from: output)
+        try assertValidFacets(base: base.globalOps, fit: full, allowed: match.allowed)
         var fitted = base
-        fitted.globalOps = try request.version.candidate(from: output)
-        try assertValidFacets(base: base.globalOps, fit: fitted.globalOps, allowed: match.allowed)
-        guard fitted != base else { return PhotoBatch.Outcome(detail: request.version.noChangeMessage(for: output)) }
+        fitted.globalOps = LiveMatch.blend(base: base.globalOps, full: full, strength: match.strength)
+        guard full != base.globalOps, fitted != base else {
+            return PhotoBatch.Outcome(detail: request.version.noChangeMessage(for: output))
+        }
         // The same theme rules that filter the Use This candidates.
         let light = try PreferenceFeatures.sourceContext(encodedRGBA: sample.preview(maxEdge: 256).rgba,
                                                          profile: base.inputProfileID).meanLuminance

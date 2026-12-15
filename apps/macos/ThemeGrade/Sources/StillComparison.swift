@@ -43,13 +43,11 @@ struct StillComparisonRequest {
     let original: CGImage
     let candidates: [Candidate]
     let exampleImage: CGImage?
-    let previewOnly: Bool
 }
 
 extension Studio {
     var candidates: [CandidateViewModel] {
         guard let comparisonRequest else { return [] }
-        if comparisonRequest.previewOnly { return comparisonRequest.candidates.map(\.row) }
         guard let comparisonSelection else { return [] }
         let visibleIDs = Set(comparisonSelection.visibleGradeIDs)
         return comparisonRequest.candidates.map(\.row).filter { visibleIDs.contains($0.gradeID) }
@@ -71,6 +69,7 @@ extension Studio {
     }
 
     func resetComparison() {
+        liveMatch = nil
         comparisonRequest = nil
         comparisonSelection = nil
         comparisonTurn = ComparisonTurn()
@@ -103,7 +102,7 @@ extension Studio {
 
     func prepareStillComparison(_ options: [ProposedGrade], provenance: String, state: ProjectCoordinator,
                                 referenceFacetsByCandidate: [UUID: Set<ReferenceFacet>] = [:],
-                                exampleImage: CGImage? = nil, previewOnly: Bool = false) throws {
+                                exampleImage: CGImage? = nil) throws {
         guard let project, let clip, let asset, let base = recipe, let preview, let renderer,
               let first = options.first, draft == nil, asset.mediaKind == .still,
               preview.sourceDigest == asset.sha256, base.inputProfileID == .sRGB else {
@@ -134,7 +133,7 @@ extension Studio {
             let ops = option.recipe.globalOps
             let matchesTechnicalControls = ops.exposureEV == anchor.globalOps.exposureEV &&
                 ops.warmth == anchor.globalOps.warmth && ops.tint == anchor.globalOps.tint
-            guard fixedRecipe == anchor, previewOnly || matchesTechnicalControls,
+            guard fixedRecipe == anchor, matchesTechnicalControls,
                   try rules.allSatisfy({ try Self.honors($0, operations: ops) }) else { continue }
             let digest = ContentDigest.sha256(try CanonicalJSON.encode(option.recipe))
             guard uniqueDigests.insert(digest).inserted else { continue }
@@ -174,7 +173,7 @@ extension Studio {
                 let grade = try state.grade(id: gradeID)
                 guard grade.clipID == clip.id, grade.sourceAssetID == asset.id, grade.mappingID == clip.mappingID,
                       grade.themeID == project.themeID, grade.themeVersionID == project.themeVersionID,
-                      previewOnly || (technicalFingerprint.map({ $0 == grade.technicalFingerprint }) ?? true),
+                      technicalFingerprint.map({ $0 == grade.technicalFingerprint }) ?? true,
                       grade.parentID == clip.workingGradeID, grade.recipeDigest == item.digest else {
                     throw ContractError.invalid("Saved comparison candidates differ from the frozen request.")
                 }
@@ -187,8 +186,7 @@ extension Studio {
         }
         if comparisonRequest?.binding != binding { resetComparison() }
         comparisonRequest = StillComparisonRequest(binding: binding, provenance: provenance, sourceRange: range, scopeDigest: scopeDigest,
-                                                   original: original, candidates: selected, exampleImage: exampleImage,
-                                                   previewOnly: previewOnly)
+                                                   original: original, candidates: selected, exampleImage: exampleImage)
         comparisonSerial += 1
         try presentNextComparison(state: state)
     }
@@ -201,20 +199,6 @@ extension Studio {
     private func presentNextComparison(state: ProjectCoordinator) throws {
         guard let request = comparisonRequest else { return }
         try requireCurrent(request, state: state)
-        // Strength changes may include exposure or white balance. Never send
-        // these previews to the A/B preference learner.
-        if request.previewOnly {
-            clearComparisonResponse()
-            comparisonSelection = nil
-            if let first = candidates.first {
-                showComparisonCandidate(first.gradeID)
-                status = "\(candidates.count) distinct reference strengths ready"
-            } else {
-                cancelDraft()
-                status = "No eligible reference strengths"
-            }
-            return
-        }
         let selection = try comparisonTurn.request(in: request.scopeDigest, candidates: request.candidates.map(\.input))
         clearComparisonResponse()
         comparisonSelection = selection
@@ -226,7 +210,7 @@ extension Studio {
         }
         if selection.pair != nil { status = "Comparison ready" }
         else if selection.visibleGradeIDs.isEmpty { status = "No other treatments to compare yet" }
-        else { status = "Preview ready. Use This keeps it; Keep Current goes back." }
+        else { status = "Preview ready. Keep it or go back with the buttons under the photo." }
     }
 
     func showComparisonCandidate(_ id: UUID) {
@@ -236,7 +220,11 @@ extension Studio {
         fullResolution = false
         activeCandidate = id
         viewerMode = .result
-        showFrozenComparisonPreview(original: request.original, result: item.image)
+        if id == liveMatchGradeID {
+            do { try renderViewer() } catch { self.error = error.localizedDescription }
+        } else {
+            showFrozenComparisonPreview(original: request.original, result: item.image)
+        }
     }
 
     func compare(_ choice: ComparisonChoice) {
@@ -260,7 +248,6 @@ extension Studio {
     func keepCurrentTreatment() {
         clearComparisonResponse()
         comparisonSelection = nil
-        if comparisonRequest?.previewOnly == true { comparisonRequest = nil }
         cancelDraft()
     }
 

@@ -265,6 +265,34 @@ extension ProjectCoordinator {
         return history
     }
 
+    /// Proposal candidates of a clip that were never its current version: previews that were looked at and
+    /// not kept. A candidate counts as used if it is current, if another version was made from it, or if an
+    /// ApplyGradeProposal or SelectGradeVersion command ever chose it. Nothing is deleted; the History panel
+    /// only groups these under "Tried" (N11).
+    public func neverCurrentCandidates(clipID: UUID) throws -> Set<UUID> {
+        try locked {
+            let clip = try clip(id: clipID)
+            var candidates = Set(try db.query("""
+                SELECT c.grade_version_id FROM proposal_candidates c JOIN grade_versions g ON g.id=c.grade_version_id
+                WHERE g.clip_instance_id=?
+                """, [.uuid(clipID)]).map { try $0.id("grade_version_id") })
+            guard !candidates.isEmpty else { return [] }
+            candidates.remove(clip.workingGradeID)
+            for row in try db.query("SELECT parent_id FROM grade_versions WHERE clip_instance_id=? AND parent_id IS NOT NULL",
+                                    [.uuid(clipID)]) {
+                candidates.remove(try row.id("parent_id"))
+            }
+            for row in try db.query("""
+                SELECT payload_sha256 FROM project_events WHERE project_id=? AND semantic_change=1 AND
+                    event_type IN ('ApplyGradeProposal','SelectGradeVersion')
+                """, [.uuid(clip.projectID)]) where !candidates.isEmpty {
+                let receipt = try JSONDecoder().decode(CommandReceipt.self, from: artifact(digest: row.text("payload_sha256")))
+                if receipt.clipID == clipID, let chosen = receipt.gradeID { candidates.remove(chosen) }
+            }
+            return candidates
+        }
+    }
+
     public func canRedoGrade(clipID: UUID) throws -> Bool {
         try locked { try !redoTrail(clip(id: clipID)).isEmpty }
     }

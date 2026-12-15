@@ -22,7 +22,7 @@ struct LocalContrastRemovalTests {
         let detail = try #require(try studio.lut(for: initial))
         let revision = studio.project?.revision
 
-        studio.fitSelectedReference(alternatives: true)
+        studio.fitSelectedReference()
         #expect(studio.analysis == nil && studio.error == LocalContrastRestriction.selectiveMatch.localizedDescription)
         studio.error = nil
         studio.suggestExamples(previewClosest: true)

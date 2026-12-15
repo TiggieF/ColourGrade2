@@ -1,4 +1,5 @@
 import Foundation
+import ThemeGradePersistence
 
 /// Small rules the workspace uses to decide what to emphasise and how to explain a greyed-out button (N10).
 extension Studio {
@@ -7,8 +8,17 @@ extension Studio {
 
     /// A reference match is being previewed, or one has been saved for this photo.
     var hasMatchedStill: Bool {
-        (activeCandidate != nil && comparisonRequest != nil) || versions.contains { Self.isMatchLabel($0.label) }
+        (activeCandidate != nil && comparisonRequest != nil) || keptVersions.contains { Self.isMatchLabel($0.label) }
     }
+
+    /// Versions that were current at some point, newest first: History's main list (N11).
+    var keptVersions: [GradeRecord] { versions.filter { !triedVersionIDs.contains($0.id) } }
+
+    /// Previews that were never kept, newest first.
+    var triedVersions: [GradeRecord] { versions.filter { triedVersionIDs.contains($0.id) } }
+
+    /// Approve is the main History action only once the current version differs from the original.
+    var approveIsProminent: Bool { canReviewStillGrade && hasSavedGrade }
 
     static func isMatchLabel(_ label: String) -> Bool {
         let label = label.lowercased()
