@@ -299,6 +299,23 @@ public final class ProjectCoordinator {
         }
     }
 
+    /// Changes only the project's display name. Like RenameTheme, it is display metadata: the project
+    /// revision, grades, references and theme pin stay as they are, so open previews remain valid.
+    public func renameProject(projectID: UUID, expectedRevision: Int64, name: String,
+                              commandID: UUID = UUIDv7.make()) throws -> ProjectRecord {
+        let name = try Self.validatedName(name, max: 160)
+        _ = try mutation(commandID: commandID, type: "RenameProject", projectID: projectID, expectedRevision: expectedRevision,
+                         payload: ["name": .string(name)]) { _, now in
+            guard try db.execute("""
+                UPDATE projects SET name=?,updated_at=? WHERE id=? AND project_revision=? AND deleted_at IS NULL
+                """, [.text(name), .text(now), .uuid(projectID), .int(expectedRevision)]) == 1 else {
+                throw PersistenceError.conflict("The project is no longer available to rename")
+            }
+            return Mutation(bindings: ["project": projectID], semantic: false)
+        }
+        return try project(id: projectID)
+    }
+
     func decodeTheme(_ row: SQLRow) throws -> ThemeRecord {
         try ThemeRecord(id: row.id("id"), name: row.text("name"), currentVersionID: row.id("current_version_id"),
                         metadataRevision: row.int("metadata_revision"), archived: row["archived_at"].string != nil)

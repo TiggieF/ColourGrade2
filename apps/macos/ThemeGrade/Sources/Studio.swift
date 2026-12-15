@@ -73,6 +73,8 @@ final class Studio {
     var facets = Set(ReferenceInput.allFacets.compactMap(ReferenceFacet.init(rawValue:)))
     var strength = 1.0
     var comparisonRequest: StillComparisonRequest?
+    /// Counts prepared comparisons, so the viewer can switch to a comparison once for each new one (N10).
+    var comparisonSerial = 0
     var comparisonSelection: ComparisonSelection?
     var comparisonTurn = ComparisonTurn()
     var comparisonPending = false

@@ -171,12 +171,15 @@ struct ScopeStrip: View {
     var label = "Result"
     var sourceRegion: StillReferenceRectangle?
     var referenceRegion: StillReferenceRectangle?
+    /// Photos show the closeness score only after a match (N10).
+    var showsScore = true
+    @AppStorage(Preference.technical) private var technical = false
 
     var body: some View {
         PreviewSample(image: image, region: sourceRegion) { sample in
             HStack(spacing: 16) {
                 VStack(alignment: .leading, spacing: 7) {
-                    DeskCaption("sRGB · " + label)
+                    DeskCaption(technical ? "sRGB · " + label : label)
                     histogram(sample)
                 }.frame(maxWidth: 250)
                 Divider()
@@ -190,13 +193,13 @@ struct ScopeStrip: View {
             }
         }.frame(height: 68).padding(.horizontal, 15).padding(.vertical, 12)
             .background(Desk.base)
-            .help("Approximate sampled preview. Swatches show six brightness bands from dark to light. Hex is the mean of opaque samples. A crop symbol marks a selected rectangle.")
+            .help("Approximate sampled preview. Swatches show six brightness bands from dark to light. A crop symbol marks a selected rectangle.")
     }
 
     private func palette(_ sample: ColourScope?, target: ColourScope?) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             ScopeDiagnostics(sample: sample, target: target, hasReference: reference != nil,
-                             usesRegions: sourceRegion != nil || referenceRegion != nil, label: label)
+                             usesRegions: sourceRegion != nil || referenceRegion != nil, label: label, showsScore: showsScore)
             bands(label, sample, marked: sourceRegion != nil)
             if reference != nil { bands("Ref", target, marked: referenceRegion != nil) }
         }
@@ -214,7 +217,9 @@ struct ScopeStrip: View {
                         .help(tone?.hex ?? "No opaque samples in this band")
                 }
             }.clipShape(RoundedRectangle(cornerRadius: 4)).frame(height: 20)
-            Text(sample?.mean.hex ?? "—").font(Desk.mono).frame(width: 60, alignment: .trailing).textSelection(.enabled)
+            if technical {
+                Text(sample?.mean.hex ?? "—").font(Desk.mono).frame(width: 60, alignment: .trailing).textSelection(.enabled)
+            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(title) \(marked ? "selection" : "image") mean sRGB \(sample?.mean.hex ?? "unavailable")")

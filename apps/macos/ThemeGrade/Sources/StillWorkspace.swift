@@ -38,14 +38,28 @@ struct StillWorkspace: View {
                     ScopeStrip(image: result, reference: comparisonTarget,
                                label: studio.bypass ? "Bypass" : "Result",
                                sourceRegion: activeExample == nil ? studio.stillSourceRegion : nil,
-                               referenceRegion: activeExample == nil ? studio.stillReferenceRegion : nil)
+                               referenceRegion: activeExample == nil ? studio.stillReferenceRegion : nil,
+                               showsScore: studio.hasMatchedStill)
                 }
             }.frame(minWidth: 414, maxWidth: .infinity, maxHeight: .infinity)
-            if ui.showsInspector {
+            // The start screen already explains the steps, so the inspector waits for something to work on (N10).
+            if ui.showsInspector && studio.asset != nil {
                 inspector.frame(minWidth: 305, idealWidth: 332, maxWidth: 362)
             }
         }
         .onChange(of: studio.clip?.id) { compareReference = false }
+        // A fresh match is easiest to judge beside the reference, or against the original when there is none.
+        .onChange(of: studio.comparisonSerial, initial: true) { _, serial in
+            guard serial != ui.shownComparisonSerial else { return }
+            ui.shownComparisonSerial = serial
+            guard studio.comparisonRequest != nil, !studio.candidates.isEmpty else { return }
+            if comparisonTarget != nil {
+                if studio.fullResolution { studio.showPixels(false) }
+                compareReference = true
+            } else {
+                studio.viewerMode = .split
+            }
+        }
         .onChange(of: activeExample != nil) {
             compareReference = activeExample != nil
             if !compareReference && studio.viewerMode == .reference && comparisonTarget == nil { studio.viewerMode = .result }
@@ -326,7 +340,10 @@ struct StillWorkspace: View {
         }
         .buttonStyle(DeskButton(primary: true))
         .disabled(!studio.canFitStillReference || studio.pendingStillRegionFit != nil)
-        .help("Match the whole photo to the selected reference at this strength")
+        .help(studio.matchUnavailableReason ?? "Match the whole photo to the selected reference at this strength")
+        if let reason = studio.matchUnavailableReason, studio.reference != nil {
+            DeskHint(reason)
+        }
         if usesEnhancedFit {
             DeskHint("Uses the experimental look match because shadow colour or local edits are in use.")
         }
@@ -431,7 +448,10 @@ struct StillWorkspace: View {
                     if let selected = studio.candidates.first(where: { $0.gradeID == studio.activeCandidate }) {
                         studio.applyCandidate(selected)
                     }
-                }.buttonStyle(DeskButton(primary: true)).help("Save the previewed option as a new version")
+                }.buttonStyle(DeskButton(primary: true))
+                    .help(studio.bypass ? "Show the grade again to use this option."
+                          : studio.candidates.contains { $0.gradeID == studio.activeCandidate }
+                            ? "Save the previewed option as a new version" : "Choose an option to preview first.")
                     .disabled(!studio.candidates.contains { $0.gradeID == studio.activeCandidate } || studio.bypass)
                 Button("Keep Current") {
                     studio.keepCurrentTreatment()

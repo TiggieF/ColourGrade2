@@ -88,27 +88,34 @@ struct ScopeDiagnostics: View {
     let hasReference: Bool
     let usesRegions: Bool
     let label: String
+    /// The closeness score only means something once a match exists (N10).
+    var showsScore = true
     @State private var showsDetails = false
 
     var body: some View {
-        let similarity = target.flatMap { ref in sample?.statistics.similarity(to: ref.statistics) }
+        let similarity = showsScore ? target.flatMap { ref in sample?.statistics.similarity(to: ref.statistics) } : nil
         let warnings = sample?.warnings(comparedWith: target) ?? []
         Button { showsDetails.toggle() } label: {
             HStack(spacing: 5) {
                 if !warnings.isEmpty {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                     Text(warnings.count == 1 ? "1 note" : "\(warnings.count) notes")
                         .accessibilityLabel("\(warnings.count) preview notes")
                 }
                 if let similarity {
+                    if !warnings.isEmpty { Text("·").accessibilityHidden(true) }
                     Text("Close to reference: \(similarity.score)/100").monospacedDigit()
-                } else {
-                    Text(hasReference ? "Close to reference: —" : "Preview checks")
+                } else if showsScore && hasReference {
+                    if !warnings.isEmpty { Text("·").accessibilityHidden(true) }
+                    Text("Close to reference: —")
+                } else if warnings.isEmpty {
+                    Text("Details")
                 }
                 Image(systemName: "info.circle")
-            }.font(.caption.weight(.medium)).foregroundStyle(Desk.accent)
+            }.font(.caption.weight(.medium)).foregroundStyle(Desk.muted)
         }.buttonStyle(.plain)
-            .help(warnings.first ?? "How close the result is to the reference, and anything worth checking")
+            .help(warnings.first.map { "Worth checking: \($0)" }
+                  ?? (showsScore ? "How close the result is to the reference, and anything worth checking"
+                                 : "The closeness score appears after you match. Click for details."))
             .popover(isPresented: $showsDetails) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("\(label) · \(usesRegions ? "Selected areas" : "Full frame")").font(.headline)
@@ -120,14 +127,16 @@ struct ScopeDiagnostics: View {
                         Text("The score combines differences in colour distributions, average brightness, tonal spread and average saturation. Higher means closer. Scene content and framing can change the score.")
                             .font(.caption)
                         Divider()
-                    } else if hasReference {
+                    } else if hasReference && showsScore {
                         Text("Both samples need opaque pixels to compare.")
+                    } else if hasReference {
+                        Text("Match to the reference to see how close the result is.")
                     }
                     if warnings.isEmpty {
                         Text(sample == nil ? "No opaque sample available." : "No preview checks flagged.")
                     }
                     ForEach(warnings, id: \.self) { warning in
-                        Label(warning, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                        Label(warning, systemImage: "info.circle")
                     }
                     Text("Approximate sRGB preview. Check the image for clipping and inspect skin, logos and protected areas separately. A high score cannot verify those details or a whole video.")
                         .font(.caption).foregroundStyle(Desk.muted)

@@ -191,11 +191,15 @@ struct StartGrading: View {
                     .buttonStyle(DeskButton()).disabled(video.operation != nil)
                 Button { video.pickFinalCutTimeline() } label: { Label("Final Cut Timeline", systemImage: "timeline.selection") }
                     .buttonStyle(DeskButton()).disabled(video.operation != nil)
-            }.padding(.top, 25)
+            }.fixedSize().padding(.top, 25)
             HStack(spacing: 16) {
+                // The sample is the quickest way to see a match, so it is a real button (N10).
                 Button { studio.openSample() } label: { Label("Try the sample", systemImage: "sparkles") }
+                    .buttonStyle(DeskButton())
+                    .help("Open a sample photo and reference to see how matching works")
                 Button("Open project…") { studio.importProjectBundle() }
-            }.buttonStyle(.plain).foregroundStyle(Desk.muted).padding(.top, 18)
+                    .buttonStyle(.plain).foregroundStyle(Desk.muted)
+            }.fixedSize().padding(.top, 18)
             HStack(alignment: .top, spacing: 22) {
                 startStep("1", "Import", "Add the photo or video you want to grade.")
                 startStep("2", "Reference", "Pick a photo or frame whose colours you like.")
@@ -245,14 +249,18 @@ struct ReferenceComparison: View {
     }
 }
 
+/// The toolbar Export button. It takes the accent only once there is a saved grade to export (N10),
+/// so the step bar's next action stays the most visible thing until then.
 struct ExportMenuStyle: ViewModifier {
+    var prominent = true
     @Environment(\.isEnabled) private var enabled
     func body(content: Content) -> some View {
-        content.menuStyle(.borderlessButton).fixedSize().fontWeight(.semibold)
-            .tint(Desk.canvas)
-            .foregroundStyle(Desk.canvas)
+        let accent = prominent && enabled
+        content.menuStyle(.borderlessButton).fixedSize().fontWeight(accent ? .semibold : .regular)
+            .tint(accent ? Desk.canvas : .primary)
+            .foregroundStyle(accent ? Desk.canvas : Color.primary.opacity(enabled ? 1 : 0.4))
             .padding(.horizontal, 11).frame(height: 29)
-            .background(Desk.accent.opacity(enabled ? 1 : 0.4), in: RoundedRectangle(cornerRadius: 6))
+            .background(accent ? Desk.accent : Desk.raised, in: RoundedRectangle(cornerRadius: 6))
     }
 }
 

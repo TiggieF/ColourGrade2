@@ -4,11 +4,14 @@ import ThemeGradePersistence
 struct ProjectRemovalButton: View {
     let studio: Studio
     let project: ProjectRecord
+    let rename: () -> Void
     let busy: Bool
     @State private var confirmation: ProjectRecord?
 
     var body: some View {
         Menu {
+            Button("Rename…") { rename() }
+            Divider()
             Button("Remove Project…", role: .destructive) { confirmation = project }
                 .disabled(busy)
         } label: {
@@ -31,6 +34,16 @@ struct ProjectRemovalButton: View {
 }
 
 extension Studio {
+    func renameProject(_ reviewed: ProjectRecord, name: String) {
+        perform { coordinator in
+            let current = try coordinator.project(id: reviewed.id)
+            let renamed = try coordinator.renameProject(projectID: current.id, expectedRevision: current.revision, name: name)
+            if project?.id == renamed.id { project = renamed }
+            refreshLibrary()
+            status = "Renamed the project to “\(renamed.name)”."
+        }
+    }
+
     func removeProject(_ reviewed: ProjectRecord) {
         perform { coordinator in
             defer { refreshLibrary() }

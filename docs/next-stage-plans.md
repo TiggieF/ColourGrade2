@@ -10,6 +10,7 @@ Planning date: 13 December 2026. These stages follow the [release readiness audi
 | 13 Dec 2026 | Windows (TG-080) is deferred to a future release. | Keep the C++ core and recipes portable, but plan no Windows shell, packaging or tests. |
 | 13 Dec 2026 | Adopt the cleanup, crash-safe edits, batch grading, suggested protection, theme sharing and Apple Photos extension proposals. | Stages N1, N2 and N6–N9 below. |
 | 13 Dec 2026 | Make the interface easier to learn and navigate. | Stages N3–N5 below. |
+| 15 Dec 2026 | Fix what the [15 December UI review](ui-review-2026-12-15.md) found, in four stages. | Stages N10–N13 below. |
 
 Colour profiles, Log, RAW and HDR stay on the existing [lighting and camera roadmap](../themegrade-spec/27_STAGE_PLANS.md#lighting-and-camera-roadmap) and are not repeated here.
 
@@ -30,6 +31,10 @@ Colour profiles, Log, RAW and HDR stay on the existing [lighting and camera road
 | [N7](#n7--share-themes-and-ship-starter-looks) | Themes can be exported, imported and started from presets. | N4 | N5, N6 |
 | [N8](#n8--suggested-protection-areas) | The app proposes skin and logo areas to protect. | N4 | N9 spike |
 | [N9](#n9--apple-photos-editing-extension) | Saved looks can be applied from Apple Photos. | N1, spike | — |
+| [N10](#n10--quick-fixes-from-the-ui-review) | The first screens are calm, explain disabled buttons and fit a small window. | N3–N5 | — |
+| [N11](#n11--one-decision-per-match) | Strength works live and each match ends in one Keep or Discard. | N10 | — |
+| [N12](#n12--mac-habits) | Drag and drop, right-click menus, familiar sliders, zoom and copy-paste grades. | N10 | N11 |
+| [N13](#n13--video-parity-protection-on-the-photo-and-export-settings) | Video works like photos where it can, protection is drawn on the photo, and export can be set up. | N11, N12 | — |
 
 States follow the project convention: not started → implementing → validating → complete.
 
@@ -53,6 +58,7 @@ States follow the project convention: not started → implementing → validatin
   * The progress list showed only two rows.
 * **N7: validating** (14 December 2026). Export Theme…, Look only and Import Theme… are in place and N7-T01–T04 pass in native tests. N7-T05 stays open: there are no rights-cleared images to build starter looks from. The 14 December on-screen check covered the export sheet, export and Import Theme… (a duplicate is refused with a clear message). The import panel now says a theme appears as a folder.
 * **N8: validating** (14 December 2026). **Suggest areas** in the still Protect panel proposes face and text boxes as drafts, and N8-T01–T05 pass in native tests. On screen on 14 December, a photo with two text signs got two numbered outlines that match the list. **Use** opened the box for adjustment and saved one protected area, and **Dismiss** cleared the other. Real face detection on a portrait still needs a licensed portrait.
+* **N10: complete** (15 December 2026). Quick fixes from the [UI review](ui-review-2026-12-15.md); see [N10](#n10--quick-fixes-from-the-ui-review).
 * **N9: not started.** Its spike loads an extension into Apple Photos and edits photos there, so it waits until the owner can supervise it with a library they choose.
 
 **Also fixed on 14 December.**
@@ -331,6 +337,127 @@ These changes must keep the product rules in [02_SCOPE_AND_DECISIONS.md](../them
 
 **Exit.** Spike findings recorded, then N9-T01–T04 pass. If the spike shows ad hoc signing cannot load the extension, N9 waits for Developer ID signing under TG-069.
 
+## N10 — Quick fixes from the UI review
+
+**Outcome.** A new user sees one obvious next step, a calm readout and plain reasons for greyed-out buttons, and the app still works at the 1024 × 700 minimum window. Review items 4 (rename only), 5, 6, 10, 11, 13, 14, 15, 16 and 20.
+
+**Scope.**
+
+* **Export emphasis (5).** The toolbar **Export** is a plain button until the open photo has a saved grade other than its original. The step bar's next action keeps the accent.
+* **Readout (6).** The colour readout starts hidden, and the app remembers when someone turns it on. The closeness score appears only after a match. Notes use a neutral information symbol and explain themselves on hover. The histogram is titled "Result", and hex codes need **Show technical details**.
+* **Theme footer (10).** The sidebar's current-theme footer stays hidden until the theme has an example or the library has more than one theme.
+* **One reference view (11).** The sidebar's reference picture goes. After a match the viewer opens on **Side by Side** with the reference, or **Split** when there is no reference picture.
+* **Disabled reasons (13).** **Match to Reference**, **Export** and **Use** say why they are off, as a tooltip and, under Match, a short line.
+* **Small windows (14).** Below about 1,200 points wide the library hides itself, unless the user opened it again. When the step bar's names don't fit, it shows numbered steps with the names as tooltips.
+* **Start screen (15).** The inspector stays hidden until something is imported. **Try the sample** is a real button.
+* **Toolbar link icon (16).** **Link External Original…** leaves the toolbar for the File menu.
+* **Guide wording (20).** The Match step describes the preview tray and Keep/Discard as they are.
+* **Rename Project (4).** A new `RenameProject` command changes the project name. Like `RenameTheme` it is display metadata: the project revision stays the same, so open previews stay valid. It is refused for a stale revision or an empty or over-long name. It sits in the project's "…" menu beside **Remove Project…**.
+
+**Not in scope.** *Remove from Project* for a single photo or clip needs a new schema migration (version 4) because `clip_instances` has no removal column, and spec 09 owns that schema. It is listed under [Deferred](#deferred-to-a-future-release).
+
+| ID | Claim | Validation | Pass criterion |
+|---|---|---|---|
+| N10-T01 | Export is quiet until there is a grade. | Unit test on the emphasis rule; off-screen render after import and after a match. | Plain before any saved grade, accent afterwards; never accent while disabled. |
+| N10-T02 | The readout starts calm. | Fresh defaults; render after import, after choosing a reference and after a match. | Hidden by default and remembered; no score before a match; no orange warning symbol. |
+| N10-T03 | The theme footer waits for a theme. | Unit test on the visibility rule. | Hidden for one theme with no examples; shown once it has one, or with two themes. |
+| N10-T04 | One reference view, and a comparison after a match. | Render the sidebar; run a stand-in match. | No sidebar reference; the viewer is on Side by Side after the match (Split with no reference picture). |
+| N10-T05 | Disabled main buttons explain themselves. | Unit tests on the reason text for each blocking state. | Busy, unsaved edit, open preview, no photo and no reference each give their own plain sentence. |
+| N10-T06 | The minimum window works. | Render at 1024 × 700. | Library hidden, step bar readable as numbers or names, nothing cut mid-word. |
+| N10-T07 | The start screen leads to the sample. | Render the empty library. | No inspector; **Try the sample** is a bordered button. |
+| N10-T08 | The toolbar has no lone link icon. | Read the toolbar and File menu. | **Link External Original…** is in File and not in the toolbar. |
+| N10-T09 | The Guide matches the app. | Read the Match step. | It describes the tray and Keep/Discard. |
+| N10-T10 | Projects can be renamed safely. | Persistence tests. | The name changes and survives reopening; a stale revision, an empty name and a name over 160 characters are refused; the project revision is unchanged; replaying the same command returns the same receipt. |
+
+**Exit.** N10-T01–T10 pass and the native suites pass.
+
+**State.** Complete (15 December 2026). The rules live in `WorkspaceGuidance.swift`, so the toolbar, Match panel and tests share them. Native suites pass: 216 XCTest (17 skipped, as before) and 170 Swift Testing cases.
+
+| ID | State | Evidence |
+|---|---|---|
+| N10-T01 | Pass | `QuickFixTests.exportStaysQuietUntilThePhotoHasASavedGrade`: plain after import, accent after a saved change, plain again while the grade is hidden or a change is unsaved. Off-screen renders show a plain Export on the start screen and after choosing a reference, and the accent after keeping a match. |
+| N10-T02 | Pass | `readoutStartsHiddenAndRemembersBeingShown` and `closenessScoreAndMatchStepWaitForAMatch`. Render after choosing the sample reference: "1 note" with a neutral symbol, no score, "Result" heading, no hex codes. After the match: "2 notes · Close to reference: 87/100". |
+| N10-T03 | Pass | `themeFooterWaitsForAnExampleOrASecondTheme`. |
+| N10-T04 | Pass | The sidebar reference section is gone. After a stand-in match the render opens on Side by Side with the reference. The switch happens once for each new comparison (`comparisonSerial`), so it also holds when the viewer is rebuilt. |
+| N10-T05 | Pass | `matchExplainsWhyItIsUnavailable` and the export test cover no photo, no reference, an unsaved change and a hidden grade; the busy and area-match sentences come from the same function. The reason shows as a tooltip, and under **Match to Reference** as a line. |
+| N10-T06 | Pass | `libraryHidesInNarrowWindowsAndReturnsWhenWide`. At 1024 × 700 the render hides the library and the step bar still shows full names. It switches to numbers below 620 points, for example with the library opened by hand. |
+| N10-T07 | Pass | Render of the empty library: no inspector, a bordered **Try the sample** button, and the import buttons on one line. |
+| N10-T08 | Pass | The toolbar no longer has the link menu; **File → Link External Original…** is enabled for photos. |
+| N10-T09 | Pass | The Guide and `docs/user-guide.md` describe the preview tray. N11 updates the button names. |
+| N10-T10 | Pass | `ProjectRenameTests` (persistence) and `QuickFixTests.renamingAProjectKeepsItOpenAndItsRevision`. `RenameProject` is added to spec 13's command table. |
+
+## N11 — One decision per match
+
+**Outcome.** Strength changes the match you are looking at, each match ends with one **Keep Match** or **Discard**, and History shows what you actually used. Review items 1, 2 and 9.
+
+**Design.**
+
+* **Live strength (1).** **Match to Reference** asks the worker for the full-strength fit (strength 1). The worker already blends each fitted control as `base + strength × (fit − base)` after its search, so the app can apply the same blend itself. The preview starts at the reference's saved strength, and moving **Strength** re-renders the preview without another fit. Balanced (70%) is the default for a new reference. **Subtle / Balanced / Strong** set the same slider.
+* **One decision (2).** The tray under the viewer holds **Strength**, **Discard** and **Keep Match**. **Back to Current Grade** and the single-candidate button go. **Keep Match** at the fitted strength uses the stored candidate. At another strength it stores one new candidate with the same reference-fit provenance and facets, then applies it. Neither approves. While a preview waits, the step bar says "Keep or discard this match". **Try Three Strengths** is retired, because the live slider does its job.
+* **History (9).** The main list shows only versions that were ever current. Previews never kept are grouped under a folded **Tried** row. Consecutive slider saves fold into one row with a count. Each row has a small picture and a time; clicking a row previews it, and **Use** appears on that row only. **Approve** is a plain button while the current version is the original. An empty theme-examples section becomes one line saying what teaching does.
+
+**Product rules.** Keep, Use, Approve and Teach stay separate explicit actions (ADR-002, ADR-006). Grouping a version under **Tried** only changes the list; no version is deleted.
+
+| ID | Claim | Validation | Pass criterion |
+|---|---|---|---|
+| N11-T01 | The app's blend equals the worker's. | Python test: `fit(strength=s)` against `base + s × (fit(1) − base)` for s = 0.4, 0.7; Swift test of the blend. | Equal to 1e-12 for every control, where the worker kept its fit. |
+| N11-T02 | Strength is live. | Stand-in runner that counts calls; move Strength during a preview. | One worker call; the preview recipe follows the slider. |
+| N11-T03 | Balanced is the default. | New project, new reference. | Saved strength 0.7; an existing reference keeps its saved value. |
+| N11-T04 | Keep saves one version at the shown strength. | Keep at the fitted strength and at another strength. | Exactly one new current version each time, with the shown recipe, the fit provenance and facets; nothing approved. |
+| N11-T05 | Discard changes nothing saved. | Discard a preview. | Working grade and approvals unchanged. |
+| N11-T06 | History lists what was used. | Match, discard, match, keep, then adjust several times. | Main list: original, the kept match, one folded adjustment row; **Tried** holds the discarded preview. |
+| N11-T07 | The preview has one way back. | Render the tray. | Strength, Discard and Keep Match only; no Back to Current Grade; step bar shows the keep-or-discard hint. |
+| N11-T08 | Approve waits for a change. | Unit test on the style rule. | Plain on the original, primary otherwise. |
+
+**Exit.** N11-T01–T08 pass and the native and worker suites pass. Then the N3-T01 sessions with new users can run.
+
+## N12 — Mac habits
+
+**Outcome.** ThemeGrade behaves like other Mac photo apps: drag files in, right-click for actions, reset or type slider values, zoom, hold to compare and copy grades between photos. Review items 3, 8, 17 and 18.
+
+**Scope.**
+
+* **Drag and drop, Open With (3).** Dropping photos or videos on the window imports them through the existing import paths. Dropping one image on the reference area makes it the reference. The app declares images and movies as types it can open (as an alternate handler), so Finder's Open With and the Dock icon import them. Unsupported files get a plain message.
+* **Right-click menus (3).** Media: Reveal in Finder, Export, Link External Original. Projects: Rename, Remove. Versions: Preview, Use.
+* **Sliders (8).** Warmth, tint, contrast and saturation read −100 to +100 with 0 as neutral; exposure stays in EV. Double-click resets to neutral. Clicking the value lets you type one. Warmth has a blue-to-yellow track and tint a green-to-magenta one. **Tone Curve** becomes a small curve you drag, keeping its five points in order. **Split Tone** becomes a hue and amount for shadows and for highlights, mapped onto the existing ±0.1 colour offsets. Only touched controls change the recipe.
+* **Viewer (17).** Zoom in and out (⌘+ and ⌘−, pinch), Fit (⌘0) and 100% (⌥⌘0). Holding `\` shows the original while held.
+* **Copy and paste a grade (18).** **Edit → Copy Grade** (⇧⌘C) and **Paste Grade** (⇧⌘V) copy the global look (adjustments and LUT) from the open photo and save it as a new version of another photo. Protected areas and local layers of the target are kept. Pasting does not approve.
+
+| ID | Claim | Validation | Pass criterion |
+|---|---|---|---|
+| N12-T01 | Dropped files import. | Unit tests on the drop handler with photo, video, mixed and unsupported URLs. | Photos and videos import through the normal checks; unsupported files are refused with a message. |
+| N12-T02 | Finder can open files in ThemeGrade. | Check the packaged Info.plist; unit test on the open handler. | Image and movie types declared with rank Alternate; the handler imports them. |
+| N12-T03 | Right-click menus offer the main actions. | Read the menus on screen. | Each listed action is present and works. |
+| N12-T04 | Slider values map exactly. | Unit tests. | Neutral reads 0; both ends read ±100; typing a value and reading it back round-trips; double-click restores neutral. |
+| N12-T05 | New curve and split-tone controls are safe. | Unit tests. | The curve stays in order; hue and amount stay within ±0.1; an untouched control leaves the recipe unchanged. |
+| N12-T06 | Zoom and hold-to-compare work. | Unit test on zoom steps; on-screen check. | Zoom steps stay between Fit and 800%; holding `\` shows the original and releasing returns. |
+| N12-T07 | Paste Grade saves a version and keeps protection. | Native test. | Target gets one new version with the source's adjustments and LUT; its locks and local layers are unchanged; nothing approved. |
+
+**Exit.** N12-T01–T07 pass and the native suites pass.
+
+## N13 — Video parity, protection on the photo and export settings
+
+**Outcome.** Video works like photos where the media allows it, protected areas are drawn on the photo, and export can be set up once. Review items 7, 12, 19 and 21.
+
+**Decisions.**
+
+* **Save model (7).** Video keeps **Save Adjustment**, because a video change covers a chosen range of frames and needs a deliberate end. Photos keep saving on release, and N11 folds those saves into one History row. Both are recorded here instead of forcing one model.
+* **Video parity (7).** Video gains warmth, tint and contrast beside exposure and saturation; time shows as timecode (HH:MM:SS:FF); **Side by Side** joins the viewer picker.
+* **Protection on the photo (12).** Protected areas are outlined on the viewer whenever **Protect** is open. Dragging on the viewer starts a new area, which opens the existing area picker with the box filled in; saving it still goes through `protectStillRegion`. The picker's readout says "Average colour".
+* **Export settings (19).** Settings gains an **Export** tab with JPEG quality (default 95%) and the default photo format. **Export Again** repeats the last format and folder for the open photo with a new name. Output size is deferred: the export journal binds the output dimensions to the source, so resizing needs its own verification design.
+* **Video thumbnails (21).** Video clips get a picture from their first frame.
+
+| ID | Claim | Validation | Pass criterion |
+|---|---|---|---|
+| N13-T01 | Video time reads as timecode. | Unit tests at 24, 25, 29.97 and 60 fps. | Correct HH:MM:SS:FF, including the last frame. |
+| N13-T02 | Video adjustments cover warmth, tint and contrast. | Native tests for preview, save and crash recovery. | Saved recipe holds the values; an older draft journal without them still restores. |
+| N13-T03 | Video Side by Side sits in the picker. | Render the video viewer. | One picker; no separate button. |
+| N13-T04 | Protected areas show on the photo. | Render with two locks; unit test on drag-to-box mapping. | Both outlines shown in Protect; a drag opens the picker with the matching source box. |
+| N13-T05 | Export settings apply. | Native test exporting JPEG at 80% and 95%; Export Again test. | The chosen quality is recorded and used; Export Again writes a new file with the same format to the same folder. |
+| N13-T06 | Video clips have thumbnails. | Unit test on the thumbnail loader with a short clip. | A picture appears; a missing original keeps the symbol. |
+
+**Exit.** N13-T01–T06 pass and the native suites pass.
+
 ## Deferred to a future release
 
 | Item | Previous plan | Status |
@@ -339,5 +466,7 @@ These changes must keep the product rules in [02_SCOPE_AND_DECISIONS.md](../them
 | DaVinci Resolve OFX plugin | P5-B, TG-073 | Deferred by owner decision, 13 December 2026. |
 | Plugin distribution and conformance | P5-C, TG-075, TG-076 | Deferred by owner decision, 13 December 2026. |
 | Windows | TG-080 | Deferred by owner decision, 13 December 2026. |
+| Remove a photo or clip from a project | UI review item 4 | Needs schema migration 4 and a spec 09 amendment, because `clip_instances` has no removal column. Planned 15 December 2026. |
+| Export at a smaller size | UI review item 19 | The export journal binds output dimensions to the source; resizing needs its own verification design. Planned 15 December 2026. |
 
 The specifications for these items stay in [11_EDITOR_INTEGRATIONS.md](../themegrade-spec/11_EDITOR_INTEGRATIONS.md) and [25_ADVANCED_EXTENSIONS.md](../themegrade-spec/25_ADVANCED_EXTENSIONS.md) so they can be resumed without redesign.

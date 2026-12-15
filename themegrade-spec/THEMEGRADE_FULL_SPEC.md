@@ -3696,6 +3696,7 @@ For initial `CreateProject`, project_id is preallocated, expected revision is `"
 | RevokeFeedback | target_feedback_id, reason, expected_theme_version_id | Revocation event; future theme versions exclude evidence |
 | CreateTheme | reserved theme_id, name, initial rules | Initial immutable theme version and active pointer |
 | RenameTheme | theme_id, expected_theme_metadata_revision, new name | Theme display metadata only; increment metadata revision |
+| RenameProject | project_id, expected_project_revision, new name | Project display name only; non-semantic event, project revision unchanged |
 | ArchiveTheme | theme_id, expected_theme_metadata_revision, archived boolean | Hide/show in new-project picker; existing pins and dependencies remain usable |
 | DuplicateTheme | source_theme_version_id, reserved new theme_id, new name, duplicate_mode=rules_only | New independent theme with fresh explicitly confirmed copied-rule events and origin provenance; no comparison history, examples or ranker copied |
 | CreateThemeDraft | theme_id, expected_theme_version_id, evidence selection | Draft candidate manifest; no project regrading |

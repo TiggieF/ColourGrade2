@@ -189,6 +189,7 @@ extension Studio {
         comparisonRequest = StillComparisonRequest(binding: binding, provenance: provenance, sourceRange: range, scopeDigest: scopeDigest,
                                                    original: original, candidates: selected, exampleImage: exampleImage,
                                                    previewOnly: previewOnly)
+        comparisonSerial += 1
         try presentNextComparison(state: state)
     }
 

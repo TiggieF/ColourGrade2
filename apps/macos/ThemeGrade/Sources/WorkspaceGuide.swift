@@ -64,7 +64,7 @@ enum GuideContent {
             .init(heading: "2. Choose a reference",
                   text: "In the Match panel, choose Photo… or Video Frame… and pick an image with the colours and light you want."),
             .init(heading: "3. Match",
-                  text: "Set the strength, then choose Match to Reference (⇧⌘M). The match appears next to your current version; choose Use This under the one you prefer. Side by Side (⌘5) compares the result with the reference."),
+                  text: "Set the strength, then choose Match to Reference (⇧⌘M). The match opens as a preview beside the reference (Side by Side, ⌘5), with a tray under the photo: choose Use This to keep it or Keep Current to go back."),
             .init(heading: "4. Fine-tune",
                   text: "Open Adjust to change exposure, warmth, contrast and saturation by hand."),
             .init(heading: "5. Export",

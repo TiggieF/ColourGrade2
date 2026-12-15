@@ -4,13 +4,22 @@ import SwiftUI
 @MainActor @Observable
 final class WorkspaceUI {
     var showsLibrary = true
+    /// The library hid itself because the window got narrow; it comes back when the window widens (N10).
+    var libraryAutoHidden = false
+    @ObservationIgnored private var windowWasWide: Bool?
+    static let libraryMinimumWindowWidth: CGFloat = 1200
     var showsInspector = true
-    var stillScopes = true
+    /// The photo colour readout starts hidden and remembers being turned on (N10).
+    var stillScopes = UserDefaults.standard.bool(forKey: Preference.stillReadout) {
+        didSet { UserDefaults.standard.set(stillScopes, forKey: Preference.stillReadout) }
+    }
     var videoScopes = false
     /// Reference and result side by side.
     var sideBySide = false
     var videoPair = false
     var stillPage = ToolPage.match
+    /// The last prepared comparison the viewer has switched to Side by Side or Split for.
+    var shownComparisonSerial = 0
     var confirmTeach = false
     var showsCameraDevelopment = false
     var helpTopic: GuideTopic = .start
@@ -19,6 +28,21 @@ final class WorkspaceUI {
     let media = MediaSelection()
     /// Small pictures for the media list.
     let thumbnails = MediaThumbnails()
+
+    /// Hides the library when the window becomes narrower than about 1,200 points and shows it again when it widens.
+    /// Opening the library by hand while narrow keeps it open until the next time the window crosses the width.
+    func fitLibrary(toWindowWidth width: CGFloat) {
+        let wide = width >= Self.libraryMinimumWindowWidth
+        defer { windowWasWide = wide }
+        guard wide != windowWasWide else { return }
+        if !wide && showsLibrary {
+            showsLibrary = false
+            libraryAutoHidden = true
+        } else if wide && libraryAutoHidden {
+            showsLibrary = true
+            libraryAutoHidden = false
+        }
+    }
 }
 
 enum Preference {
@@ -26,6 +50,8 @@ enum Preference {
     static let technical = "showsTechnicalDetails"
     /// Treat photos without a colour profile as sRGB instead of asking each time.
     static let assumeSRGB = "treatsUntaggedPhotosAsSRGB"
+    /// Whether the photo colour readout is shown under the viewer.
+    static let stillReadout = "showsPhotoColourReadout"
 }
 
 enum GuideTopic: String, CaseIterable, Identifiable {

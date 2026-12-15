@@ -4,6 +4,10 @@ import SwiftUI
 struct WorkflowSteps: View {
     let studio: Studio
     @Environment(WorkspaceUI.self) private var ui
+    /// Width of the bar. Below `compactWidth` the steps show numbers only, with names as tooltips (N10).
+    @State private var width: CGFloat = 0
+    static let compactWidth: CGFloat = 620
+    private var compact: Bool { width > 0 && width < Self.compactWidth }
 
     enum Step: Int, CaseIterable {
         case importing, reference, match, adjust, export
@@ -20,7 +24,7 @@ struct WorkflowSteps: View {
     }
 
     private var labels: [String] { studio.versions.map { $0.label.lowercased() } }
-    private var matched: Bool { labels.contains { $0.contains("match") || $0.contains("look") || $0.contains("calibrat") } }
+    private var matched: Bool { studio.versions.contains { Studio.isMatchLabel($0.label) } }
     private var adjusted: Bool { labels.contains { $0.contains("manual") || $0.contains("lut") || $0.contains("reset") } }
 
     /// The Match panel already shows the primary button, so the bar only repeats it when the panel is out of view.
@@ -55,6 +59,8 @@ struct WorkflowSteps: View {
             nextAction
         }
         .padding(.horizontal, 13).frame(height: 38).background(Desk.base)
+        .background { GeometryReader { proxy in Color.clear.onAppear { width = proxy.size.width }
+            .onChange(of: proxy.size.width) { _, new in width = new } } }
         .accessibilityElement(children: .contain).accessibilityLabel("Grading steps")
     }
 
@@ -72,15 +78,18 @@ struct WorkflowSteps: View {
                             .foregroundStyle(active ? Desk.accent : Desk.muted)
                     }
                 }.frame(width: 16, height: 16)
-                Text(step.title).font(.system(size: 12, weight: active ? .semibold : .medium))
-                    .foregroundStyle(active ? Color.white : Desk.muted)
+                if !compact || active {
+                    Text(step.title).font(.system(size: 12, weight: active ? .semibold : .medium))
+                        .foregroundStyle(active ? Color.white : Desk.muted).fixedSize()
+                }
             }
             .padding(.horizontal, 7).frame(height: 26)
             .background(active ? Desk.raised : .clear, in: RoundedRectangle(cornerRadius: 6))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(step == .export ? "Export from the Export button when the photo looks right" : "Go to \(step.title)")
+        .help(step == .export ? "\(compact ? "Export: " : "")Export from the Export button when the photo looks right"
+              : compact ? "Step \(step.rawValue + 1): \(step.title)" : "Go to \(step.title)")
         .accessibilityLabel("Step \(step.rawValue + 1), \(step.title)")
         .accessibilityValue(finished ? "Done" : active ? "Current step" : "Not started")
     }

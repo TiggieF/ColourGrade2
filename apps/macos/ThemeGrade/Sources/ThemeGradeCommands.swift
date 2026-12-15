@@ -50,6 +50,9 @@ struct ThemeGradeCommands: Commands {
                     .disabled(!studio.canExportStill)
             }
             ExportSelectedPhotosItem(studio: studio, ui: ui)
+            Divider()
+            Button("Link External Original…") { studio.linkExternalStillOriginal() }
+                .disabled(!isStill || studio.isBusy || studio.linkingExternalOriginal)
         }
         CommandGroup(replacing: .undoRedo) {
             Button("Undo") { studio.history(redo: false) }.keyboardShortcut("z")

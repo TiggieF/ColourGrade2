@@ -1,0 +1,45 @@
+import Foundation
+
+/// Small rules the workspace uses to decide what to emphasise and how to explain a greyed-out button (N10).
+extension Studio {
+    /// The open photo's current version is something other than its original import.
+    var hasSavedGrade: Bool { workingVersion.map { $0.parentID != nil } ?? false }
+
+    /// A reference match is being previewed, or one has been saved for this photo.
+    var hasMatchedStill: Bool {
+        (activeCandidate != nil && comparisonRequest != nil) || versions.contains { Self.isMatchLabel($0.label) }
+    }
+
+    static func isMatchLabel(_ label: String) -> Bool {
+        let label = label.lowercased()
+        return label.contains("match") || label.contains("look") || label.contains("calibrat")
+    }
+
+    /// Export is the accent button only once there is a saved grade to export.
+    var exportIsProminent: Bool { canExportStill && hasSavedGrade }
+
+    /// The theme footer waits until themes mean something: an example in this theme, or a second theme.
+    var showsThemeFooter: Bool { themes.count > 1 || !approvedOutcomes.isEmpty }
+
+    /// Why Match to Reference is off, or nil when it is available.
+    var matchUnavailableReason: String? {
+        if photo == nil { return "Open a photo first." }
+        if primaryReference == nil || reference == nil { return "Choose a reference photo first." }
+        if pendingStillRegionFit != nil { return "Keep or discard the area match first." }
+        if draft != nil { return "Let go of the slider or press Esc to finish your unsaved change first." }
+        if isBusy { return "Wait for the current task to finish, or cancel it in the status bar." }
+        return nil
+    }
+
+    /// Why Export is off, or nil when it is available.
+    var exportUnavailableReason: String? {
+        if photo == nil || recipe == nil { return "Open a photo first." }
+        if nativeExport != nil { return "An export is already running." }
+        if isBusy { return "Wait for the current task to finish, or cancel it in the status bar." }
+        if bypass { return "Show the grade again first. Export uses the saved grade." }
+        if activeCandidate != nil { return "Keep or discard the version you’re previewing first. Export uses the saved grade." }
+        if pendingStillRegionFit != nil { return "Keep or discard the area match first." }
+        if draft != nil { return "Let go of the slider or press Esc to finish your unsaved change first." }
+        return nil
+    }
+}

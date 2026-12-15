@@ -86,6 +86,7 @@ struct Workspace: View {
     @State private var library = Library.projects
     @State private var name = ""
     @State private var rename: ThemeRecord?
+    @State private var renamingProject: ProjectRecord?
     @State private var inspectedTheme: ThemeRecord?
     @State private var exportingTheme: ThemeRecord?
     @State private var nameAction: NameAction?
@@ -93,7 +94,9 @@ struct Workspace: View {
     @State private var search = ""
 
     enum Library: String, CaseIterable { case projects = "Projects", themes = "Themes" }
-    enum NameAction: String { case project = "New Project", theme = "New Theme", rename = "Rename Theme" }
+    enum NameAction: String {
+        case project = "New Project", theme = "New Theme", rename = "Rename Theme", renameProject = "Rename Project"
+    }
 
     private var showsVideo: Bool { studio.asset?.mediaKind == .video }
     private var errorMessage: String {
@@ -125,6 +128,11 @@ struct Workspace: View {
                 statusBar
             }
         }
+        .background { GeometryReader { proxy in
+            Color.clear.onAppear { fitLibrary(to: proxy.size.width) }
+                .onChange(of: proxy.size.width) { _, width in fitLibrary(to: width) }
+        } }
+        .onChange(of: ui.showsLibrary) { _, shown in if shown { ui.libraryAutoHidden = false } }
         .onChange(of: studio.clip?.id, initial: true) { video.synchronizeSelection() }
         .onChange(of: studio.clip?.workingGradeID) { video.synchronizeGrade() }
         .onDisappear { video.close() }
@@ -254,28 +262,23 @@ struct Workspace: View {
                 .help("Undo (⌘Z)").accessibilityLabel("Undo").disabled(studio.clip == nil || video.drawingMask || video.activeDraft != nil)
             Button { studio.history(redo: true) } label: { Image(systemName: "arrow.uturn.forward") }
                 .help("Redo (⇧⌘Z)").accessibilityLabel("Redo").disabled(studio.clip == nil || video.drawingMask || video.activeDraft != nil)
-            if studio.asset?.mediaKind == .still {
-                Menu {
-                    Button("Link External Original…") { studio.linkExternalStillOriginal() }
-                        .help("Link this photo to its original file outside the library, so the library copy can be deleted later")
-                } label: { Label("Original file", systemImage: "link").labelStyle(.iconOnly) }
-                    .menuStyle(.borderlessButton).fixedSize()
-                    .help("Link this photo to its original file").accessibilityLabel("Original file")
-                    .disabled(studio.isBusy || studio.linkingExternalOriginal)
-            }
             if showsVideo {
                 Menu { VideoExportItems(video: video, capabilities: ui.capabilities) } label: {
                     Label("Export", systemImage: "square.and.arrow.up")
-                }.modifier(ExportMenuStyle()).disabled(!video.canExportVideo)
+                }.modifier(ExportMenuStyle(prominent: video.canExportVideo && studio.hasSavedGrade))
+                    .disabled(!video.canExportVideo)
             } else {
+                let videoExporting = video.operationJob?.method == "export"
                 Menu { StillExportItems(studio: studio, capabilities: ui.capabilities) } label: {
                     Label("Export", systemImage: "square.and.arrow.up")
-                }.modifier(ExportMenuStyle())
-                    .disabled(!studio.canExportStill || video.operationJob?.method == "export")
+                }.modifier(ExportMenuStyle(prominent: studio.exportIsProminent && !videoExporting))
+                    .disabled(!studio.canExportStill || videoExporting)
+                    .help(videoExporting ? "A video export is running." : studio.exportUnavailableReason ?? "Export the saved grade")
             }
             Button { ui.showsInspector.toggle() } label: { Image(systemName: "sidebar.right") }
                 .help(ui.showsInspector ? "Hide inspector (⌥⌘2)" : "Show inspector (⌥⌘2)")
                 .accessibilityLabel(ui.showsInspector ? "Hide inspector" : "Show inspector")
+                .disabled(studio.asset == nil)
             Button { openWindow(id: "guide") } label: { Image(systemName: "questionmark.circle") }
                 .help("ThemeGrade Guide").accessibilityLabel("ThemeGrade Guide")
             SettingsLink { Image(systemName: "gearshape") }
@@ -313,7 +316,7 @@ struct Workspace: View {
                 }.padding(.horizontal, 11).padding(.vertical, 18)
                     .disabled(video.drawingMask)
             }
-            if let theme = studio.currentTheme, library == .projects {
+            if let theme = studio.currentTheme, library == .projects, studio.showsThemeFooter {
                 Divider()
                 Button { library = .themes; search = "" } label: {
                     HStack(spacing: 9) {
@@ -348,6 +351,7 @@ struct Workspace: View {
                     studio.selectProject(item.id)
                 }
                 ProjectRemovalButton(studio: studio, project: item,
+                    rename: { renamingProject = item; name = item.name; nameAction = .renameProject },
                     busy: video.hasDraft(in: item.id) || studio.nativeExport?.ticket.projectID == item.id || video.operationJob?.projectID == item.id ||
                         (studio.project?.id == item.id && (studio.isBusy || studio.linkingExternalOriginal || video.operation != nil)))
             }
@@ -394,13 +398,6 @@ struct Workspace: View {
                     }
                 }
             }
-        }
-        if let image = studio.referenceImage {
-            Divider().padding(.vertical, 8)
-            DeskCaption("Reference").padding(.leading, 5)
-            Image(decorative: image, scale: 1).resizable().scaledToFit()
-                .frame(maxWidth: .infinity, maxHeight: 124).background(Desk.canvas)
-                .clipShape(RoundedRectangle(cornerRadius: 6)).accessibilityLabel("Selected reference")
         }
     }
 
@@ -507,6 +504,8 @@ struct Workspace: View {
         }
     }
 
+    private func fitLibrary(to width: CGFloat) { ui.fitLibrary(toWindowWidth: width) }
+
     private func submitName() {
         let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
@@ -514,6 +513,7 @@ struct Workspace: View {
         case .project: studio.createProject(value)
         case .theme: studio.createTheme(value)
         case .rename: if let rename { studio.renameTheme(rename, name: value) }
+        case .renameProject: if let renamingProject { studio.renameProject(renamingProject, name: value) }
         case nil: break
         }
     }
