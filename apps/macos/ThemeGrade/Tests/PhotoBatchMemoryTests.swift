@@ -15,6 +15,8 @@ import UniformTypeIdentifiers
 @MainActor
 struct PhotoBatchMemoryTests {
     nonisolated static let count = Int(ProcessInfo.processInfo.environment["THEMEGRADE_N6_MEMORY_PHOTOS"] ?? "") ?? 0
+    /// The ceiling agreed on 14 December 2026 for 24-megapixel photos: 2.5 GB of process footprint.
+    nonisolated static let ceiling: UInt64 = 2_560 * 1_048_576
 
     /// Samples the process footprint on a background queue and keeps the highest value since the last reset.
     private final class Sampler: @unchecked Sendable {
@@ -146,6 +148,7 @@ struct PhotoBatchMemoryTests {
 
         // Photos are processed one at a time, so the peak must not climb with the number of photos done.
         let growth = (perPhoto.max() ?? 0) - (perPhoto.first ?? 0)
+        let peak = max(singlePeak, gradePeak, exportPeak, matchPeak)
         let report = """
         N6-T05 photos=\(Self.count) size=6000x4000 renderer=\(studio.renderBackendLabel)
         N6-T05 import=\(imported - started) export=\(exportTime)
@@ -154,6 +157,7 @@ struct PhotoBatchMemoryTests {
         N6-T05 same_grade_peak_mb=\(Self.megabytes(gradePeak))
         N6-T05 batch_export_peak_mb=\(Self.megabytes(exportPeak)) per_photo_growth_mb=\(growth) per_photo_mb=\(perPhoto)
         N6-T05 match_each_peak_mb=\(Self.megabytes(matchPeak))
+        N6-T05 overall_peak_mb=\(Self.megabytes(peak)) ceiling_mb=\(Self.megabytes(Self.ceiling))
         N6-T05 done grade=\(graded.doneCount) export=\(exported.doneCount) match=\(matched.doneCount)
         N6-T05 failures=\([graded, exported, matched].flatMap(\.items).compactMap { if case .failed(let why) = $0.status { "\($0.name): \(why)" } else { nil } })
         """
@@ -164,5 +168,6 @@ struct PhotoBatchMemoryTests {
         #expect(graded.doneCount == Self.count - 1 && exported.doneCount == Self.count && matched.doneCount == Self.count)
         #expect(growth <= 256)
         #expect(exportPeak <= singlePeak + 1_073_741_824 && matchPeak <= singlePeak + 1_073_741_824)
+        #expect(peak <= Self.ceiling, "Peak footprint \(Self.megabytes(peak)) MB is above the agreed \(Self.megabytes(Self.ceiling)) MB")
     }
 }
