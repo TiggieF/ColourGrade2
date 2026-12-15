@@ -210,6 +210,11 @@ struct StillWorkspace: View {
                     if ui.stillPage == .protect, ui.showsInspector, !studio.fullResolution,
                        studio.viewerMode == .result || studio.viewerMode == .original,
                        let shown = studio.viewerMode == .result ? studio.resultImage : studio.originalImage {
+                        ProtectedAreasOnPhoto(areas: studio.protectedAreasOnPhoto, imageWidth: shown.width,
+                                              imageHeight: shown.height,
+                                              canDraw: studio.canProtectStill) {
+                            ui.protectBox = $0
+                        }
                         ProtectionSuggestionOutlines(suggestions: studio.currentProtectionSuggestions,
                                                      imageWidth: shown.width, imageHeight: shown.height)
                     }

@@ -61,7 +61,7 @@ struct NativeVideoRetryTests {
         let spoken = try #require(video.workspaceSpokenContext)
         let grade = try state.grade(id: report.workingGradeID)
         #expect(spoken.clipID == report.id && spoken.gradeID == grade.id)
-        let message = "Original.mov. Frame 3 of 5. Source time 0.133 s. Saved grade \(grade.label). Scope This Shot."
+        let message = "Original.mov. Frame 3 of 5. Source time 00:00:00:04. Saved grade \(grade.label). Scope This Shot."
         #expect(spoken.message == message)
 
         let destination = root.appending(path: "Master.mov")

@@ -166,6 +166,68 @@ struct DraftRecoveryTests {
         nextVideo.close()
     }
 
+    /// N13-T02: video warmth, tint and contrast preview, return after a crash and save like exposure does.
+    @Test func videoWarmthTintAndContrastReturnAfterACrashAndSave() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = root.appending(path: "Library")
+        let (studio, video, _) = try await openedVideo(library)
+        let clip = try #require(video.clip)
+        video.scope = .project
+        video.seek(1)
+        let saved = try #require(video.recipe).resolved(at: try #require(video.source).frameIndex.samples[1].pts).globalOps
+        video.previewDraft(warmth: 0.3)
+        video.previewDraft(tint: -0.2)
+        video.previewDraft(contrast: 1.2)
+        let draft = try #require(video.activeDraft)
+        #expect(abs(draft.warmthTrim - (0.3 - saved.warmth)) < 1e-9 && abs(draft.tintTrim - (-0.2 - saved.tint)) < 1e-9)
+        #expect(abs(draft.contrastTrim - (1.2 - saved.contrast)) < 1e-9)
+        #expect(draft.exposureTrim == 0 && draft.saturationTrim == 0)
+        await video.frameTask?.value
+        #expect(abs(video.warmth - 0.3) < 1e-9 && abs(video.tint + 0.2) < 1e-9 && abs(video.contrast - 1.2) < 1e-9)
+        endSession(studio, video)
+
+        let (next, nextVideo, recovery) = launch(library)
+        let state = try #require(next.coordinator)
+        let offer = try #require(recovery.offers.first)
+        #expect(offer.outdated == nil)
+        #expect(offer.changes.contains("Warmth +0.30") && offer.changes.contains("Tint -0.20")
+                && offer.changes.contains("Contrast +0.20"), Comment(rawValue: offer.changes.joined(separator: " | ")))
+        recovery.restore(offer)
+        nextVideo.synchronizeSelection()
+        await nextVideo.operation?.value
+        await nextVideo.frameTask?.value
+        let restored = try #require(nextVideo.activeDraft)
+        #expect(restored.warmthTrim == draft.warmthTrim && restored.tintTrim == draft.tintTrim
+                && restored.contrastTrim == draft.contrastTrim)
+        #expect(try state.grades(clipID: clip.id).count == 1)
+
+        #expect(nextVideo.applyGrade())
+        let grades = try state.grades(clipID: clip.id)
+        #expect(grades.count == 2)
+        let kept = try state.recipe(gradeID: try #require(nextVideo.clip).workingGradeID)
+        let frames = try #require(nextVideo.source).frameIndex.samples
+        for frame in [frames[0], frames[frames.count - 1]] {
+            let ops = kept.resolved(at: frame.pts).globalOps
+            #expect(abs(ops.warmth - 0.3) < 1e-9 && abs(ops.tint + 0.2) < 1e-9 && abs(ops.contrast - 1.2) < 1e-9)
+        }
+        nextVideo.close()
+    }
+
+    /// N13-T02: a video draft journalled before warmth, tint and contrast existed still reads, with those at zero.
+    @Test func olderVideoDraftWithoutTheNewControlsStillReads() throws {
+        let current = DraftJournalEntry.Video(scope: "project", frames: 0..<4, anchor: 1, rangeStart: 0,
+                                              rangeStartWasSet: false, rangeEnd: nil, exposureTrim: 0.5,
+                                              saturationTrim: -0.1, warmthTrim: 0.2, tintTrim: 0.1, contrastTrim: 0.05)
+        var fields = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(current)) as? [String: Any])
+        #expect(fields["warmth_trim"] as? Double == 0.2)
+        for key in ["warmth_trim", "tint_trim", "contrast_trim"] { fields[key] = nil }
+        let older = try JSONDecoder().decode(DraftJournalEntry.Video.self,
+                                             from: JSONSerialization.data(withJSONObject: fields))
+        #expect(older.exposureTrim == 0.5 && older.saturationTrim == -0.1 && older.frames == 0..<4)
+        #expect(older.warmthTrim == 0 && older.tintTrim == 0 && older.contrastTrim == 0)
+    }
+
     @Test func unfinishedMaskDrawingReturnsToItsFrame() async throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

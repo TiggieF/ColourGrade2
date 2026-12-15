@@ -389,6 +389,8 @@ extension Studio {
                 self.error = ContractError.invalid("Export grade and source bindings disagree.").localizedDescription
                 return
             }
+            self.lastStillExport = LastStillExport(preset: preset, background: background,
+                                                   folder: target.deletingLastPathComponent())
             self.exportStill(preset, to: target, background: background)
         }
     }
@@ -429,12 +431,14 @@ extension Studio {
         guard let renderer else { throw ContractError.unsupported("The renderer could not start.") }
         try Self.requireUnusedExportDestination(target)
         // Freeze the immutable recipe, source binding, dimensions and encoder choices at enqueue.
+        // The JPEG quality is read from Settings once here and recorded in the receipt (N13).
+        let quality = preset == .jpeg ? jpegExportQuality : nil
         let library = SourceLibrary(state)
         let lookup = try lut(for: recipe)
         var outputBinding = OutputBinding(preset: preset.rawValue, outputProfile: .sRGB, mediaKind: "still",
             container: preset == .png ? "png" : "jpeg", contentWidth: asset.width, contentHeight: asset.height,
             encodedWidth: asset.width, encodedHeight: asset.height, alphaPolicy: preset == .png ? "preserve" : "opaque",
-            background: background, imageQuality: preset == .jpeg ? 0.95 : nil, video: .null, audio: .null, frameRate: .null,
+            background: background, imageQuality: quality, video: .null, audio: .null, frameRate: .null,
             platform: .object(["bit_depth": .number(preset == .png ? 16 : 8)]))
         let token = UUIDv7.make()
         if recipe.hasSpatialEdits { outputBinding.sourceRange = try state.clipSourceRange(clipID: clip.id) }
@@ -459,7 +463,8 @@ extension Studio {
                                                         plan: localPlan)
             try Task.checkCancellation()
             let bytes = try StillMedia.encode(output.rgba, width: source.width, height: source.height,
-                                              preset: preset, background: background)
+                                              preset: preset, background: background,
+                                              quality: quality ?? StillMedia.defaultJPEGQuality)
             try Task.checkCancellation()
             // The staging lease owns this private file. The coordinator verifies and flushes it before rename.
             try bytes.write(to: staged, options: .withoutOverwriting)

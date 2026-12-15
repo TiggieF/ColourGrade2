@@ -100,6 +100,16 @@ public enum StillExportPreset: String, CaseIterable, Identifiable, Sendable {
 }
 
 public enum StillMedia {
+    /// The JPEG quality used unless Settings says otherwise (N13).
+    public static let defaultJPEGQuality = 0.95
+    public static let jpegQualityRange = 0.5...1.0
+
+    /// A quality held to the allowed range and to whole percent, so the receipt records what was used.
+    public static func jpegQuality(_ value: Double) -> Double {
+        guard value.isFinite else { return defaultJPEGQuality }
+        return (min(max(value, jpegQualityRange.lowerBound), jpegQualityRange.upperBound) * 100).rounded() / 100
+    }
+
     public static func open(_ url: URL, declareSRGB: Bool = false,
                             checkingCodec: ((String) throws -> Void)? = nil) throws -> StillImage {
         let accessible = url.startAccessingSecurityScopedResource()
@@ -428,7 +438,8 @@ public enum StillMedia {
     }
 
     public static func encode(
-        _ rgba: [Float], width: Int, height: Int, preset: StillExportPreset, background: [Double]? = nil
+        _ rgba: [Float], width: Int, height: Int, preset: StillExportPreset, background: [Double]? = nil,
+        quality: Double = StillMedia.defaultJPEGQuality
     ) throws -> Data {
         let image = try image(
             rgba, width: width, height: height, depth: preset == .png ? 16 : 8,
@@ -438,7 +449,7 @@ public enum StillMedia {
         guard let destination = CGImageDestinationCreateWithData(
             bytes, preset.type.identifier as CFString, 1, nil
         ) else { throw StillMediaError.exportFailed("The image encoder is unavailable.") }
-        let options = preset == .jpeg ? [kCGImageDestinationLossyCompressionQuality: 0.95] : [:]
+        let options = preset == .jpeg ? [kCGImageDestinationLossyCompressionQuality: Self.jpegQuality(quality)] : [:]
         CGImageDestinationAddImage(destination, image, options as CFDictionary)
         guard CGImageDestinationFinalize(destination),
               let check = CGImageSourceCreateWithData(bytes as CFData, nil),

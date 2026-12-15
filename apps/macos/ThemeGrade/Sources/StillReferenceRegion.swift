@@ -37,6 +37,29 @@ struct StillReferenceRectangle: Equatable, Sendable {
         return rectangle.isValid ? rectangle : nil
     }
 
+    /// The smallest box holding every covered sample of a saved mask, so a protected area can be outlined (N13).
+    static func covering(_ plane: MaskPlane) -> Self? {
+        let width = plane.size.width
+        let height = plane.size.height
+        var minX = width, minY = height, maxX = -1, maxY = -1
+        plane.littleEndianBytes.withUnsafeBytes { raw in
+            for y in 0..<height {
+                for x in 0..<width {
+                    let at = (y * width + x) * 2
+                    guard raw[at] != 0 || raw[at + 1] != 0 else { continue }
+                    minX = min(minX, x)
+                    maxX = max(maxX, x)
+                    minY = min(minY, y)
+                    maxY = max(maxY, y)
+                }
+            }
+        }
+        guard maxX >= 0 else { return nil }
+        func ppm(_ value: Int, of count: Int) -> Int { Int((Double(value) / Double(count) * Double(maximum)).rounded()) }
+        let box = Self(ppm(minX, of: width), ppm(minY, of: height), ppm(maxX + 1, of: width), ppm(maxY + 1, of: height))
+        return box.isValid ? box : nil
+    }
+
     func displayBounds(in image: MaskViewRect) -> CGRect {
         let scale = Double(Self.maximum)
         return CGRect(x: image.x + Double(minX) * image.width / scale,
@@ -53,6 +76,7 @@ enum StillReferenceRegionTarget: Sendable {
 struct StillReferenceRegionControls: View {
     let studio: Studio
     var protection = false
+    @Environment(WorkspaceUI.self) private var ui
     @State private var request: Request?
 
     private enum Action {
@@ -117,7 +141,7 @@ struct StillReferenceRegionControls: View {
                         PreviewSample(image: ref, region: target) { wanted in
                             if let current, let wanted {
                                 VStack(alignment: .leading, spacing: 7) {
-                                    DeskCaption("Selected means · sRGB")
+                                    DeskCaption("Average colours · sRGB")
                                     HStack {
                                         ColourReadout(value: current.mean)
                                         Image(systemName: "arrow.right").foregroundStyle(Desk.muted)
@@ -144,6 +168,12 @@ struct StillReferenceRegionControls: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        // A box drawn on the photo opens the same picker with that box filled in (N13).
+        .onChange(of: ui.protectBox) { _, box in
+            guard protection, let box else { return }
+            ui.protectBox = nil
+            open(.protect(.custom), picture: studio.resultImage, initial: box)
+        }
         .sheet(item: $request) { request in
             StillReferenceRegionPicker(image: request.picture, title: request.action.title,
                 protecting: protection, initial: request.initial,
@@ -160,7 +190,7 @@ struct StillReferenceRegionControls: View {
             Spacer()
             HelpLink(.protect)
         }
-        DeskHint("Draw a box around skin, a logo or any detail. Everything inside keeps its current colours as you grade.")
+        DeskHint("Drag a box on the photo, or choose what to protect below. Everything inside keeps its current colours as you grade.")
         ForEach(ProtectionSubject.allCases, id: \.self) { subject in
             Button {
                 open(.protect(subject), picture: studio.resultImage)
@@ -297,7 +327,7 @@ struct StillReferenceRegionPicker: View {
             if region.isValid {
                 PreviewSample(image: image, region: region) { measured in
                     HStack(spacing: 9) {
-                        Text("Mean sRGB").font(.caption)
+                        Text("Average colour").font(.caption)
                         if let measured { ColourReadout(value: measured.mean) }
                         if protecting {
                             Spacer()

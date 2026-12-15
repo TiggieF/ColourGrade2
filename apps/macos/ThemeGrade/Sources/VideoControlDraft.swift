@@ -19,6 +19,9 @@ struct VideoControlDraft: Sendable {
     let rangeEnd: Int?
     var exposureTrim = 0.0
     var saturationTrim = 0.0
+    var warmthTrim = 0.0
+    var tintTrim = 0.0
+    var contrastTrim = 0.0
     /// Recorded in the draft journal. A save elsewhere in the project moves it without invalidating the draft.
     var projectRevision: Int64 = 0
 
@@ -31,7 +34,15 @@ struct VideoControlDraft: Sendable {
         var ops = original
         ops.exposureEV = min(4, max(-4, original.exposureEV + exposureTrim))
         ops.saturation = min(2, max(0, original.saturation + saturationTrim))
+        ops.warmth = min(1, max(-1, original.warmth + warmthTrim))
+        ops.tint = min(1, max(-1, original.tint + tintTrim))
+        ops.contrast = min(1.5, max(0.5, original.contrast + contrastTrim))
         return ops
+    }
+
+    /// True when no control has moved, so the draft can be dropped.
+    var isUnchanged: Bool {
+        exposureTrim == 0 && saturationTrim == 0 && warmthTrim == 0 && tintTrim == 0 && contrastTrim == 0
     }
 
     func preview(_ saved: RecipeV1, at frame: VideoFrameSample) -> RecipeV1 {

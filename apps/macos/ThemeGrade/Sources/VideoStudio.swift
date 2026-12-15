@@ -17,7 +17,11 @@ extension RecipeV1 {
 @Observable
 final class VideoStudio {
     let studio: Studio
-    var source: VideoSource?
+    var source: VideoSource? {
+        didSet { timecodeRate = source.map { VideoTimecode.nominalRate($0.frameIndex) } }
+    }
+    /// The whole-number rate the time label counts in, worked out once per source.
+    @ObservationIgnored private(set) var timecodeRate: Int?
     private(set) var sourceFrameIndexDigest: String?
     var clip: ClipRecord?
     var recipe: RecipeV1?
@@ -43,6 +47,9 @@ final class VideoStudio {
     var shotMapDigest: String?
     var exposure = 0.0
     var saturation = 1.0
+    var warmth = 0.0
+    var tint = 0.0
+    var contrast = 1.0
     var controlDrafts: [UUID: VideoControlDraft] = [:] { didSet { studio.drafts?.changed() } }
     /// A restored mask drawing waits here until the mask editor opens its frame.
     var pendingMaskDrawing: PendingMaskDrawing? { didSet { studio.drafts?.changed() } }
@@ -141,9 +148,8 @@ final class VideoStudio {
         return studio.clip?.id == clip.id && studio.project?.id == clip.projectID
     }
     var currentTimeLabel: String {
-        guard let source, source.frameIndex.samples.indices.contains(sample) else { return "—" }
-        let frame = source.frameIndex.samples[sample]
-        return String(format: "%.3f s", CMTimeGetSeconds(frame.time))
+        guard let source else { return "—" }
+        return VideoTimecode.label(at: sample, in: source.frameIndex, rate: timecodeRate) ?? "—"
     }
 
     func pick() {
@@ -370,13 +376,17 @@ final class VideoStudio {
         }
     }
 
-    func previewDraft(exposure: Double? = nil, saturation: Double? = nil) {
+    func previewDraft(exposure: Double? = nil, saturation: Double? = nil, warmth: Double? = nil,
+                      tint: Double? = nil, contrast: Double? = nil) {
         guard selectionMatches, let source, let recipe, source.frameIndex.samples.indices.contains(sample) else { return }
         guard var draft = activeDraft ?? initialControlDraft(), draft.frames.contains(sample) else { return }
         let saved = recipe.resolved(at: source.frameIndex.samples[sample].pts).globalOps
         if let exposure { draft.exposureTrim = exposure - saved.exposureEV }
         if let saturation { draft.saturationTrim = saturation - saved.saturation }
-        controlDrafts[draft.clipID] = draft.exposureTrim == 0 && draft.saturationTrim == 0 ? nil : draft
+        if let warmth { draft.warmthTrim = warmth - saved.warmth }
+        if let tint { draft.tintTrim = tint - saved.tint }
+        if let contrast { draft.contrastTrim = contrast - saved.contrast }
+        controlDrafts[draft.clipID] = draft.isUnchanged ? nil : draft
         seek(sample)
         if hasDraftControls, let job = operationJob, job.method == "reference.fit" {
             _ = try? studio.coordinator?.cancelJob(job)
@@ -685,6 +695,9 @@ final class VideoStudio {
         let adjusted = activeDraft?.preview(saved, at: frame) ?? saved
         exposure = adjusted.globalOps.exposureEV
         saturation = adjusted.globalOps.saturation
+        warmth = adjusted.globalOps.warmth
+        tint = adjusted.globalOps.tint
+        contrast = adjusted.globalOps.contrast
         return adjusted
     }
 

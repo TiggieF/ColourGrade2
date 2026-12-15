@@ -8,6 +8,7 @@ struct ApprovedVideoFrame: Sendable {
     let assetName: String
     let gradeLabel: String
     let sample: VideoFrameSample
+    let timecode: String
     let original: CGImage
     let approved: CGImage
 }
@@ -61,6 +62,7 @@ extension Studio {
                     maxEdge: maxEdge)
                 try sourceVersion.checkCurrent()
                 return (ApprovedVideoFrame(assetName: asset.name, gradeLabel: grade.label, sample: frame,
+                                           timecode: VideoTimecode.label(at: frame.sampleIndex, in: source.frameIndex) ?? "—",
                                            original: replay.original, approved: replay.graded), sourceVersion)
             }
             throw VideoMediaError.read("The recorded presentation frame could not be decoded.")
@@ -87,7 +89,7 @@ struct ApprovedVideoReplaySheet: View {
         VStack(alignment: .leading, spacing: 12) {
             if let frame {
                 Text(frame.assetName).font(.headline)
-                Text("Frame \(frame.sample.sampleIndex + 1) · \(String(format: "%.3f s", CMTimeGetSeconds(frame.sample.time)))")
+                Text("Frame \(frame.sample.sampleIndex + 1) · \(frame.timecode)")
                     .foregroundStyle(Desk.muted)
                 HStack(alignment: .top, spacing: 12) {
                     comparison(frame.original, title: "Original")

@@ -99,7 +99,9 @@ final class DraftRecovery {
                                  mappingID: draft.mappingID, baseGradeID: draft.baseGradeID, frameIndexDigest: draft.indexDigest),
                            .init(scope: draft.scope.rawValue, frames: draft.frames, anchor: draft.anchor,
                                  rangeStart: draft.rangeStart, rangeStartWasSet: draft.rangeStartWasSet, rangeEnd: draft.rangeEnd,
-                                 exposureTrim: draft.exposureTrim, saturationTrim: draft.saturationTrim)))
+                                 exposureTrim: draft.exposureTrim, saturationTrim: draft.saturationTrim,
+                                 warmthTrim: draft.warmthTrim, tintTrim: draft.tintTrim,
+                                 contrastTrim: draft.contrastTrim)))
             }
             if let pending = video.pendingMaskDrawing { add(.mask(pending.base, pending.values)) }
         }
@@ -232,8 +234,13 @@ final class DraftRecovery {
         case .video:
             if let values = entry.video {
                 changes = [Self.signed("Exposure", values.exposureTrim, unit: " EV"),
-                           Self.signed("Saturation", values.saturationTrim),
-                           "Frames \(values.firstFrame + 1)–\(values.endFrame) · \(values.scope)"]
+                           Self.signed("Saturation", values.saturationTrim)]
+                // Newer controls are listed only when moved, so an older draft reads as before.
+                for (label, trim) in [("Warmth", values.warmthTrim), ("Tint", values.tintTrim),
+                                      ("Contrast", values.contrastTrim)] where trim != 0 {
+                    changes.append(Self.signed(label, trim))
+                }
+                changes.append("Frames \(values.firstFrame + 1)–\(values.endFrame) · \(values.scope)")
             }
             if outdated == nil, (try? Self.videoDraft(entry)) == nil { outdated = "These changes could not be read." }
         case .mask:
@@ -267,7 +274,9 @@ final class DraftRecovery {
         guard let values = entry.video, let scope = VideoStudio.VideoEditScope(rawValue: values.scope),
               let grade = entry.base.baseGradeID, let digest = entry.base.frameIndexDigest,
               values.frames.contains(values.anchor), values.rangeStart >= 0,
-              (-8...8).contains(values.exposureTrim), (-2...2).contains(values.saturationTrim) else {
+              (-8...8).contains(values.exposureTrim), (-2...2).contains(values.saturationTrim),
+              (-2...2).contains(values.warmthTrim), (-2...2).contains(values.tintTrim),
+              (-1...1).contains(values.contrastTrim) else {
             throw ContractError.invalid("The video changes could not be read.")
         }
         return VideoControlDraft(projectID: entry.base.projectID, clipID: entry.base.clipID, mappingID: entry.base.mappingID,
@@ -275,6 +284,8 @@ final class DraftRecovery {
                                  anchor: values.anchor, rangeStart: values.rangeStart,
                                  rangeStartWasSet: values.rangeStartWasSet, rangeEnd: values.rangeEnd,
                                  exposureTrim: values.exposureTrim, saturationTrim: values.saturationTrim,
+                                 warmthTrim: values.warmthTrim, tintTrim: values.tintTrim,
+                                 contrastTrim: values.contrastTrim,
                                  projectRevision: entry.base.projectRevision)
     }
 

@@ -83,6 +83,28 @@ struct VideoWorkspace: View {
         get { ui.videoPair }
         nonmutating set { ui.videoPair = newValue }
     }
+
+    enum ViewerChoice: Hashable {
+        case mode(VideoStudio.PreviewMode)
+        case sideBySide
+    }
+
+    /// The viewer picker's choice: one of the preview modes, or the reference beside the result.
+    private var viewerChoice: Binding<ViewerChoice> {
+        let video = model
+        return Binding(get: { pair && video.studio.referenceImage != nil ? .sideBySide : .mode(video.previewMode) },
+                       set: { choice in
+            switch choice {
+            case .sideBySide:
+                pair = true
+                video.previewMode = .result
+                video.setSourceInspection(false)
+            case .mode(let mode):
+                pair = false
+                video.previewMode = mode
+            }
+        })
+    }
     @State private var maskEditor = VideoMaskEditor()
     @State private var trackedEditor = VideoTrackedMaskEditor()
 
@@ -109,21 +131,17 @@ struct VideoWorkspace: View {
             HSplitView {
                 VStack(spacing: 0) {
                     HStack(spacing: 8) {
-                        Picker("Video comparison", selection: $video.previewMode) {
-                            Text("Original").tag(VideoStudio.PreviewMode.original)
-                            Text("Before / After").tag(VideoStudio.PreviewMode.split).disabled(maskMode)
-                            Text("Result").tag(VideoStudio.PreviewMode.result)
+                        // Side by Side is one of the views, as on photos (N13).
+                        Picker("Video comparison", selection: viewerChoice) {
+                            Text("Original").tag(ViewerChoice.mode(.original))
+                            Text("Before / After").tag(ViewerChoice.mode(.split)).disabled(maskMode)
+                            Text("Result").tag(ViewerChoice.mode(.result))
+                            if video.studio.referenceImage != nil {
+                                Text("Side by Side").tag(ViewerChoice.sideBySide)
+                                    .disabled(maskMode || video.playing || !video.canUseSource)
+                            }
                         }.pickerStyle(.segmented).labelsHidden().fixedSize()
                             .accessibilityLabel("Video comparison")
-                            .disabled(pair)
-                        if video.studio.referenceImage != nil {
-                            Button("Side by Side") {
-                                pair.toggle()
-                                if pair { video.previewMode = .result; video.setSourceInspection(false) }
-                            }.buttonStyle(DeskButton(selected: pair))
-                                .disabled(maskMode || video.playing || !video.canUseSource)
-                                .help("Compare the reference and result")
-                        }
                         Spacer(minLength: 0)
                         Button { showScopes.toggle() } label: { Image(systemName: "chart.bar.xaxis") }
                             .buttonStyle(DeskButton(selected: showScopes)).disabled(video.playing)
@@ -383,12 +401,17 @@ struct VideoWorkspace: View {
 
     @ViewBuilder private var adjustmentSliders: some View {
         let video = model
-        LabeledContent("Exposure", value: video.exposure.formatted(.number.precision(.fractionLength(2))) + " EV")
-        Slider(value: Binding(get: { video.exposure }, set: { video.previewDraft(exposure: $0) }),
-               in: -4...4).accessibilityLabel("Video exposure")
-        LabeledContent("Saturation", value: video.saturation.formatted(.number.precision(.fractionLength(2))))
-        Slider(value: Binding(get: { video.saturation }, set: { video.previewDraft(saturation: $0) }),
-               in: 0...2).accessibilityLabel("Video saturation")
+        // The same controls as photos (N13). A video change is kept with Save Adjustment, so release saves nothing.
+        AdjustmentSlider(label: "Exposure", value: video.exposure, scale: .exposure,
+                         set: { video.previewDraft(exposure: $0) }, commit: {})
+        AdjustmentSlider(label: "Warmth", value: video.warmth, scale: .warmth, track: .warmth,
+                         set: { video.previewDraft(warmth: $0) }, commit: {})
+        AdjustmentSlider(label: "Tint", value: video.tint, scale: .tint, track: .tint,
+                         set: { video.previewDraft(tint: $0) }, commit: {})
+        AdjustmentSlider(label: "Contrast", value: video.contrast, scale: .contrast,
+                         set: { video.previewDraft(contrast: $0) }, commit: {})
+        AdjustmentSlider(label: "Saturation", value: video.saturation, scale: .saturation,
+                         set: { video.previewDraft(saturation: $0) }, commit: {})
         Button("Save Adjustment") { video.applyGrade() }.buttonStyle(DeskButton(primary: true))
             .disabled(!video.hasDraftControls).help("Save these changes as a new version (⌘S)")
         if video.hasDraftControls {

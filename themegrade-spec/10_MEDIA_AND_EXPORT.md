@@ -181,7 +181,7 @@ resize_mode: "none" | "box_area_linear"
 padding_mode: "none" | "edge_to_even"
 alpha_policy: "preserve" | "opaque"
 background_linear_rgb: null or three finite values in [0,1]
-image_quality: 0.95 for JPEG, otherwise null
+image_quality: for JPEG, the quality chosen in Settings at enqueue, 0.50–1.00 in steps of 0.01 (default 0.95); otherwise null
 video_settings: null or VideoEncodingV1
 audio_settings: null or AudioEncodingV1
 platform_encoder_settings: canonical JSON object of resolved platform settings

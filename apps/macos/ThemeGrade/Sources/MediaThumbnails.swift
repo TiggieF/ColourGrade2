@@ -1,10 +1,12 @@
+import AVFoundation
 import CoreGraphics
 import Foundation
 import Observation
 import ThemeGradePersistence
 
-/// Small pictures of the photos in the media list, so photos can be told apart when selecting several.
+/// Small pictures of the photos and videos in the media list, so they can be told apart when selecting several.
 /// Each is read once from the library's checked source and kept by content, which never changes.
+/// A video's picture is its first frame (N13).
 @MainActor @Observable
 final class MediaThumbnails {
     /// Twice the 38-point row picture, for Retina screens.
@@ -14,18 +16,48 @@ final class MediaThumbnails {
     @ObservationIgnored private var loading: Set<String> = []
     /// Sources that could not be read, such as an original that needs relinking. They keep the photo symbol.
     @ObservationIgnored private var unavailable: Set<String> = []
+    /// Finding a video's original checks the whole file, so videos are read one at a time.
+    @ObservationIgnored private var videoQueue: Task<Void, Never>?
 
     func image(for asset: AssetRecord) -> CGImage? { images[asset.sha256] }
 
-    /// Reads the picture for a photo if it is not already known. Videos keep their symbol.
+    /// Reads the picture for a photo or video if it is not already known. One that can't be read keeps its symbol.
     func load(_ asset: AssetRecord, from library: Studio.SourceLibrary?) async {
         let key = asset.sha256
-        guard asset.mediaKind == .still, let library, images[key] == nil,
-              !loading.contains(key), !unavailable.contains(key) else { return }
+        guard let library, images[key] == nil, !loading.contains(key), !unavailable.contains(key) else { return }
         loading.insert(key)
         defer { loading.remove(key) }
         let size = Self.maxPixelSize
-        let image = await Task.detached(priority: .utility) { try? library.thumbnail(asset, maxPixelSize: size) }.value
+        let image: CGImage?
+        switch asset.mediaKind {
+        case .still:
+            image = await Task.detached(priority: .utility) { try? library.thumbnail(asset, maxPixelSize: size) }.value
+        case .video:
+            let previous = videoQueue
+            let read = Task.detached(priority: .utility) { () -> CGImage? in
+                await previous?.value
+                return try? await library.videoThumbnail(asset, maxPixelSize: size)
+            }
+            videoQueue = Task { _ = await read.value }
+            image = await read.value
+        }
         if let image { images[key] = image } else { unavailable.insert(key) }
+    }
+}
+
+extension Studio.SourceLibrary {
+    /// The first frame of a video, upright and no larger than `maxPixelSize`, from the library's checked source.
+    func videoThumbnail(_ asset: AssetRecord, maxPixelSize: Int) async throws -> CGImage? {
+        guard asset.mediaKind == .video else { return nil }
+        let url = try sourceURL(asset.id)
+        try Task.checkCancellation()
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: maxPixelSize, height: maxPixelSize)
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 10)
+        return try await generator.image(at: .zero).image
     }
 }

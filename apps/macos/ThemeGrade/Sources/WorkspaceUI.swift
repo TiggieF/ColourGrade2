@@ -23,6 +23,8 @@ final class WorkspaceUI {
     /// The original shows while the backslash key is held (N12).
     var holdingOriginal = false
     var videoPair = false
+    /// A box dragged on the photo while Protect is open, waiting for the Protect panel to open its picker.
+    var protectBox: StillReferenceRectangle?
     var stillPage = ToolPage.match
     /// The last prepared comparison the viewer has switched to Side by Side or Split for.
     var shownComparisonSerial = 0
@@ -61,6 +63,10 @@ enum Preference {
     /// Whether the Tone Curve and Split Tone sections of the Adjust panel are open (N12).
     static let toneCurveOpen = "showsToneCurve"
     static let splitToneOpen = "showsSplitTone"
+    /// JPEG quality for photo exports, 0.5 to 1 (N13).
+    static let jpegQuality = "jpegExportQuality"
+    /// The photo format ⌘E and the batch export start with. Shared with the batch sheet.
+    static let photoFormat = "photoBatchExportFormat"
 }
 
 enum GuideTopic: String, CaseIterable, Identifiable {

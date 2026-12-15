@@ -192,6 +192,22 @@ extension Studio {
         try? refreshProject()
     }
 
+    /// The box of each protected area, matched by the mask revision its lock pins. An area whose mask
+    /// can't be read simply isn't outlined; the list in the Protect panel still shows it.
+    static func protectionBoxes(_ locks: [AppearanceLockV1], clip: ClipRecord,
+                                state: ProjectCoordinator) -> [UUID: StillReferenceRectangle] {
+        guard !locks.isEmpty, let frame = try? state.stillMaskFrame(clipID: clip.id),
+              let masks = try? state.manualMasks(projectID: clip.projectID, frame: frame) else { return [:] }
+        var boxes: [UUID: StillReferenceRectangle] = [:]
+        for lock in locks {
+            if let mask = masks.first(where: { $0.manifestDigest == lock.maskRevisionDigest }),
+               let box = StillReferenceRectangle.covering(mask.plane) {
+                boxes[lock.id] = box
+            }
+        }
+        return boxes
+    }
+
     private func makeReviewedStillMask(
         _ rect: StillReferenceRectangle, label: String, state: ProjectCoordinator, project: ProjectRecord, clip: ClipRecord
     ) throws -> (trackID: UUID, digest: String, range: RationalRange) {

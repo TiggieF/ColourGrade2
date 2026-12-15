@@ -7,6 +7,7 @@ struct ThemeGradeCommands: Commands {
     let studio: Studio
     let video: VideoStudio
     let ui: WorkspaceUI
+    @AppStorage(Preference.photoFormat) private var photoFormat = PhotoBatchFormat.png
 
     private var isVideo: Bool { studio.asset?.mediaKind == .video }
     private var isStill: Bool { studio.asset?.mediaKind == .still }
@@ -43,9 +44,17 @@ struct ThemeGradeCommands: Commands {
                 Menu("Export") { VideoExportItems(video: video, capabilities: ui.capabilities) }
                     .disabled(!video.canExportVideo)
             } else {
-                Button("Export PNG…") { studio.exportStill(.png) }
+                // ⌘E uses the format chosen in Settings → Export (N13).
+                Button("Export \(photoFormat.rawValue)…") {
+                    studio.exportStill(photoFormat.preset, background: photoFormat.background)
+                }
                     .keyboardShortcut("e")
-                    .disabled(!studio.canExportStill || ui.capabilities?.supports(preset: StillExportPreset.png.rawValue) != true)
+                    .disabled(!studio.canExportStill || ui.capabilities?.supports(preset: photoFormat.preset.rawValue) != true)
+                Button(studio.lastStillExport.map { "Export Again to “\($0.folder.lastPathComponent)”" } ?? "Export Again") {
+                    studio.exportAgain()
+                }
+                    .keyboardShortcut("e", modifiers: [.command, .shift])
+                    .disabled(!studio.canExportAgain)
                 Menu("Export") { StillExportItems(studio: studio, capabilities: ui.capabilities) }
                     .disabled(!studio.canExportStill)
             }

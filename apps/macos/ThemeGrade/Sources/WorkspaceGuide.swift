@@ -102,7 +102,7 @@ enum GuideContent {
         ]
         case .protect: [
             .init(heading: "Photos",
-                  text: "Open Protect before matching. Mark skin, a brand colour or another area. Colours inside a protected box stay the same when the grade changes. You can keep up to four."),
+                  text: "Open Protect before matching. Drag a box on the photo, or choose Skin tones, Brand colour or Custom region, and adjust the box before saving it. Colours inside a protected box stay the same when the grade changes. Saved areas are outlined and numbered on the photo while Protect is open. You can keep up to four."),
             .init(heading: "Suggest areas",
                   text: "Suggest areas looks for faces and text in the photo on this Mac. Each suggestion is a draft box: Use opens it so you can adjust it before protecting it, and Dismiss removes it. Nothing is protected until you save a box. Suggestions clear if the photo or its grade changes."),
             .init(heading: "Video",
@@ -132,17 +132,17 @@ enum GuideContent {
         ]
         case .video: [
             .init(heading: "Play and scrub",
-                  text: "Use the controls under the viewer. Shots splits the video at cuts and sets the range you work on."),
+                  text: "Use the controls under the viewer. The time reads hours, minutes, seconds and frames from the start of the clip. Shots splits the video at cuts and sets the range you work on."),
             .init(heading: "Match",
                   text: "Choose a reference, then Match to Reference. Review the match before you apply it. Other ways to match include Full Look Match for the whole clip, matching across several frames, and Check Colour Drift."),
             .init(heading: "Adjust",
-                  text: "Change exposure and saturation for the shot, the clip or a range, then choose Save Adjustment."),
+                  text: "Change exposure, warmth, tint, contrast and saturation for the shot, the clip or a range, then choose Save Adjustment. A video change covers a range of frames, so it waits for Save Adjustment instead of saving when you let go. Side by Side in the viewer picker shows the reference beside the result."),
             .init(heading: "Final Cut Pro",
                   text: "Import a Final Cut timeline to grade its clips. Return Graded Timeline sends the result back.")
         ]
         case .export: [
             .init(heading: "Photos",
-                  text: "PNG, 16-bit keeps every detail. JPEG makes a smaller file. JPEG with Background fills transparent areas. Look as 3D LUT saves the grade as a .cube for other apps when it uses no local edits."),
+                  text: "PNG, 16-bit keeps every detail. JPEG makes a smaller file. JPEG with Background fills transparent areas. Look as 3D LUT saves the grade as a .cube for other apps when it uses no local edits. Settings → Export sets the format File → Export (⌘E) uses and the JPEG quality (95% to start). Export Again (⇧⌘E) saves the open photo in the last format and folder you chose this session, under a new name."),
             .init(heading: "Video",
                   text: "ProRes 422 HQ Master keeps full quality for editing. H.264 Review Copy makes a smaller file for sharing."),
             .init(heading: "Several photos",
@@ -174,7 +174,7 @@ enum GuideContent {
 
 enum ShortcutList {
     static let items: [(keys: String, action: String)] = [
-        ("⌘O", "Import photo"), ("⇧⌘O", "Import video"), ("⌘S", "Save version"), ("⌘E", "Export PNG or ProRes master"),
+        ("⌘O", "Import photo"), ("⇧⌘O", "Import video"), ("⌘S", "Save version"), ("⌘E", "Export the photo or a ProRes master"), ("⇧⌘E", "Export the photo again"),
         ("⌘Z / ⇧⌘Z", "Undo / redo"), ("⇧⌘M", "Match to reference"), ("⇧⌘R", "Choose or add a reference photo"),
         ("⌘1 – ⌘5", "Original, Before / After, Result, Reference, Side by Side"),
         ("⌥⌘1 / ⌥⌘2", "Show or hide the library / inspector"), ("⌥⌘3", "Show or hide the colour readout"),

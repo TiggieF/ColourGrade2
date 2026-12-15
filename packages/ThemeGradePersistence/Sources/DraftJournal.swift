@@ -49,7 +49,8 @@ public struct DraftJournalEntry: Codable, Equatable, Sendable {
         enum CodingKeys: String, CodingKey { case ops, lutStrength = "lut_strength" }
     }
 
-    /// A relative exposure and saturation trim over an exact sample interval of one occurrence.
+    /// Relative trims over an exact sample interval of one occurrence. Warmth, tint and contrast were added in N13;
+    /// a journal written before them reads as zero, so an older draft still restores.
     public struct Video: Codable, Equatable, Sendable {
         public let scope: String
         public let firstFrame: Int
@@ -60,9 +61,13 @@ public struct DraftJournalEntry: Codable, Equatable, Sendable {
         public let rangeEnd: Int?
         public let exposureTrim: Double
         public let saturationTrim: Double
+        public let warmthTrim: Double
+        public let tintTrim: Double
+        public let contrastTrim: Double
 
         public init(scope: String, frames: Range<Int>, anchor: Int, rangeStart: Int, rangeStartWasSet: Bool,
-                    rangeEnd: Int?, exposureTrim: Double, saturationTrim: Double) {
+                    rangeEnd: Int?, exposureTrim: Double, saturationTrim: Double,
+                    warmthTrim: Double = 0, tintTrim: Double = 0, contrastTrim: Double = 0) {
             self.scope = scope
             firstFrame = frames.lowerBound
             endFrame = frames.upperBound
@@ -72,6 +77,25 @@ public struct DraftJournalEntry: Codable, Equatable, Sendable {
             self.rangeEnd = rangeEnd
             self.exposureTrim = exposureTrim
             self.saturationTrim = saturationTrim
+            self.warmthTrim = warmthTrim
+            self.tintTrim = tintTrim
+            self.contrastTrim = contrastTrim
+        }
+
+        public init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            scope = try values.decode(String.self, forKey: .scope)
+            firstFrame = try values.decode(Int.self, forKey: .firstFrame)
+            endFrame = try values.decode(Int.self, forKey: .endFrame)
+            anchor = try values.decode(Int.self, forKey: .anchor)
+            rangeStart = try values.decode(Int.self, forKey: .rangeStart)
+            rangeStartWasSet = try values.decode(Bool.self, forKey: .rangeStartWasSet)
+            rangeEnd = try values.decodeIfPresent(Int.self, forKey: .rangeEnd)
+            exposureTrim = try values.decode(Double.self, forKey: .exposureTrim)
+            saturationTrim = try values.decode(Double.self, forKey: .saturationTrim)
+            warmthTrim = try values.decodeIfPresent(Double.self, forKey: .warmthTrim) ?? 0
+            tintTrim = try values.decodeIfPresent(Double.self, forKey: .tintTrim) ?? 0
+            contrastTrim = try values.decodeIfPresent(Double.self, forKey: .contrastTrim) ?? 0
         }
 
         public var frames: Range<Int> { firstFrame..<max(firstFrame, endFrame) }
@@ -80,6 +104,7 @@ public struct DraftJournalEntry: Codable, Equatable, Sendable {
             case scope, firstFrame = "first_frame", endFrame = "end_frame", anchor, rangeStart = "range_start"
             case rangeStartWasSet = "range_start_was_set", rangeEnd = "range_end"
             case exposureTrim = "exposure_trim", saturationTrim = "saturation_trim"
+            case warmthTrim = "warmth_trim", tintTrim = "tint_trim", contrastTrim = "contrast_trim"
         }
     }
 
@@ -235,7 +260,8 @@ public struct DraftJournalEntry: Codable, Equatable, Sendable {
         case .video:
             guard let video, still == nil, mask == nil, base.baseGradeID != nil, base.frameIndexDigest != nil else { return false }
             return video.firstFrame >= 0 && video.endFrame > video.firstFrame && video.exposureTrim.isFinite
-                && video.saturationTrim.isFinite
+                && video.saturationTrim.isFinite && video.warmthTrim.isFinite && video.tintTrim.isFinite
+                && video.contrastTrim.isFinite
         case .mask: return mask != nil && still == nil && video == nil && base.frameIndexDigest != nil
         }
     }

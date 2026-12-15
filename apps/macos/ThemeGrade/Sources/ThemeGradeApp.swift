@@ -400,7 +400,7 @@ struct Workspace: View {
                     let unsaved = video.controlDrafts[item.id] != nil
                     BrowserRow(title: entry.name, symbol: movie ? "film" : "photo", selected: selected,
                                detail: unsaved ? "Unsaved adjustments" : (approved ? "Approved · \(movie ? "Video" : "Photo")" : info),
-                               thumbnail: movie ? nil : (selected ? studio.originalImage : nil) ?? ui.thumbnails.image(for: entry)) {
+                               thumbnail: (selected && !movie ? studio.originalImage : nil) ?? ui.thumbnails.image(for: entry)) {
                         ui.media.click(item.id, in: studio, order: clips.map(\.id))
                     }
                     .mediaMark(!selected && ui.media.marked.contains(item.id), name: entry.name) {

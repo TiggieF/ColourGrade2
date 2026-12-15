@@ -19,6 +19,40 @@ struct MediaThumbnailTests {
         return url
     }
 
+    /// N13-T06: a video gets its first frame, upright; one whose original is missing keeps the film symbol.
+    @Test func aVideoGetsItsFirstFrameAndAMissingOriginalKeepsTheSymbol() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = try #require(Bundle.module.url(forResource: "portrait-reference-vfr", withExtension: "mov",
+                                                     subdirectory: "Fixtures"))
+        let copy = root.appending(path: "Clip.mov")
+        try FileManager.default.copyItem(at: fixture, to: copy)
+        let studio = Studio(root: root.appending(path: "Library"), acquireMetalRenderer: { try ColorRenderer(backend: .cpu) })
+        let video = VideoStudio(studio: studio)
+        video.open(copy)
+        await video.operation?.value
+        video.close()
+        let clip = try #require(studio.clips.first, Comment(rawValue: video.issue ?? studio.error ?? "Import failed"))
+        let asset = try #require(studio.mediaLibrary[clip.sourceAssetID])
+        #expect(asset.mediaKind == .video)
+        let library = try #require(studio.coordinator.map(Studio.SourceLibrary.init))
+
+        let thumbnails = MediaThumbnails()
+        await thumbnails.load(asset, from: library)
+        let picture = try #require(thumbnails.image(for: asset))
+        #expect(max(picture.width, picture.height) <= MediaThumbnails.maxPixelSize)
+        // The fixture is a portrait clip: its picture is upright, so taller than wide.
+        #expect(picture.height > picture.width && asset.height > asset.width)
+
+        // With the original gone there is nothing to read, and the row keeps its symbol.
+        try FileManager.default.removeItem(at: copy)
+        #expect((try? library.sourceURL(asset.id)) == nil)
+        let fresh = MediaThumbnails()
+        await fresh.load(asset, from: library)
+        #expect(fresh.image(for: asset) == nil)
+    }
+
     @Test func everyPhotoGetsASmallUprightPictureOnceAndTheSourceIsUntouched() async throws {
         _ = try await NativeCapabilities.current()
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)

@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import ThemeGradeMedia
 
 /// The standard Settings window (⌘,). Technical checks live under Advanced.
 struct SettingsView: View {
@@ -18,6 +19,7 @@ struct SettingsView: View {
     var body: some View {
         TabView {
             general.tabItem { Label("General", systemImage: "gearshape") }
+            ExportSettingsForm().tabItem { Label("Export", systemImage: "square.and.arrow.up") }
             storage.tabItem { Label("Storage", systemImage: "internaldrive") }
             #if THEMEGRADE_PROVIDER_UI
             Form { CloudSettings(model: cloud) }
@@ -84,6 +86,44 @@ struct SettingsView: View {
                                value: (try? FCPWorkspace.reviewedDTD()) == nil ? "Reviewed local schema required" : "Reviewed local schema verified")
             }
             DiagnosticsExport(capabilities: ui.capabilities)
+        }.formStyle(.grouped)
+    }
+}
+
+/// Settings → Export: set up photo export once (N13). Size isn't offered: exports keep the photo's full size.
+struct ExportSettingsForm: View {
+    @AppStorage(Preference.jpegQuality) private var jpegQuality = StillMedia.defaultJPEGQuality
+    @AppStorage(Preference.photoFormat) private var photoFormat = PhotoBatchFormat.png
+
+    var body: some View {
+        Form {
+            Section("Photos") {
+                Picker("Format", selection: $photoFormat) {
+                    ForEach(PhotoBatchFormat.allCases) { Text($0.rawValue).tag($0) }
+                }
+                Text("Used by File → Export (⌘E) and when exporting several photos. The Export menu still offers every format.")
+                    .font(.callout).foregroundStyle(Desk.muted)
+                LabeledContent("JPEG quality") {
+                    HStack {
+                        Slider(value: $jpegQuality, in: StillMedia.jpegQualityRange)
+                            .accessibilityLabel("JPEG quality")
+                            .accessibilityValue("\(Int((StillMedia.jpegQuality(jpegQuality) * 100).rounded())) percent")
+                        Text("\(Int((StillMedia.jpegQuality(jpegQuality) * 100).rounded()))%")
+                            .font(Desk.mono).frame(width: 44, alignment: .trailing)
+                    }
+                }
+                HStack {
+                    Text("Higher keeps more detail in a larger file. Each export records the quality it used.")
+                        .font(.callout).foregroundStyle(Desk.muted)
+                    Spacer()
+                    Button("Reset to 95%") { jpegQuality = StillMedia.defaultJPEGQuality }
+                        .disabled(StillMedia.jpegQuality(jpegQuality) == StillMedia.defaultJPEGQuality)
+                }
+            }
+            Section("Export Again") {
+                Text("File → Export Again (⇧⌘E) saves the open photo in the format and folder you last chose this session, under a new name. It never replaces a file.")
+                    .font(.callout).foregroundStyle(Desk.muted)
+            }
         }.formStyle(.grouped)
     }
 }

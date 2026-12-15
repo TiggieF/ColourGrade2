@@ -4,6 +4,16 @@ Recorded 25 November 2026. The development application runs on the local Apple S
 
 Most `.build/` paths below, including every path under `.worktrees/colourGrade-p0-p4`, were local working records in the `p0-p4` worktree and were never in Git. That worktree was removed on 13 December 2026. Its logs, JSON reports, notes and scripts are archived as `colourGrade-evidence-records-2026-12-13.tar.gz` beside the repository, under the same `.build/` paths. The packaged apps, rendered media and workflow scratch were deleted. The primary checkout's own `.build/evidence/` was not changed.
 
+## UI review stages N10 to N13
+
+15 December 2026 · Apple Silicon. The stages come from the [UI review](ui-review-2026-12-15.md); each has its claims, pass criteria and evidence table in the [next stage plans](next-stage-plans.md#n10--quick-fixes-from-the-ui-review).
+
+- N10 (`1a6ad55`) and N11 (`5902b67`) are complete. N11 fits a match once at full strength and blends locally, so the Strength slider is live, and Keep Match saves one version at the strength shown.
+- N12 (`3740b0e`) adds dropping files, Open With, right-click menus, signed slider values, a draggable tone curve, split-tone hue and amount, zoom, hold to compare and Copy and Paste Grade. The packaged `dist/ThemeGrade.app` declares photos and movies with rank Alternate.
+- N13 adds video timecode, video warmth, tint and contrast with crash recovery, Side by Side in the video picker, protected areas outlined and drawn on the photo, Settings → Export with a recorded JPEG quality and Export Again, and first-frame pictures for videos.
+- With N13 in place, `xcrun swift test` passed 168 Swift Testing tests in 47 suites and every XCTest case. The Python worker suite passed 58 tests and `tools/check-spec.py` passed.
+- The screens were checked as off-screen renders of the real views: the match tray, History, the Adjust panel, zoom, the held original, the right-click menu contents, the outlines in Protect, the video Adjust panel and picker, and Settings → Export. Two checks need the running app and an unlocked screen: right-clicking (N12-T03) and dragging a box on the photo to open the area picker (N13-T04).
+
 ## iPhone photo import
 
 13 December 2026 · Apple Silicon · macOS 27.0.1. [Stages 23 and 25](match-look-stage-plans.md#colour-managed-import-stages-23-to-26). Review the working records under `.build/evidence/iphone-20261213/`.

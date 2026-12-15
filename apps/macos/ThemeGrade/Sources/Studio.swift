@@ -33,6 +33,10 @@ final class Studio {
     @ObservationIgnored var afterPhotoLoads: (clipID: UUID, action: @MainActor () -> Void)?
     /// The grade Copy Grade took, ready for Paste Grade (N12).
     var copiedGrade: CopiedGrade?
+    /// The last photo export chosen in a save panel this session, for Export Again (N13).
+    var lastStillExport: LastStillExport?
+    /// Where export settings are read. Settings writes the standard defaults; a test can use its own (N13).
+    @ObservationIgnored var exportPreferences: UserDefaults = .standard
     var project: ProjectRecord?
     var clip: ClipRecord?
     var asset: AssetRecord?
@@ -50,6 +54,8 @@ final class Studio {
     private(set) var preparingStillPreview = false
     private var displayedGradeID: UUID?
     private(set) var protectionLabels: [UUID: String] = [:]
+    /// Where each protected area sits on the photo, read from its saved mask, for the outlines in Protect.
+    private(set) var protectionBoxes: [UUID: StillReferenceRectangle] = [:]
     var originalImage: CGImage?
     var resultImage: CGImage?
     var referenceImage: CGImage?
@@ -274,6 +280,8 @@ final class Studio {
         }
         let record = try coordinator.asset(id: item.sourceAssetID)
         asset = record
+        protectionBoxes = record.mediaKind == .still
+            ? Self.protectionBoxes(recipe?.appearanceLocks ?? [], clip: item, state: coordinator) : [:]
         retireStaleProtectionSuggestions()
         if let project, let comparisonRequest,
            comparisonRequest.binding != StillComparisonRequest.Binding(project: project, clip: item, sourceDigest: record.sha256) {
