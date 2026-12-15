@@ -99,6 +99,7 @@ struct StillWorkspace: View {
                 Button { ui.stillScopes.toggle() } label: { Image(systemName: "chart.bar.xaxis") }
                     .buttonStyle(DeskButton(selected: ui.stillScopes))
                     .help("Show or hide the colour readout").accessibilityLabel("Colour readout")
+                    .accessibilityValue(ui.stillScopes ? "Shown" : "Hidden")
                 Menu(studio.fullResolution ? "100%" : "Fit") {
                     Button("Fit to Window") { studio.showPixels(false) }
                     Button("Actual Pixels (100%)") { compareReference = false; studio.showPixels(true) }
@@ -300,6 +301,7 @@ struct StillWorkspace: View {
             Slider(value: Binding(get: { value }, set: { set($0) }), in: bounds, onEditingChanged: { dragging in
                 if !dragging { studio.commitDraft(label: label) }
             }).accessibilityLabel(label)
+                .accessibilityValue(value.formatted(.number.precision(.fractionLength(2))) + unit)
         }
     }
 

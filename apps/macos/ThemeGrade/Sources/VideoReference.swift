@@ -20,12 +20,12 @@ struct MatchGuide: View {
 
     private func step(_ icon: String, _ title: String, _ subtitle: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: icon).foregroundStyle(Desk.accent).frame(width: 22, height: 18)
+            Image(systemName: icon).foregroundStyle(Desk.accent).frame(width: 22, height: 18).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
                 Text(title).font(.headline)
                 DeskHint(subtitle)
             }
-        }
+        }.accessibilityElement(children: .combine)
     }
 }
 

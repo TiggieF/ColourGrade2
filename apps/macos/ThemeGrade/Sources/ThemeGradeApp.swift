@@ -226,7 +226,7 @@ struct Workspace: View {
             if let project = studio.project {
                 Text(project.name).lineLimit(1).fontWeight(.medium)
                 if let asset = studio.asset {
-                    Image(systemName: "chevron.right").font(Desk.micro).foregroundStyle(Desk.muted)
+                    Image(systemName: "chevron.right").font(Desk.micro).foregroundStyle(Desk.muted).accessibilityHidden(true)
                     Text(asset.name).lineLimit(1).truncationMode(.middle).foregroundStyle(Desk.muted)
                 }
             }
@@ -294,9 +294,10 @@ struct Workspace: View {
                 ForEach(Library.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.labelsHidden().pickerStyle(.segmented).padding(12)
             HStack {
-                Image(systemName: "magnifyingglass").foregroundStyle(Desk.muted)
+                Image(systemName: "magnifyingglass").foregroundStyle(Desk.muted).accessibilityHidden(true)
                 TextField(library == .projects ? "Search projects and media" : "Search themes", text: $search)
                     .textFieldStyle(.plain)
+                    .accessibilityLabel(library == .projects ? "Search projects and media" : "Search themes")
                 if !search.isEmpty {
                     Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain).accessibilityLabel("Clear search")
@@ -322,7 +323,7 @@ struct Workspace: View {
                             Text(theme.name).fontWeight(.medium).lineLimit(1)
                         }
                         Spacer()
-                        Image(systemName: "chevron.right").font(Desk.micro)
+                        Image(systemName: "chevron.right").font(Desk.micro).accessibilityHidden(true)
                     }.padding(14).contentShape(Rectangle())
                 }.buttonStyle(.plain).help("The theme this project learns from. Click to change it.")
             }
@@ -497,6 +498,13 @@ struct Workspace: View {
                     .foregroundStyle(.orange)
             }
         }.font(.caption).foregroundStyle(Desk.muted).padding(.horizontal, 14).padding(.vertical, 8).background(Desk.panel)
+        // VoiceOver users cannot see the status bar change, so say each new message once it settles.
+        .task(id: studio.status) {
+            guard !studio.status.isEmpty else { return }
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            AccessibilityNotification.Announcement(studio.status).post()
+        }
     }
 
     private func submitName() {
