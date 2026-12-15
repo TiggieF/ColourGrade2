@@ -133,7 +133,7 @@ extension Studio {
     /// Imports several photos one after another into the current project, which keeps its references.
     /// A file that fails is skipped and named at the end. A photo that needs a colour-profile choice
     /// stops the run, so that question is never lost.
-    func importStills(_ urls: [URL]) {
+    func importStills(_ urls: [URL], note: String? = nil) {
         Task { [weak self] in
             var imported = 0
             var failed: [String] = []
@@ -156,6 +156,8 @@ extension Studio {
             if !failed.isEmpty {
                 self.error = "Couldn't import \(failed.joined(separator: ", ")). \(self.error ?? "")"
             }
+            // Files that were never tried, such as a video dropped with photos, are named last.
+            if let note { self.error = [self.error, note].compactMap { $0 }.joined(separator: " ") }
         }
     }
 

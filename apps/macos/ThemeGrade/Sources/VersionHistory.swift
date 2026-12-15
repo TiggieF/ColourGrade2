@@ -21,7 +21,7 @@ struct VersionGroup: Identifiable, Equatable {
             run = []
         }
         for version in versions {
-            if let last = run.last, last.provenance == "manual", version.provenance == "manual", last.parentID == version.id {
+            if let last = run.last, isSliderSave(last), isSliderSave(version), last.parentID == version.id {
                 run.append(version)
             } else {
                 flush()
@@ -30,6 +30,11 @@ struct VersionGroup: Identifiable, Equatable {
         }
         flush()
         return groups
+    }
+
+    /// A manual save from the Adjust panel. Resetting and pasting a grade stay rows of their own.
+    static func isSliderSave(_ version: GradeRecord) -> Bool {
+        version.provenance == "manual" && version.label != "Reset adjustments" && version.label != Studio.pastedGradeLabel
     }
 }
 
@@ -147,6 +152,10 @@ struct VersionHistory: View {
                 studio.viewerMode = .result
                 studio.previewVersion(version.id)
             }
+        }
+        .contextMenu {
+            Button("Preview") { studio.viewerMode = .result; studio.previewVersion(version.id) }.disabled(current)
+            Button("Use This Version") { studio.applyVersion(version.id) }.disabled(current)
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)

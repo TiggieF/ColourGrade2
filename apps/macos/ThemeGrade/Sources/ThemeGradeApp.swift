@@ -7,6 +7,7 @@ import ThemeGradePlanning
 
 @main
 struct ThemeGradeApp: App {
+    @NSApplicationDelegateAdaptor(ThemeGradeAppDelegate.self) private var appDelegate
     @State private var studio: Studio
     @State private var video: VideoStudio
     @State private var ui = WorkspaceUI()
@@ -29,6 +30,10 @@ struct ThemeGradeApp: App {
             workspace
                 .frame(minWidth: 1024, minHeight: 700)
                 .environment(ui)
+                .onAppear {
+                    // Finder's Open With and the Dock icon import through the same path as a drop (N12).
+                    appDelegate.opened.attach { [studio, video] urls in studio.openFiles(urls, video: video) }
+                }
                 .task {
                     do {
                         ui.capabilities = try await NativeCapabilities.current()
@@ -92,6 +97,8 @@ struct Workspace: View {
     @State private var nameAction: NameAction?
     @State private var reviewRemember = false
     @State private var search = ""
+    @State private var windowDrop = false
+    @State private var keys = ViewerKeys()
 
     enum Library: String, CaseIterable { case projects = "Projects", themes = "Themes" }
     enum NameAction: String {
@@ -133,6 +140,13 @@ struct Workspace: View {
                 .onChange(of: proxy.size.width) { _, width in fitLibrary(to: width) }
         } }
         .onChange(of: ui.showsLibrary) { _, shown in if shown { ui.libraryAutoHidden = false } }
+        // Photos and videos dropped anywhere on the window import like Import Photo or Import Video (N12).
+        .dropDestination(for: URL.self) { urls, _ in
+            studio.openFiles(urls, video: video)
+        } isTargeted: { windowDrop = $0 }
+        .modifier(DropHighlight(active: windowDrop, label: "Drop photos or a video to import"))
+        .onAppear { keys.start(ui: ui, studio: studio) }
+        .onDisappear { keys.stop() }
         .onChange(of: studio.clip?.id, initial: true) { video.synchronizeSelection() }
         .onChange(of: studio.clip?.workingGradeID) { video.synchronizeGrade() }
         .onDisappear { video.close() }
@@ -345,15 +359,14 @@ struct Workspace: View {
         let projects = studio.projects.filter { visible($0.name) }
         DeskCaption("Projects  \(projects.count)").padding(.leading, 5)
         ForEach(projects, id: \.id) { item in
-            HStack(spacing: 4) {
+            ProjectRow(studio: studio, project: item,
+                rename: { renamingProject = item; name = item.name; nameAction = .renameProject },
+                busy: video.hasDraft(in: item.id) || studio.nativeExport?.ticket.projectID == item.id || video.operationJob?.projectID == item.id ||
+                    (studio.project?.id == item.id && (studio.isBusy || studio.linkingExternalOriginal || video.operation != nil))) {
                 BrowserRow(title: item.name, symbol: "folder", selected: studio.project?.id == item.id,
                            detail: video.hasDraft(in: item.id) ? "Unsaved video adjustments" : nil, truncation: .tail) {
                     studio.selectProject(item.id)
                 }
-                ProjectRemovalButton(studio: studio, project: item,
-                    rename: { renamingProject = item; name = item.name; nameAction = .renameProject },
-                    busy: video.hasDraft(in: item.id) || studio.nativeExport?.ticket.projectID == item.id || video.operationJob?.projectID == item.id ||
-                        (studio.project?.id == item.id && (studio.isBusy || studio.linkingExternalOriginal || video.operation != nil)))
             }
         }
         if projects.isEmpty {
@@ -393,6 +406,7 @@ struct Workspace: View {
                     .mediaMark(!selected && ui.media.marked.contains(item.id), name: entry.name) {
                         ui.media.toggle(item.id, in: studio)
                     }
+                    .contextMenu { MediaRowMenu(studio: studio, video: video, ui: ui, clipID: item.id, movie: movie, open: selected) }
                     .task(id: entry.sha256) {
                         await ui.thumbnails.load(entry, from: studio.coordinator.map(Studio.SourceLibrary.init))
                     }

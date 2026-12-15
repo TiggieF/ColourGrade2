@@ -10,10 +10,16 @@ struct StillPreview: View {
     let image: CGImage
     let sourcePixels: Bool
     let comparison: Comparison?
+    /// With source pixels, the zoom where 1 is one photo pixel per screen pixel (N12).
+    var zoom: Double = 1
 
     var body: some View {
         let baseImage = comparison.flatMap { $0.fraction == 1 ? $0.original : nil } ?? image
-        if sourcePixels {
+        if sourcePixels && zoom != 1 {
+            withComparison(photo(baseImage).resizable()
+                .frame(width: CGFloat(baseImage.width) / displayScale * zoom,
+                       height: CGFloat(baseImage.height) / displayScale * zoom))
+        } else if sourcePixels {
             withComparison(photo(baseImage))
         } else {
             withComparison(photo(baseImage).resizable().scaledToFit())
@@ -22,7 +28,7 @@ struct StillPreview: View {
 
     private func photo(_ image: CGImage) -> Image {
         Image(decorative: image, scale: sourcePixels ? displayScale : 1)
-            .interpolation(sourcePixels ? .none : .medium)
+            .interpolation(sourcePixels && zoom >= 1 ? .none : .medium)
     }
 
     @ViewBuilder

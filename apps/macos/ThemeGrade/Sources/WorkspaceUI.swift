@@ -16,6 +16,12 @@ final class WorkspaceUI {
     var videoScopes = false
     /// Reference and result side by side.
     var sideBySide = false
+    /// The photo's zoom when it shows its own pixels, where 1 is 100% (N12).
+    var zoom: Double = 1
+    /// The zoom at which the open photo fits the viewer, measured by the viewer.
+    @ObservationIgnored var fitScale: Double = 1
+    /// The original shows while the backslash key is held (N12).
+    var holdingOriginal = false
     var videoPair = false
     var stillPage = ToolPage.match
     /// The last prepared comparison the viewer has switched to Side by Side or Split for.
@@ -52,6 +58,9 @@ enum Preference {
     static let assumeSRGB = "treatsUntaggedPhotosAsSRGB"
     /// Whether the photo colour readout is shown under the viewer.
     static let stillReadout = "showsPhotoColourReadout"
+    /// Whether the Tone Curve and Split Tone sections of the Adjust panel are open (N12).
+    static let toneCurveOpen = "showsToneCurve"
+    static let splitToneOpen = "showsSplitTone"
 }
 
 enum GuideTopic: String, CaseIterable, Identifiable {

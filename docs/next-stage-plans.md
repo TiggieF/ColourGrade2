@@ -60,6 +60,7 @@ States follow the project convention: not started → implementing → validatin
 * **N8: validating** (14 December 2026). **Suggest areas** in the still Protect panel proposes face and text boxes as drafts, and N8-T01–T05 pass in native tests. On screen on 14 December, a photo with two text signs got two numbered outlines that match the list. **Use** opened the box for adjustment and saved one protected area, and **Dismiss** cleared the other. Real face detection on a portrait still needs a licensed portrait.
 * **N10: complete** (15 December 2026). Quick fixes from the [UI review](ui-review-2026-12-15.md); see [N10](#n10--quick-fixes-from-the-ui-review).
 * **N11: complete** (15 December 2026). Live strength, one Keep Match or Discard per match, and a History of what was used; see [N11](#n11--one-decision-per-match).
+* **N12: validating** (15 December 2026). Drag and drop, Open With, right-click menus, signed slider values, a draggable tone curve, split-tone hue and amount, zoom, hold to compare and Copy and Paste Grade; see [N12](#n12--mac-habits). One check is still open: right-clicking in the running app (N12-T03), because the screen was locked when the packaged app was ready.
 * **N9: not started.** Its spike loads an extension into Apple Photos and edits photos there, so it waits until the owner can supervise it with a library they choose.
 
 **Also fixed on 14 December.**
@@ -448,6 +449,18 @@ These changes must keep the product rules in [02_SCOPE_AND_DECISIONS.md](../them
 | N12-T07 | Paste Grade saves a version and keeps protection. | Native test. | Target gets one new version with the source's adjustments and LUT; its locks and local layers are unchanged; nothing approved. |
 
 **Exit.** N12-T01–T07 pass and the native suites pass.
+
+**State.** Implemented and tested (15 December 2026); one on-screen check is open (N12-T03). Drops and Open With are in `FileDrop.swift`, the Adjust controls in `AdjustControls.swift`, zoom and the hold key in `ViewerZoom.swift`, and Copy and Paste Grade in `GradeClipboard.swift`. Double-click resets a control from its name rather than from the slider itself: a click on a Mac slider moves it and saves a version before a double-click could be seen. The full native suite passes (`xcrun swift test`: 159 Swift Testing tests in 46 suites and every XCTest case, none failed), and `tools/check-spec.py` passes.
+
+| ID | State | Evidence |
+|---|---|---|
+| N12-T01 | Pass | `MacHabitsTests.droppedFilesAreSortedByWhatCanBeImported` and `droppedPhotosAndAVideoImportThroughTheNormalPaths`: two photos import one after another; a video dropped with them is named and left for a drop of its own; a video alone opens like **Import Video**; unsupported files and a drop during an import are refused with a message; one photo on the reference area becomes the reference. |
+| N12-T02 | Pass | `finderCanOpenPhotosAndMoviesWithoutBecomingTheDefault`: `Info.plist` declares `public.image` and `public.movie`, role Viewer, rank Alternate; files opened before the window is ready wait and arrive once. The packaged `dist/ThemeGrade.app` carries both entries. Choosing ThemeGrade from Finder's Open With menu hasn't been tried on screen. |
+| N12-T03 | Partial | The menus' contents are rendered off-screen (`n12-05`): a photo that isn't open offers Open, Reveal in Finder, Export, Copy Grade, Paste Grade and Link External Original…; Paste Grade is off on the photo the grade was copied from; the project row has Rename… and Remove Project… in both the right-click and ⋯ menus. History rows offer Preview and Use This Version. `droppedPhotosAndAVideoImportThroughTheNormalPaths` checks that an action on a photo that isn't open opens it and runs once its pixels are ready. **Open:** right-clicking in the running app. The packaged app was built, but the screen was locked, so it couldn't be read. |
+| N12-T04 | Pass | `sliderValuesReadMinus100To100AroundNeutral`: neutral reads 0 and both ends ±100 for warmth, tint, contrast and saturation; every whole number from −100 to +100 typed in reads back the same; out-of-range input is clamped and text that isn't a number is refused. `resettingAControlSavesItsNeutralValueOnly`. Render `n12-02` shows the signed values and the warmth and tint tracks. |
+| N12-T05 | Pass | `theCurveStaysInOrderAndSplitToneStaysInRange`: a dragged point stops at its neighbours; split-tone offsets stay within ±0.1, add up to zero and read back to the same hue and amount; a hue with no amount saves nothing. Render `n12-02` shows the curve and both hue and amount pairs. |
+| N12-T06 | Pass | `zoomStepsStayBetweenFitAnd800Percent`: steps in from Fit (0.5, 1, 2, 4, 8, then 8) and back out to Fit; pinch is held between Fit and 800%; the hold key ignores modifiers and text fields. Renders `n12-03` (200%) and `n12-04` (the original with its label while the key is held). |
+| N12-T07 | Pass | `pasteGradeSavesOneVersionAndKeepsTheTargetsProtection`: one new current version with the source's adjustments and LUT, its protected area and local layers unchanged, nothing approved; pasting again adds nothing; the open photo can't be pasted onto mid-change; History keeps a pasted grade as its own row. |
 
 ## N13 — Video parity, protection on the photo and export settings
 

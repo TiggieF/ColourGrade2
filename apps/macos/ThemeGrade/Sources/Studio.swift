@@ -29,6 +29,10 @@ final class Studio {
     /// Small pictures of saved versions for History. Versions never change, so each is drawn once.
     @ObservationIgnored var versionThumbnails: [UUID: CGImage] = [:]
     @ObservationIgnored var thumbnailSample: StillImage?
+    /// Runs once the named photo's pixels are loaded, for a right-click action on a photo that wasn't open (N12).
+    @ObservationIgnored var afterPhotoLoads: (clipID: UUID, action: @MainActor () -> Void)?
+    /// The grade Copy Grade took, ready for Paste Grade (N12).
+    var copiedGrade: CopiedGrade?
     var project: ProjectRecord?
     var clip: ClipRecord?
     var asset: AssetRecord?
@@ -244,6 +248,7 @@ final class Studio {
         guard let coordinator else { return }
         let changed = item.id != clip?.id
         if changed {
+            afterPhotoLoads = nil
             clearStillPreview()
             clearApprovedExampleReplay()
             viewerMode = .result
@@ -306,6 +311,10 @@ final class Studio {
                 self.photo = loaded.photo
                 self.preview = loaded.preview
                 try self.renderViewer()
+                if let pending = self.afterPhotoLoads, pending.clipID == clipID {
+                    self.afterPhotoLoads = nil
+                    pending.action()
+                }
             } catch {
                 guard let self, !Task.isCancelled, self.previewGeneration == generation else { return }
                 self.preparingStillPreview = false
@@ -411,6 +420,9 @@ final class Studio {
         func prepare(_ input: VideoAssetInput) throws -> PreparedVideoImport {
             try coordinator.prepareVideoImport(input)
         }
+
+        /// The original's location, after checking it is still the imported file.
+        func sourceURL(_ assetID: UUID) throws -> URL { try coordinator.sourceURL(assetID: assetID) }
 
         /// Finds the original and checks its full content hash without decoding it.
         func verifyOriginal(_ asset: AssetRecord) throws {

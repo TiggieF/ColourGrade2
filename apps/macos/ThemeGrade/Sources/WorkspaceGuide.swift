@@ -60,7 +60,7 @@ enum GuideContent {
             .init(heading: "What ThemeGrade does",
                   text: "ThemeGrade gives your photo or video the colours of a reference you choose. Everything runs on this Mac."),
             .init(heading: "1. Import",
-                  text: "Choose File → Import Photo (⌘O) or Import Video (⇧⌘O). You can choose several photos at once. JPEG, PNG, TIFF, HEIC, AVIF, WebP and other common formats work, and photos in Display P3, Adobe RGB, ProPhoto RGB and other profiles are converted to sRGB. To look around first, choose Try the sample on the start screen."),
+                  text: "Choose File → Import Photo (⌘O) or Import Video (⇧⌘O). You can choose several photos at once, or drop photos or a video on the window. In Finder you can also choose Open With → ThemeGrade. JPEG, PNG, TIFF, HEIC, AVIF, WebP and other common formats work, and photos in Display P3, Adobe RGB, ProPhoto RGB and other profiles are converted to sRGB. To look around first, choose Try the sample on the start screen."),
             .init(heading: "2. Choose a reference",
                   text: "In the Match panel, choose Photo… or Video Frame… and pick an image with the colours and light you want."),
             .init(heading: "3. Match",
@@ -90,13 +90,15 @@ enum GuideContent {
         ]
         case .adjust: [
             .init(heading: "Sliders",
-                  text: "Exposure, warmth, tint, contrast and saturation change the whole photo. Each change is saved as a version when you let go of the slider."),
+                  text: "Exposure, warmth, tint, contrast and saturation change the whole photo. Warmth, tint, contrast and saturation read from −100 to +100, with 0 as no change; exposure reads in stops (EV). Click a number to type a value, and double-click a slider's name to set it back to 0. Each change is saved as a version when you let go."),
             .init(heading: "Tone Curve and Split Tone",
-                  text: "The tone curve shapes brightness from shadows to highlights. Split tone adds colour to the shadows and highlights separately."),
+                  text: "Drag a point on the tone curve up to brighten that part of the tone range or down to darken it; the points stay in order. Split tone adds a colour to the shadows and another to the highlights: choose its hue, then how much with Amount."),
+            .init(heading: "Copy a grade to another photo",
+                  text: "Edit → Copy Grade (⇧⌘C) copies the open photo's adjustments and LUT. Open another photo and choose Paste Grade (⇧⌘V) to save them as its new version. Its protected areas stay as they are, and nothing is approved. Right-click a photo in the library for the same actions."),
             .init(heading: "LUT files",
                   text: "Apply a LUT File applies a .cube 3D LUT. Use LUT Strength to blend it."),
             .init(heading: "Compare and undo",
-                  text: "Hide Grade shows the original while you hold the grade aside. Undo (⌘Z) and Redo (⇧⌘Z) step through your changes. Reset removes all adjustments.")
+                  text: "Hold the \\ key to see the original, and let go to see the grade again. Hide Grade keeps the original showing. Zoom with ⌘+ and ⌘− or by pinching, ⌘0 fits the photo and ⌥⌘0 shows 100%. Undo (⌘Z) and Redo (⇧⌘Z) step through your changes. Reset removes all adjustments.")
         ]
         case .protect: [
             .init(heading: "Photos",
@@ -176,7 +178,9 @@ enum ShortcutList {
         ("⌘Z / ⇧⌘Z", "Undo / redo"), ("⇧⌘M", "Match to reference"), ("⇧⌘R", "Choose or add a reference photo"),
         ("⌘1 – ⌘5", "Original, Before / After, Result, Reference, Side by Side"),
         ("⌥⌘1 / ⌥⌘2", "Show or hide the library / inspector"), ("⌥⌘3", "Show or hide the colour readout"),
-        ("⌘0 / ⌥⌘0", "Fit to window / actual pixels"), ("⌃⌘1 – ⌃⌘4", "Match, Adjust, Protect, History panels"),
+        ("⌘+ / ⌘−", "Zoom the photo in / out (or pinch)"), ("⌘0 / ⌥⌘0", "Fit to window / actual pixels"),
+        ("Hold \\", "Show the original while held"), ("⇧⌘C / ⇧⌘V", "Copy / paste a photo's grade"),
+        ("⌃⌘1 – ⌃⌘4", "Match, Adjust, Protect, History panels"),
         ("⌘] / ⌘[", "Next / previous photo or clip"), ("⌘,", "Settings"), ("⌘?", "ThemeGrade Guide"),
         ("Esc", "Discard an unsaved photo change")
     ]

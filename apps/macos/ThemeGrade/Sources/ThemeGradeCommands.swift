@@ -60,6 +60,15 @@ struct ThemeGradeCommands: Commands {
             Button("Redo") { studio.history(redo: true) }.keyboardShortcut("z", modifiers: [.command, .shift])
                 .disabled(studio.clip == nil || video.drawingMask || video.activeDraft != nil)
         }
+        CommandGroup(after: .pasteboard) {
+            Divider()
+            Button("Copy Grade") { studio.copyGrade() }
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+                .disabled(!isStill || studio.copyGradeBlocker() != nil)
+            Button("Paste Grade") { studio.pasteGrade() }
+                .keyboardShortcut("v", modifiers: [.command, .shift])
+                .disabled(!isStill || studio.pasteGradeBlocker() != nil)
+        }
         CommandGroup(before: .toolbar) {
             viewerMode("Original", key: "1", still: .original, video: .original)
             viewerMode("Before / After", key: "2", still: .split, video: .split)
@@ -79,12 +88,16 @@ struct ThemeGradeCommands: Commands {
                 if isVideo { ui.videoScopes.toggle() } else { ui.stillScopes.toggle() }
             }.keyboardShortcut("3", modifiers: [.command, .option]).disabled(studio.asset == nil)
             Divider()
+            Button("Zoom In") { ui.zoom(in: true, studio: studio) }
+                .keyboardShortcut("+").disabled(!isStill || studio.photo == nil)
+            Button("Zoom Out") { ui.zoom(in: false, studio: studio) }
+                .keyboardShortcut("-").disabled(!isStill || !studio.fullResolution)
             Button("Fit to Window") {
                 if isVideo { video.setSourceInspection(false) } else { studio.showPixels(false) }
             }.keyboardShortcut("0").disabled(studio.asset == nil)
             Button("Actual Pixels (100%)") {
                 if isVideo { video.setSourceInspection(true) }
-                else { ui.sideBySide = false; studio.showPixels(true) }
+                else { ui.setZoom(1, studio: studio) }
             }.keyboardShortcut("0", modifiers: [.command, .option]).disabled(studio.asset == nil || (isVideo && video.playing))
             Divider()
         }

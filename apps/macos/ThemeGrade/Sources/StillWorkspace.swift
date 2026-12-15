@@ -10,6 +10,13 @@ struct StillWorkspace: View {
     @AppStorage(Preference.experimental) private var experimental = false
     @State private var showSafeArea = false
     @State private var showsOtherMatches = false
+    @State private var pinchStart: Double?
+    @State private var referenceDrop = false
+    @State private var shadowHue = 210.0
+    @State private var highlightHue = 40.0
+    @AppStorage(Preference.toneCurveOpen) private var toneCurveOpen = false
+    @AppStorage(Preference.splitToneOpen) private var splitToneOpen = false
+    @Environment(\.displayScale) private var displayScale
 
     private var compareReference: Bool {
         get { ui.sideBySide }
@@ -121,11 +128,19 @@ struct StillWorkspace: View {
                     .buttonStyle(DeskButton(selected: ui.stillScopes))
                     .help("Show or hide the colour readout").accessibilityLabel("Colour readout")
                     .accessibilityValue(ui.stillScopes ? "Shown" : "Hidden")
-                Menu(studio.fullResolution ? "100%" : "Fit") {
+                Menu(ViewerZoom.label(studio.fullResolution ? ui.zoom : nil)) {
+                    Button("Zoom In") { ui.zoom(in: true, studio: studio) }
+                    Button("Zoom Out") { ui.zoom(in: false, studio: studio) }.disabled(!studio.fullResolution)
+                    Divider()
                     Button("Fit to Window") { studio.showPixels(false) }
-                    Button("Actual Pixels (100%)") { compareReference = false; studio.showPixels(true) }
+                    Button("Actual Pixels (100%)") { ui.setZoom(1, studio: studio) }
+                    ForEach(ViewerZoom.steps.filter { $0 != 1 && $0 > ui.fitScale }, id: \.self) { step in
+                        Button(ViewerZoom.label(step)) { ui.setZoom(step, studio: studio) }
+                    }
+                    Divider()
                     Toggle("Show Phone Safe Area", isOn: $showSafeArea).disabled(compareReference)
-                }.menuStyle(.borderlessButton).fixedSize().help("Zoom")
+                }.menuStyle(.borderlessButton).fixedSize()
+                    .help("Zoom: ⌘+ and ⌘− step, ⌘0 fits, ⌥⌘0 shows 100%. Pinch to zoom. Hold \\ to see the original.")
             }.padding(.horizontal, 13).frame(height: 48)
             if studio.bypass || studio.activeCandidate != nil || studio.pendingStillRegionFit != nil {
                 HStack {
@@ -160,6 +175,14 @@ struct StillWorkspace: View {
                 Desk.canvas
                 if studio.asset == nil {
                     StartGrading(studio: studio, video: video)
+                } else if ui.holdingOriginal, let original = studio.originalImage {
+                    viewerPhoto(original)
+                    VStack {
+                        Text("Original").font(.callout.weight(.semibold))
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(.regularMaterial, in: Capsule()).padding(12)
+                        Spacer()
+                    }.allowsHitTesting(false)
                 } else if compareReference, let ref = comparisonTarget, let result = studio.resultImage {
                     ReferenceComparison(reference: ref, result: result, resultLabel: studio.bypass ? "Bypass" : "Result")
                 } else if studio.resultImage != nil || (studio.viewerMode == .reference && comparisonTarget != nil) ||
@@ -217,12 +240,28 @@ struct StillWorkspace: View {
                     }
                 }
             }
+            .onChange(of: canvas.size, initial: true) { measureFit(canvas.size) }
+            .onChange(of: studio.photo?.width) { measureFit(canvas.size) }
+            .simultaneousGesture(MagnifyGesture()
+                .onChanged { pinch in
+                    guard studio.photo != nil, studio.asset?.mediaKind == .still else { return }
+                    let start = pinchStart ?? (studio.fullResolution ? ui.zoom : ui.fitScale)
+                    pinchStart = start
+                    ui.setZoom(ViewerZoom.pinch(start * pinch.magnification, fit: ui.fitScale), studio: studio)
+                }
+                .onEnded { _ in pinchStart = nil })
         }
+    }
+
+    /// The zoom at which the full photo fits, which sets where Zoom Out returns to Fit.
+    private func measureFit(_ size: CGSize) {
+        guard let photo = studio.photo else { return }
+        ui.fitScale = ViewerZoom.fitScale(width: photo.width, height: photo.height, in: size, displayScale: displayScale)
     }
 
     @ViewBuilder private func viewerPhoto(_ image: CGImage?, comparison: StillPreview.Comparison? = nil) -> some View {
         if let image {
-            let preview = StillPreview(image: image, sourcePixels: studio.fullResolution, comparison: comparison)
+            let preview = StillPreview(image: image, sourcePixels: studio.fullResolution, comparison: comparison, zoom: ui.zoom)
             if studio.fullResolution {
                 ScrollView([.horizontal, .vertical]) {
                     preview
@@ -266,74 +305,59 @@ struct StillWorkspace: View {
                 Button("Reset") { studio.reset() }.help("Remove all adjustments. Undo brings them back.")
                 HelpLink(.adjust)
             }
-            DeskHint("Each change is saved as a new version when you let go of a slider.")
+            DeskHint("Each change is saved as a new version when you let go. Click a number to type one; double-click a name to reset it.")
             if let grade = studio.workingVersion { Text("Current: \(grade.label)").font(.caption).foregroundStyle(Desk.muted) }
-            controls("Exposure", \.exposureEV, in: -4...4, unit: " EV")
-            controls("Warmth", \.warmth, in: -1...1)
-            controls("Tint", \.tint, in: -1...1)
-            controls("Contrast", \.contrast, in: 0.5...1.5)
-            controls("Saturation", \.saturation, in: 0...2)
-            DisclosureGroup("Tone Curve") {
-                ForEach(0..<5) { index in
-                    adjustment("Point \(index + 1)", value: studio.visibleOps.curve[index], bounds: 0...1) {
-                        let n = $0
-                        studio.edit { ops in
-                            let lower = index == 0 ? 0 : ops.curve[index - 1]
-                            let upper = index == 4 ? 1 : ops.curve[index + 1]
-                            ops.curve[index] = min(upper, max(lower, n))
-                        }
-                    }
-                }
+            control("Exposure", \.exposureEV, scale: .exposure)
+            control("Warmth", \.warmth, scale: .warmth, track: .warmth)
+            control("Tint", \.tint, scale: .tint, track: .tint)
+            control("Contrast", \.contrast, scale: .contrast)
+            control("Saturation", \.saturation, scale: .saturation)
+            DisclosureGroup("Tone Curve", isExpanded: $toneCurveOpen) {
+                CurveEditor(curve: studio.visibleOps.curve,
+                            set: { curve in studio.edit { $0.curve = curve } },
+                            commit: { studio.commitDraft(label: "Tone Curve") })
+                    .padding(.top, 6)
+                Button("Reset Curve") {
+                    studio.edit { $0.curve = OpsV1.identity.curve }
+                    studio.commitDraft(label: "Tone Curve")
+                }.disabled(studio.visibleOps.curve == OpsV1.identity.curve)
             }
-            DisclosureGroup("Split Tone") {
-                ForEach(0..<3) { index in
-                    let channel = ["Red", "Green", "Blue"][index]
-                    adjustment("Shadow " + channel, value: studio.visibleOps.shadowRGB[index], bounds: -0.1...0.1) { value in
-                        studio.edit { $0.shadowRGB[index] = value }
-                    }
-                    adjustment("Highlight " + channel, value: studio.visibleOps.highlightRGB[index], bounds: -0.1...0.1) { value in
-                        studio.edit { $0.highlightRGB[index] = value }
-                    }
-                }
+            DisclosureGroup("Split Tone", isExpanded: $splitToneOpen) {
+                VStack(alignment: .leading, spacing: 12) {
+                    SplitToneControls(title: "Shadows", offsets: studio.visibleOps.shadowRGB, lastHue: $shadowHue,
+                                      set: { offsets in studio.edit { $0.shadowRGB = offsets } },
+                                      commit: { studio.commitDraft(label: "Split Tone") })
+                    SplitToneControls(title: "Highlights", offsets: studio.visibleOps.highlightRGB, lastHue: $highlightHue,
+                                      set: { offsets in studio.edit { $0.highlightRGB = offsets } },
+                                      commit: { studio.commitDraft(label: "Split Tone") })
+                }.padding(.top, 6)
             }
             HStack {
                 Button("Apply a LUT File…") { studio.importLUT() }.help("Apply a .cube 3D LUT to this photo")
                 if studio.recipe?.globalLUT != nil { Button("Remove LUT") { studio.removeLUT() } }
             }
             if let lookup = (studio.draft ?? studio.recipe)?.globalLUT {
-                adjustment("LUT Strength", value: lookup.strength, bounds: 0...1, set: studio.setLUTStrength)
+                AdjustmentSlider(label: "LUT Strength", value: lookup.strength, scale: .lutStrength,
+                                 set: studio.setLUTStrength, commit: { studio.commitDraft(label: "LUT Strength") })
             }
         }.disabled(studio.recipe == nil || studio.photo == nil)
     }
 
-    private func controls(
-        _ label: String, _ key: WritableKeyPath<OpsV1, Double>, in range: ClosedRange<Double>, unit: String = ""
+    private func control(
+        _ label: String, _ key: WritableKeyPath<OpsV1, Double>, scale: AdjustmentScale, track: Gradient? = nil
     ) -> some View {
-        adjustment(label, value: studio.visibleOps[keyPath: key], bounds: range, unit: unit) { value in
-            studio.edit { $0[keyPath: key] = value }
-        }
-    }
-
-    private func adjustment(
-        _ label: String, value: Double, bounds: ClosedRange<Double>, unit: String = "", set: @escaping (Double) -> Void
-    ) -> some View {
-        VStack(spacing: 4) {
-            HStack {
-                Text(label)
-                Spacer()
-                Text(value.formatted(.number.precision(.fractionLength(2))) + unit)
-                    .font(Desk.mono).foregroundStyle(Desk.accent)
-            }.font(.subheadline)
-            Slider(value: Binding(get: { value }, set: { set($0) }), in: bounds, onEditingChanged: { dragging in
-                if !dragging { studio.commitDraft(label: label) }
-            }).accessibilityLabel(label)
-                .accessibilityValue(value.formatted(.number.precision(.fractionLength(2))) + unit)
-        }
+        AdjustmentSlider(label: label, value: studio.visibleOps[keyPath: key], scale: scale, track: track,
+                         set: { value in studio.edit { $0[keyPath: key] = value } },
+                         commit: { studio.commitDraft(label: label) })
     }
 
     private var referenceControls: some View {
         Group {
             ReferenceControls(studio: studio, targetScope: "Whole photo") { matchActions }
+                .dropDestination(for: URL.self) { urls, _ in
+                    studio.dropReference(urls, video: video)
+                } isTargeted: { referenceDrop = $0 }
+                .modifier(DropHighlight(active: referenceDrop, label: "Drop to use as the reference"))
             ReferenceOptions(studio: studio) {
                 if studio.photo != nil {
                     Divider()

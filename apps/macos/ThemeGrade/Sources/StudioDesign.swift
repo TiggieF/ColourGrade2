@@ -192,6 +192,8 @@ struct StartGrading: View {
                 Button { video.pickFinalCutTimeline() } label: { Label("Final Cut Timeline", systemImage: "timeline.selection") }
                     .buttonStyle(DeskButton()).disabled(video.operation != nil)
             }.fixedSize().padding(.top, 25)
+            Label("or drop photos or a video here", systemImage: "arrow.down.doc")
+                .font(.callout).foregroundStyle(Desk.muted).padding(.top, 12)
             HStack(spacing: 16) {
                 // The sample is the quickest way to see a match, so it is a real button (N10).
                 Button { studio.openSample() } label: { Label("Try the sample", systemImage: "sparkles") }
