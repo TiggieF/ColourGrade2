@@ -279,7 +279,7 @@ private struct LightingReviewSheet: View {
                 Spacer()
                 if corrections.contains(where: \.possibleFlicker) {
                     Label("Possible flicker", systemImage: "waveform.path.ecg")
-                        .help("Brightness or a measured colour ratio reverses by at least 0.10 stops within 125 ms. These readings are omitted from smoothing unless anchored. Check for motion or an intentional flash.")
+                        .help("Brightness or a measured colour ratio reverses by at least 0.10 stops within 125 ms. These readings are left out of the correction unless anchored. Check for motion or an intentional flash.")
                 }
                 Text("\(corrections.filter(\.limited).count) limited · \(corrections.filter { $0.skipped != nil }.count) skipped")
                 Button("Next warning") {
@@ -300,16 +300,15 @@ private struct LightingReviewSheet: View {
                         .accessibilityLabel("Subject tolerance")
                         .accessibilityValue("\(settings.subjectTolerance.formatted()) stops")
                     Text("Correct only drift beyond this amount.").font(.caption)
-                }.help("Allow this much difference in brightness and red/green or blue/green ratios from the anchor before smoothing.")
+                }.help("Allow this much difference in brightness and red/green or blue/green ratios from the anchor before correcting it.")
             }
             HStack {
-                Text("Smoothing \(Int((settings.smoothingSeconds * 1000).rounded())) ms")
-                    .accessibilityHidden(true)
-                Slider(value: setting(\.smoothingSeconds), in: 0.04...0.5, step: 0.005)
-                    .accessibilityLabel("Temporal smoothing radius")
-                    .accessibilityValue("\(Int((settings.smoothingSeconds * 1000).rounded())) milliseconds")
-                Text("Longer windows calm small fluctuations.").font(.caption)
-            }
+                Text("Responsive").accessibilityHidden(true)
+                Slider(value: setting(\.steadiness), in: 0...1, step: 0.05)
+                    .accessibilityLabel("Light steadiness")
+                    .accessibilityValue("\(settings.steadiness.formatted(.percent)), from responsive to steady")
+                Text("Steady").accessibilityHidden(true)
+            }.help("Responsive follows shorter changes of light. Steady holds through them and follows only lasting ones.")
             HStack {
                 Text("Strength \(Int((settings.strength * 100).rounded()))%")
                     .accessibilityHidden(true)

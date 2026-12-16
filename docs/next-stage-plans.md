@@ -11,6 +11,7 @@ Planning date: 13 December 2026. These stages follow the [release readiness audi
 | 13 Dec 2026 | Adopt the cleanup, crash-safe edits, batch grading, suggested protection, theme sharing and Apple Photos extension proposals. | Stages N1, N2 and N6–N9 below. |
 | 13 Dec 2026 | Make the interface easier to learn and navigate. | Stages N3–N5 below. |
 | 15 Dec 2026 | Fix what the [15 December UI review](ui-review-2026-12-15.md) found, in four stages. | Stages N10–N13 below. |
+| 15 Dec 2026 | Plan better matching and steadier video light from [recent papers and three checks](match-research-2026-12-15.md). | Stages N14–N16 below. |
 
 Colour profiles, Log, RAW and HDR stay on the existing [lighting and camera roadmap](../themegrade-spec/27_STAGE_PLANS.md#lighting-and-camera-roadmap) and are not repeated here.
 
@@ -35,6 +36,9 @@ Colour profiles, Log, RAW and HDR stay on the existing [lighting and camera road
 | [N11](#n11--one-decision-per-match) | Strength works live and each match ends in one Keep or Discard. | N10 | — |
 | [N12](#n12--mac-habits) | Drag and drop, right-click menus, familiar sliders, zoom and copy-paste grades. | N10 | N11 |
 | [N13](#n13--video-parity-protection-on-the-photo-and-export-settings) | Video works like photos where it can, protection is drawn on the photo, and export can be set up. | N11, N12 | — |
+| [N14](#n14--match-the-look-not-the-scene) | A match from a different scene beats leaving the photo alone. | N11, owner's photos | N16 |
+| [N15](#n15--protection-inside-the-match) | Calibrated tables hold protected colours and show what that costs. | N13 | N16 |
+| [N16](#n16--steady-light-as-one-problem) | Video light correction follows real changes without wobble. | — | N14, N15 |
 
 States follow the project convention: not started → implementing → validating → complete.
 
@@ -62,6 +66,8 @@ States follow the project convention: not started → implementing → validatin
 * **N11: complete** (15 December 2026). Live strength, one Keep Match or Discard per match, and a History of what was used; see [N11](#n11--one-decision-per-match).
 * **N12: validating** (15 December 2026). Drag and drop, Open With, right-click menus, signed slider values, a draggable tone curve, split-tone hue and amount, zoom, hold to compare and Copy and Paste Grade; see [N12](#n12--mac-habits). One check is still open: right-clicking in the running app (N12-T03), because the screen was locked when the packaged app was ready.
 * **N13: validating** (15 December 2026). Video timecode, video warmth, tint and contrast, Side by Side in the video picker, protected areas drawn and outlined on the photo, export settings with Export Again, and video pictures in the library; see [N13](#n13--video-parity-protection-on-the-photo-and-export-settings). One check is still open: dragging on the photo in the running app (N13-T04).
+* **N16: validating** (16 December 2026). Each uninterrupted stretch of video light is solved as one curve and saved as a few ramps and holds, with a **Responsive ↔ Steady** slider; see [N16](#n16--steady-light-as-one-problem). Two checks need footage: the archived Ingenuity clip is gone (N16-T05), and the owner's own sun-to-interior shot (N16-T07).
+* **N14 and N15: not started** (planned 15 December 2026). N14 comes next, once its photos are chosen. N15 comes last and begins with its speed gate.
 * **N9: not started.** Its spike loads an extension into Apple Photos and edits photos there, so it waits until the owner can supervise it with a library they choose.
 
 **Also fixed on 14 December.**
@@ -496,6 +502,112 @@ These changes must keep the product rules in [02_SCOPE_AND_DECISIONS.md](../them
 | N13-T04 | Partial | Render `n13-01`: two protected areas outlined, numbered and labelled where they were drawn, matching the list in Protect. `aDragOnTheViewerBecomesTheMatchingSourceBox`: a drag on a letterboxed 2:1 photo gives the exact source box either way round, stops at the photo's edge and draws nothing when it starts outside the photo. `protectedAreasAreOutlinedWhereTheyWereDrawn`: outlines come from the saved masks, within one raster cell of the drawn boxes, and follow removal. The picker's readout says "Average colour". **Open:** dragging in the running app to see the picker open with the box filled in. The screen was locked. |
 | N13-T05 | Pass | `jpegQualityIsUsedAndRecordedAndExportAgainNeverReplacesAFile`: JPEG at 80% and 95% records 0.8 and 0.95 in the export's encoding settings, the 80% file is smaller, PNG records none, and out-of-range settings are held to 50–100% in whole percent. Export Again writes `Detail-graded.jpg`, then `Detail-graded 2.jpg`, to the same folder in the same format, leaves the other files alone and is off once the folder is gone. Render `n13-03` shows Settings → Export. |
 | N13-T06 | Pass | `MediaThumbnailTests.aVideoGetsItsFirstFrameAndAMissingOriginalKeepsTheSymbol`: the portrait fixture gets an upright picture no larger than 96 pixels; with its original removed it keeps the symbol. Videos are read one at a time, because finding an original checks the whole file. The fixture's first frame is dark (mean 30 of 255 against 143 halfway through), so its picture is too; a frame further in may describe some clips better. |
+
+## N14 — Match the look, not the scene
+
+**Outcome.** A match from a photo of something else lands closer to the intended look than leaving the photo alone, and the app says so when it can't tell.
+
+**Why.** Today's match reads the reference's scene as part of its look. In a [check on 15 December](match-research-2026-12-15.md#checks-on-this-mac) with the two sample photos, a match across different photos was no closer to the true look than no edit, and it moved sliders a long way even when no look had been applied. RefGrade reports the same weakness for a similar method. Two photos are too few to settle it, so this stage starts with a proper test.
+
+**Needs from the owner.** At least 60 ungraded photos you own or may use, from at least 6 kinds of scene (people, interiors, landscapes, city, night, food or objects). They stay on this Mac and out of Git. Numbers learned from them ship only if you agree.
+
+**Decisions.**
+
+* **Test first.** `tools/evaluation/match_scenes.py` applies known random looks, within the fit's own limits, to one photo as the reference. The right answer is the same look on a different photo. **No edit** is always scored as a competitor. Photos are split by scene, and the held-out third is fixed before any tuning.
+* **Candidates, simplest first:**
+  1. Today's fit (`deterministic_reference_fit_v2`), at 100% and at 50%.
+  2. **Scene correction.** Estimate the sliders from both photos' measured statistics with ridge regression trained on the development looks. It's a convex problem with one closed-form answer, and it ships as a small table of numbers.
+  3. The same, adding Apple Vision's on-device image descriptor so similar scenes inform the estimate. No download.
+  4. Scene correction as the starting point and penalty for today's objective, with all sliders solved together and an L1 penalty that keeps sliders with little effect at zero.
+  5. Transport between matching areas only (skin with skin, sky with sky), with unmatched colours left alone. Plain linear transport is scored as a baseline.
+* **Same output.** The winner becomes `deterministic_reference_fit_v3`. It still returns ordinary slider values, so strength, Keep Match, recipes and export stay as they are, and saved v2 matches replay unchanged. Spec 05 section 7 is amended.
+* **Say when it's unsure.** If the estimate is weak, the match panel says the reference doesn't show a clear look, and offers matching areas or a lower strength. It never applies anything by itself.
+* **Stop rule.** If no candidate passes N14-T03, keep v2, record the result, and change only the default strength if 50% wins on the held-out photos. A small neural model is considered only if scene correction passes but leaves clear room to improve.
+
+| ID | Claim | Validation | Pass criterion |
+|---|---|---|---|
+| N14-T01 | The test set measures the right thing. | Run twice; include same-photo references and references with no look. | Identical results both times. No edit scores exactly zero when no look was applied. |
+| N14-T02 | A match doesn't invent a look. | References with no look applied, held-out photos. | Median change at most 2.0 CIEDE2000, and at most half of v2's. |
+| N14-T03 | A match beats doing nothing. | Held-out photos, reference of a different scene. | Mean CIEDE2000 at least 20% lower than both no edit and v2, with a 95% interval, resampled by scene, that excludes no gain. Better than no edit in at least 75% of pairs. |
+| N14-T04 | Same-scene matches don't get worse. | Held-out photos, reference of the same photo. | Mean CIEDE2000 no more than 0.1 above v2's. |
+| N14-T05 | It's exact and quick. | Repeat each fit; time and cancel it on this Mac. | Byte-identical results. 95% finish within 1 s. Cancel leaves the grade unchanged. |
+| N14-T06 | Older matches are safe. | Replay saved v2 matches. | Identical pixels; new matches record v3. |
+| N14-T07 | People prefer it. | The owner compares v2 and v3 blind on 20 real pairs. | v3 is chosen more often than v2, with "neither" recorded. |
+
+**Exit.** N14-T01–T07 pass and the native and worker suites pass, or the stop rule is recorded with its results.
+
+## N15 — Protection inside the match
+
+**Outcome.** A Calibrate Look table keeps protected colours in place and never turns a brighter input darker, and the app shows what protecting each area costs.
+
+**Why.** Protected areas are restored after the match, so the match doesn't plan around them. Today's table also reversed 1,009 of 104,544 tone steps on a strong look. Accuracy isn't the reason: today's solver is already nearly converged.
+
+**Decisions.**
+
+* **One constrained problem.** Solve a 17³ table for the least robust data error plus smoothness plus a pull towards no change, where: each output channel keeps order along its own axis; every value stays between 0 and 1; and protected colours stay within a set distance of where they are. No change meets every limit, so there's always an answer. The table is then written at 33³, which represents it exactly.
+* **Order holds everywhere, not only at the grid points.** [Gupta et al.](https://jmlr.org/papers/v17/15-243.html) prove that order between neighbouring grid points is necessary and enough for interpolation like ours.
+* **Colour, not place.** A table acts on colours, so a protected colour also holds wherever else it appears in the photo. Appearance locks still restore protected areas exactly, by place, and stay in charge. The panel says this plainly.
+* **The price of protection.** Beside each protected area: "Keeping this exact costs 1.2 of match quality." The number is the difference between two real solves, with and without that area. The solver's multipliers (shadow prices) only decide which areas to check first. Each area can be set to **Exact** or **Close**.
+* **Solver.** Our own ADMM solver on Apple's Accelerate sparse factorisation, so the app gains no dependency. OSQP (Apache 2.0) checks it in the development environment only, and needs approval to download.
+* **Scope.** Calibrate Look on photos first. The main Match follows only if N14 passes.
+* **Speed gate first.** The simple test solver took 41 s. Build the solver alone first. If a 17³ solve can't finish within 3 s on this Mac, try 13³ once, then stop and keep today's fit with a tone-order fix only.
+
+| ID | Claim | Validation | Pass criterion |
+|---|---|---|---|
+| N15-T01 | The solver is fast enough. | 45,000 samples, two protected areas, 20 runs. | 95% within 3 s; under 500 MB; Cancel stops within 0.5 s. |
+| N15-T02 | The solver is right. | Compare with OSQP or the slow reference solver on ten problems. | Objective within 0.1%; limits met to 0.0005. |
+| N15-T03 | Tones never reverse. | Count reversals on mild and strong looks. | None above 0.0001. |
+| N15-T04 | Protected colours hold. | Measure protected pixels before the appearance lock is applied. | 95% move less than 1.0 CIEDE2000 on Exact. |
+| N15-T05 | Accuracy without protection is kept. | Today's calibration fixtures and held-out pixels. | Held-out error no more than 0.1 above today's, in CIEDE2000 and ΔE76. |
+| N15-T06 | The shown price is true. | Recompute it from two separate solves; compare the multipliers with small nudges to the limit. | Within 0.1 CIEDE2000; multipliers within 15%. |
+| N15-T07 | The panel is clear. | Render it with none, one and three areas; check VoiceOver labels. | Plain wording, no solver terms, and a price per area. |
+
+**Exit.** N15-T01–T07 pass and the native suites pass.
+
+## N16 — Steady light as one problem
+
+**Outcome.** Video light correction follows real changes without wobble, using a few keys where it used to write one per frame.
+
+**Why.** Today each frame's correction is a short moving average, so measurement noise passes through, and nearly every frame gets its own key. On made-up signals at a middling noise level, solving the whole shot at once cut the error by 44–75% and the wobble by at least 86%, with 1–10 slope changes where today's had over 230.
+
+**Decisions.**
+
+* **One convex problem per uninterrupted stretch.** Stay close to the measured correction, weighted by frame length and resistant to outliers. Penalise absolute change, which gives holds, and absolute change of slope, which gives straight ramps. This is the idea behind [L1 camera paths](https://research.google/pubs/auto-directed-video-stabilization-with-robust-l1-optimal-camera-paths/), applied to exposure, warmth and tint.
+* **Same rules.** Anchors start at no correction. Cuts, gaps, kept ranges, hidden subjects, flash warnings, the maximum correction, the speed limit and the taper back to the saved grade all work as now, as limits in the problem.
+* **Fewer keys.** Write a key only where the slope changes, with linear ramps between. The recipe format is unchanged, and playback uses the existing keys.
+* **Plain control.** The smoothing setting becomes **Steady ↔ Responsive**, defaulting to the middle of the scale, where real changes come through as quickly as they did before. See the note on the default below.
+* **Solver.** A banded solve in Swift, so time grows in line with the number of frames. No dependency.
+* **Not here.** The creative match is still not fitted per frame, as spec 05 section 7.4 requires. Matching shots to each other comes later.
+
+| ID | Claim | Validation | Pass criterion |
+|---|---|---|---|
+| N16-T01 | Corrections are steadier and closer. | Steady light, slow ramp, passing cloud and sun to interior, at 0.01, 0.03 and 0.06 EV noise, 10 seeds each. Weights are chosen on different shapes and seeds. | Error never more than 0.001 EV above today's in any case, and at least 30% lower in the median case. Wobble at least 70% lower. |
+| N16-T02 | Real changes still come through. | A 1.1 EV change over 1.5 s. | Its midpoint is within one frame at 24 fps, with under 0.05 EV overshoot. |
+| N16-T03 | Every current rule holds. | The existing `AdaptiveLightingTests`, plus random tests of each limit. | All pass; any changed expectation is explained in this plan. |
+| N16-T04 | Few keys, same picture. | Compare playback from the keys with the solved curve. | At most one key a second in the median shot; never more than 0.002 EV apart. |
+| N16-T05 | Real footage is no worse. | The archived Ingenuity lighting test, if its source clip is still in the archive. | Its score is no worse than today's. |
+| N16-T06 | It's quick. | 10,000 frames on this Mac, and cancel. | Under 1 s after metering. Cancel saves nothing. |
+| N16-T07 | It looks right. | The owner watches a continuous sun-to-interior shot at normal speed, today's against the new one. | No visible pumping, and the change of light still reads as real. |
+
+**Exit.** N16-T01–T07 pass and the native suites pass.
+
+**State.** Implemented and tested (16 December 2026); N16-T05 and N16-T07 are open because both need footage. The solver is in `SteadyCurve.swift`, the rules around it in `AdaptiveLighting.swift` and the keys in `LightingKeys.swift`. The full native suite passes, and so do the two optional light round trips and the tracked-subject tests. What changed while building:
+
+* **Solver.** A primal-dual interior-point method instead of ADMM. It needs a few dozen steps at any length, and every curve along the way obeys the limits. 18,000 random shots with uneven timing, jumps and limits took at most 43 steps, and no other curve tried scored better by more than a rounding error.
+* **Weights follow the noise.** The solver measures how noisy each control's readings are and scales its penalties to match, never below a hundredth of a stop. Weights were chosen on six other shapes and other seeds, by error first and then by number of keys among the near-ties.
+* **The default.** The setting whose curve sits nearest today's is almost fully Responsive, but only because it copies the jitter. The middle setting was chosen by its response: a 0.5 EV change over half a second takes 0.413 s to go from 10% to 90%, against 0.408 s before and 0.400 s in truth.
+* **A fix in the recipe.** A ramp blends every control, and 0.75 blended with 0.75 could come back one digit off. A subject layer then stopped being neutral and would have been refused at export. Equal values now stay exactly equal.
+* **Later edits.** Moving an exposure or colour slider after applying a light correction still saves one key per frame along a ramp, as before. The picture is the same.
+
+| ID | State | Evidence |
+|---|---|---|
+| N16-T01 | Pass | `SteadyLightTests.steadierAndCloserWithAFewKeys`, 120 shots against a copy of the old filter. The median case has 60% less error, and the smallest gain is 53%. Wobble falls by at least 91%. No single shot is more than 0.001 EV worse. |
+| N16-T02 | Pass | `realChangesComeThroughOnTime`: 40 shots from clean to 0.06 EV noise. Every midpoint is within one frame, and overshoot stays under 0.05 EV. |
+| N16-T03 | Pass | `everyLimitHoldsOnRandomShots`: 300 shots with random cuts, gaps, kept and hidden frames, anchors, uneven timing, caps and tapers. `noOtherCurveScoresBetter` checks the answer is the minimum. `AdaptiveLightingTests` pass with these changed expectations: a correction lands within 0.003 of a clean reading rather than exactly on it; it may ease into a change by less than that before it starts; a single 0.03 EV frame is no longer copied, even at full Responsive, so that test now uses a 0.2 EV dip a third of a second long; and one odd frame before a cut is too short to act on. |
+| N16-T04 | Pass | Same 120 shots: 1.0 key a second in the median shot and 2.0 at most. Playback is never more than 0.001 EV from the solved curve. The 20-second chart needs 15 keys for exposure alone. |
+| N16-T05 | Not run | The archive kept the records of the Ingenuity test but not its clip. The generated charts stand in for part of it: meter, correct, save, reopen, export and measure again. Against the chart's known light, ramp error falls from 0.0064 to 0.0038 EV. In the exported file, holds vary by 0 EV, where they varied by up to 0.0016. The worst ramp's 95th percentile reads 0.0181 EV, where it read 0.0101. That is one 10-bit step, on 11 of 288 frames, because the old filter partly copied the chart's own rounding. The limit is 0.15. A tracked subject is corrected with no change outside it. |
+| N16-T06 | Pass | `longShotsSolveInLinearTimeAndCancel` in an optimised build: 10,000 frames with exposure, warmth and tint take 0.10 s up to the saved keys, and 2,500 take 0.02 s. A cancelled solve returns nothing. |
+| N16-T07 | Open | Needs a continuous sun-to-interior shot from the owner, watched at normal speed against the old correction. |
 
 ## Deferred to a future release
 

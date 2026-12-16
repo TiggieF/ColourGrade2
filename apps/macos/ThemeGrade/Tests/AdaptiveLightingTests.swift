@@ -8,6 +8,9 @@ import ThemeGradePersistence
 @testable import ThemeGrade
 
 struct AdaptiveLightingTests {
+    /// A solved curve lands close to a clean reading rather than exactly on it. This is far below a visible step.
+    private let near = 0.003
+
     private func sample(_ index: Int, at tick: Int? = nil, length: Int = 1, ev: Double = 0,
                         shift: Double = 0, cut: Bool = false,
                         skip: LightingMeasurement.Skip? = nil) -> LightingMeasurement {
@@ -37,11 +40,11 @@ struct AdaptiveLightingTests {
         #expect(try AdaptiveLighting.solve(samples, settings: config).allSatisfy { $0.changes == .zero })
         config.exposure = true
         let exposure = try AdaptiveLighting.solve(samples, settings: config)[48]
-        #expect(exposure.changes == SIMD3(1, 0, 0))
+        #expect(abs(exposure.changes.x - 1) < near && exposure.changes.y == 0 && exposure.changes.z == 0)
         config.exposure = false
         config.balance = true
         let balance = try AdaptiveLighting.solve(samples, settings: config)[48]
-        #expect(abs(balance.changes.y - 0.48) < 1e-12)
+        #expect(abs(balance.changes.y - 0.48) < near)
         #expect(balance.changes.x == 0 && balance.changes.z == 0)
         config.strength = 0
         #expect(try AdaptiveLighting.solve(samples, settings: config).allSatisfy { $0.changes == .zero })
@@ -82,13 +85,15 @@ struct AdaptiveLightingTests {
             return sample(index, ev: -drift, shift: drift)
         }
         let subject = try AdaptiveLighting.solve(values, settings: config)
-        #expect(subject[12].changes == .zero)
-        #expect(abs(subject[48].changes.x - 0.08) < 1e-9)
-        #expect(abs(subject[48].changes.y + 0.32) < 1e-9)
+        #expect(abs(subject[12].changes.x) < near && abs(subject[12].changes.y) < near)
+        #expect(abs(subject[48].changes.x - 0.08) < near)
+        #expect(abs(subject[48].changes.y + 0.32) < near)
+        let within = try AdaptiveLighting.solve(Array(values[0..<24]), settings: config)
+        #expect(within.allSatisfy { $0.changes == .zero })
         config.subjectOnly = false
         let global = try AdaptiveLighting.solve(values, settings: config)
-        #expect(abs(global[48].changes.x - 0.18) < 1e-9)
-        #expect(abs(global[48].changes.y + 0.72) < 1e-9)
+        #expect(abs(global[48].changes.x - 0.18) < near)
+        #expect(abs(global[48].changes.y + 0.72) < near)
         config.subjectTolerance = .nan
         #expect(throws: ContractError.self) { try AdaptiveLighting.solve(values, settings: config) }
     }
@@ -98,9 +103,10 @@ struct AdaptiveLightingTests {
                        sample(3, at: 5, length: 24, ev: -1), sample(4, at: 29, ev: -1)]
         var config = LightingSettings(exposure: true, maxEV: 0.2, anchors: [0])
         let result = try AdaptiveLighting.solve(samples, settings: config)
-        #expect(abs(result[1].changes.x - 1 / 24) < 1e-9)
-        #expect(abs(result[2].changes.x - 4 / 24) < 1e-9)
-        #expect(result[3].changes.x == 0.2 && result[4].limited)
+        // The curve eases away from the anchor, so it stays just inside the speed limit.
+        #expect(result[1].changes.x <= 1 / 24 + 1e-9 && result[1].changes.x > 0.9 / 24)
+        #expect(result[2].changes.x <= 4 / 24 + 1e-9 && result[2].changes.x > 0.9 * 4 / 24)
+        #expect(result[3].changes.x <= 0.2 && result[3].changes.x > 0.2 - near && result[4].limited)
         config.maxEV = 1.25
         config.anchors = [0, 24]
         let ramp = (0...30).map { sample($0, ev: $0 == 0 ? 0 : -1) }
@@ -117,8 +123,12 @@ struct AdaptiveLightingTests {
                        sample(10, at: 13, skip: .animated), sample(11, at: 14)]
         let result = try AdaptiveLighting.solve(samples, settings: config)
         #expect(result.map(\.skipped) == [nil, nil, .missing, nil, .hidden, nil, .kept, .missing, nil, .missing, .animated, nil])
-        #expect(result[1].changes.x < 0)
-        #expect(result.dropFirst(2).allSatisfy { $0.changes == .zero })
+        // One odd frame before a cut is too short to act on. Five are not, and the cut still ends the correction.
+        #expect(result.allSatisfy { $0.changes == .zero })
+        let longer = (0..<8).map { sample($0, ev: (1..<6).contains($0) ? 1 : 0, cut: $0 == 6) }
+        let cut = try AdaptiveLighting.solve(longer, settings: LightingSettings(exposure: true, anchors: [0]))
+        #expect(cut[5].changes.x < -0.1 && cut[5].limited)
+        #expect(cut[6...].allSatisfy { $0.skipped == .missing && $0.changes == .zero })
     }
 
     @Test func meteringFollowsOnlyTheReviewedHighConfidenceSubject() throws {
@@ -201,7 +211,7 @@ struct AdaptiveLightingTests {
         #expect(result[2...].allSatisfy { $0.changes == .zero })
     }
 
-    @Test func temporalSmoothingRejectsColourFlashesAndHonoursCuts() throws {
+    @Test func steadinessRejectsColourFlashesAndHonoursCuts() throws {
         var config = LightingSettings(exposure: true, balance: true, anchors: [0, 18])
         let pulse = (0..<32).map { sample($0, shift: $0 == 9 ? 0.2 : 0) }
         let corrected = try AdaptiveLighting.solve(pulse, settings: config)
@@ -209,16 +219,18 @@ struct AdaptiveLightingTests {
         #expect(corrected.allSatisfy { $0.changes == .zero })
         config.balance = false
         #expect(try !AdaptiveLighting.solve(pulse, settings: config)[9].possibleFlicker)
-        let noisy = (0..<32).map { sample($0, ev: $0 == 9 ? -0.03 : $0 > 18 ? 0.8 : 0, cut: $0 == 18) }
-        config.smoothingSeconds = 0.04
+        // A dip of 0.2 EV that lasts a third of a second, then a cut to a brighter shot.
+        let noisy = (0..<48).map { sample($0, ev: (12..<20).contains($0) ? -0.2 : $0 > 34 ? 0.8 : 0, cut: $0 == 34) }
+        config.anchors = [0, 34]
+        config.steadiness = 0
         let fast = try AdaptiveLighting.solve(noisy, settings: config)
-        config.smoothingSeconds = 0.5
-        let smooth = try AdaptiveLighting.solve(noisy, settings: config)
-        #expect(abs(fast[9].changes.x) > 0.029)
-        #expect(abs(smooth[9].changes.x) < 0.01)
-        #expect(smooth[0..<18].allSatisfy { $0.changes.x >= 0 })
-        #expect(smooth[18].changes == .zero && smooth[19].changes.x < 0)
-        config.smoothingSeconds = .nan
+        config.steadiness = 1
+        let steady = try AdaptiveLighting.solve(noisy, settings: config)
+        #expect(fast[16].changes.x > 0.18)
+        #expect(abs(steady[16].changes.x) < 0.02)
+        #expect(fast[0..<34].allSatisfy { $0.changes.x > -near })
+        #expect(fast[34].changes == .zero && fast[35].changes.x < 0)
+        config.steadiness = .nan
         #expect(throws: ContractError.self) { try AdaptiveLighting.solve(noisy, settings: config) }
     }
 

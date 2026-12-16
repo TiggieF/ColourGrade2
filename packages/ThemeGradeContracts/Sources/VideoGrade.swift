@@ -215,7 +215,8 @@ public extension RecipeV1 {
 
 private extension OpsV1 {
     func interpolating(to later: OpsV1, weight: Double) -> OpsV1 {
-        func blend(_ a: Double, _ b: Double) -> Double { a * (1 - weight) + b * weight }
+        // Equal values stay equal to the last digit. A light layer ramps with every other control exactly neutral.
+        func blend(_ a: Double, _ b: Double) -> Double { a == b ? a : a * (1 - weight) + b * weight }
         return OpsV1(exposureEV: blend(exposureEV, later.exposureEV), warmth: blend(warmth, later.warmth),
                      tint: blend(tint, later.tint), contrast: blend(contrast, later.contrast),
                      curve: zip(curve, later.curve).map(blend), shadowRGB: zip(shadowRGB, later.shadowRGB).map(blend),

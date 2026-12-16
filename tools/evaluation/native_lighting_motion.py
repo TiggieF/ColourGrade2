@@ -187,12 +187,14 @@ def score(folder):
         raise ValueError("The clean and shifted reference fits differ")
     original, = recipes["shifted"]["global_keyframes"]
     keys = recipes["adaptive"]["global_keyframes"]
-    if not keys or keys[0] != original or {**recipes["shifted"], "global_keyframes": keys} != recipes["adaptive"]:
+    # The first key keeps the saved look. It may now start a ramp.
+    if (not keys or any(keys[0][part] != original[part] for part in ("source_time", "ops"))
+            or {**recipes["shifted"], "global_keyframes": keys} != recipes["adaptive"]):
         raise ValueError("Adaptation changed the anchor or a non-keyframe property")
     for key in keys:
         stamp = key["source_time"]
         index = Fraction(int(stamp["ticks"]), stamp["timescale"]) * Fraction(168, 25)
-        if (index not in range(N) or key["interpolation"] != "hold"
+        if (index not in range(N) or key["interpolation"] not in ("hold", "linear")
                 or key["ops"][2:] != original["ops"][2:]):
             raise ValueError("Adaptation changed creative controls or used a non-indexed key")
     corrections = json.loads((folder / "adaptive/corrections.json").read_text())
@@ -212,7 +214,7 @@ def score(folder):
               "corrections_sha256": digest(folder / "adaptive/corrections.json"),
               "profile": metadata["profile"], "blind_judgements": 0,
               "limitations": ["No natural lighting transition or verified camera colour transform.",
-                              "Sample spacing of 25/168 seconds exceeds the 125 ms smoothing radius.",
+                              "Samples are 25/168 seconds apart, so this says little about fast flicker.",
                               "Fuselage probes are coarse archived annotations. No subject tracker tested.",
                               "No face, skin, brand-colour or mixed-light conclusions."],
               "limits": LIMITS, "coverage": coverage, "limited": sum(point["limited"] for point in corrections),

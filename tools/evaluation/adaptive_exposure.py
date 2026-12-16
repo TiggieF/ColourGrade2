@@ -1,5 +1,8 @@
 """Offline Stage 7a SDR experiment. No project, recipe or app state is changed.
 
+The app replaced this moving average with a solved curve in stage N16 (docs/next-stage-plans.md).
+This stays as the record of the original experiment.
+
 Run with --out a fresh evidence directory, adding --compare to test adaptation.
 The default scores the fixed grade only and exits nonzero on gate failures.
 """

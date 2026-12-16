@@ -133,12 +133,12 @@ struct VideoLightingAnalysis: Sendable {
                 return try target.relative(to: outside)
             }
             background = global
-            next.globalKeyframes = try lightingKeys(global, local: false)
+            next.globalKeyframes = try lightingKeys(global, anchors: settings.anchors, local: false)
         } else if !subject {
-            next.globalKeyframes = try lightingKeys(corrections, local: false)
+            next.globalKeyframes = try lightingKeys(corrections, anchors: settings.anchors, local: false)
         }
         if subject, let track {
-            let sorted = try lightingKeys(local, local: true)
+            let sorted = try lightingKeys(local, anchors: settings.anchors, local: true)
             if !sorted.isEmpty {
                 guard next.localLayers.count < 8 else {
                     throw ContractError.invalid("Subject lighting needs one available local layer. Remove a layer or adjust the whole shot.")
@@ -157,40 +157,35 @@ struct VideoLightingAnalysis: Sendable {
                                 backgroundCorrections: background, recipe: next)
     }
 
-    private func lightingKeys(_ corrections: [LightingCorrection], local: Bool) throws -> [GradeKeyframe] {
+    private func lightingKeys(_ corrections: [LightingCorrection], anchors: Set<Int>, local: Bool) throws -> [GradeKeyframe] {
         let samples = source.frameIndex.samples
-        var keys = Dictionary(uniqueKeysWithValues: (local ? [] : base.globalKeyframes).map { ($0.sourceTime, $0) })
-        var last: OpsV1?
+        let existing = local ? [] : base.globalKeyframes
+        var plan: [LightingKeys.Frame] = []
+        var key = 0
         for (offset, index) in frames.enumerated() {
             if offset.isMultiple(of: 256) { try Task.checkCancellation() }
             let time = samples[index].pts
             let saved = local ? OpsV1.identity : base.resolved(at: time).globalOps
-            let corrected = try corrections[offset].applying(to: saved)
-            if corrected != saved {
-                if corrected != last || keys[time] != nil {
-                    keys[time] = GradeKeyframe(sourceTime: time, ops: corrected, interpolation: .hold)
-                }
-                last = corrected
-            } else {
-                if last != nil, keys[time] == nil {
-                    keys[time] = GradeKeyframe(sourceTime: time, ops: saved, interpolation: .hold)
-                }
-                last = nil
+            var frame = LightingKeys.Frame(time: time, saved: saved, wanted: try corrections[offset].applying(to: saved))
+            if offset > 0 {
+                let before = readings[offset - 1]
+                frame.joins = corrections[offset - 1].skipped == nil && corrections[offset].skipped == nil
+                    && !readings[offset].cut && CMTimeAdd(before.time, before.duration) == readings[offset].time
+                    && plan[offset - 1].saved == saved
+                while key < existing.count, existing[key].sourceTime <= plan[offset - 1].time { key += 1 }
             }
+            let beside = key < existing.count && (index + 1 == samples.count || existing[key].sourceTime < samples[index + 1].pts)
+            frame.exact = anchors.contains(index) || beside
+            plan.append(frame)
         }
-        if !local, last != nil, frames.upperBound < samples.count {
-            let end = samples[frames.upperBound].pts
-            if keys[end] == nil {
-                keys[end] = GradeKeyframe(sourceTime: end, ops: base.resolved(at: end).globalOps, interpolation: .hold)
-            }
+        // A subject layer ends with its range. The whole frame has to return to the saved grade.
+        if !local, frames.upperBound < samples.count, let last = plan.last {
+            let time = samples[frames.upperBound].pts
+            let saved = base.resolved(at: time).globalOps
+            plan.append(LightingKeys.Frame(time: time, saved: saved, wanted: saved,
+                joins: taperAtEnd && corrections.last?.skipped == nil && last.saved == saved))
         }
-        // A trailing linear key holds until a later key exists. Adding one would
-        // otherwise create a ramp through the anchor and even before the selection.
-        if !local, let tail = base.globalKeyframes.last, tail.interpolation == .linear,
-           keys[tail.sourceTime] == tail, keys.keys.contains(where: { $0 > tail.sourceTime }) {
-            keys[tail.sourceTime] = GradeKeyframe(sourceTime: tail.sourceTime, ops: tail.ops, interpolation: .hold)
-        }
-        return keys.values.sorted { $0.sourceTime < $1.sourceTime }
+        return try LightingKeys.write(plan, over: existing)
     }
 }
 

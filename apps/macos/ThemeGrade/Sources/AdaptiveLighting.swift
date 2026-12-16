@@ -13,8 +13,8 @@ struct LightingSettings: Equatable, Sendable {
     var subjectOnly = false
     /// Meter the background independently of the tracked foreground.
     var separateBackground = false
-    /// Real-time radius of the triangular temporal filter, independent of frame rate.
-    var smoothingSeconds = 0.125
+    /// 0 follows quick changes in the readings. 1 holds through all but lasting ones.
+    var steadiness = 0.5
     /// Leave small subject luminance and channel-ratio differences alone, in stops.
     var subjectTolerance = 0.0
     var anchors: Set<Int> = []
@@ -165,9 +165,9 @@ enum AdaptiveLighting {
     static func solve(_ readings: [LightingMeasurement], settings: LightingSettings,
                       taperAtEnd: Bool = false) throws -> [LightingCorrection] {
         guard (0...1).contains(settings.strength), (0...4).contains(settings.maxEV),
-              (0.04...0.5).contains(settings.smoothingSeconds),
+              (0...1).contains(settings.steadiness),
               (0...0.25).contains(settings.subjectTolerance) else {
-            throw ContractError.invalid("Lighting strength, smoothing, maximum correction or subject tolerance is out of range.")
+            throw ContractError.invalid("Lighting strength, steadiness, maximum correction or subject tolerance is out of range.")
         }
         var result = [LightingCorrection](repeating: LightingCorrection(), count: readings.count)
         var start: Int?
@@ -215,12 +215,13 @@ enum AdaptiveLighting {
         }
         for segment in segments {
             try Task.checkCancellation()
-            try smooth(readings, segment.range, settings, zero: segment.zero, result: &result)
+            try steady(readings, segment.range, settings, zero: segment.zero, result: &result)
         }
         return result
     }
 
-    private static func smooth(_ frames: [LightingMeasurement], _ range: Range<Int>, _ settings: LightingSettings,
+    /// One steady curve per control, from an anchor to the next anchor, cut, gap or skipped frame.
+    private static func steady(_ frames: [LightingMeasurement], _ range: Range<Int>, _ settings: LightingSettings,
                                zero: CMTime?, result: inout [LightingCorrection]) throws {
         let first = frames[range.lowerBound]
         guard let target = first.meter else { return }
@@ -238,36 +239,29 @@ enum AdaptiveLighting {
             let tint = settings.balance ? -(red + blue) / 0.75 : 0
             return SIMD3(ev, warmth, tint) * settings.strength
         }
-        let radius = settings.smoothingSeconds
-        var previous = SIMD3<Double>.zero
-        var lo = 0
-        let zeroTime = zero.map { CMTimeSubtract($0, first.time).seconds }
-        for i in times.indices.dropFirst() {
-            if i.isMultiple(of: 128) { try Task.checkCancellation() }
-            let time = times[i]
-            while times[lo] < time - radius { lo += 1 }
-            var sum = SIMD3<Double>.zero
-            var weight = 0.0
-            for j in lo..<times.count {
-                if times[j] > time + radius { break }
-                // A transient must not make the surrounding frames pump. An explicitly
-                // chosen anchor still defines its own target, even if it was a flash.
-                if j != 0, result[range.lowerBound + j].possibleFlicker { continue }
-                let w = frames[range.lowerBound + j].duration.seconds * max(0, radius - abs(time - times[j]))
-                sum += desired[j] * w
-                weight += w
+        // A transient must not make the surrounding frames pump. An explicitly
+        // chosen anchor still defines its own target, even if it was a flash.
+        let seconds = range.map { i in
+            i != range.lowerBound && result[i].possibleFlicker ? 0 : frames[i].duration.seconds
+        }
+        var weights = SteadyCurve.Weights()
+        let scale = exp2(6 * (settings.steadiness - 0.5))
+        weights.level *= scale
+        weights.slope *= scale
+        // A hundredth of a stop in each reading, about one step of 10-bit video, carried through the equations above.
+        let floors = SIMD3(0.01, 0.02 * 2.squareRoot(), 0.01 * 2.squareRoot() / 0.75) * settings.strength
+        for channel in 0..<3 {
+            let limit = channel == 0 ? settings.maxEV : 1
+            let readings = desired.map { $0[channel] }
+            let curve = try SteadyCurve.solve(times: times, seconds: seconds, readings: readings, limit: limit,
+                end: zero.map { CMTimeSubtract($0, first.time).seconds }, noiseFloor: floors[channel], weights: weights)
+            for i in curve.indices.dropFirst() {
+                let value = abs(curve[i]) < 1e-4 ? 0 : curve[i]
+                result[range.lowerBound + i].changes[channel] = value
+                let capped = abs(readings[i]) > limit && abs(curve[i]) > limit - 1e-4
+                let rushed = abs(curve[i] - curve[i - 1]) > (times[i] - times[i - 1]) * SteadyCurve.speed * 0.999
+                if capped || rushed { result[range.lowerBound + i].limited = true }
             }
-            let target = weight > 0 ? sum / weight : previous
-            let step = time - times[i - 1]
-            let remaining = zeroTime.map { max(0, $0 - time) } ?? .infinity
-            var actual = SIMD3<Double>.zero
-            for channel in 0..<3 {
-                let cap = min(channel == 0 ? settings.maxEV : 1, remaining)
-                actual[channel] = min(cap, previous[channel] + step, max(-cap, previous[channel] - step, target[channel]))
-            }
-            result[range.lowerBound + i].changes = actual
-            result[range.lowerBound + i].limited = actual != target
-            previous = actual
         }
     }
 }

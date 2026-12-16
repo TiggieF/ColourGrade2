@@ -136,6 +136,22 @@ extension AdaptiveLightingTests {
         let review = try #require(pending, "\(video.issue ?? "No proposal")")
         try #require(review.proposal.corrections.allSatisfy { $0.skipped == nil })
         #expect(video.recipe == base)
+        // The chart's light is known exactly: two-second holds at 0, -1, +1 and 0 EV with four-second ramps between.
+        // Before export rounds to whole 10-bit steps, the correction has to sit closer to it than the moving average did.
+        let truth = samples.indices.map { i -> Double in
+            let t = Double(i) / 24
+            func ramp(_ start: Double) -> Double { min(1, max(0, (t - start) / 4)) }
+            return -ramp(2) + 2 * ramp(8) - ramp(14)
+        }
+        func left(_ curve: [Double]) -> (ramp: Double, all: Double) {
+            let off = zip(curve, truth).map { abs($0 + $1) }
+            return ([2, 8, 14].map { off[($0 * 24)..<(($0 + 4) * 24)].sorted()[91] }.max()!,
+                    (off.reduce(0) { $0 + $1 * $1 } / Double(off.count)).squareRoot())
+        }
+        let light = review.proposal.analysis.readings, curve = review.proposal.corrections.map(\.changes.x)
+        let old = left(SteadyLightTests.before(light)), new = left(curve)
+        print("\(key) ramp p95 \(old.ramp) to \(new.ramp) EV, all \(old.all) to \(new.all) EV, keys \(review.proposal.recipe.globalKeyframes.count)")
+        #expect(new.ramp <= old.ramp && new.all <= old.all)
         let anchor = try await video.compareLighting(review, offset: 0, mask: nil)
         #expect(anchor.savedClipping == anchor.proposedClipping)
         #expect(throws: ContractError.self) { try video.applyLighting(review, comparison: anchor, mask: nil) }

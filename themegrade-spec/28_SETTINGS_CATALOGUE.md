@@ -169,7 +169,7 @@ The first three families have [opt-in development controls](../docs/match-look-s
 
 | Area | Settings to specify at its gate |
 |---|---|
-| Adaptive lighting | Off by default. Measure a stable patch or an approved track. Correct a subject separately before the creative grade and optionally adapt a disjoint background patch. Smoothing spans 40–500 ms with 125 ms as the default radius. Preserve anchors, intentional ranges and pins. Review uncertain frames. |
+| Adaptive lighting | Off by default. Measure a stable patch or an approved track. Correct a subject separately before the creative grade and optionally adapt a disjoint background patch. One curve is solved for each uninterrupted stretch. Steadiness runs from 0, Responsive, to 1, Steady, with 0.5 as the default. Preserve anchors, intentional ranges and pins. Review uncertain frames. |
 | Camera Log and wide gamut | Per-input camera, curve, gamut, range and conversion status. Verified transform/config digest, scene/display order and working space, precision, chart and export/reimport validation. |
 | RAW photo and video development | Separate decoder capabilities. Pin per-input decoder build, sensor interpretation, white balance, exposure, highlight handling and rendering. Show the approved reference view, video metadata changes and proxy status. |
 | HDR deliverables | PQ/HLG and supported metadata/profile variants; reference white and mastering peak; gamut/tone mapping; conversion and SDR preview behaviour; format-specific tags. |
