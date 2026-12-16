@@ -52,7 +52,9 @@ enum ReferenceMatchVerification {
             }
         }
 
-        var options: JSONValue {
+        var options: JSONValue { options(strength: strength) }
+
+        func options(strength: Double) -> JSONValue {
             .object(["allowed_facets": .array(allowedFacets.sorted().map(JSONValue.string)),
                      "strength": .number(strength)])
         }
@@ -65,20 +67,23 @@ enum ReferenceMatchVerification {
         let sourceTime: RationalTime
 
         init(state: ProjectCoordinator, ticket: JobTicket?, request: StudyCase, version: ReferenceFitVersion,
-             sourceTime: RationalTime, sourceDigest: String, referenceID: UUID) throws {
+             sourceTime: RationalTime, sourceDigest: String, referenceID: UUID, stillBase: OpsV1? = nil) throws {
             guard let ticket, ticket.method == "reference.fit", try state.jobState(ticket) == .succeeded,
                   let bytes = try state.jobOutput(ticket) else {
                 throw ContractError.invalid("The native study fit did not finish successfully.")
             }
             let result = try CanonicalJSON.decode(JSONValue.self, from: bytes)
-            guard result["options"] == request.options, result["source_sha256"] == .string(sourceDigest),
+            // Photos are always fitted at full strength. The app then blends to the chosen strength.
+            let options = stillBase == nil ? request.options : request.options(strength: 1)
+            guard result["options"] == options, result["source_sha256"] == .string(sourceDigest),
                   result["reference_id"] == .uuid(referenceID),
                   result["source_time"] == (try CanonicalJSON.value(sourceTime)) else {
                 throw ContractError.invalid("The native study fit differs from the requested options or media.")
             }
             self.bytes = bytes
             self.result = result
-            self.candidate = try version.candidate(from: result)
+            let fitted = try version.candidate(from: result)
+            self.candidate = stillBase.map { LiveMatch.blend(base: $0, full: fitted, strength: request.strength) } ?? fitted
             self.sourceTime = sourceTime
         }
     }
@@ -351,12 +356,14 @@ enum ReferenceMatchVerification {
             guard studio.error == nil, try state.clip(id: clip.id).workingGradeID == clip.workingGradeID else {
                 throw ContractError.invalid(studio.error ?? "Fitting changed the saved still grade before apply.")
             }
-            let pending = studio.candidates.first(where: { $0.label == "Reference match" })
+            let matchLabel = LiveMatch.label("Reference match", strength: studio.strength)
+            // At 0% the preview equals the saved grade, so there is nothing to apply.
+            let pending = studio.strength > 0 ? studio.candidates.first(where: { $0.label == matchLabel }) : nil
             if let study {
                 let time = try state.clipSourceRange(clipID: clip.id).start
-                let fit = try StudyFit(state: state, ticket: fitTicket, request: study, version: version,
-                                       sourceTime: time, sourceDigest: sourceDigest, referenceID: selected.id)
                 let base = try state.recipe(gradeID: clip.workingGradeID).globalOps
+                let fit = try StudyFit(state: state, ticket: fitTicket, request: study, version: version,
+                                       sourceTime: time, sourceDigest: sourceDigest, referenceID: selected.id, stillBase: base)
                 guard (pending == nil) == (fit.candidate == base) else {
                     throw ContractError.invalid("The study result does not match the proposed still candidate.")
                 }
