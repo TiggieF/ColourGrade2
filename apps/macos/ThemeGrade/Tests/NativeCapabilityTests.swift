@@ -58,7 +58,7 @@ struct NativeCapabilityTests {
             application: "ThemeGrade", appVersion: "0.1.0", build: "1", buildID: "test",
             commit: "test", sourceTreeDirty: true, deploymentTarget: "macOS 14.0 arm64",
             osVersion: "test", osBuild: "test", machineModel: "test", verifiedAt: "test",
-            engineVersions: [], schemaVersions: [], databaseSchemaVersion: 3,
+            engineVersions: [], schemaVersions: [], databaseSchemaVersion: 4,
             enabledCodecs: ["png8", "png16", "h264", "prores422hq"], enabledProfiles: [],
             supportedExportPresets: ["review_h264_709", "master_prores422hq_709"],
             workerVersions: [:], adapterVersions: [:], optionalModels: [], hostProfiles: [],

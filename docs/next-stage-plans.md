@@ -39,6 +39,7 @@ Colour profiles, Log, RAW and HDR stay on the existing [lighting and camera road
 | [N14](#n14--match-the-look-not-the-scene) | A match from a different scene beats leaving the photo alone. | N11, owner's photos | N16 |
 | [N15](#n15--protection-inside-the-match) | Calibrated tables hold protected colours and show what that costs. | N13 | N16 |
 | [N16](#n16--steady-light-as-one-problem) | Video light correction follows real changes without wobble. | — | N14, N15 |
+| [N17](#n17--styles-from-a-before-and-after) | One before-and-after picture becomes a named style for any number of photos. | N11, N12 | — |
 
 States follow the project convention: not started → implementing → validating → complete.
 
@@ -621,3 +622,35 @@ These changes must keep the product rules in [02_SCOPE_AND_DECISIONS.md](../them
 | Export at a smaller size | UI review item 19 | The export journal binds output dimensions to the source; resizing needs its own verification design. Planned 15 December 2026. |
 
 The specifications for these items stay in [11_EDITOR_INTEGRATIONS.md](../themegrade-spec/11_EDITOR_INTEGRATIONS.md) and [25_ADVANCED_EXTENSIONS.md](../themegrade-spec/25_ADVANCED_EXTENSIONS.md) so they can be resumed without redesign.
+
+## N17 — Styles from a before and after
+
+**Why.** On 16 December 2026 the owner supplied four before-and-after pictures from the web and asked the app to recreate each grade, then put the looks on other photos. Match to Reference compares whole-picture averages. It reached 8.7 on the one pair that can be scored pixel by pixel (median ΔE00, 12.5 at the start), and the blue-and-yellow park picture barely changed. Full Look Match learned that same pair to 1.2, and the learned table pasted cleanly onto four other photos. But it needs two separate files, the app has nowhere to keep the result, and pasting the same numbers onto a photo that starts differently goes too far.
+
+**Outcome.** Drop in one picture that shows a before and an after. The app finds the two halves, learns the change and keeps it as a named **style**. A style can then be used on any photo, or on every selected photo, and it adjusts to how each photo starts.
+
+**Scope.**
+
+1. **Find the halves.** Two layouts: two copies of the same shot, side by side or stacked, and one shot split down or across the middle. The dividing line can be moved and the sides swapped by hand. Diagonal and curved splits are left out, and the sheet says so.
+2. **Learn.** Two copies use the aligned table solver from Full Look Match. A split shot has no repeated pixels, so it learns from the strip on each side of the line with a small convex model: one smooth curve from every input channel to every output channel, held near "no change" and robust to lettering and objects that cross the line.
+3. **Check.** The sheet joins the learned result to the real after, and gives the error on parts the solver did not see. A weak result says so and can't be saved by accident.
+4. **Adapt.** Before the style, a photo's exposure, contrast and saturation move part of the way toward the picture the style was learned from. These are the ordinary Adjust sliders, so they stay visible and editable. The style itself is the LUT, with its own strength.
+5. **Keep.** Styles live in the library with a name and a small before-and-after picture. They can be renamed and removed. Photos that already use a removed style keep it. The current photo's grade can also be saved as a style.
+6. **Use.** One click previews a style on the open photo with a live strength, then one **Keep Style** or **Discard**, as for a match. **Apply to Selected Photos…** gains **Use a style**, which adapts to each photo separately.
+
+**Left out.** Video, learning one style from several pictures, sharing style files, and automatic choice of a style. Nothing is approved or taught automatically.
+
+**Acceptance.** Set on 16 December 2026 before tuning. Errors are median ΔE00. The made-up pictures use photos that ship with macOS and known random grades. They stay on this Mac and are not added to the repository.
+
+| ID | Claim | Validation | Pass criterion |
+|---|---|---|---|
+| N17-T01 | It finds the two halves. | The owner's four pictures as supplied, with their lettering and logos; 200 made-up pairs with random layout, line position, gap and labels; ordinary photos. | All four owner pictures. At least 95% of made-up pairs have the right layout, with the line within 1% of the picture's size. No more than 5% of ordinary photos are taken for a pair. |
+| N17-T02 | Two copies are learned closely. | The portrait and field pairs, scored over the whole picture. | Error 2.5 or less, or at least 80% lower than at the start. |
+| N17-T03 | A split shot beats Match. | Park, desert and lake as supplied. Learn on half the rows, score on the rest. | At least 25% lower error than Match to Reference on each. |
+| N17-T04 | A style adapts to the photo. | Made-up styles with a known right answer, on photos that start flatter, stronger, darker or lighter than the one it was learned from, and on photos that start the same way. | Different start: at least 30% lower error than pasting the style as it is. Same start: no more than 1.0 higher. |
+| N17-T05 | Styles last. | Save, rename, remove, relaunch, and back up and reopen a library. | Every style returns exactly. A photo that uses a removed style renders the same. |
+| N17-T06 | One decision per style. | Native tests for preview, strength, Keep Style, Discard and Undo. | Keep saves one version with the shown strength. Discard saves nothing. Undo restores the earlier grade. |
+| N17-T07 | One style grades many photos. | A batch over photos with different starts, one protected area and one missing original. | Each photo gets its own adjustment and one new version. The missing one fails alone. Protected areas stay. |
+| N17-T08 | The sheet is clear and accessible. | Render each state. Check names, keyboard access to the line, and the weak-result message. | No unlabelled control; the line moves from the keyboard; a weak result can't be saved without a clear warning. |
+
+**Exit.** N17-T01–T08 pass and the native suites pass.

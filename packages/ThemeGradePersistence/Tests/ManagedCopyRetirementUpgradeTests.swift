@@ -90,7 +90,7 @@ final class ManagedCopyRetirementUpgradeTests: XCTestCase {
         let db = try SQLiteConnection(url: library.appending(path: LibraryMigration.databaseName))
         // Create the legacy fixture with its actual schema-2 ownership model and retain the SQLite connection.
         try db.script("""
-            DROP VIEW available_blob_records;
+            DROP TABLE styles; DROP VIEW available_blob_records;
             DROP TABLE independently_retained_blobs;
             DROP TABLE managed_copy_retirements;
             DROP TABLE IF EXISTS managed_copy_retirement_origin;

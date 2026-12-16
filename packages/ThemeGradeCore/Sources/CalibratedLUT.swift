@@ -20,6 +20,12 @@ public enum CalibratedLUT {
 
     /// Returns nil when there is insufficient independent evidence for a useful match.
     public static func fit(samples: [CalibrationSample], validation: [CalibrationSample]) throws -> Result? {
+        try fit(samples: samples, validation: validation, startingFrom: nil)
+    }
+
+    /// `start` replaces "no change" as the look to stay near where the pairs show no colours.
+    static func fit(samples: [CalibrationSample], validation: [CalibrationSample],
+                    startingFrom start: ((SIMD3<Double>) -> SIMD3<Double>)?) throws -> Result? {
         try Task.checkCancellation()
         guard (256...300_000).contains(samples.count), (64...120_000).contains(validation.count) else { return nil }
         var coordinates = Set<SIMD2<Int>>(minimumCapacity: validation.count + samples.count)
@@ -34,7 +40,7 @@ public enum CalibratedLUT {
             guard valid(pair), coordinates.insert(SIMD2(pair.x, pair.y)).inserted else { return nil }
             cells.append(Cell(pair.source))
         }
-        let vertices = try solve(samples, cells)
+        let vertices = try solve(samples, cells, start.map { grid.map($0) })
         var before = [Double]()
         var after = [Double]()
         for (i, pair) in validation.enumerated() {
@@ -80,11 +86,14 @@ public enum CalibratedLUT {
         }
     }
 
-    private static func solve(_ samples: [CalibrationSample], _ cells: [Cell]) throws -> [RGB] {
-        let identity = (0..<count).map { i in
-            RGB(Double(i % side), Double(i / side % side), Double(i / plane)) / Double(side - 1)
-        }
-        // Fit offsets from identity. Penalise large offsets in sparsely observed colours
+    /// The table's input colours in red-fastest order.
+    static var grid: [SIMD3<Double>] {
+        (0..<count).map { i in RGB(Double(i % side), Double(i / side % side), Double(i / plane)) / Double(side - 1) }
+    }
+
+    private static func solve(_ samples: [CalibrationSample], _ cells: [Cell], _ start: [RGB]?) throws -> [RGB] {
+        let identity = start ?? grid
+        // Fit offsets from identity, or from the given starting look. Penalise large offsets in sparsely observed colours
         // and abrupt changes between adjacent vertices. No dense 33³ by 33³ matrix.
         let scale = max(0.15, Double(samples.count) / 100_000)
         let smoothing = 0.35 * scale
@@ -97,7 +106,8 @@ public enum CalibratedLUT {
             for i in cells.indices {
                 if i.isMultiple(of: 4096) { try Task.checkCancellation() }
                 let cell = cells[i]
-                let error = samples[i].target - samples[i].source - cell.interpolate(shifts)
+                let unchanged = start.map { cell.interpolate($0) } ?? samples[i].source
+                let error = samples[i].target - unchanged - cell.interpolate(shifts)
                 // Huber weights suppress misregistration, lettering and moving details.
                 let weight = pass == 0 ? 1 : min(1, 0.038 * sqrt(3) / max(simd_length(error), 1e-12))
                 for j in 0..<8 {
@@ -129,12 +139,12 @@ public enum CalibratedLUT {
         return shifts.indices.map { RGB(SIMD3<Float>(identity[$0] + shifts[$0])) }
     }
 
-    private static func median(_ values: [Double]) -> Double {
+    static func median(_ values: [Double]) -> Double {
         let sorted = values.sorted()
         return (sorted[(sorted.count - 1) / 2] + sorted[sorted.count / 2]) * 0.5
     }
 
-    private static func lab(_ rgb: RGB) -> RGB {
+    static func lab(_ rgb: SIMD3<Double>) -> SIMD3<Double> {
         func linear(_ c: Double) -> Double {
             c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
         }
@@ -148,7 +158,7 @@ public enum CalibratedLUT {
         return RGB(116 * y - 16, 500 * (x - y), 200 * (y - z))
     }
 
-    private static func encode(_ vertices: [RGB]) throws -> Data {
+    static func encode(_ vertices: [SIMD3<Double>]) throws -> Data {
         try Task.checkCancellation()
         let values = vertices.flatMap { [Float($0.x), Float($0.y), Float($0.z)] }
         let data = CubeTable(size: side, vertices: values).serialized()

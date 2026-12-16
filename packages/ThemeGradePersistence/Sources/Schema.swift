@@ -1,6 +1,6 @@
 // Migration 1. The normative DDL comes from specification 09, sections 3–4.
 enum PersistenceSchema {
-    static let version: Int64 = 3
+    static let version: Int64 = 4
     static let migration1 = """
     CREATE TABLE blob_records(
       sha256 TEXT PRIMARY KEY CHECK(length(sha256)=64 AND sha256 NOT GLOB '*[^0-9a-f]*'),
@@ -669,4 +669,18 @@ enum PersistenceSchema {
     PRAGMA user_version=3;
     """
 
+    /// Named styles learned from a before-and-after picture or saved from a grade (N17). They belong to the
+    /// library, not to a project. A removed style keeps its row and its table, because grades may still use it.
+    static let migration4 = """
+    CREATE TABLE styles(
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 80),
+      lut_sha256 TEXT NOT NULL REFERENCES blob_records(sha256),
+      thumbnail_sha256 TEXT NOT NULL REFERENCES blob_records(sha256),
+      details TEXT NOT NULL CHECK(json_valid(details)),
+      created_at TEXT NOT NULL,
+      removed_at TEXT
+    ) STRICT;
+    PRAGMA user_version=4;
+    """
 }
