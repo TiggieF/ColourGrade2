@@ -121,6 +121,11 @@ struct ThemeGradeCommands: Commands {
             .keyboardShortcut("r", modifiers: [.command, .shift])
             .disabled(studio.project == nil || studio.importing != nil || studio.selectedReferences.count >= 3)
             Divider()
+            Button("Learn a Style…") { ui.learnStyle() }.disabled(studio.coordinator == nil || video.drawingMask)
+            Button("Save Grade as Style…") {
+                ui.styleName = .init(action: .saveGrade, name: studio.unusedStyleName(studio.clip.map(studio.clipName) ?? ""))
+            }.disabled(!isStill || studio.saveStyleUnavailableReason != nil)
+            Divider()
             Button("Reset Adjustments") { studio.reset() }.disabled(!isStill || studio.recipe == nil)
             Divider()
             Button("Approve") { studio.approveWorking() }

@@ -102,7 +102,7 @@ extension Studio {
         }
     }
 
-    var canFitStillReference: Bool { photo != nil && draft == nil && pendingStillRegionFit == nil && !isBusy }
+    var canFitStillReference: Bool { photo != nil && draft == nil && pendingStillRegionFit == nil && liveStyle == nil && !isBusy }
 
     func fitSelectedReference(version: ReferenceFitVersion = .baseline, run: AnalysisRunner? = nil) {
         guard let reference, let primaryReference else { return }

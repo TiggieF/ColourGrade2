@@ -88,6 +88,22 @@ enum GuideContent {
             .init(heading: "Colour readout",
                   text: "The strip under the viewer shows a histogram, colour swatches and how close the result is to the reference. A high score can't check faces, logos or every frame of a video, so always look for yourself.")
         ]
+        case .styles: [
+            .init(heading: "What a style is",
+                  text: "A style is a look with a name. It belongs to the library, so you can use it on any photo in any project. Styles work on photos, not video."),
+            .init(heading: "Learn one from a before and after",
+                  text: "In the Match panel choose Learn from a Before and After…, or drop the picture on the Styles section. The picture can show two copies of a photo or one photo split by a straight line, side by side or one above the other. If the before and after are separate files, choose both. Diagonal and curved splits don't work."),
+            .init(heading: "Check it before you save",
+                  text: "ThemeGrade guesses where the halves meet and which side is the before. Drag the line, use the slider or the arrow buttons if it is wrong, and choose Swap if the sides are the wrong way round. The check picture puts the before with your style beside the real after: when both sides look the same, the style is right. A weak result says so, and you have to tick a box to save it."),
+            .init(heading: "Use it",
+                  text: "Click a style to preview it on the open photo. Move Strength, then choose Keep Style (⌘Return) or Discard. Adapt to this photo first moves exposure, contrast and saturation part of the way towards the picture the style came from; after you keep it, you can change those sliders in Adjust and the style's own strength under LUT Strength."),
+            .init(heading: "Many photos",
+                  text: "Select several photos in the library and choose Grade → Apply to Selected Photos… → Use a style. Each photo is adapted on its own and gets its own new version."),
+            .init(heading: "Save, rename and remove",
+                  text: "Save This Grade as a Style keeps the open photo's adjustments and LUT under a name. Use the menu beside a style to rename or remove it. Photos that already use a removed style keep their look."),
+            .init(heading: "What a style can't do",
+                  text: "A style changes colour and tone across the whole picture. It can't copy a new sky, retouching, sharpening or light added to one area, and a split picture only shows it the colours beside the line.")
+        ]
         case .adjust: [
             .init(heading: "Sliders",
                   text: "Exposure, warmth, tint, contrast and saturation change the whole photo. Warmth, tint, contrast and saturation read from −100 to +100, with 0 as no change; exposure reads in stops (EV). Click a number to type a value, and double-click a slider's name to set it back to 0. Each change is saved as a version when you let go."),

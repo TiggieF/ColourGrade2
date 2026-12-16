@@ -5,7 +5,7 @@ extension Studio {
     /// Export uses the saved grade, so previews, drafts and busy states block it.
     var canExportStill: Bool {
         recipe != nil && photo != nil && nativeExport == nil && !isBusy && !bypass
-            && activeCandidate == nil && draft == nil && pendingStillRegionFit == nil
+            && !isPreviewing && draft == nil && pendingStillRegionFit == nil
     }
 }
 

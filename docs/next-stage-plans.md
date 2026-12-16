@@ -68,6 +68,7 @@ States follow the project convention: not started → implementing → validatin
 * **N12: validating** (15 December 2026). Drag and drop, Open With, right-click menus, signed slider values, a draggable tone curve, split-tone hue and amount, zoom, hold to compare and Copy and Paste Grade; see [N12](#n12--mac-habits). One check is still open: right-clicking in the running app (N12-T03), because the screen was locked when the packaged app was ready.
 * **N13: validating** (15 December 2026). Video timecode, video warmth, tint and contrast, Side by Side in the video picker, protected areas drawn and outlined on the photo, export settings with Export Again, and video pictures in the library; see [N13](#n13--video-parity-protection-on-the-photo-and-export-settings). One check is still open: dragging on the photo in the running app (N13-T04).
 * **N16: validating** (16 December 2026). Each uninterrupted stretch of video light is solved as one curve and saved as a few ramps and holds, with a **Responsive ↔ Steady** slider; see [N16](#n16--steady-light-as-one-problem). Two checks need footage: the archived Ingenuity clip is gone (N16-T05), and the owner's own sun-to-interior shot (N16-T07).
+* **N17: validating** (16 December 2026). A before-and-after picture becomes a named style that previews on one photo or grades many, and adapts to each; see [N17](#n17--styles-from-a-before-and-after). Two marks are missed and stay open: finding the halves without help on some split shots (N17-T01), and how far adapting helps (N17-T04).
 * **N14 and N15: not started** (planned 15 December 2026). N14 comes next, once its photos are chosen. N15 comes last and begins with its speed gate.
 * **N9: not started.** Its spike loads an extension into Apple Photos and edits photos there, so it waits until the owner can supervise it with a library they choose.
 
@@ -654,3 +655,25 @@ The specifications for these items stay in [11_EDITOR_INTEGRATIONS.md](../themeg
 | N17-T08 | The sheet is clear and accessible. | Render each state. Check names, keyboard access to the line, and the weak-result message. | No unlabelled control; the line moves from the keyboard; a weak result can't be saved without a clear warning. |
 
 **Exit.** N17-T01–T08 pass and the native suites pass.
+
+**State.** Implemented and tested (16 December 2026). T01 and T04 miss their marks, which were set before tuning and have not been moved. Finding the halves is in `PairLayout.swift`, learning in `StyleLearning.swift`, adapting in `StyleAdapter.swift`, storage in `Styles.swift` (library schema 4, with a backup before upgrading), the sheet in `StyleLesson.swift` and `LearnStyleSheet.swift`, and preview, list and batch in `LiveStyle.swift`, `StyleControls.swift` and `BatchGrading.swift`.
+
+**How it works.**
+
+* **Two copies.** A smooth convex fit comes first, then the aligned table solver from Full Look Match starts from it. On other photos this cut the median error of the learned table from 4.3 to 1.3, because colours the picture never shows still move sensibly.
+* **One split photo.** Two sides of a line never show quite the same point, and fitting the after against the before reads that mismatch as lost contrast. The fit therefore describes the change as a function of the midpoint between both sides. It is still convex. On 132 made-up splits from photos kept out of tuning, the share of the true change still missing fell from 0.39 to 0.27 in the median case and from 1.18 to 0.64 in the worst tenth.
+* **Adapting.** A ridge regression turns 17 measurements of a photo into an exposure, contrast and saturation move, and holds back when the evidence is small. It was trained once on made-up starts of 22 photos that ship with macOS, and its numbers are in the app's source. Nothing is trained on the owner's pictures.
+* **Saving a grade as a style** uses a table limit of its own. The limit for .cube files that leave the app refused ordinary grades that add saturation.
+
+| Check | Result | Evidence |
+|---|---|---|
+| N17-T01 | Missed in part | All four owner pictures: layout, line and before side are right with no help; Park and Lake say "best guess". 400 made-up pairs from kept-back photos: two copies 100%, split line right 84.9%, best guess right 92.2% overall against a mark of 95%. 18.5% of 400 ordinary photos are taken for a pair against a mark of 5%, mostly because a straight horizon looks like a join. The weak-result warning catches 60% of ordinary photos. The sheet therefore always shows the line, says when it is a guess and lets the person move it. |
+| N17-T02 | Pass | Portrait 12.5 to 1.35, field 16.7 to 1.37, over the whole picture. |
+| N17-T03 | Pass | Held-out rows, Match to Reference against the style: park 10.2 and 4.3, desert 7.4 and 4.3, lake 4.3 and 2.7. That is 58%, 42% and 36% lower. |
+| N17-T04 | Missed in part | Different start: 22.9% lower error than pasting against a mark of 30%, and clearly worse than pasting in 8.5% of cases. Same start: 0.40, within the mark of 1.0. Contrast and saturation transfer to new places; exposure hardly does. More varied photos are the likely fix, and N14 needs the same ones. |
+| N17-T05 | Pass | `StyleStorageTests` covers save, rename, remove, backup and reopening. `aPhotoKeepsItsLookAfterItsStyleIsRemovedAndTheAppIsReopened` gets identical pixels before removal, after removal and after a relaunch. |
+| N17-T06 | Pass | `aStyleIsPreviewedThenKeptOnceOrDiscarded` and `movingASliderOrPressingEscapeClosesThePreviewAndZeroStrengthSavesNothing`. |
+| N17-T07 | Pass | `oneStyleAdaptsToEachPhotoInABatch`: four photos, three different starts, one protected area, one missing original. Three get their own adjustment and one new version, and the fourth fails alone. |
+| N17-T08 | Pass | `everySheetStateDraws` draws the empty, learned and weak states, the list, the preview bar and the batch sheet in real windows and checks that every control has a name. `aSplitPictureIsLearnedCheckedNamedAndUsed` moves the line in keyboard steps. `aWeakResultNeedsAnExtraStepAndBadFilesExplainThemselves` can't save a weak result until the box is ticked. A VoiceOver pass by a person belongs with N5-T04. |
+
+**Known limits.** A strong style learned from a washed-out before, such as the desert picture, turns dark photos too dark at full strength, and adapting only softens that a little. The whole-Earth sample photo is close to the worst case for a split: fine cloud detail along the whole line leaves 38–52% of a known change unlearned, and the tests record that limit.

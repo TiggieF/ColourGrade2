@@ -39,7 +39,9 @@ struct StillWorkspace: View {
                     viewerControls
                 }
                 viewer
-                if studio.liveMatchGradeID != nil && !studio.candidates.isEmpty {
+                if let live = studio.liveStyle {
+                    StyleTray(studio: studio, live: live)
+                } else if studio.liveMatchGradeID != nil && !studio.candidates.isEmpty {
                     matchTray
                 } else if !studio.candidates.isEmpty {
                     candidateTray
@@ -103,6 +105,7 @@ struct StillWorkspace: View {
     private var previewLabel: String {
         if studio.bypass { return "Bypass" }
         if studio.pendingStillRegionFit != nil { return "Regional match · preview" }
+        if let live = studio.liveStyle { return live.label + " · preview" }
         if studio.isPreviewingLiveMatch, let live = studio.liveMatch {
             return LiveMatch.label(live.label, strength: studio.strength) + " · preview"
         }
@@ -142,13 +145,13 @@ struct StillWorkspace: View {
                 }.menuStyle(.borderlessButton).fixedSize()
                     .help("Zoom: ⌘+ and ⌘− step, ⌘0 fits, ⌥⌘0 shows 100%. Pinch to zoom. Hold \\ to see the original.")
             }.padding(.horizontal, 13).frame(height: 48)
-            if studio.bypass || studio.activeCandidate != nil || studio.pendingStillRegionFit != nil {
+            if studio.bypass || studio.isPreviewing || studio.pendingStillRegionFit != nil {
                 HStack {
                     Label(previewLabel, systemImage: "eye").lineLimit(1)
                         .font(.caption).foregroundStyle(Desk.accent)
                     Spacer()
-                    // A match preview ends with Keep Match or Discard in the tray, so it has no second way back (N11).
-                    if !studio.isPreviewingLiveMatch || studio.bypass { backToCurrent }
+                    // A match or style preview ends with Keep or Discard in the tray, so it has no second way back (N11).
+                    if !(studio.isPreviewingLiveMatch || studio.liveStyle != nil) || studio.bypass { backToCurrent }
                 }.padding(.horizontal, 14).padding(.bottom, 9)
             }
         }
@@ -369,6 +372,8 @@ struct StillWorkspace: View {
                     StillReferenceRegionControls(studio: studio)
                 }
             }
+            Divider()
+            StyleSection(studio: studio)
         }
     }
 

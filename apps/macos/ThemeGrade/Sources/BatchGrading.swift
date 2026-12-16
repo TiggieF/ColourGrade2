@@ -10,6 +10,7 @@ import ThemeGradePlanning
 enum PhotoBatchMode: String, CaseIterable, Identifiable {
     case sameGrade = "Apply the same grade"
     case matchReference = "Match each to the reference"
+    case useStyle = "Use a style"
 
     var id: Self { self }
 }
@@ -99,6 +100,7 @@ final class PhotoBatch {
         switch kind {
         case .grade(.sameGrade): isRunning ? "Applying the same grade" : "Same grade applied"
         case .grade(.matchReference): isRunning ? "Matching each photo to the reference" : "Matching finished"
+        case .grade(.useStyle): isRunning ? "Using the style on each photo" : "Style used"
         case .export: isRunning ? "Exporting photos" : "Export finished"
         }
     }
@@ -204,6 +206,7 @@ extension Studio {
             return "Wait for the current task to finish."
         }
         if draft != nil { return "Save or discard the changes to the open photo first." }
+        if liveStyle != nil { return "Keep or discard the style on the open photo first." }
         if activeCandidate != nil || pendingStillRegionFit != nil {
             return activeCandidate != nil && liveMatchGradeID != nil
                 ? "Keep or discard the match on the open photo first."
@@ -226,18 +229,19 @@ extension Studio {
 
     /// Gives each selected photo a new working version. **Apply the same grade** copies the open photo's
     /// saved global adjustments and LUT; **Match each to the reference** runs Match to Reference on every
-    /// photo separately. Regions and protected areas stay with their own photo. Nothing is approved or taught.
+    /// photo separately; **Use a style** adapts one saved style to each photo. Regions and protected areas stay with
+    /// their own photo. Nothing is approved or taught.
     @discardableResult
-    func applyToPhotos(_ ids: Set<UUID>, mode: PhotoBatchMode, strength: Double? = nil,
+    func applyToPhotos(_ ids: Set<UUID>, mode: PhotoBatchMode, strength: Double? = nil, style: BatchStyle? = nil,
                        run: AnalysisRunner? = nil) -> PhotoBatch? {
         if let blocker = photoBatchBlocker {
             error = blocker
             return nil
         }
-        return startGradeBatch(ids, mode: mode, strength: strength, run: run)
+        return startGradeBatch(ids, mode: mode, strength: strength, style: style, run: run)
     }
 
-    private func startGradeBatch(_ ids: Set<UUID>, mode: PhotoBatchMode, strength: Double?,
+    private func startGradeBatch(_ ids: Set<UUID>, mode: PhotoBatchMode, strength: Double?, style: BatchStyle?,
                                  run: AnalysisRunner?) -> PhotoBatch? {
         guard let coordinator, let project else { return nil }
         let work: @MainActor (Studio, ClipRecord, AssetRecord) async throws -> PhotoBatch.Outcome
@@ -268,6 +272,21 @@ extension Studio {
                                    strength: strength ?? self.strength, run: run)
             work = { studio, clip, asset in
                 try await studio.batchMatch(match, clip: clip, asset: asset, projectID: project.id, state: coordinator)
+            }
+        case .useStyle:
+            guard let style else {
+                error = "Choose a style first."
+                return nil
+            }
+            do {
+                let lut = try styleCube(style.style).reference()
+                work = { studio, clip, asset in
+                    try await studio.batchUseStyle(style, lut: lut, strength: strength ?? 1, clip: clip, asset: asset,
+                                                   projectID: project.id, state: coordinator)
+                }
+            } catch {
+                self.error = error.localizedDescription
+                return nil
             }
         }
         let batch = PhotoBatch(kind: .grade(mode), projectID: project.id,
@@ -385,6 +404,33 @@ extension Studio {
         let receipt = try state.commitManualGrade(projectID: projectID, expectedRevision: live.revision, clipID: clip.id,
                                                   baseGradeID: clip.workingGradeID, recipe: next, label: label)
         return PhotoBatch.Outcome(detail: "New version saved", gradeID: receipt.gradeID)
+    }
+
+    private func batchUseStyle(_ use: BatchStyle, lut: LUTReference, strength: Double, clip: ClipRecord, asset: AssetRecord,
+                               projectID: UUID, state: ProjectCoordinator) async throws -> PhotoBatch.Outcome {
+        let library = SourceLibrary(state)
+        let base = try state.recipe(gradeID: clip.workingGradeID)
+        var move: StyleAdapter.Move?
+        if use.adapts, let target = use.style.start {
+            let plan = base.hasSpatialEdits
+                ? try StillGradeFramePlan.load(recipe: base, gradeID: clip.workingGradeID, state: state) : nil
+            // Decode one photo at a time. Measure what the style's table will read on this photo.
+            let start = try await Self.offMain {
+                try LiveStyle.start(of: library.readStill(asset).preview(), recipe: base, plan: plan)
+            }
+            move = start.map { StyleAdapter.move(from: $0, to: target) }
+        } else {
+            try await Self.offMain { try library.verifyOriginal(asset) }
+        }
+        let next = LiveStyle.recipe(base: base, lut: lut, move: move, strength: strength)
+        guard next != base else { return PhotoBatch.Outcome(detail: "Already has this style") }
+        try next.validated()
+        let live = try state.project(id: projectID)
+        let receipt = try state.commitManualGrade(projectID: projectID, expectedRevision: live.revision, clipID: clip.id,
+                                                  baseGradeID: clip.workingGradeID, recipe: next,
+                                                  label: LiveStyle.label(use.style.name, strength: strength))
+        return PhotoBatch.Outcome(detail: move == nil ? "New version saved" : "New version saved, adapted to this photo",
+                                  gradeID: receipt.gradeID)
     }
 
     private func batchMatch(_ match: BatchMatch, clip: ClipRecord, asset: AssetRecord, projectID: UUID,

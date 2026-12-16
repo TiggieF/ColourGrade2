@@ -1,4 +1,5 @@
 import SwiftUI
+import ThemeGradePersistence
 
 /// Interface state shared by the menus, the step bar and the panels.
 @MainActor @Observable
@@ -30,6 +31,10 @@ final class WorkspaceUI {
     var shownComparisonSerial = 0
     var confirmTeach = false
     var showsCameraDevelopment = false
+    /// The style being learned, named or removed (N17).
+    var styleLesson: StyleLesson?
+    var styleName: StyleNamePrompt?
+    var removingStyle: StyleRecord?
     var helpTopic: GuideTopic = .start
     var capabilities: CapabilityManifest?
     /// Photos marked with ⌘-click or ⇧-click and the batch sheet being set up.
@@ -72,6 +77,7 @@ enum Preference {
 enum GuideTopic: String, CaseIterable, Identifiable {
     case start = "Getting started"
     case match = "Match a look"
+    case styles = "Styles"
     case adjust = "Fine-tune"
     case protect = "Protect colours"
     case decisions = "Save, approve and teach"
@@ -88,6 +94,7 @@ enum GuideTopic: String, CaseIterable, Identifiable {
         switch self {
         case .start: "flag"
         case .match: "wand.and.stars"
+        case .styles: "camera.filters"
         case .adjust: "slider.horizontal.3"
         case .protect: "shield.lefthalf.filled"
         case .decisions: "checkmark.seal"

@@ -13,6 +13,8 @@ final class MediaSelection {
     var marked: Set<UUID> = []
     var anchor: UUID?
     var sheet: Sheet?
+    /// The style the apply sheet opens with, when it was opened from a style.
+    var batchStyle: UUID?
 
     /// The open item and every marked item, in media order.
     func selected(in studio: Studio) -> [ClipRecord] {
@@ -159,6 +161,11 @@ struct PhotoBatchApplySheet: View {
     let media: MediaSelection
     @State private var mode = PhotoBatchMode.sameGrade
     @State private var strength = 1.0
+    @State private var styleStrength = 1.0
+    @State private var styleID: UUID?
+    @State private var adapts = true
+
+    private var style: StyleRecord? { studio.styles.first { $0.id == styleID } }
 
     var body: some View {
         let selection = media.selected(in: studio)
@@ -182,13 +189,17 @@ struct PhotoBatchApplySheet: View {
                     } ?? "Open the photo whose grade you want to copy.")
                 case .matchReference:
                     DeskHint("Matches every photo to the active reference on its own, as Match to Reference does, with the current match settings.")
-                    HStack {
-                        Text("Strength").font(.system(size: 12, weight: .medium))
-                        Slider(value: $strength, in: 0...1)
-                            .accessibilityLabel("Match strength")
-                            .accessibilityValue(strength.formatted(.percent.precision(.fractionLength(0))))
-                        Text(strength.formatted(.percent.precision(.fractionLength(0))))
-                            .font(Desk.mono).foregroundStyle(Desk.accent).frame(width: 44, alignment: .trailing)
+                    amount("Match strength", $strength)
+                case .useStyle:
+                    if studio.styles.isEmpty {
+                        DeskHint("You have no styles yet. Learn one from a before and after, or save a grade as a style, in the Match panel.")
+                    } else {
+                        Picker("Style", selection: $styleID) {
+                            ForEach(studio.styles) { Text($0.name).tag(Optional($0.id)) }
+                        }.fixedSize()
+                        amount("Style strength", $styleStrength)
+                        Toggle("Adapt to each photo", isOn: $adapts).toggleStyle(DeskToggle()).fixedSize()
+                        DeskHint("Adjusts exposure, contrast and saturation to how each photo starts. The style replaces any LUT a photo has.")
                     }
                 }
             }
@@ -204,14 +215,29 @@ struct PhotoBatchApplySheet: View {
                 .buttonStyle(DeskButton()).keyboardShortcut(.cancelAction)
             Button(targets.count == 1 ? "Apply to 1 Photo" : "Apply to \(targets.count) Photos") {
                 if studio.applyToPhotos(Set(targets.map(\.id)), mode: mode,
-                                        strength: mode == .matchReference ? strength : nil) != nil {
+                                        strength: mode == .matchReference ? strength : mode == .useStyle ? styleStrength : nil,
+                                        style: mode == .useStyle ? style.map { BatchStyle(style: $0, adapts: adapts) } : nil) != nil {
                     media.sheet = nil
                 }
             }
             .buttonStyle(DeskButton(primary: true)).keyboardShortcut(.defaultAction)
             .disabled(blocker != nil)
         }
-        .onAppear { strength = studio.strength }
+        .onAppear {
+            strength = studio.strength
+            styleID = media.batchStyle ?? studio.styles.first?.id
+            if media.batchStyle != nil { mode = .useStyle }
+            media.batchStyle = nil
+        }
+    }
+
+    private func amount(_ label: String, _ value: Binding<Double>) -> some View {
+        let percent = value.wrappedValue.formatted(.percent.precision(.fractionLength(0)))
+        return HStack {
+            Text("Strength").font(.system(size: 12, weight: .medium))
+            Slider(value: value, in: 0...1).accessibilityLabel(label).accessibilityValue(percent)
+            Text(percent).font(Desk.mono).foregroundStyle(Desk.accent).frame(width: 44, alignment: .trailing)
+        }
     }
 
     private func reason(targets: [ClipRecord], source: ClipRecord?) -> String? {
@@ -219,9 +245,10 @@ struct PhotoBatchApplySheet: View {
         switch mode {
         case .sameGrade where source == nil: return "Open the photo whose grade you want to copy."
         case .matchReference where studio.reference == nil: return "Choose a reference in Match first."
+        case .useStyle where style == nil: return studio.styles.isEmpty ? "Make a style first." : "Choose a style."
         default: break
         }
-        return targets.isEmpty ? "Select at least one other photo." : nil
+        return targets.isEmpty ? (mode == .sameGrade ? "Select at least one other photo." : "Select at least one photo.") : nil
     }
 }
 

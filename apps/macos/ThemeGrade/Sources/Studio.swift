@@ -91,6 +91,10 @@ final class Studio {
     var comparisonRequest: StillComparisonRequest?
     /// The full-strength fit behind the open match preview, shown at `strength` (N11).
     var liveMatch: LiveMatch?
+    /// Saved styles, oldest first, and the one previewed on the open photo (N17).
+    var styles: [StyleRecord] = []
+    var liveStyle: LiveStyle?
+    @ObservationIgnored var styleTask: Task<Void, Never>?
     /// Counts prepared comparisons, so the viewer can switch to a comparison once for each new one (N10).
     var comparisonSerial = 0
     var comparisonSelection: ComparisonSelection?
@@ -169,6 +173,7 @@ final class Studio {
         perform { state in
             projects = try state.projects()
             themes = try state.themes(includeArchived: true)
+            styles = try state.styles()
         }
     }
 
@@ -219,6 +224,7 @@ final class Studio {
         thumbnailSample = nil
         clearApprovedExampleReplay()
         activeCandidate = nil
+        liveStyle = nil
         resetComparison()
         retireStaleProtectionSuggestions()
     }
@@ -264,6 +270,7 @@ final class Studio {
         clip = item
         draft = nil
         activeCandidate = nil
+        liveStyle = nil
         versions = try coordinator.grades(clipID: item.id)
         triedVersionIDs = try coordinator.neverCurrentCandidates(clipID: item.id)
         hasLocalContrast = false
@@ -533,6 +540,7 @@ final class Studio {
             draft = next
             bypass = false
             activeCandidate = nil
+            liveStyle = nil
             if viewerMode == .original || viewerMode == .reference || viewerMode == .approvedExample { viewerMode = .result }
             try renderViewer()
         } catch { self.error = error.localizedDescription }
@@ -556,9 +564,10 @@ final class Studio {
     }
 
     func cancelDraft() {
-        guard draft != nil || activeCandidate != nil else { return }
+        guard draft != nil || isPreviewing else { return }
         draft = nil
         activeCandidate = nil
+        liveStyle = nil
         perform { _ in try renderViewer() }
     }
 
@@ -583,6 +592,7 @@ final class Studio {
         perform {
             let saved = try $0.recipe(gradeID: id)
             activeCandidate = id
+            liveStyle = nil
             try renderViewer(override: saved, savedGradeID: id)
         }
     }
@@ -612,7 +622,7 @@ final class Studio {
         guard let clip, let preview, preview.sourceDigest == asset?.sha256,
               displayedGradeID == clip.workingGradeID else { return false }
         return resultImage != nil && !preparingStillPreview && !bypass && draft == nil &&
-            activeCandidate == nil && pendingStillRegionFit == nil
+            !isPreviewing && pendingStillRegionFit == nil
     }
 
     func approveWorking() {
@@ -627,12 +637,7 @@ final class Studio {
 
     func lut(for recipe: RecipeV1) throws -> CubeLUT? {
         guard let value = recipe.globalLUT, let coordinator else { return nil }
-        let manifest = try coordinator.artifact(digest: value.sha256)
-        let keys = try CanonicalJSON.decode(JSONValue.self, from: manifest)
-        guard let vertexDigest = keys["vertex_blob_sha256"]?.stringValue else {
-            throw ContractError.invalid("The LUT manifest has no vertex artifact.")
-        }
-        return try CubeLUT.load(manifest: manifest, vertices: coordinator.artifact(digest: vertexDigest))
+        return try Self.cube(digest: value.sha256, in: coordinator)
     }
 
     func storeLUT(_ cube: CubeLUT, in state: ProjectCoordinator) throws {
@@ -664,6 +669,7 @@ final class Studio {
         next.globalLUT?.strength = strength
         cancelReferenceFit(for: next)
         draft = next
+        liveStyle = nil
         perform { _ in try renderViewer() }
     }
 
@@ -674,7 +680,7 @@ final class Studio {
     }
 
     func canRemoveLocalContrast(video: VideoStudio? = nil) -> Bool {
-        guard hasLocalContrast, !isBusy, draft == nil, activeCandidate == nil,
+        guard hasLocalContrast, !isBusy, draft == nil, !isPreviewing,
               pendingStillRegionFit == nil, let clip, let recipe, recipe.clipInstanceID == clip.id else { return false }
         guard let video else { return asset?.mediaKind == .still }
         return video.studio === self && video.canUseSource && video.operation == nil && !video.hasDraftControls
@@ -715,7 +721,7 @@ final class Studio {
         let regionCandidate = override == nil && draft == nil && activeCandidate == nil ? pendingStillRegionFit : nil
         let regionRecipe = try regionCandidate.flatMap { try coordinator?.recipe(gradeID: $0.gradeID) }
         guard let sample = fullResolution ? photo : preview,
-              let chosen = override ?? draft ?? comparisonRecipe ?? regionRecipe ?? recipe else { return }
+              let chosen = override ?? draft ?? comparisonRecipe ?? regionRecipe ?? liveStyle?.recipe ?? recipe else { return }
         guard let renderer else { throw ContractError.unsupported("The renderer could not start.") }
         let needOriginal = originalImage?.width != sample.width || originalImage?.height != sample.height
         let lookup = bypass ? nil : try lut(for: chosen)

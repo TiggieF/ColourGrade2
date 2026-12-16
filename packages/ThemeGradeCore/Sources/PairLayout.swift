@@ -26,6 +26,10 @@ public struct PairLayout: Equatable, Sendable {
         public let layout: PairLayout
         /// False when an ordinary picture could look the same, so a person should check the line.
         public let isSure: Bool
+
+        public init(layout: PairLayout, isSure: Bool) {
+            (self.layout, self.isSure) = (layout, isSure)
+        }
     }
 
     /// Always returns the best guess. Straight edges such as a sea horizon can look like a join.

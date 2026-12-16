@@ -16,9 +16,26 @@ public struct CubeExport: Sendable {
     }
 }
 
+/// How closely a table must follow the grade it stands for, as a difference in an encoded channel from 0 to 1.
+public enum CubeAccuracy: Sendable {
+    /// A .cube file that leaves the app stands in for the grade exactly.
+    case file
+    /// A style is a look to use on other photos. A grade that adds saturation bends sharply where colours clip,
+    /// and even the largest table can differ a little there, so that table has more room (N17).
+    case style
+
+    func limits(size: Int) -> (maximum: Double, p99: Double) {
+        switch self {
+        case .file: (0.005, 0.0015)
+        case .style: size < 65 ? (0.03, 0.003) : (0.12, 0.012)
+        }
+    }
+}
+
 extension ColorRenderer {
     public func exportCube(
-        recipe: RecipeV1, lut: CubeLUT? = nil, inputProfile: ColorProfile? = nil, globalOnly: Bool = false
+        recipe: RecipeV1, lut: CubeLUT? = nil, inputProfile: ColorProfile? = nil, globalOnly: Bool = false,
+        accuracy: CubeAccuracy = .file
     ) throws -> CubeExport {
         // A probe grid has no spatial meaning. Explicit global-only requests
         // sample the same vertices with the neighbourhood pass removed.
@@ -32,7 +49,7 @@ extension ColorRenderer {
             let plain = try lut.withLocalContrast(nil)
             var global = recipe
             global.globalLUT = try plain.reference(strength: reference.strength)
-            return try exportCube(recipe: global, lut: plain, inputProfile: inputProfile, globalOnly: globalOnly)
+            return try exportCube(recipe: global, lut: plain, inputProfile: inputProfile, globalOnly: globalOnly, accuracy: accuracy)
         }
         let hasLocalOrTimeState = !recipe.globalKeyframes.isEmpty || !recipe.localLayers.isEmpty ||
             !recipe.appearanceLocks.isEmpty
@@ -61,12 +78,12 @@ extension ColorRenderer {
                 vertices.append(contentsOf: vertexFrame.rgba[i..<(i + 3)])
             }
             let table = CubeTable(size: size, vertices: vertices)
-            guard try CubeValidation.measure(table: table, samples: probes, expected: expected).passes else { continue }
+            guard try CubeValidation.measure(table: table, samples: probes, expected: expected).passes(accuracy.limits(size: size)) else { continue }
 
             let written = table.serialized()
             let reparsed = try CubeTable.parse(written)
             let errors = try CubeValidation.measure(table: reparsed, samples: probes, expected: expected)
-            guard errors.passes else { continue }
+            guard errors.passes(accuracy.limits(size: size)) else { continue }
             let manifest = try CanonicalJSON.encode(CubeExportManifest(
                 sampledRecipeSHA256: ContentDigest.sha256(try CanonicalJSON.encode(sampled)),
                 cubeSHA256: ContentDigest.sha256(written), inputProfileID: sampled.inputProfileID,
@@ -84,7 +101,7 @@ private enum CubeValidation {
     struct Errors {
         let maximum: Double
         let p99: Double
-        var passes: Bool { maximum <= 0.005 && p99 <= 0.0015 }
+        func passes(_ limits: (maximum: Double, p99: Double)) -> Bool { maximum <= limits.maximum && p99 <= limits.p99 }
     }
 
     static func grid(_ size: Int) -> [Float] {

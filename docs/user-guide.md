@@ -9,7 +9,7 @@ Open ThemeGrade and choose **Try the sample**. It opens a project with a photo a
 ## Grade and export many photos
 
 1. In the library, ⌘-click photos to add or remove them, or ⇧-click to select a run of photos. A plain click opens one photo and clears the rest. The open photo always counts as selected.
-2. Choose **Grade → Apply to Selected Photos…** (or **Apply…** above the media list). **Apply the same grade** copies the open photo's saved adjustments — exposure, white balance, contrast, curve, colour and any LUT — to every other selected photo. **Match each to the reference** runs **Match to Reference** on each photo separately at the strength you set, using the current match settings and theme rules.
+2. Choose **Grade → Apply to Selected Photos…** (or **Apply…** above the media list). **Apply the same grade** copies the open photo's saved adjustments — exposure, white balance, contrast, curve, colour and any LUT — to every other selected photo. **Match each to the reference** runs **Match to Reference** on each photo separately at the strength you set, using the current match settings and theme rules. **Use a style** adapts one saved [style](#use-a-style) to each photo at the strength you set.
 3. Choose **File → Export Selected Photos…** (or **Export…** above the media list). Pick a folder, a format (**PNG, 16-bit**, **JPEG**, or JPEG on black or white) and a name pattern. `{name}` is the photo's name and `{number}` its place in the list, so `{name}-graded` turns `Beach.jpg` into `Beach-graded.png`. Each file uses that photo's current version and is published with its own export receipt, exactly as a single export. Existing files are never replaced; a number is added instead.
 
 A progress sheet shows what is done, what failed and why, and what remains. A photo that fails, for example because its original is missing, doesn't stop the others. **Cancel** stops after the photo in progress: finished photos keep their new versions or files, and no partial file is left behind.
@@ -52,6 +52,24 @@ These [development features](match-look-stage-plans.md#adaptive-lighting-and-cam
 The [offline Mac reviewer](match-look-review.md) supports blinded photo and video comparisons. Development rehearsals are kept separate from customer feedback.
 
 The [workspace plan](../themegrade-spec/27_STAGE_PLANS.md#reference-workspace) tracks the remaining [colour acceptance checks](match-look-stage-plans.md#reference-first-acceptance-sequence) and [architecture upgrades](../themegrade-spec/27_STAGE_PLANS.md#architecture-upgrades).
+
+## Use a style
+
+A **style** is a look with a name. It belongs to the library, so you can use it on any photo in any project. Styles work on photos, not video.
+
+1. **Learn one.** In **Match**, choose **Learn from a Before and After…**, choose **Grade → Learn a Style…**, or drop the picture on the **Styles** section. The picture can show two copies of a photo, or one photo split by a straight line, side by side or one above the other. If the before and the after are separate files, choose both at once. Diagonal and curved splits don't work.
+2. **Check it.** ThemeGrade guesses where the halves meet and which side is the before. Drag the line, or use the slider and the arrow buttons, if the line is off the join. Choose **Swap Before and After** if the sides are the wrong way round. The check picture puts the before with your style beside the real after. When both sides look the same, the style is right. A straight horizon can look like a join, so always look at the line. A weak result says so, and you have to tick a box to save it.
+3. **Save it.** Give it a name and choose **Save Style**, or **Save and Preview on This Photo**.
+4. **Use it.** Click the style to preview it on the open photo. Move **Strength**, then choose **Keep Style** (⌘Return) or **Discard**. Keeping saves one new version and never approves. The style replaces any LUT on the photo.
+5. **Use it on many photos.** Select them in the library and choose **Grade → Apply to Selected Photos… → Use a style**.
+
+**Adapting.** Pasting the same numbers onto every photo goes too far on some and not far enough on others. **Adapt to this photo** first moves exposure, contrast and saturation part of the way towards the picture the style was learned from, and the line under **Strength** says by how much. These are the ordinary **Adjust** sliders, so you can change them after keeping the style. Untick it to use the style exactly as learned. A strong style can still turn dark photos too dark; lower **Strength** or raise **Exposure**.
+
+**Your own grades.** **Save This Grade as a Style…** keeps the open photo's adjustments and LUT under a name. Protected areas, regions and local contrast stay with the photo.
+
+**Rename and remove.** Use the menu beside a style. Photos that already use a removed style keep their look.
+
+**Limits.** A style changes colour and tone across the whole picture. It can't copy a new sky, retouching, sharpening or light added to one area. A split picture only shows the colours beside its line, so a style learned from one is less certain about other colours than one learned from two copies.
 
 ## Unsaved changes and moved originals
 

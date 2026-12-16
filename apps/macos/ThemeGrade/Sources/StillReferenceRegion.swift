@@ -221,7 +221,7 @@ struct StillReferenceRegionControls: View {
                     do { try studio.removeStillProtection(lock.id) }
                     catch { studio.error = error.localizedDescription }
                 }.accessibilityLabel("Remove protection \(label) \(index + 1)")
-            }.disabled(studio.isBusy || studio.draft != nil || studio.activeCandidate != nil || studio.pendingStillRegionFit != nil)
+            }.disabled(studio.isBusy || studio.draft != nil || studio.isPreviewing || studio.pendingStillRegionFit != nil)
         }
         DeskHint("Keep each box tight so nearby colours can still change.")
     }

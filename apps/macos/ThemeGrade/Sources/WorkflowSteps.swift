@@ -25,6 +25,8 @@ struct WorkflowSteps: View {
 
     private var labels: [String] { studio.keptVersions.map { $0.label.lowercased() } }
     private var matched: Bool { studio.keptVersions.contains { Studio.isMatchLabel($0.label) } }
+    /// A saved style needs no reference.
+    private var styled: Bool { studio.keptVersions.contains { $0.label.hasPrefix("Style “") } }
     private var adjusted: Bool { labels.contains { $0.contains("manual") || $0.contains("lut") || $0.contains("reset") } }
 
     /// The Match panel already shows the primary button, so the bar only repeats it when the panel is out of view.
@@ -33,7 +35,7 @@ struct WorkflowSteps: View {
     private func done(_ step: Step) -> Bool {
         switch step {
         case .importing: studio.asset != nil
-        case .reference: studio.primaryReference != nil
+        case .reference: studio.primaryReference != nil || styled
         case .match: matched
         case .adjust: adjusted
         case .export: false
@@ -95,7 +97,9 @@ struct WorkflowSteps: View {
     }
 
     @ViewBuilder private var nextAction: some View {
-        if studio.liveMatchGradeID != nil && !studio.candidates.isEmpty {
+        if studio.liveStyle != nil {
+            hint("Next: keep or discard this style, below the photo", short: "Keep or discard this style")
+        } else if studio.liveMatchGradeID != nil && !studio.candidates.isEmpty {
             hint("Next: keep or discard this match, below the photo", short: "Keep or discard this match")
         } else {
             stepAction

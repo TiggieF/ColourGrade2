@@ -9,6 +9,7 @@ The schema-2 checkpoint introduced the three export journals. It preserves exist
 | Baseline | 0 → 1 | Historical schema-1 build or later | `ea492391a4b30e9153de598bbbc6442e9ee67c3f391f654d5f273132ede32c24` |
 | Export journals | 1 → 2 | App reporting database schema 2 | `b39737570981e7f29ced43e3f793c7d3c828c490368bd72b1db8ace9f6698a3b` |
 | Managed source copies | 2 → 3, or 1 → 3 through both DDL steps | App reporting database schema 3 | `a90ebe986552ab0b9a9958a35c8a1ab3b48a051f2eb1849c5ec90e69db9758fc` |
+| Styles ([N17](next-stage-plans.md#n17--styles-from-a-before-and-after)) | 3 → 4, or 1 or 2 → 4 through every step | App reporting database schema 4 | `d7993a95b832e786338b1279aeeddf35b5ee59fd03725d4cf93a6690cd91820b` |
 
 The migration holds a SQLite writer reservation while it backs up the committed source through SQLite’s online backup API. It checks disk capacity and writes a standalone database, verified content objects and a SHA-256 manifest under the library’s `.migration-backups` directory. The backup becomes visible through an exclusive rename before the schema transaction commits. An injected error after applying the journal DDL rolled the schema and its version back to 1, kept the prior records available, and left a verified backup that could be reopened. Deleting a referenced object caused the backup to fail before schema changes and left no published snapshot. The library rejected newer schema 99 with the original database bytes intact.
 

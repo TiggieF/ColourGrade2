@@ -30,7 +30,7 @@ extension Studio {
         if isBusy || nativeExport != nil || importing != nil { return "Wait for the current task to finish." }
         if id == clip?.id {
             if draft != nil { return "Let go of the slider or press Esc to finish your unsaved change first." }
-            if activeCandidate != nil || pendingStillRegionFit != nil {
+            if isPreviewing || pendingStillRegionFit != nil {
                 return "Keep or discard the version you're previewing first."
             }
         }

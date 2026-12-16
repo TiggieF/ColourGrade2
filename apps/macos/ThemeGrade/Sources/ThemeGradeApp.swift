@@ -164,6 +164,7 @@ struct Workspace: View {
         .disclosureGroupStyle(DeskDisclosureStyle())
         .draftRecovery(studio: studio, video: video)
         .photoBatches(studio: studio)
+        .styles(studio: studio)
         .sheet(isPresented: $ui.showsCameraDevelopment) {
             CameraDevelopmentSheet(studio: studio, video: video)
         }

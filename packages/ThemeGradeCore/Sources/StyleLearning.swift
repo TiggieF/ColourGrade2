@@ -24,6 +24,11 @@ public enum StyleLearning {
         let (first, second) = try halves(StylePixels(rgba, width: width, height: height), layout, margin: 0.01)
         guard let a = try StyleAdapter.measure(first.rgba, width: first.width, height: first.height),
               let b = try StyleAdapter.measure(second.rgba, width: second.width, height: second.height) else { return true }
+        return looksLessGraded(a, than: b)
+    }
+
+    /// The same suggestion for two separate pictures.
+    public static func looksLessGraded(_ a: StyleAdapter.Measurement, than b: StyleAdapter.Measurement) -> Bool {
         // Colourfulness counts more than range: most looks add both.
         func strength(_ m: StyleAdapter.Measurement) -> Double { m.values[11] * 2 + m.values[10] + (m.values[8] - m.values[9]) * 0.5 }
         return strength(a) <= strength(b)
