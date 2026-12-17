@@ -47,6 +47,8 @@ Colour profiles, Log, RAW and HDR stay on the existing [lighting and camera road
 
 States follow the project convention: not started → implementing → validating → complete.
 
+**Next.** Stages N22 to N27 are proposed in the [improvement plan of 17 December 2026](improvement-plan-2026-12-17.md). None has started.
+
 **Current state, 14 December 2026.**
 
 * **N1: complete.** N1-T01–T04 pass: no mode names in the public binary, all 20 former flags exit with status 64, development smoke checks pass, and the release build has 0 warnings. Merged into `next-stages`.
