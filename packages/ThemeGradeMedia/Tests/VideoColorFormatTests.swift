@@ -313,7 +313,8 @@ struct VideoColorRecognitionTests {
     }
 
     /// N28-T07, on real 4K files. Run it in a release build, with THEMEGRADE_UHD_CLIPS naming a folder of HLG clips.
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["THEMEGRADE_UHD_CLIPS"] != nil))
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["THEMEGRADE_UHD_CLIPS"] != nil,
+                   "Speed test. Set THEMEGRADE_UHD_CLIPS to a folder of 4K clips."))
     func restoringColoursAtFourKTakesLittleTime() async throws {
         let folder = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["THEMEGRADE_UHD_CLIPS"]))
         for clip in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) where clip.pathExtension == "mov" {

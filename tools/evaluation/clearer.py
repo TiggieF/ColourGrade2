@@ -149,7 +149,9 @@ def summary(rows, photos):
     for method in ("sharpness", "both", "ordinary"):
         gain = of(soft, method, "gain")
         result[method] = {
-            "closer_by_db": gain.mean(), "share_closer": np.mean(gain > 0), "share_not_further": np.mean(gain > -0.05), "lowest_twentieth": np.quantile(gain, 0.05),
+            "closer_by_db": gain.mean(), "share_closer": np.mean(gain > 0),
+            "share_closer_95": scenes.range_95(soft, lambda row: row["photo"], lambda kept: np.mean(of(kept, method, "gain") > 0)),
+            "share_not_further": np.mean(gain > -0.05), "lowest_twentieth": np.quantile(gain, 0.05),
             "outlines_on_blurred": of(soft, method, "outlines").mean(), "outlines_on_sharp": of(sharp, method, "outlines").mean(),
             "change_on_sharp": [np.median(of(sharp, method, "change")), np.quantile(of(sharp, method, "change"), 0.95)],
             "grain": [np.median(of(noisy, method, "grain")), np.quantile(of(noisy, method, "grain"), 0.95)],

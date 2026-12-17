@@ -13,7 +13,8 @@ struct SubjectLightingTests {
     private static let environment = ProcessInfo.processInfo.environment
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["THEMEGRADE_TEST_TRACKING_RESOURCES"] != nil &&
-                   ProcessInfo.processInfo.environment["THEMEGRADE_TEST_LIGHTING_MOV"] != nil), arguments: [false, true])
+                   ProcessInfo.processInfo.environment["THEMEGRADE_TEST_LIGHTING_MOV"] != nil,
+                   "Needs the worker resources and a prepared lighting clip."), arguments: [false, true])
     func reviewedTrackCorrectsTheCardAndLeavesItsSurroundingsAlone(withLook: Bool) async throws {
         let resources = try #require(Self.environment["THEMEGRADE_TEST_TRACKING_RESOURCES"])
         let fixture = try #require(Self.environment["THEMEGRADE_TEST_LIGHTING_MOV"])

@@ -361,7 +361,8 @@ import ThemeGradePersistence
 /// N18-T06. Set THEMEGRADE_TEST_AREA_PHOTO to a photo with sky to time areas on this Mac.
 @MainActor
 @Suite(.serialized) struct PhotoAreaTimingTests {
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["THEMEGRADE_TEST_AREA_PHOTO"] != nil))
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["THEMEGRADE_TEST_AREA_PHOTO"] != nil,
+                   "Speed test. Set THEMEGRADE_TEST_AREA_PHOTO to a large photo."))
     func areasAreQuickOnAFullSizePhoto() async throws {
         let path = try #require(ProcessInfo.processInfo.environment["THEMEGRADE_TEST_AREA_PHOTO"])
         _ = try await NativeCapabilities.current()

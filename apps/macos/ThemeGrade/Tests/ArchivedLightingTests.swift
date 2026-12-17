@@ -10,7 +10,8 @@ import ThemeGradePersistence
 /// the two controlled ProRes sources and the packaged app to fit the reference at sample 0.
 @MainActor
 struct ArchivedLightingTests {
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["THEMEGRADE_TEST_LIGHTING_MOTION"] != nil))
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["THEMEGRADE_TEST_LIGHTING_MOTION"] != nil,
+                   "Needs an archived lighting clip."))
     func restoreReferenceGradeAdaptAndExportArchivedMotion() async throws {
         let location = try #require(ProcessInfo.processInfo.environment["THEMEGRADE_TEST_LIGHTING_MOTION"])
         let trial = URL(filePath: location)

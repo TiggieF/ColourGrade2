@@ -205,7 +205,8 @@ struct StillLookCalibrationTests {
 /// N15-T01 on a real photo, in a release build. Set THEMEGRADE_TEST_AREA_PHOTO to run it.
 @MainActor
 struct LookCalibrationTimingTests {
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["THEMEGRADE_TEST_AREA_PHOTO"] != nil))
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["THEMEGRADE_TEST_AREA_PHOTO"] != nil,
+                   "Speed test. Set THEMEGRADE_TEST_AREA_PHOTO to a large photo."))
     func planningAroundTwoAreasIsQuick() async throws {
         _ = try await NativeCapabilities.current()
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)

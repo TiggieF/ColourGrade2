@@ -23,7 +23,7 @@ struct FormatClipTests {
         return try #require(try reader.frame()).rgba
     }
 
-    @Test(.enabled(if: folder != nil))
+    @Test(.enabled(if: folder != nil, "Needs the clips that tools/make-format-clips.sh makes."))
     func everyCommonKindOfClipOpensAndExportsTheSameColours() async throws {
         _ = try await NativeCapabilities.current()
         let clips = try FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: try #require(Self.folder)), includingPropertiesForKeys: nil)

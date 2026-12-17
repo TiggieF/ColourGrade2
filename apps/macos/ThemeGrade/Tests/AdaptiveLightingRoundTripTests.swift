@@ -87,12 +87,14 @@ extension AdaptiveLightingTests {
     }
 
     // Optional, generated 24 fps 20 s Rec.709 charts with a stable central 0.18 card and PCM audio.
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["THEMEGRADE_TEST_LIGHTING_MOV"] != nil))
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["THEMEGRADE_TEST_LIGHTING_MOV"] != nil,
+                   "Needs a prepared lighting clip."))
     @MainActor func exposureNativeRoundTrip() async throws {
         try await roundTrip("THEMEGRADE_TEST_LIGHTING_MOV", balance: false)
     }
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["THEMEGRADE_TEST_LIGHTING_WB_MOV"] != nil))
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["THEMEGRADE_TEST_LIGHTING_WB_MOV"] != nil,
+                   "Needs a prepared lighting clip."))
     @MainActor func exposureAndWhiteBalanceNativeRoundTrip() async throws {
         try await roundTrip("THEMEGRADE_TEST_LIGHTING_WB_MOV", balance: true)
     }

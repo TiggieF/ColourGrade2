@@ -122,7 +122,8 @@ struct CameraRecoveryTests {
         try recipient.verifyIntegrity()
     }
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["THEMEGRADE_TEST_RICOH_DNG"] != nil))
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["THEMEGRADE_TEST_RICOH_DNG"] != nil,
+                   "Needs a Ricoh camera file that can't be shared here."))
     func realRicohUseExtendedRangeBeforeWritingPNG16() async throws {
         let path = try #require(ProcessInfo.processInfo.environment["THEMEGRADE_TEST_RICOH_DNG"])
         let root = rootURL

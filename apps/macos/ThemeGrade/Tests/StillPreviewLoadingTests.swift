@@ -189,7 +189,8 @@ struct StillPreviewLoadingTests {
         #expect(studio.error == nil && studio.primaryReference != nil && studio.clips.isEmpty)
     }
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["THEMEGRADE_TEST_LARGE_STILL"] == "1"))
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["THEMEGRADE_TEST_LARGE_STILL"] == "1",
+                   "Speed test. Set THEMEGRADE_TEST_LARGE_STILL to 1."))
     func measureImportAndWarmRedraws() async throws {
         _ = try await NativeCapabilities.current()
         let folder = try temporaryFolder()

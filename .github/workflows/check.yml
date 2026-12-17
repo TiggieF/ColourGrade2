@@ -1,0 +1,53 @@
+# Builds ThemeGrade on a clean Mac and runs its tests. The same as tools/themegrade check.
+name: Check
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    name: Build and test on a Mac
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      HOMEBREW_NO_AUTO_UPDATE: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Keep downloads between runs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .build/downloads
+          key: downloads-${{ hashFiles('tools/bootstrap', 'tools/package-dependencies.json') }}
+      - name: Install uv and FFmpeg
+        run: brew install --quiet uv ffmpeg
+      - name: Set up
+        run: tools/themegrade bootstrap
+      - name: Check the engine, the analysis and the documents
+        run: tools/themegrade check code
+      - name: Build the app
+        run: tools/themegrade package
+      - name: Import, grade, export and reopen in the built app
+        run: tools/themegrade smoke
+      - name: Run every Swift test
+        # Also after a failed step above, so one run shows everything that is wrong.
+        if: ${{ !cancelled() }}
+        run: tools/themegrade check app
+      - name: Keep the test log
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: swift-test-log
+          path: .build/check/swift-tests.log
+          if-no-files-found: ignore

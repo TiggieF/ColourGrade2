@@ -10,7 +10,8 @@ import ThemeGradeMedia
     private struct Case: Decodable { let id: String; let photo: String; let preview: Bool? }
     private struct Answer: Encodable { let id: String; let blur: Double; let grain: Double; let noise: [Double]; let measure: Double; let apply: Double }
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["THEMEGRADE_EVAL_CLEARER"] != nil))
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["THEMEGRADE_EVAL_CLEARER"] != nil,
+                   "Needs the photos that tools/evaluation/clearer.py prepares."))
     func makeClearer() throws {
         let folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["THEMEGRADE_EVAL_CLEARER"] ?? "")
         let cases = try JSONDecoder().decode([Case].self, from: Data(contentsOf: folder.appending(path: "pairs.json")))

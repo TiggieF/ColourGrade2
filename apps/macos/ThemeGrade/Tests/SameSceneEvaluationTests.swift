@@ -25,7 +25,7 @@ struct SameSceneEvaluationTests {
 
     private static let folder = ProcessInfo.processInfo.environment["THEMEGRADE_EVAL_SAME_SCENE"]
 
-    @Test(.enabled(if: folder != nil)) func decidesOnPreparedPairs() async throws {
+    @Test(.enabled(if: folder != nil, "Needs the photos that tools/evaluation/same_scene.py prepares.")) func decidesOnPreparedPairs() async throws {
         let folder = URL(fileURLWithPath: try #require(Self.folder))
         let pairs = try JSONDecoder().decode([Pair].self, from: Data(contentsOf: folder.appending(path: "pairs.json")))
         let workers = Int(ProcessInfo.processInfo.environment["THEMEGRADE_EVAL_WORKERS"] ?? "") ?? 8

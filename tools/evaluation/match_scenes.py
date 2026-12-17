@@ -279,6 +279,17 @@ def pairs(photos, seed, others, tables=None):
     return result
 
 
+def range_95(rows, photo, statistic):
+    """How sure a number is. Tests of one photo rise and fall together, so whole photos are drawn again, not tests."""
+    groups = {}
+    for row in rows:
+        groups.setdefault(photo(row), []).append(row)
+    names, random = sorted(groups), np.random.default_rng(99)
+    drawn = ([row for name in random.choice(names, len(names)) for row in groups[name]] for _ in range(2000))
+    return {"photos": len(names), "tests": len(rows), "value": round(float(statistic(rows)), 4),
+            "interval_95": [round(float(edge), 4) for edge in np.quantile([statistic(kept) for kept in drawn], [0.025, 0.975])]}
+
+
 def summarise(rows):
     report = {}
     methods = ["no_edit"] + [name + half for name in METHODS for half in ("", "_half")]
@@ -288,18 +299,11 @@ def summarise(rows):
             method: {"mean": round(float(np.mean([row[method] for row in chosen])), 3),
                      "median": round(float(np.median([row[method] for row in chosen])), 3)} for method in methods}
     other = [row for row in rows if row["case"] == "other"]
-    photos = sorted({row["target"] for row in other})
-    random = np.random.default_rng(99)
+    target = lambda row: row["target"]  # noqa: E731
     for rival in ("no_edit", "v1", "v2"):
-        def gain(names):
-            kept = [row for name in names for row in by_photo[name]]
-            return 1 - sum(row["v3"] for row in kept) / sum(row[rival] for row in kept)
-
-        by_photo = {name: [row for row in other if row["target"] == name] for name in photos}
-        spread = [gain(random.choice(photos, len(photos))) for _ in range(2000)]
-        report[f"gain_over_{rival}"] = {"mean": round(gain(photos), 4),
-                                        "interval_95": [round(float(edge), 4) for edge in np.quantile(spread, [0.025, 0.975])]}
-    report["better_than_no_edit"] = round(float(np.mean([row["v3"] < row["no_edit"] for row in other])), 4)
+        report[f"gain_over_{rival}"] = range_95(
+            other, target, lambda kept: 1 - sum(row["v3"] for row in kept) / sum(row[rival] for row in kept))
+    report["better_than_no_edit"] = range_95(other, target, lambda kept: np.mean([row["v3"] < row["no_edit"] for row in kept]))
     report["v3_seconds_95"] = round(float(np.quantile([row["v3_seconds"] for row in rows], 0.95)), 3)
     report["answers"] = sha256("".join(row["answer"] for row in rows).encode()).hexdigest()
     return report

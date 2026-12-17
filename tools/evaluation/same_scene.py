@@ -233,9 +233,10 @@ def score(cache, report):
 
     chosen = [row for row in same if row["chosen"]]
     result = {
-        "recognised": {"pairs": len(same), "share": round(len(chosen) / len(same), 4)}
+        "recognised": scenes.range_95(same, lambda row: row["photo"], lambda kept: np.mean([row["chosen"] for row in kept]))
         | {saved: round(float(np.mean([row["chosen"] for row in same if row["saved"] == saved])), 4) for saved in SAVED},
         "distance": {name: spread([row[name] for row in chosen]) for name in ("no_edit", "ordinary", "full")},
+        "typical_distance": scenes.range_95(chosen, lambda row: row["photo"], lambda kept: np.median([row["full"] for row in kept])),
         "by_look": {look: {name: spread([row[name] for row in chosen if row["look"] == look])["median"]
                            for name in ("ordinary", "full")} for look in ("sliders", "film")},
         "full_is_closer": round(float(np.mean([row["full"] < row["ordinary"] for row in chosen])), 4),

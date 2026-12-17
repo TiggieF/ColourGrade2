@@ -10,6 +10,46 @@ cmake="$root/.build/venv/bin/cmake"
 configuration="${THEMEGRADE_BUILD_CONFIGURATION:-release}"
 bundle="${THEMEGRADE_APP_BUNDLE:-$root/dist/ThemeGrade.app}"
 
+# The same checks run here and on GitHub (.github/workflows/check.yml).
+check_code() {
+  "$python" tools/check-spec.py
+  "$python" tools/build-schemas.py --check
+  core="$root/.build/cmake-core"
+  "$cmake" -S native/core -B "$core" -DCMAKE_OSX_SYSROOT="$SDKROOT" \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DCMAKE_CXX_COMPILER="$(xcrun --find clang++)"
+  "$cmake" --build "$core" --parallel
+  "$root/.build/venv/bin/ctest" --test-dir "$core" --output-on-failure
+  export PYTHONPATH="$root/services/analysis"
+  "$python" -m unittest discover -s services/analysis/tests
+  THEMEGRADE_EVAL_RENDERER="$core/tg-render" "$python" -m unittest discover -s tools/evaluation -p 'test_*.py'
+  "$python" tools/test-package-provenance.py
+  "$python" tools/test-editor-interchange.py
+}
+
+# Needs the development package, whose analysis helper the tracking tests run.
+check_app() {
+  require_verification_modes
+  resources="$bundle/Contents/XPCServices/AnalysisHost.xpc/Contents/Resources"
+  [[ -d "$resources" ]] || { printf '%s\n' 'Build the app first with tools/themegrade package.' >&2; exit 1; }
+  # macOS lets the packaged Python run only inside the app's sandbox, so the tests start a plain copy of the same files.
+  worker="$root/.build/check/worker"
+  rm -rf "${worker:?}"
+  mkdir -p "$root/.build/check"
+  ditto "$resources" "$worker"
+  codesign --force --sign - "$worker"/Python/bin/python3.*
+  export THEMEGRADE_TEST_TRACKING_RESOURCES="$worker" THEMEGRADE_TEST_RANKER_RESOURCES="$worker"
+  if command -v ffmpeg >/dev/null; then
+    SVT_LOG=1 tools/make-format-clips.sh "$root/.build/check/clips"
+    export THEMEGRADE_FORMAT_CLIPS="$root/.build/check/clips"
+  fi
+  log="$root/.build/check/swift-tests.log"
+  # One at a time: together they need more memory than a small Mac has.
+  status=0
+  xcrun swift test --no-parallel > "$log" 2>&1 || status=$?
+  "$python" tools/test-summary.py "$log"
+  return "$status"
+}
+
 fixtures() {
   "$python" fixtures/generate_fixture_inputs.py --out .build/fixtures
 }
@@ -28,6 +68,19 @@ case "${1:-}" in
     xcrun swift test --filter ContractTests
     "$python" tools/check-spec.py
     "$python" tools/build-schemas.py --check
+    ;;
+  check)
+    case "${2:-all}" in
+      code) check_code ;;
+      app) check_app ;;
+      all)
+        (check_code)
+        tools/themegrade package
+        tools/themegrade smoke
+        check_app
+        ;;
+      *) printf '%s\n' 'Usage: tools/themegrade check [code|app]' >&2; exit 64 ;;
+    esac
     ;;
   fixtures) fixtures ;;
   test-core)
@@ -301,5 +354,5 @@ PY
       "$root/.build/evidence/native-capabilities.json"
     ;;
   check-spec-links) "$python" tools/check-spec.py ;;
-  *) printf '%s\n' 'Usage: tools/themegrade bootstrap|contracts|fixtures|test-core|test-worker|test-native|package|package-public|package-release|verify-package|audit-distribution|verify-stapled-release|verify-migration|smoke|smoke-video|smoke-reference|smoke-portable|smoke-still-regions|benchmark|benchmark-evaluation|benchmark-evaluation-report|benchmark-video|benchmark-video-preview|benchmark-video-spatial|probe-capabilities|check-spec-links' >&2; exit 64 ;;
+  *) printf '%s\n' 'Usage: tools/themegrade bootstrap|check|contracts|fixtures|test-core|test-worker|test-native|package|package-public|package-release|verify-package|audit-distribution|verify-stapled-release|verify-migration|smoke|smoke-video|smoke-reference|smoke-portable|smoke-still-regions|benchmark|benchmark-evaluation|benchmark-evaluation-report|benchmark-video|benchmark-video-preview|benchmark-video-spatial|probe-capabilities|check-spec-links' >&2; exit 64 ;;
 esac
