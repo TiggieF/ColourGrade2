@@ -20,7 +20,7 @@ These are our own tests of the current source, on photos kept back from tuning. 
 
 ## Where it still falls short
 
-- A match from a different scene is careful, so it can look too subtle. One picture can't show whether its warmth came from the light or the edit, so ThemeGrade mostly leaves warmth to you and says so.
+- A match from a different scene is careful, so it can look too subtle. One picture can't show whether its warmth came from the light or the edit, so ThemeGrade mostly leaves warmth to you and says so. We tried 15 references on groups of six photos of other places. Muted looks carried over, and strong gold or teal looks barely did. A style suits those better.
 - A copied look changes colours, not places. If the finished picture has added fog, glow or darker edges, ThemeGrade copies its overall look and says so.
 - The sky finder can mistake bright rock or sea for sky. Check the red tint before you grade.
 - For faded, low-colour looks, it can guess the wrong half as the "before". It tells you when it isn't sure, and one click swaps them.

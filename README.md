@@ -61,6 +61,14 @@ Select your photos, pick a style or a reference, and grade them all at once. Eve
 
 <img src="docs/images/whole-shoot.jpg" width="920" alt="Six photos, each split down the middle with the original on the left and the Golden Hour style on the right">
 
+### Match a group of photos to one reference
+
+The reference doesn't have to show the same place. Select a group of photos, choose **Match each to the reference**, and ThemeGrade matches every photo on its own.
+
+<img src="docs/images/match-a-group.jpg" width="920" alt="A foggy forest as the reference, beside six different photos, each split with the original on the left and a softer, more muted version on the right">
+
+<sub>Real output at full strength: one foggy forest, and six photos of other places. Muted looks like this one carry over best. Strong gold or teal looks come across only faintly, so use a style for those.</sub>
+
 ### Grade one part of the picture
 
 Deepen a pale sky and leave the ground as it is. **Add Area** finds the **sky**, **subject**, **people** or **background** for you. You can also drag a **fading line**, the graduated filter photographers use for skies, or place an **oval**.
