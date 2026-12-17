@@ -33,7 +33,9 @@ struct ThemeGradeApp: App {
                 .onAppear {
                     // Finder's Open With and the Dock icon import through the same path as a drop (N12).
                     appDelegate.opened.attach { [studio, video] urls in studio.openFiles(urls, video: video) }
+                    appDelegate.quitting.unfinishedWork = { [studio, video] in studio.unfinishedWork(video: video) }
                 }
+                .background(WindowReader { [quitting = appDelegate.quitting] window in quitting.watch(window) })
                 .task {
                     do {
                         ui.capabilities = try await NativeCapabilities.current()
@@ -130,7 +132,7 @@ struct Workspace: View {
                 }
                 detail
             }
-            if !showsVideo || studio.isBusy || studio.nativeExport != nil || studio.importing != nil {
+            if !showsVideo || studio.isBusy || studio.nativeExport != nil || studio.isImporting {
                 Divider()
                 statusBar
             }
@@ -187,16 +189,18 @@ struct Workspace: View {
             Button("Cancel", role: .cancel) {}
         }
         .alert("Is this photo sRGB?", isPresented: Binding(
-            get: { studio.profileRequest != nil }, set: { if !$0 { studio.profileRequest = nil } }
+            get: { studio.profileRequest != nil }, set: { _ in }
         )) {
             Button("Treat as sRGB") { studio.confirmSRGB() }
             Button("Always Treat as sRGB") {
                 UserDefaults.standard.set(true, forKey: Preference.assumeSRGB)
                 studio.confirmSRGB()
             }
-            Button("Cancel", role: .cancel) {}
+            Button("Cancel", role: .cancel) { studio.declineProfile() }
         } message: {
-            Text("This photo has no colour profile. Most photos without one are sRGB. You can change “Always” later in Settings.")
+            let count = (studio.profileRequest?.more.count ?? 0) + 1
+            Text((count == 1 ? "This photo has no colour profile. " : "\(count) photos have no colour profile. ")
+                 + "Most photos without one are sRGB. You can change “Always” later in Settings.")
         }
         .confirmationDialog("Finish the theme update?", isPresented: $reviewRemember, titleVisibility: .visible) {
             Button("Finish Update") { studio.resumeRemember() }
@@ -266,12 +270,12 @@ struct Workspace: View {
                         video.stop()
                         ui.showsCameraDevelopment = true
                     }
-                    .disabled(video.operation != nil || studio.importing != nil || studio.isBusy)
+                    .disabled(video.operation != nil || studio.isImporting || studio.isBusy)
                 }
             } label: { Label("Import", systemImage: "plus") }
                 .menuStyle(.borderlessButton).fixedSize().padding(.horizontal, 9).frame(height: 29)
                 .background(Desk.raised, in: RoundedRectangle(cornerRadius: 6))
-                .disabled(video.drawingMask || studio.importing != nil)
+                .disabled(video.drawingMask || studio.isImporting)
                 .help("Import a photo, video or Final Cut timeline")
             Button { studio.history(redo: false) } label: { Image(systemName: "arrow.uturn.backward") }
                 .help("Undo (⌘Z)").accessibilityLabel("Undo").disabled(studio.clip == nil || video.drawingMask || video.activeDraft != nil)
@@ -477,9 +481,9 @@ struct Workspace: View {
 
     private var statusBar: some View {
         HStack(spacing: 9) {
-            if studio.importing != nil {
+            if studio.isImporting {
                 WorkspaceActivityIndicator()
-                Text("Preparing photo…")
+                Text(studio.importRun.map { "Importing photo \($0.current) of \($0.total)…" } ?? "Preparing photo…")
                 Button("Cancel Import") { studio.cancelImport() }
             }
             if studio.nativeExport != nil {
@@ -492,7 +496,7 @@ struct Workspace: View {
                 Text(video.status).lineLimit(1)
                 Button("Cancel Video Job") { video.cancel() }
             }
-            if studio.isBusy || (studio.nativeExport == nil && video.operation == nil && studio.importing == nil) {
+            if studio.isBusy || (studio.nativeExport == nil && video.operation == nil && !studio.isImporting) {
                 if studio.isBusy || studio.linkingExternalOriginal { WorkspaceActivityIndicator() }
                 Text(studio.status.isEmpty ? "Ready" : studio.status).lineLimit(1).help(studio.status)
                 if studio.isBusy { Button("Cancel") { studio.cancelAnalysis() } }

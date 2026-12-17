@@ -693,7 +693,7 @@ def verify_native_capabilities(app, manifest, info):
     target = manifest["target"]
     if (recorded["path"] != CAPABILITY_PATH or build != manifest["build"]
             or any(build[key] != snapshot[key] for key in ("buildID", "commit", "sourceTreeDirty"))
-            or snapshot["schemaVersion"] != "1.0.0" or snapshot["probeVersion"] != "tg-native-media-probe-1"
+            or snapshot["schemaVersion"] != "1.0.0" or snapshot["probeVersion"] != "tg-native-media-probe-2"
             or snapshot["application"] != "ThemeGrade" or snapshot["appVersion"] != info["CFBundleShortVersionString"]
             or snapshot["build"] != info["CFBundleVersion"]
             or snapshot["deploymentTarget"] != f"macOS {target['minimumMacOS']} {target['architecture']}"
@@ -722,9 +722,11 @@ def verify_native_capabilities(app, manifest, info):
 
     codecs = {"png16": "still_png16_srgb", "png8": "png8_still_import", "jpeg": "still_jpeg_srgb",
               "tiff": "tiff_still_import", "prores422": "prores422_video_import",
-              "prores422hq": "master_prores422hq_709", "h264": "review_h264_709", "hevc": "hevc_main_main10"}
+              "prores422hq": "master_prores422hq_709", "h264": "review_h264_709", "hevc": "hevc_main_main10",
+              "prores422proxy": "prores_family_video_import", "prores422lt": "prores_family_video_import",
+              "prores4444": "prores_family_video_import", "prores4444xq": "prores_family_video_import"}
     presets = ["still_png16_srgb", "still_jpeg_srgb", "master_prores422hq_709", "review_h264_709", "lut_cube_global"]
-    unverified = {"hevc_main_main10": "unavailable", "anthropic_messages_v1": "installed_unvalidated",
+    unverified = {"anthropic_messages_v1": "installed_unvalidated",
                   "fcpxml_editor_replacements": "unavailable"}
     probe_ids = set(codecs.values()) | set(presets) | set(unverified) | {"render_cpu", "render_metal"}
     digests = {}

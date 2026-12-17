@@ -64,10 +64,11 @@ extension ProjectCoordinator {
                 throw PersistenceError.invalid("Final Cut picture \(xmlID) lacks verified native media.")
             }
             let coverage = source.frameIndex.coverage
-            let input = try VideoAssetInput(url: url, width: source.orientedWidth, height: source.orientedHeight,
+            var input = try VideoAssetInput(url: url, width: source.orientedWidth, height: source.orientedHeight,
                 sourceStart: RationalTime(coverage.start), sourceEnd: RationalTime(coverage.end),
                 frameIndex: CanonicalJSON.encode(source.frameIndex), codec: source.codec, bitDepth: source.bitDepth,
                 orientation: source.orientation, expectedSourceDigest: source.sha256, expectedByteLength: source.byteLength)
+            input.colorFormat = source.colorFormat.rawValue
             preparedByXMLID[xmlID] = try prepareVideoAsset(input)
         }
 

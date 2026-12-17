@@ -84,6 +84,9 @@ final class Studio {
     var photoBatch: PhotoBatch?
     var profileRequest: StillProfileRequest?
     var importing: Task<Void, Never>?
+    /// Set while several photos are being imported.
+    var importRun: ImportRun?
+    var isImporting: Bool { importing != nil || importRun != nil }
     @ObservationIgnored var importGeneration = UUID()
     let mediaIntake = MediaIntake()
     var facets = Set(ReferenceInput.allFacets.compactMap(ReferenceFacet.init(rawValue:)))
@@ -226,6 +229,15 @@ final class Studio {
         refreshLibrary()
     }
 
+    /// Shows media that was just added, without touching the open photo or its unsaved changes.
+    func refreshMedia() throws {
+        guard let state = coordinator, let projectID = project?.id else { return }
+        project = try state.project(id: projectID)
+        clips = try state.clips(projectID: projectID)
+        mediaLibrary = try Dictionary(uniqueKeysWithValues: Set(clips.map(\.sourceAssetID)).map { ($0, try state.asset(id: $0)) })
+        refreshLibrary()
+    }
+
     private func clearStillPreview() {
         previewTask?.cancel()
         previewTask = nil
@@ -260,6 +272,7 @@ final class Studio {
     }
 
     func selectProject(_ id: UUID) {
+        let stoppedImport = importing != nil && importRun == nil
         cancelImport()
         cancelAnalysis()
         perform {
@@ -276,13 +289,14 @@ final class Studio {
                 throw error
             }
             try restoreReference()
+            if stoppedImport { status = "Import stopped because another project was opened." }
         }
     }
 
     func selectClip(_ id: UUID) {
         cancelAnalysis()
         guard let item = clips.first(where: { $0.id == id }) else { return }
-        if clip?.id != item.id { cancelImport(); relevantOutcomeIDs = nil }
+        if clip?.id != item.id { relevantOutcomeIDs = nil }
         perform { _ in try loadClip(item) }
     }
 
@@ -506,7 +520,8 @@ final class Studio {
 
         func inspectVideo(assetID: UUID, expectedDigest: String) async throws -> VideoSource {
             let url = try coordinator.sourceURL(assetID: assetID)
-            return try await VideoMedia.inspect(url, expectedManagedDigest: expectedDigest)
+            let saved = try coordinator.asset(id: assetID).savedColorFormat()
+            return try await VideoMedia.inspect(url, expectedManagedDigest: expectedDigest).reading(as: saved)
         }
 
         func freezeLocalGrade(gradeID: UUID, sourceRange: RationalRange) throws -> FrozenLocalGrade {

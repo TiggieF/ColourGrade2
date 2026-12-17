@@ -107,7 +107,7 @@ final class StyleLesson: Identifiable {
         // Pictures saved from the web often have no profile. They are only studied here, never imported,
         // so they are read as sRGB like a browser does, and the sheet says so.
         func image(_ assuming: Bool) throws -> StillImage {
-            if let converted = try StillMedia.phoneRendition(data, declareSRGB: assuming) { return converted.photo }
+            if let converted = try StillMedia.phoneRendition(data, declareSRGB: assuming, fileExtension: url.pathExtension) { return converted.photo }
             return try StillMedia.open(data, declareSRGB: assuming)
         }
         do { return (StylePicture(try image(false), maxEdge: 1600), false) } catch StillMediaError.needsProfile {

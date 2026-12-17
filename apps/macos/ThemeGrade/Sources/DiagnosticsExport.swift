@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 struct DiagnosticsReport: Encodable {
     private static let probeIDs = Set(StillExportPreset.allCases.map(\.rawValue) + VideoEncodePreset.allCases.map(\.rawValue))
         .union(["png8_still_import", "tiff_still_import", "lut_cube_global", "render_cpu", "render_metal",
-                "prores422_video_import", "hevc_main_main10", "anthropic_messages_v1", "fcpxml_editor_replacements"])
+                "prores422_video_import", "prores_family_video_import", "hevc_main_main10", "anthropic_messages_v1", "fcpxml_editor_replacements"])
 
     let schemaVersion = "1.0.0"
     let appVersion: String

@@ -157,7 +157,7 @@ struct LookCalibration: Identifiable, Sendable {
         guard let state = studio.coordinator, studio.project == project, studio.clip == clip,
               studio.recipe == base, studio.primaryReference == selection, studio.draft == nil,
               studio.reference?.sourceDigest == target.sourceDigest,
-              studio.asset?.sha256 == sample.sourceDigest, studio.importing == nil, !studio.isBusy,
+              studio.asset?.sha256 == sample.sourceDigest, !studio.isImporting, !studio.isBusy,
               try state.project(id: project.id).revision == project.revision,
               try state.clip(id: clip.id).workingGradeID == clip.workingGradeID else { throw Self.stale }
         if let movie {

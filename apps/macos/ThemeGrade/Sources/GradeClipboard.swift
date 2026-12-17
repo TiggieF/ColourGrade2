@@ -27,7 +27,7 @@ extension Studio {
         guard copiedGrade != nil else { return "Copy a photo's grade first (⇧⌘C)." }
         guard let id = clipID ?? clip?.id, let target = clips.first(where: { $0.id == id }) else { return "Open a photo first." }
         if mediaLibrary[target.sourceAssetID]?.mediaKind != .still { return "Paste Grade works with photos." }
-        if isBusy || nativeExport != nil || importing != nil { return "Wait for the current task to finish." }
+        if isBusy || nativeExport != nil || isImporting { return "Wait for the current task to finish." }
         if id == clip?.id {
             if draft != nil { return "Let go of the slider or press Esc to finish your unsaved change first." }
             if isPreviewing || pendingStillRegionFit != nil {

@@ -175,10 +175,10 @@ public enum StillMedia {
         )
     }
 
-    /// Still file types ThemeGrade can import. PNG, JPEG and LZW or uncompressed TIFF that are
+    /// Still file types ThemeGrade can import, camera RAW included. PNG, JPEG and LZW or uncompressed TIFF that are
     /// already sRGB keep their normal route; the others are converted to a verified sRGB PNG16.
     public static let importTypes: [UTType] = {
-        var types: [UTType] = [.png, .jpeg, .tiff, .heic, .heif, .webP, .bmp, .gif]
+        var types: [UTType] = [.png, .jpeg, .tiff, .heic, .heif, .webP, .bmp, .gif, .rawImage]
         for identifier in ["public.avif", "public.jpeg-2000", "com.adobe.photoshop-image"] {
             if let type = UTType(identifier) { types.append(type) }
         }
@@ -219,15 +219,14 @@ public enum StillMedia {
 
     /// Convert a photo that is not plain sRGB into the SDR sRGB grading space: HDR and gain-map photos,
     /// other colour profiles (Display P3, Adobe RGB, ProPhoto RGB, Rec. 2020, greyscale, CMYK and
-    /// custom ICC profiles) and containers such as HEIC, AVIF and WebP.
+    /// custom ICC profiles), containers such as HEIC, AVIF and WebP, and camera RAW.
     /// Returns nil for an sRGB or untagged PNG, JPEG or TIFF, which keep their normal route.
     /// The caller stores the resulting PNG16, so replay never repeats ImageIO's conversion.
-    package static func phoneRendition(_ bytes: Data, declareSRGB: Bool = false) throws -> (photo: StillImage, input: String, treatment: String)? {
+    package static func phoneRendition(_ bytes: Data, declareSRGB: Bool = false,
+                                       fileExtension: String? = nil) throws -> (photo: StillImage, input: String, treatment: String)? {
         guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
               let identifier = CGImageSourceGetType(source) as String? else { return nil }
-        if let type = UTType(identifier), type.conforms(to: .rawImage) {
-            throw StillMediaError.unsupported("Camera RAW files need Develop Camera Media. Turn on experimental tools in Settings to use it.")
-        }
+        if let type = rawType(identifier, fileExtension: fileExtension) { return try rawRendition(bytes, type: type) }
         guard let container = containerName(identifier),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any] else { return nil }
 

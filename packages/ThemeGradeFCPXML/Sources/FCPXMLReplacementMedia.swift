@@ -35,7 +35,7 @@ enum FCPXMLReplacementMedia {
             let expectedAudio = clip.attributes["srcEnable"] == "video" ? nil : originalAsset.audioChannels
             if let expectedAudio {
                 guard let audio = artifact.audio, audio.channels == expectedAudio, audio.sampleRate == originalAsset.audioRate,
-                      originalPicture.audio?.supported == true, originalPicture.audio?.channels == audio.channels,
+                      originalPicture.audio?.supported == true, originalPicture.audio?.mixed == false, originalPicture.audio?.channels == audio.channels,
                       originalPicture.audio?.sampleRate == audio.sampleRate,
                       let native = source.audio, native.supported, native.channels == audio.channels,
                       native.sampleRate == audio.sampleRate else {

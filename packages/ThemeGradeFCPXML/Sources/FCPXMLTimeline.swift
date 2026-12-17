@@ -249,7 +249,7 @@ public enum FCPXMLTimelineMapper {
         if item.enabled, item.attributes["srcEnable"] != "video" {
             let audio = verified.evidence.audio
             guard audio?.channels == asset.audioChannels, audio?.sampleRate == asset.audioRate,
-                  audio?.supported ?? true else {
+                  audio.map({ $0.supported && !$0.mixed }) ?? true else {
                 throw failure(.mediaMismatch, "The native linked audio does not match the declared mono or stereo programme.", at: item)
             }
         }

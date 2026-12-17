@@ -78,10 +78,14 @@ extension ProjectCoordinator {
             } else {
                 range = nil
             }
+            let recognised = manifest["color_format"]?.stringValue ?? AssetRecord.ordinaryColorFormat
+            let chosen = mediaKind == .video ? try chosenVideoColorFormat(assetID: id) : nil
             return try AssetRecord(id: id, sha256: row.text("source_sha256"), byteLength: row.int("byte_length"),
                                    probeDigest: digest, name: filename, profile: profile, width: Int(width),
                                    height: Int(height), orientation: Int(orientation), mediaKind: mediaKind,
-                                   frameIndexDigest: index, sourceRange: range)
+                                   frameIndexDigest: index, sourceRange: range,
+                                   colorFormat: chosen ?? recognised, recognisedColorFormat: recognised,
+                                   hasChosenColorFormat: chosen != nil)
         }
     }
 

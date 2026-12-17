@@ -12,6 +12,8 @@ extension CameraDevelopment {
             throw ContractError.unsupported("This movie's audio cannot be preserved.")
         }
         let geometry = try VideoOutputGeometry(sourceWidth: source.orientedWidth, sourceHeight: source.orientedHeight, review: false)
+        // A camera's own LUT starts from the colours as filmed, so they must not be restored first.
+        let filmed = lut == nil ? source : source.reading(as: .rec709)
         let rate = VideoStudio.exactEncoderRate(source)
         let options = VideoEncodeOptions(width: geometry.width, height: geometry.height, range: source.frameIndex.coverage,
             preset: .masterProRes422HQ, preserveAudio: source.audio != nil,
@@ -25,7 +27,7 @@ extension CameraDevelopment {
                   point.time == sample.presentationTimeStamp else {
                 throw ContractError.invalid("The camera decoder changed range, format, dimensions or timing.")
             }
-            var pixels = try VideoMedia.decode(buffer, orientation: source.orientation)
+            var pixels = try VideoMedia.decode(buffer, source: filmed)
             try recovery.apply(to: &pixels, domain: lut == nil ? .rec709 : .logCodes)
             if let lut { pixels = try lut.convert(pixels, forVideo: true) }
             return try VideoOutputPixels.pack(pixels, sourceWidth: geometry.width, sourceHeight: geometry.height,

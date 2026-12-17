@@ -87,6 +87,7 @@ struct VideoReferenceCapture: Sendable {
             frameIndex: CanonicalJSON.encode(source.frameIndex), codec: source.codec, bitDepth: source.bitDepth,
             orientation: source.orientation, expectedSourceDigest: source.sha256, expectedByteLength: source.byteLength)
         input.development = development
+        input.colorFormat = source.colorFormat.rawValue
         var ordered = frames
         let primaryFrame = ordered.remove(at: choice)
         ordered.insert(primaryFrame, at: 0)

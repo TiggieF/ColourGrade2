@@ -46,7 +46,9 @@ struct CapabilityManifest: Codable, Sendable {
         ("png16", StillExportPreset.png.rawValue), ("png8", "png8_still_import"),
         ("jpeg", StillExportPreset.jpeg.rawValue), ("tiff", "tiff_still_import"),
         ("prores422", "prores422_video_import"), ("prores422hq", VideoEncodePreset.masterProRes422HQ.rawValue),
-        ("h264", VideoEncodePreset.reviewH264.rawValue), ("hevc", "hevc_main_main10")
+        ("h264", VideoEncodePreset.reviewH264.rawValue), ("hevc", "hevc_main_main10"),
+        ("prores422proxy", "prores_family_video_import"), ("prores422lt", "prores_family_video_import"),
+        ("prores4444", "prores_family_video_import"), ("prores4444xq", "prores_family_video_import")
     ]
 
     let schemaVersion: String
@@ -121,7 +123,7 @@ enum NativeCapabilities {
         }
     }
 
-    private static let probeVersion = "tg-native-media-probe-1"
+    private static let probeVersion = "tg-native-media-probe-2"
     private static let registry = CapabilityCache()
     private static let liveRecord = OSAllocatedUnfairLock<CapabilityManifest?>(initialState: nil)
 
@@ -325,7 +327,12 @@ enum NativeCapabilities {
                 results.append(.disabled(preset.rawValue, error.localizedDescription))
             }
         }
-        results.append(.disabled("hevc_main_main10", "No local tagged HEVC decoder conformance fixture passed."))
+        results.append(try await importProbe("hevc_main_main10", seeds: [("hevc", .hevc, 8), ("hevc", .hevc, 10)],
+                                             maximumMeanError: 0.015, maximumError: 0.06, directory: directory))
+        results.append(try await importProbe("prores_family_video_import",
+            seeds: [("prores422proxy", .proRes422Proxy, 10), ("prores422lt", .proRes422LT, 10),
+                    ("prores4444", .proRes4444, 12), ("prores4444xq", AVVideoCodecType(rawValue: "ap4x"), 12)],
+            maximumMeanError: 0.004, maximumError: 0.03, directory: directory))
         results.append(.disabled("anthropic_messages_v1", "A user-configured model must pass its own capability check.",
                                  status: .installedUnvalidated))
         results.append(.disabled("fcpxml_editor_replacements", "A Final Cut host capability has not been certified."))
@@ -351,7 +358,7 @@ enum NativeCapabilities {
             optionalModels: [], hostProfiles: [],
             resourceLimits: ["maximumStillPixels": 100_000_000, "maximumStillEdge": 32_768,
                              "maximumVideoLongEdge": 4096, "maximumVideoShortEdge": 2160,
-                             "maximumVideoFPS": 60, "maximumVideoSeconds": 1800,
+                             "maximumVideoFPS": VideoMedia.maximumFrameRate, "maximumVideoSeconds": 1800,
                              "maximumPreviewLongEdge": 1280],
             testReportDigests: tests, probes: results
         )
@@ -548,6 +555,34 @@ enum NativeCapabilities {
 }
 
 private extension NativeCapabilities {
+    /// Writes each kind of clip with this Mac's own encoder, then reads it back the way an import does.
+    static func importProbe(_ id: String, seeds: [(codec: String, type: AVVideoCodecType, depth: Int)],
+                            maximumMeanError: Double, maximumError: Double, directory: URL) async throws -> CapabilityProbe {
+        do {
+            var evidence: [String: String] = [:]
+            var last: VideoSource?
+            for seed in seeds {
+                let name = "\(seed.codec)-\(seed.depth)"
+                let url = directory.appendingPathComponent("import-\(name).mov")
+                try createSeed(url, codec: seed.type, depth: seed.depth)
+                let source = try await VideoMedia.inspect(url)
+                guard source.codec == seed.codec, source.bitDepth == seed.depth, source.colorFormat == .rec709 else {
+                    throw ContractError.invalid("The \(name) test clip reopened as \(source.codec), \(source.bitDepth)-bit.")
+                }
+                let picture = try await checkVideo(source, maximumMeanError: maximumMeanError, maximumError: maximumError)
+                let audio = try await checkAudio(url, allowedOffset: 1)
+                for (key, value) in picture.merging(audio, uniquingKeysWith: { _, value in value }) { evidence["\(name)_\(key)"] = value }
+                last = source
+            }
+            guard let last else { throw ContractError.invalid("There is nothing to test.") }
+            return videoRecord(id: id, source: last, output: nil, metrics: evidence)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            return .disabled(id, error.localizedDescription)
+        }
+    }
+
     static func video(_ preset: VideoEncodePreset, seed: URL, directory: URL) async throws -> CapabilityProbe {
         let source = try await VideoMedia.inspect(seed)
         let destination = directory.appendingPathComponent("capability." + preset.fileExtension)
@@ -585,6 +620,8 @@ private extension NativeCapabilities {
         let nativeCodec: CMVideoCodecType = switch source.codec {
         case "prores422": kCMVideoCodecType_AppleProRes422
         case "prores422hq": kCMVideoCodecType_AppleProRes422HQ
+        case "prores4444xq": kCMVideoCodecType_AppleProRes4444XQ
+        case "hevc": kCMVideoCodecType_HEVC
         default: kCMVideoCodecType_H264
         }
         var evidence = metrics
@@ -679,9 +716,17 @@ private extension NativeCapabilities {
                 "impulse_sample": String(position), "impulse_offset_samples": String(position - impulse)]
     }
 
-    static func createSeed(_ url: URL, codec: AVVideoCodecType) throws {
+    static func createSeed(_ url: URL, codec: AVVideoCodecType, depth: Int = 10) throws {
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         writer.movieTimeScale = sampleRate
+        var compression: [String: Any] = [:]
+        if codec == .h264 || codec == .hevc {
+            compression = [AVVideoAllowFrameReorderingKey: false, AVVideoExpectedSourceFrameRateKey: rate]
+        }
+        if codec == .hevc {
+            compression[AVVideoProfileLevelKey] = depth == 10 ? kVTProfileLevel_HEVC_Main10_AutoLevel : kVTProfileLevel_HEVC_Main_AutoLevel
+            compression[AVVideoAverageBitRateKey] = 4_000_000
+        }
         let settings: [String: Any] = [
             AVVideoCodecKey: codec, AVVideoWidthKey: width, AVVideoHeightKey: height,
             AVVideoColorPropertiesKey: [
@@ -689,9 +734,7 @@ private extension NativeCapabilities {
                 AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
                 AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2
             ]
-        ].merging(codec == .h264 ? [AVVideoCompressionPropertiesKey: [
-            AVVideoAllowFrameReorderingKey: false, AVVideoExpectedSourceFrameRateKey: rate
-        ]] : [:]) { first, _ in first }
+        ].merging(compression.isEmpty ? [:] : [AVVideoCompressionPropertiesKey: compression]) { first, _ in first }
         let picture = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         picture.mediaTimeScale = rate
         let sound = AVAssetWriterInput(mediaType: .audio, outputSettings: [
@@ -708,7 +751,7 @@ private extension NativeCapabilities {
         defer { if writer.status == .writing { writer.cancelWriting() } }
         writer.startSession(atSourceTime: .zero)
         let geometry = try VideoOutputGeometry(sourceWidth: width, sourceHeight: height, review: false)
-        let format = codec == .proRes422 ? kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange
+        let format = codec != .h264 && depth >= 10 ? kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange
                                         : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         let impulseBuffer = try makeImpulse()
         let deadline = DispatchTime.now() + .seconds(10)

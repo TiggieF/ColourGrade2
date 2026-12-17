@@ -53,17 +53,116 @@ final class OpenedFiles {
 @MainActor
 final class ThemeGradeAppDelegate: NSObject, NSApplicationDelegate {
     let opened = OpenedFiles()
+    let quitting = QuitGuard()
 
     func application(_ application: NSApplication, open urls: [URL]) {
         opened.receive(urls)
     }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        quitting.allowsQuitting() ? .terminateNow : .terminateCancel
+    }
+}
+
+/// Asks before quitting, or closing the window, stops work that would have to be started again (N22).
+@MainActor
+final class QuitGuard: NSObject, NSWindowDelegate {
+    /// Says what is still running, such as “a video is being exported”.
+    var unfinishedWork: @MainActor () -> String? = { nil }
+    var ask: @MainActor (String) -> Bool = QuitGuard.askInAlert
+    /// Closing the window also quits the app, so one question covers both.
+    private var confirmed = false
+    private weak var windowDelegate: (any NSWindowDelegate)?
+
+    func allowsQuitting() -> Bool {
+        defer { confirmed = false }
+        guard !confirmed, let work = unfinishedWork() else { return true }
+        return ask(work)
+    }
+
+    private static func askInAlert(_ work: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Quit ThemeGrade now?"
+        alert.informativeText = "Right now, \(work). Quitting stops it, and you would have to start it again. Everything already saved is safe."
+        alert.addButton(withTitle: "Keep Working")
+        alert.addButton(withTitle: "Quit Anyway").hasDestructiveAction = true
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    /// Watches the main window's close button. SwiftUI's own window delegate keeps getting everything else.
+    func watch(_ window: NSWindow) {
+        confirmed = false
+        guard window.delegate !== self else { return }
+        windowDelegate = window.delegate
+        window.delegate = self
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard allowsQuitting() else { return false }
+        guard windowDelegate?.windowShouldClose?(sender) ?? true else { return false }
+        confirmed = true
+        return true
+    }
+
+    nonisolated override func responds(to selector: Selector!) -> Bool {
+        super.responds(to: selector) || MainActor.assumeIsolated { windowDelegate?.responds(to: selector) ?? false }
+    }
+
+    nonisolated override func forwardingTarget(for selector: Selector!) -> Any? {
+        MainActor.assumeIsolated { ForwardedDelegate(value: windowDelegate) }.value
+    }
+
+    private struct ForwardedDelegate: @unchecked Sendable { let value: (any NSWindowDelegate)? }
+}
+
+/// Hands the window a view is in to its caller.
+struct WindowReader: NSViewRepresentable {
+    let found: @MainActor (NSWindow) -> Void
+
+    final class Probe: NSView {
+        var found: (@MainActor (NSWindow) -> Void)?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window, let found else { return }
+            // SwiftUI sets its own delegate around this time, so wait until it has.
+            DispatchQueue.main.async { found(window) }
+        }
+    }
+
+    func makeNSView(context: Context) -> Probe {
+        let view = Probe()
+        view.found = found
+        return view
+    }
+
+    func updateNSView(_ view: Probe, context: Context) {}
 }
 
 extension Studio {
+    /// What would be lost by quitting now. Opening a saved photo or clip doesn't count.
+    func unfinishedWork(video: VideoStudio) -> String? {
+        if video.operationJob?.method == "export" { return "a video is being exported" }
+        if nativeExport != nil { return "a photo is being exported" }
+        if let photoBatch, photoBatch.isRunning {
+            if case .export = photoBatch.kind { return "several photos are being exported" }
+            return "several photos are being graded"
+        }
+        if let importRun { return "photo \(importRun.current) of \(importRun.total) is being imported" }
+        if importing != nil { return "a photo is being imported" }
+        if video.operation != nil {
+            switch video.operationStake {
+            case .nothing: return nil
+            case .importing: return "a video is being imported"
+            case .work: return "a video task is running"
+            }
+        }
+        return nil
+    }
+
     /// Why dropped or opened files can't be imported right now.
     func fileDropBlocker(video: VideoStudio) -> String? {
         if coordinator == nil { return "The library isn't open, so nothing can be imported." }
-        if importing != nil || isBusy || nativeExport != nil || linkingExternalOriginal
+        if isImporting || isBusy || nativeExport != nil || linkingExternalOriginal
             || video.operation != nil || video.drawingMask {
             return "Wait for the current task to finish, then drop the files again."
         }

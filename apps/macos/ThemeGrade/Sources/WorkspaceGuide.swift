@@ -244,7 +244,8 @@ struct WorkspaceMediaCapabilities: View {
     ]
     private let videos = [
         (codec: "h264", title: "H.264"), (codec: "prores422", title: "ProRes 422"),
-        (codec: "prores422hq", title: "ProRes 422 HQ"), (codec: "hevc", title: "HEVC Main / Main10")
+        (codec: "prores422hq", title: "ProRes 422 HQ"), (codec: "hevc", title: "HEVC (8 and 10-bit)"),
+        (codec: "prores422lt", title: "ProRes 422 LT and Proxy"), (codec: "prores4444", title: "ProRes 4444 and XQ")
     ]
 
     var body: some View {
@@ -254,8 +255,8 @@ struct WorkspaceMediaCapabilities: View {
                 row("Still import · SDR sRGB", value: supported(stills, by: manifest))
                 Text("sRGB PNG, JPEG and TIFF (uncompressed or LZW) are read directly. HEIC, HEIF, AVIF, WebP, GIF, BMP, JPEG 2000 and Photoshop files, and photos in Display P3, Adobe RGB, ProPhoto RGB, Rec. 2020, greyscale, CMYK or other profiles, are converted to a verified 16-bit sRGB copy. A photo without a profile needs an sRGB choice.")
                     .font(.caption)
-                row("Video import · SDR Rec.709", value: supported(videos, by: manifest))
-                Text("Use progressive MOV or MP4 with mono or stereo AAC or PCM at 44.1 or 48 kHz. HDR video import is unavailable.")
+                row("Video import", value: supported(videos, by: manifest))
+                Text("MOV, MP4 and M4V. HLG, HDR10, Display P3, BT.2020 and camera log are restored to ordinary Rec.709 colours as the video is read; exports are SDR. Interlaced video isn’t supported. Surround sound and unusual rates are mixed to 48 kHz stereo on export.")
                     .font(.caption)
                 row("Camera development", value: "Experimental · SDR output")
                 Text("Try an explicitly identified Log file with a technical cube, a compatible mosaiced DNG or a silent, numbered CinemaDNG sequence at fixed frame rate. Camera colour accuracy needs independent checks.")

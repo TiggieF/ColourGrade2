@@ -2,10 +2,12 @@ import AVFoundation
 import CoreGraphics
 import Foundation
 import Observation
+import ThemeGradeMedia
 import ThemeGradePersistence
 
 /// Small pictures of the photos and videos in the media list, so they can be told apart when selecting several.
-/// Each is read once from the library's checked source and kept by content, which never changes.
+/// Each is read once from the library's checked source and kept by content, which never changes, and by a video's
+/// colour format, which can.
 /// A video's picture is its first frame (N13).
 @MainActor @Observable
 final class MediaThumbnails {
@@ -19,11 +21,13 @@ final class MediaThumbnails {
     /// Finding a video's original checks the whole file, so videos are read one at a time.
     @ObservationIgnored private var videoQueue: Task<Void, Never>?
 
-    func image(for asset: AssetRecord) -> CGImage? { images[asset.sha256] }
+    func image(for asset: AssetRecord) -> CGImage? { images[Self.key(asset)] }
+
+    private static func key(_ asset: AssetRecord) -> String { "\(asset.sha256) \(asset.colorFormat)" }
 
     /// Reads the picture for a photo or video if it is not already known. One that can't be read keeps its symbol.
     func load(_ asset: AssetRecord, from library: Studio.SourceLibrary?) async {
-        let key = asset.sha256
+        let key = Self.key(asset)
         guard let library, images[key] == nil, !loading.contains(key), !unavailable.contains(key) else { return }
         loading.insert(key)
         defer { loading.remove(key) }
@@ -49,6 +53,15 @@ extension Studio.SourceLibrary {
     /// The first frame of a video, upright and no larger than `maxPixelSize`, from the library's checked source.
     func videoThumbnail(_ asset: AssetRecord, maxPixelSize: Int) async throws -> CGImage? {
         guard asset.mediaKind == .video else { return nil }
+        if asset.colorFormat != AssetRecord.ordinaryColorFormat {
+            // The system's picture of this clip would show other colours than the viewer does.
+            let source = try await inspectVideo(assetID: asset.id, expectedDigest: asset.sha256)
+            let accessing = source.url.startAccessingSecurityScopedResource()
+            defer { if accessing { source.url.stopAccessingSecurityScopedResource() } }
+            guard let frame = try await VideoMedia.openFrameSource(source).frame() else { return nil }
+            let small = VideoMedia.preview(frame.rgba, source: source, maxEdge: maxPixelSize, profile: .rec709)
+            return try VideoMedia.picture(small.rgba, width: small.width, height: small.height)
+        }
         let url = try sourceURL(asset.id)
         try Task.checkCancellation()
         let accessing = url.startAccessingSecurityScopedResource()

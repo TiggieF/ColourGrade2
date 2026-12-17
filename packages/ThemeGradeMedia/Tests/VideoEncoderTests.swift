@@ -91,7 +91,7 @@ final class VideoEncoderTests: XCTestCase {
         }
     }
 
-    func testCancellationDoesNotPublishAndMultichannelRequiresExplicitOmission() async throws {
+    func testCancellationDoesNotPublishAndSurroundSoundIsMixedToStereo() async throws {
         try await withFixtureDirectory { folder, ffmpeg in
             let source = folder.appendingPathComponent("source.mov")
             _ = try ffmpegRun(ffmpeg, [
@@ -102,12 +102,6 @@ final class VideoEncoderTests: XCTestCase {
             let original = try digest(source)
             let output = folder.appendingPathComponent("master.mov")
             let range = CMTimeRange(start: .zero, duration: time(1, 1))
-            let preserving = VideoEncodeOptions(width: 64, height: 64, range: range, preset: .masterProRes422HQ,
-                                                expectedFrameRateNumerator: 24)
-            await assertThrows(try await VideoEncoder.encode(source: source, destination: output,
-                                                             options: preserving, transform: image)) { error in
-                guard case VideoEncodingError.unsupported = error else { return XCTFail("Unexpected error: \(error)") }
-            }
             let omitting = VideoEncodeOptions(width: 64, height: 64, range: range, preset: .masterProRes422HQ,
                                              preserveAudio: false, expectedFrameRateNumerator: 24)
             var visited = 0
@@ -125,6 +119,13 @@ final class VideoEncoderTests: XCTestCase {
             XCTAssertEqual(try digest(source), original)
             let result = try await VideoEncoder.encode(source: source, destination: output, options: omitting, transform: image)
             XCTAssertNil(result.audio)
+
+            let preserving = VideoEncodeOptions(width: 64, height: 64, range: range, preset: .masterProRes422HQ,
+                                                expectedFrameRateNumerator: 24)
+            let mixed = try await VideoEncoder.encode(source: source, destination: folder.appendingPathComponent("mixed.mov"),
+                                                      options: preserving, transform: image)
+            XCTAssertEqual(mixed.audio?.channels, 2)
+            XCTAssertEqual(mixed.audio?.sampleRate, 48_000)
             XCTAssertEqual(result.frameCount, 24)
             await assertThrows(try await VideoEncoder.encode(source: source, destination: output,
                                                              options: omitting, transform: image))

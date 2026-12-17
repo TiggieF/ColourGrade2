@@ -109,6 +109,8 @@ public struct VideoAssetInput: Sendable {
     public let typeIdentifier: String?
     public let expectedSourceDigest: String?
     public let expectedByteLength: Int64?
+    /// How the file stores its colours. Ordinary video needs no entry, as in libraries from before N28.
+    public var colorFormat = AssetRecord.ordinaryColorFormat
     package var development: Data?
 
     public init(id: UUID = UUIDv7.make(), clipID: UUID = UUIDv7.make(), url: URL, width: Int, height: Int,
@@ -146,6 +148,14 @@ public struct AssetRecord: Identifiable, Equatable, Sendable {
     public let mediaKind: MediaKind
     public let frameIndexDigest: String?
     public let sourceRange: RationalRange?
+    /// The format a video's colours are restored from: the person's choice, or else what was recognised at import.
+    public var colorFormat = AssetRecord.ordinaryColorFormat
+    /// What was recognised at import, whatever was chosen later.
+    public var recognisedColorFormat = AssetRecord.ordinaryColorFormat
+    /// Someone has chosen the format, so nothing needs to be suggested any more.
+    public var hasChosenColorFormat = false
+
+    public static let ordinaryColorFormat = "rec709"
 }
 
 public struct ClipRecord: Identifiable, Equatable, Sendable {

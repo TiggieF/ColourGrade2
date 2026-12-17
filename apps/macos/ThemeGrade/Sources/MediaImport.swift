@@ -14,9 +14,35 @@ struct StillProfileRequest: Sendable {
     let url: URL
     let reference: Bool
     let appendReference: Bool
-    let project: ProjectRecord?
+    var project: ProjectRecord?
     let clipID: UUID?
     let digest: String
+    /// Other photos from the same import that need the same answer.
+    var more: [StillProfileRequest] = []
+    /// What else went wrong in that import, shown once this is answered.
+    var note: String?
+}
+
+/// Several photos imported in one go.
+struct ImportRun: Equatable {
+    let id = UUID()
+    let total: Int
+    var current = 1
+}
+
+enum StillImportOutcome {
+    /// The photo is in this project, whichever project is open by now.
+    case imported(ProjectRecord)
+    case failed(String)
+    case needsProfile(StillProfileRequest)
+    /// Cancelled, or another project was opened.
+    case stopped
+}
+
+/// How one file's import ended, filled in when its task finishes.
+@MainActor
+final class StillImportResult {
+    var outcome = StillImportOutcome.stopped
 }
 
 struct StillIntake: Sendable {
@@ -50,7 +76,8 @@ struct StillIntake: Sendable {
         let verified: PreparedStillImport
         let converted: (photo: StillImage, input: String, treatment: String)?
         do {
-            converted = development == nil ? try StillMedia.phoneRendition(data, declareSRGB: declareSRGB) : nil
+            converted = development == nil ? try StillMedia.phoneRendition(data, declareSRGB: declareSRGB,
+                                                                                fileExtension: url.pathExtension) : nil
         } catch StillMediaError.needsProfile {
             return .profile(StillProfileRequest(url: url, reference: asReference, appendReference: appendReference,
                 project: project, clipID: clipID, digest: ContentDigest.sha256(data)))
@@ -113,15 +140,14 @@ actor MediaIntake {
 extension Studio {
     func pickStill(asReference: Bool = false, appendReference: Bool = false) {
         let owner = project
-        let selected = clip?.id
-        guard importing == nil, !asReference || owner != nil else { return }
+        guard !isImporting, !asReference || owner != nil else { return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = StillMedia.importTypes
         panel.allowsMultipleSelection = !asReference
         panel.message = asReference ? "Choose a photo with the look you want."
             : "Choose one or more photos to grade. They share this project's reference."
         panel.chooseWorkspaceURLs { [weak self] urls in
-            guard let self, self.project == owner, self.clip?.id == selected, let first = urls.first else { return }
+            guard let self, self.project?.id == owner?.id, let first = urls.first else { return }
             if asReference || urls.count == 1 {
                 self.startStillImport(first, asReference: asReference, appendReference: appendReference)
             } else {
@@ -131,62 +157,114 @@ extension Studio {
     }
 
     /// Imports several photos one after another into the current project, which keeps its references.
-    /// A file that fails is skipped and named at the end. A photo that needs a colour-profile choice
-    /// stops the run, so that question is never lost.
+    /// The first one opens. The rest arrive in the media list, so you can start on a photo at once, and opening
+    /// another one doesn't stop them. Files that fail are named at the end, and photos that need a colour profile
+    /// are asked about together.
     func importStills(_ urls: [URL], note: String? = nil) {
+        runImport(urls.map { ($0, nil) }, declareSRGB: false, note: note)
+    }
+
+    private func runImport(_ files: [(url: URL, digest: String?)], declareSRGB: Bool, note: String?) {
+        cancelImport()
+        let run = ImportRun(total: files.count)
+        importRun = run
         Task { [weak self] in
             var imported = 0
-            var failed: [String] = []
-            for (index, url) in urls.enumerated() {
-                guard let self else { return }
-                self.error = nil
-                guard let task = self.startStillImport(url) else { return }
+            var home = self?.project
+            var failed: [(name: String, reason: String)] = []
+            var unnamed: [StillProfileRequest] = []
+            for (index, file) in files.enumerated() {
+                guard let self, self.importRun?.id == run.id else { break }
+                self.importRun?.current = index + 1
+                guard let (task, result) = self.beginStillImport(file.url, declareSRGB: declareSRGB, expectedDigest: file.digest,
+                                                                 opens: imported == 0) else { break }
                 await task.value
-                if self.profileRequest != nil {
-                    let left = urls.count - index - 1
-                    if left > 0 {
-                        self.status = "Choose a colour profile for \(url.lastPathComponent), then import the other \(left) again."
-                    }
-                    return
+                switch result.outcome {
+                case .imported(let project):
+                    imported += 1
+                    home = project
+                case .failed(let reason): failed.append((file.url.lastPathComponent, reason))
+                case .needsProfile(let request): unnamed.append(request)
+                case .stopped: break
                 }
-                if self.error != nil { failed.append(url.lastPathComponent) } else { imported += 1 }
             }
             guard let self else { return }
-            self.status = "Imported \(imported) of \(urls.count) photos"
-            if !failed.isEmpty {
-                self.error = "Couldn't import \(failed.joined(separator: ", ")). \(self.error ?? "")"
+            let stopped = self.importRun?.id != run.id
+            if !stopped { self.importRun = nil }
+            let count = "\(imported) of \(files.count) photos"
+            let elsewhere = home.map { $0.id != self.project?.id ? " to “\($0.name)”" : "" } ?? ""
+            self.status = stopped ? "Import stopped. Added \(count)\(elsewhere)." : "Imported \(count)"
+            var problems: [String] = []
+            if failed.count == 1 {
+                problems.append("Couldn't import \(failed[0].name). \(failed[0].reason)")
+            } else if !failed.isEmpty {
+                problems.append("Couldn't import \(failed.count) photos.\n" + failed.map { "\($0.name): \($0.reason)" }.joined(separator: "\n"))
             }
             // Files that were never tried, such as a video dropped with photos, are named last.
-            if let note { self.error = [self.error, note].compactMap { $0 }.joined(separator: " ") }
+            if let note { problems.append(note) }
+            let problem = problems.isEmpty ? nil : problems.joined(separator: "\n\n")
+            if !stopped, var request = unnamed.first {
+                request.more = Array(unnamed.dropFirst())
+                // The first photo that arrived may have created the project.
+                request.project = self.project
+                request.note = problem
+                self.profileRequest = request
+            } else if let problem {
+                self.error = problem
+            }
         }
     }
 
     func confirmSRGB() {
         guard let request = profileRequest else { return }
         profileRequest = nil
-        guard request.project == project, request.clipID == clip?.id else {
+        guard request.reference ? request.project == project : request.project?.id == project?.id else {
             error = "The project changed. Choose the photo again."
             return
         }
-        startStillImport(request.url, asReference: request.reference, declareSRGB: true,
-                         appendReference: request.appendReference, expectedDigest: request.digest)
+        if request.more.isEmpty, request.note == nil {
+            startStillImport(request.url, asReference: request.reference, declareSRGB: true,
+                             appendReference: request.appendReference, expectedDigest: request.digest)
+        } else {
+            runImport(([request] + request.more).map { ($0.url, $0.digest) }, declareSRGB: true, note: request.note)
+        }
     }
 
+    /// Leaves out the photos without a profile, and still says what else went wrong.
+    func declineProfile() {
+        let note = profileRequest?.note
+        profileRequest = nil
+        if let note { error = note }
+    }
+
+    /// Stops the photo being read and every photo after it.
     func cancelImport() {
         importGeneration = UUID()
         importing?.cancel()
         importing = nil
+        importRun = nil
         profileRequest = nil
     }
 
-    @discardableResult
     /// `copyIntoLibrary` keeps a copy of the original in the library instead of a link to it, for files
     /// whose location can disappear, such as the sample inside the app, which every update replaces.
+    @discardableResult
     func startStillImport(_ url: URL, asReference: Bool = false, declareSRGB: Bool = false,
                           appendReference: Bool = false, expectedDigest: String? = nil,
                           development: Data? = nil, copyIntoLibrary: Bool = false) -> Task<Void, Never>? {
-        guard let coordinator else { return nil }
         cancelImport()
+        guard let (task, _) = beginStillImport(url, asReference: asReference, declareSRGB: declareSRGB,
+            appendReference: appendReference, expectedDigest: expectedDigest, development: development,
+            copyIntoLibrary: copyIntoLibrary, report: true) else { return nil }
+        return task
+    }
+
+    /// Reads one file and adds it to the project that was open when it started.
+    private func beginStillImport(_ url: URL, asReference: Bool = false, declareSRGB: Bool = false,
+                                  appendReference: Bool = false, expectedDigest: String? = nil,
+                                  development: Data? = nil, copyIntoLibrary: Bool = false, opens: Bool = true,
+                                  report: Bool = false) -> (Task<Void, Never>, StillImportResult)? {
+        guard let coordinator else { return nil }
         let assumeSRGB = UserDefaults.standard.bool(forKey: Preference.assumeSRGB)
         let request = StillIntake(url: url, library: SourceLibrary(coordinator),
                                   managed: copyIntoLibrary || url.deletingLastPathComponent() == root,
@@ -194,18 +272,25 @@ extension Studio {
                                   declareSRGB: declareSRGB || assumeSRGB,
                                   expectedDigest: expectedDigest, project: project, clipID: clip?.id, development: development)
         let generation = importGeneration
+        let result = StillImportResult()
         let work = Task { [weak self, mediaIntake] in
             defer { if self?.importGeneration == generation { self?.importing = nil } }
             do {
-                let result = try await mediaIntake.run(request)
+                let read = try await mediaIntake.run(request)
+                // A new photo moves the project on, which would throw away a match or an export being worked out.
+                while let self, self.isBusy || self.nativeExport != nil { try await Task.sleep(for: .milliseconds(100)) }
                 try Task.checkCancellation()
-                try self?.accept(result, request: request)
+                guard let self else { return }
+                result.outcome = try self.accept(read, request: request, opens: opens)
+                if report, case .needsProfile(let question) = result.outcome { self.profileRequest = question }
             } catch {
-                if !Task.isCancelled { self?.error = error.localizedDescription }
+                guard !Task.isCancelled else { return }
+                result.outcome = .failed(error.localizedDescription)
+                if report { self?.error = error.localizedDescription }
             }
         }
         importing = work
-        return work
+        return (work, result)
     }
 
     // Command-line verification needs a synchronous setup before inspecting the viewer.
@@ -216,20 +301,33 @@ extension Studio {
                                   managed: url.deletingLastPathComponent() == root,
                                   asReference: asReference, appendReference: appendReference, declareSRGB: declareSRGB,
                                   expectedDigest: nil, project: expectedReferenceProject ?? project, clipID: clip?.id)
-        do { try accept(request.prepare(), request: request, reusePreview: false) }
-        catch { self.error = error.localizedDescription }
+        do {
+            if case .needsProfile(let question) = try accept(request.prepare(), request: request, reusePreview: false) {
+                profileRequest = question
+            }
+        } catch { self.error = error.localizedDescription }
     }
 
-    private func accept(_ result: StillIntake.Result, request: StillIntake, reusePreview: Bool = true) throws {
-        guard let coordinator, project == request.project, clip?.id == request.clipID else {
+    /// The photo belongs to the project it was chosen for. Opening another photo there in the meantime is fine.
+    private func accept(_ result: StillIntake.Result, request: StillIntake, reusePreview: Bool = true,
+                        opens: Bool = true) throws -> StillImportOutcome {
+        // A reference that was slow to load must not replace one chosen since, so nothing at all may have changed.
+        guard let coordinator, request.asReference ? project == request.project : project?.id == request.project?.id else {
             throw ContractError.invalid("The project changed. Choose the photo again.")
         }
-        if case .profile(let confirmation) = result { profileRequest = confirmation; return }
-        importing = nil
-        if project == nil { createProject(request.url.deletingPathExtension().lastPathComponent) }
-        guard let project else { return }
+        if case .profile(let confirmation) = result { return .needsProfile(confirmation) }
+        let stays = clip?.id != request.clipID
+        if project == nil {
+            // Opening the new project stops any import in progress, which is this one.
+            let run = importRun
+            importing = nil
+            importRun = nil
+            createProject(request.url.deletingPathExtension().lastPathComponent)
+            importRun = run
+        }
+        guard let project else { throw ContractError.invalid(error ?? "The project couldn't be created.") }
         switch result {
-        case .profile: return
+        case .profile: break
         case .reference(let verified, let png, let width, let height):
             guard !request.appendReference || selectedReferences.count < 3 else {
                 throw ContractError.invalid("Remove a reference before adding another.")
@@ -246,8 +344,13 @@ extension Studio {
             let identity = RecipeV1(sourceAssetID: input.id, clipInstanceID: input.clipID, inputProfileID: .sRGB)
             _ = try coordinator.importStill(projectID: project.id, expectedRevision: project.revision,
                                             prepared: verified, recipe: identity)
-            try refreshProject(choose: input.clipID, prepared: reusePreview ? pixels : nil)
+            if opens, !stays {
+                try refreshProject(choose: input.clipID, prepared: reusePreview ? pixels : nil)
+            } else {
+                try refreshMedia()
+            }
             status = "Imported \(request.url.lastPathComponent)"
         }
+        return .imported(project)
     }
 }

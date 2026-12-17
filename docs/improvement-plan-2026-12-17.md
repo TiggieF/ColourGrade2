@@ -2,7 +2,7 @@
 
 **The request.** Check how the whole app can improve: flow, navigation, memory, reliability and consistency. Work on many photos and videos at once and see them all zoomed out. Get a LUT out. Add new ideas. Make everything deletable, and make the app lighter without losing detail.
 
-**Status.** This is a plan. Nothing in it is built yet.
+**Status.** [N28](#n28--original-colour-first) is built and in validation, with findings 1 and 8 below fixed. Nothing else here is built yet.
 
 **How it was checked.** Every screen's code was read. A temporary test then ran the real app code, built for release, on an M2 Pro with a throwaway library. It was deleted afterwards. The photos came with macOS and aren't in the repository. Nobody clicked through the app for this check.
 
@@ -241,10 +241,29 @@ This is what a maker's conversion LUT does, but exact and without a table. The f
 | N28-T07 | It is quick enough. | Restoring adds at most 50% to the time to decode a 4K frame. |
 | N28-T08 | It can be changed and undone. | Change the format, quit and reopen: the choice and the grade are both kept. |
 
+**Result, 17 December 2026: built, and in validation.** Measured on an M2 Pro with macOS 27.0.1.
+
+| ID | Result |
+|---|---|
+| N28-T01 | Pass. Every formula gives its maker's number for 18% grey within 1 step of 1023. Nikon's own two published halves miss each other by 0.006% where they join; that is in the published formula, so it was kept. |
+| N28-T02 | Pass, for all formats, in video and full range. |
+| N28-T03 | Pass. 25 of 28 clips open, where 7 did before. AV1, Motion JPEG and stretched pixels are refused, each with its reason. `tools/make-format-clips.sh` makes the clips again. |
+| N28-T04 | Pass. Ordinary clips decode to the same bytes, and a library without a saved format reads as ordinary video. |
+| N28-T05 | Pass on made footage. A notice appears for 92 to 100% of flat S-Log3 and Canon Log 3 pictures, and for 2% of ordinary ones. It never changes a clip by itself. |
+| N28-T06 | Pass. Every clip that opens exports within 1 level of the viewer, averaged over 8 × 8 blocks so that compressed grain doesn't count. Usual clips differ by 0.5. |
+| N28-T07 | **Missed.** Restoring adds 78%: 7.5 ms on top of 9.5 ms for a 4K frame. It added 13 ms before the loop was rewritten. A whole 4K export takes about 100 ms a frame, so it ends up about 7% slower. Speeding it up further means moving it to the graphics chip. |
+| N28-T08 | Pass. |
+
+**How it was built.** The recognised format is saved in the clip's import record. A later choice is a project event, so it travels in project bundles and the library format (schema) didn't change. Nothing extra is stored for each clip.
+
+**Also done.** Camera RAW photos import like other photos. Importing several photos no longer loses one when you open another, and every file that fails is named. Quitting or closing the window asks first while work is running. Two faults turned up on the way and are fixed: a camera LUT was applied to colours that had already been converted, and PAL-labelled clips, which some phones write, were refused.
+
+**Still to check.** Clips straight from real Sony, Canon, Fujifilm and other Log cameras, and RAW photos from real cameras. The tests use made footage and Apple's own movies.
+
 **Limits to state in the app.** DJI D-Log M and the newest phone makers' own logs have no published formula, so a wrong one isn't offered. HDR clips become normal video; the app doesn't export HDR. Interlaced video, and video larger than 4096 × 2160, still aren't supported.
 
 ## Order
 
-N28 comes first, at your request, with the two faults from N22 that lose work. Then the rest of N22: it is small, and it fixes faults you can meet today. N23 next, because an overview of hundreds of photos needs a way to remove them. Then N24, which changes daily use the most. N25 and N26 build on it.
+N28 came first, at your request, with the two faults from N22 that lose work. Then the rest of N22: it is small, and it fixes faults you can meet today. N23 next, because an overview of hundreds of photos needs a way to remove them. Then N24, which changes daily use the most. N25 and N26 build on it.
 
 **Needs a decision later.** New downloads: none. Schema 5 in N23 changes the library, so an older copy of the app can't open it afterwards. The backup made first can be.

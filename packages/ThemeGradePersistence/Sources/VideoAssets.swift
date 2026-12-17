@@ -27,8 +27,52 @@ struct PreparedVideoAsset: Sendable {
 extension ProjectCoordinator {
     private static let allowedVideoCodecs: Set<String> = [
         "avc1", "h264", "H.264", "apcn", "apch", "prores422", "prores422hq", "ProRes 422", "ProRes 422 HQ",
-        "hvc1", "hev1", "hevc", "HEVC"
+        "hvc1", "hev1", "hevc", "HEVC", "prores422proxy", "prores422lt", "prores4444", "prores4444xq"
     ]
+
+    private static let colorFormatEvent = "SetVideoColorFormat"
+
+    /// Saves which format a video's colours are restored from. The grade, its versions and the file stay as they are.
+    @discardableResult
+    public func setVideoColorFormat(projectID: UUID, expectedRevision: Int64, clipID: UUID, format: String,
+                                    commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
+        try Self.validateColorFormat(format)
+        return try mutation(commandID: commandID, type: Self.colorFormatEvent, projectID: projectID,
+                            expectedRevision: expectedRevision,
+                            payload: ["clip_instance_id": .uuid(clipID), "color_format": .string(format)]) { _, now in
+            let clip = try requireClip(clipID, projectID: projectID)
+            let source = try asset(id: clip.sourceAssetID)
+            guard source.mediaKind == .video else { throw PersistenceError.invalid("Only a video has a colour format") }
+            let choice = try registerJSON([
+                "schema_version": "1.0.0", "kind": "video_color_format", "source_asset_id": .uuid(source.id),
+                "clip_instance_id": .uuid(clipID), "color_format": .string(format)
+            ] as [String: WireValue], role: "video_color_format", at: now)
+            return Mutation(bindings: ["clip": clipID, "source_asset": source.id],
+                            semantic: source.colorFormat != format || !source.hasChosenColorFormat, projectEvent: (Self.newID(), choice))
+        }
+    }
+
+    /// The last choice made for a video. It is kept with the project's history, so it also travels with a shared project.
+    func chosenVideoColorFormat(assetID: UUID) throws -> String? {
+        for event in try db.query("""
+            SELECT payload_sha256 FROM project_events WHERE event_type=? AND semantic_change=1
+              AND project_id IN (SELECT project_id FROM clip_instances WHERE source_asset_id=?)
+            ORDER BY project_revision DESC,created_at DESC,id DESC
+            """, [.text(Self.colorFormatEvent), .uuid(assetID)]) {
+            guard let choice = try jsonArtifact(event.text("payload_sha256")).objectValue,
+                  choice["source_asset_id"]?.uuidValue == assetID else { continue }
+            guard let format = choice["color_format"]?.stringValue else { throw PersistenceError.corrupt("Invalid saved colour format") }
+            return format
+        }
+        return nil
+    }
+
+    private static func validateColorFormat(_ format: String) throws {
+        guard (1...40).contains(format.utf8.count),
+              format.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || $0 == 45 }) else {
+            throw PersistenceError.invalid("Invalid colour format")
+        }
+    }
 
     public func importVideo(projectID: UUID, expectedRevision: Int64, asset input: VideoAssetInput, recipe: RecipeV1,
                             commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
@@ -124,11 +168,12 @@ extension ProjectCoordinator {
     func prepareVideoAsset(_ input: VideoAssetInput) throws -> PreparedVideoAsset {
         let geometrySupported = input.width > 0 && input.height > 0 &&
             ((input.width <= 4096 && input.height <= 2160) || (input.width <= 2160 && input.height <= 4096))
-        guard geometrySupported, [8, 10].contains(input.bitDepth), (1...8).contains(input.orientation),
+        guard geometrySupported, [8, 10, 12].contains(input.bitDepth), (1...8).contains(input.orientation),
               input.profile == .rec709, Self.allowedVideoCodecs.contains(input.codec),
               !input.frameIndex.isEmpty, input.frameIndex.count <= 64 * 1024 * 1024 else {
-            throw PersistenceError.invalid("Video does not fit the supported SDR codec, dimension or index profile")
+            throw PersistenceError.invalid("This video’s codec, size or frame list isn’t supported")
         }
+        try Self.validateColorFormat(input.colorFormat)
         let range = try RationalRange(start: input.sourceStart, end: input.sourceEnd)
         let interval = try Self.indexedRange(range)
         let duration = interval.end.subtractingReportingOverflow(interval.start)
@@ -153,6 +198,7 @@ extension ProjectCoordinator {
             "source_profile_id": .string(input.profile.rawValue), "profile_provenance": "verified_media",
             "frame_index_sha256": .string(indexDigest), "source_range": try WireValue.encode(range)
         ]
+        if input.colorFormat != AssetRecord.ordinaryColorFormat { manifest["color_format"] = .string(input.colorFormat) }
         try Self.bindDevelopment(input.development, to: &manifest)
         return PreparedVideoAsset(sourceDigest: checked.digest, sourceLength: checked.length, bookmark: bookmark,
                                   frameIndexBytes: indexed, frameIndexDigest: indexDigest, range: range, manifest: manifest)

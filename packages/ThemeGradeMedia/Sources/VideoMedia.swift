@@ -4,6 +4,7 @@ import CoreVideo
 import CryptoKit
 import Darwin
 import Foundation
+import os
 import ThemeGradeContracts
 
 public enum VideoMediaError: LocalizedError {
@@ -72,6 +73,8 @@ public struct VideoAudioInfo: Sendable {
     public let sampleRate: Int
     public let channels: Int
     public let supported: Bool
+    /// The file has more channels, or an unusual rate or codec, so an export mixes it to 48 kHz stereo.
+    public var mixed = false
 }
 
 public struct VideoSource: Sendable {
@@ -87,10 +90,25 @@ public struct VideoSource: Sendable {
     public let nominalRate: Double
     public let frameIndex: VideoFrameIndex
     public let audio: VideoAudioInfo?
+    /// What the file says about its colours.
+    public let recognition: VideoColorRecognition
+    /// The format its colours are restored from. It starts as the recognised one, and the person can choose another.
+    public private(set) var colorFormat: VideoColorFormat
+    fileprivate let halvesChromaRows: Bool
     fileprivate let inspectedFileVersion: VideoFileVersion?
 
+    /// The same clip, with its colours read as another format.
+    public func reading(as format: VideoColorFormat) -> VideoSource {
+        var copy = self
+        copy.colorFormat = format
+        return copy
+    }
+
     public var decoderPixelFormat: OSType {
-        if bitDepth == 10 {
+        if bitDepth >= 10, halvesChromaRows {
+            return fullRange ? kCVPixelFormatType_420YpCbCr10BiPlanarFullRange : kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+        }
+        if bitDepth >= 10 {
             return fullRange ? kCVPixelFormatType_422YpCbCr10BiPlanarFullRange : kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange
         }
         return fullRange ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
@@ -219,7 +237,7 @@ public enum VideoMedia {
         let isManagedOriginal = fileExtension.isEmpty && expectedManagedDigest == url.lastPathComponent &&
             ContentDigest.isValid(url.lastPathComponent)
         guard ["mov", "mp4", "m4v"].contains(fileExtension) || isManagedOriginal else {
-            throw VideoMediaError.unsupported("Use a MOV or MP4 SDR video.")
+            throw VideoMediaError.unsupported("ThemeGrade opens MOV, MP4 and M4V videos. Convert this one first.")
         }
         let fileVersion = VideoFileVersion(url)
         let managedIdentity = try isManagedOriginal ? sourceIdentity(url) : nil
@@ -229,21 +247,14 @@ public enum VideoMedia {
         let asset = sourceAsset(url)
         let tracks = try await asset.loadTracks(withMediaType: .video)
         guard tracks.count == 1, let track = tracks.first else {
-            throw VideoMediaError.unsupported("Use a video with one progressive picture track.")
+            throw VideoMediaError.unsupported("Use a video with one picture track.")
         }
         let descriptions = try await track.load(.formatDescriptions)
         guard descriptions.count == 1, let format = descriptions.first else {
             throw VideoMediaError.unsupported("Multiple picture formats in one video are unsupported.")
         }
-        let codec: String
-        let depth: Int
-        switch CMFormatDescriptionGetMediaSubType(format) {
-        case kCMVideoCodecType_H264: codec = "h264"; depth = 8
-        case kCMVideoCodecType_AppleProRes422: codec = "prores422"; depth = 10
-        case kCMVideoCodecType_AppleProRes422HQ: codec = "prores422hq"; depth = 10
-        default: throw VideoMediaError.unsupported("Use SDR H.264, ProRes 422 or ProRes 422 HQ.")
-        }
-        try validateProfile(format)
+        let (codec, depth, halvesChromaRows) = try codecDetails(format)
+        try validateGeometry(format)
         try checkingCodec?(codec)
         let dimensions = CMVideoFormatDescriptionGetDimensions(format)
         let w = Int(dimensions.width), h = Int(dimensions.height)
@@ -251,9 +262,14 @@ public enum VideoMedia {
         let orientation = try await displayOrientation(track.load(.preferredTransform))
         let wide = max(w, h)
         let narrow = min(w, h)
-        guard (1...4096).contains(wide), (1...2160).contains(narrow), rate > 0, rate <= 60.001,
-              CMTimeCompare(try await asset.load(.duration), CMTime(value: 1800, timescale: 1)) <= 0 else {
-            throw VideoMediaError.unsupported("Video exceeds 4096×2160, 60 fps or 30 minutes.")
+        guard (1...4096).contains(wide), (1...2160).contains(narrow) else {
+            throw VideoMediaError.unsupported("This video is \(w) × \(h). The largest supported size is 4096 × 2160.")
+        }
+        guard rate > 0, rate <= Double(maximumFrameRate) + 0.1 else {
+            throw VideoMediaError.unsupported("Videos can have at most \(maximumFrameRate) frames a second.")
+        }
+        guard CMTimeCompare(try await asset.load(.duration), CMTime(value: 1800, timescale: 1)) <= 0 else {
+            throw VideoMediaError.unsupported("Videos can be at most 30 minutes long.")
         }
         let mappings = try await track.load(.segments).filter { !$0.isEmpty }.map(\.timeMapping)
         guard !mappings.isEmpty, mappings.allSatisfy({ $0.source.duration == $0.target.duration }) else {
@@ -261,51 +277,92 @@ public enum VideoMedia {
         }
         let extensions = CMFormatDescriptionGetExtensions(format) as? [String: Any]
         let fullRange = extensions?[kCMFormatDescriptionExtension_FullRangeVideo as String] as? Bool ?? false
+        let notes = cameraNotes(url)
+        let recognition = try await recognise(format, width: w, height: h, notes: notes, maker: cameraMaker(asset, notes: notes))
         let index = try await indexReader.read(asset, track: track, mappings: mappings)
         try Task.checkCancellation()
-        let audioTracks = try await asset.loadTracks(withMediaType: .audio)
-        let audio: VideoAudioInfo?
-        if audioTracks.isEmpty {
-            audio = nil
-        } else if audioTracks.count == 1, let track = audioTracks.first,
-                  let format = try await track.load(.formatDescriptions).first,
-                  let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee {
-            let codecOK = [kAudioFormatMPEG4AAC, kAudioFormatLinearPCM].contains(asbd.mFormatID)
-            let rate = Int(asbd.mSampleRate)
-            let channelCount = Int(asbd.mChannelsPerFrame)
-            audio = VideoAudioInfo(sampleRate: rate, channels: channelCount,
-                supported: codecOK && [44100, 48000].contains(rate) && [1, 2].contains(channelCount))
-        } else {
-            audio = VideoAudioInfo(sampleRate: 0, channels: 0, supported: false)
-        }
+        let audio = try await audioInfo(asset)
         let identity = try sourceIdentity(url)
         if let managedIdentity, managedIdentity.digest != identity.digest || managedIdentity.length != identity.length {
             throw VideoMediaError.read("The managed video changed during native inspection.")
         }
         return VideoSource(url: url, sha256: identity.digest, byteLength: identity.length, width: w, height: h,
                            orientation: orientation, codec: codec, bitDepth: depth, fullRange: fullRange, nominalRate: rate,
-                           frameIndex: index, audio: audio,
+                           frameIndex: index, audio: audio, recognition: recognition, colorFormat: recognition.format,
+                           halvesChromaRows: halvesChromaRows,
                            inspectedFileVersion: fileVersion == VideoFileVersion(url) ? fileVersion : nil)
     }
 
-    private static func validateProfile(_ format: CMFormatDescription) throws {
-        guard let values = CMFormatDescriptionGetExtensions(format) as? [String: Any] else {
-            throw VideoMediaError.unsupported("Choose a supported verified Rec.709 video interpretation.")
+    public static let maximumFrameRate = 240
+
+    /// The codec, the bits of each colour, and whether colour is stored for every second row only.
+    private static func codecDetails(_ format: CMFormatDescription) throws -> (codec: String, depth: Int, halvesChromaRows: Bool) {
+        let atoms = CMFormatDescriptionGetExtension(format,
+            extensionKey: kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms) as? [String: Any] ?? [:]
+        func atom(_ name: String) -> [UInt8]? { (atoms[name] as? Data).map { [UInt8]($0) } }
+        switch CMFormatDescriptionGetMediaSubType(format) {
+        case kCMVideoCodecType_H264:
+            // Profiles above High can hold 10 bits; 122 and 244 also keep colour for every row.
+            let profile = atom("avcC").flatMap { $0.count > 1 ? $0[1] : nil } ?? 100
+            if profile == 244 { throw VideoMediaError.unsupported("This kind of H.264 (4:4:4) can’t be read on a Mac. Convert it to ProRes first.") }
+            return ("h264", [110, 122].contains(profile) ? 10 : 8, profile != 122)
+        case kCMVideoCodecType_HEVC, kCMVideoCodecType_DolbyVisionHEVC:
+            if let dolby = atom("dvcC") ?? atom("dvvC"), dolby.count > 2, dolby[2] >> 1 == 5 {
+                throw VideoMediaError.unsupported("This kind of Dolby Vision (profile 5) can’t be read as ordinary video.")
+            }
+            guard let record = atom("hvcC"), record.count > 18 else {
+                throw VideoMediaError.unsupported("This HEVC video doesn’t describe itself fully.")
+            }
+            let chroma = record[16] & 3, depth = Int(record[17] & 7) + 8
+            guard depth <= 12 else { throw VideoMediaError.unsupported("This HEVC video has more than 12 bits of colour.") }
+            return ("hevc", depth, chroma <= 1)
+        case kCMVideoCodecType_AppleProRes422Proxy: return ("prores422proxy", 10, false)
+        case kCMVideoCodecType_AppleProRes422LT: return ("prores422lt", 10, false)
+        case kCMVideoCodecType_AppleProRes422: return ("prores422", 10, false)
+        case kCMVideoCodecType_AppleProRes422HQ: return ("prores422hq", 10, false)
+        case kCMVideoCodecType_AppleProRes4444: return ("prores4444", 12, false)
+        case kCMVideoCodecType_AppleProRes4444XQ: return ("prores4444xq", 12, false)
+        case kCMVideoCodecType_AppleProResRAW, kCMVideoCodecType_AppleProResRAWHQ:
+            throw VideoMediaError.unsupported("ProRes RAW isn’t supported. Export it as ProRes 422 HQ in the camera’s log format first.")
+        case let other:
+            let code = String(decoding: [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: other >> $0) }, as: UTF8.self)
+            let names = ["av01": "AV1", "vp09": "VP9", "jpeg": "Motion JPEG", "mjpa": "Motion JPEG", "mp4v": "MPEG-4 Part 2",
+                         "AVdn": "DNxHD", "AVdh": "DNxHR", "CFHD": "CineForm"]
+            throw VideoMediaError.unsupported("ThemeGrade reads H.264, HEVC and ProRes video. This one uses \(names[code] ?? code), so convert it first.")
         }
-        let primaries = values[kCMFormatDescriptionExtension_ColorPrimaries as String] as? String
-        let transfer = values[kCMFormatDescriptionExtension_TransferFunction as String] as? String
-        let matrix = values[kCMFormatDescriptionExtension_YCbCrMatrix as String] as? String
-        let bt709 = "ITU_R_709_2"
-        guard primaries == bt709, transfer == bt709, matrix == bt709 else {
-            throw VideoMediaError.unsupported("Use verified SDR Rec.709 video. Log, HDR and unknown profiles are unsupported.")
-        }
+    }
+
+    private static func validateGeometry(_ format: CMFormatDescription) throws {
+        let values = CMFormatDescriptionGetExtensions(format) as? [String: Any] ?? [:]
         if let fields = values[kCMFormatDescriptionExtension_FieldCount as String] as? Int, fields != 1 {
-            throw VideoMediaError.unsupported("Interlaced video is unsupported.")
+            throw VideoMediaError.unsupported("Interlaced video isn’t supported.")
         }
         if let spacing = values[kCMFormatDescriptionExtension_PixelAspectRatio as String] as? [String: Int],
            spacing["HorizontalSpacing"] != spacing["VerticalSpacing"] {
-            throw VideoMediaError.unsupported("Use square-pixel source media.")
+            throw VideoMediaError.unsupported("This video has stretched (non-square) pixels, which aren’t supported.")
         }
+    }
+
+    /// The sound the app keeps. Newer phones record a second, spatial track beside the normal one, so the first
+    /// playing track that can be read is used. Other layouts and rates are mixed to 48 kHz stereo on export.
+    static func audioTrack(_ asset: AVAsset) async throws -> (track: AVAssetTrack, formats: [CMFormatDescription])? {
+        var fallback: (AVAssetTrack, [CMFormatDescription])?
+        for track in try await asset.loadTracks(withMediaType: .audio) {
+            let (formats, enabled, playable) = try await track.load(.formatDescriptions, .isEnabled, .isDecodable)
+            guard playable, !formats.isEmpty else { continue }
+            if enabled, AudioFormat.isPlain(formats) { return (track, formats) }
+            if fallback == nil { fallback = (track, formats) }
+        }
+        return fallback
+    }
+
+    private static func audioInfo(_ asset: AVAsset) async throws -> VideoAudioInfo? {
+        guard let (_, formats) = try await audioTrack(asset) else {
+            return try await asset.loadTracks(withMediaType: .audio).isEmpty ? nil
+                : VideoAudioInfo(sampleRate: 0, channels: 0, supported: false)
+        }
+        guard let format = try? AudioFormat(formats: formats) else { return VideoAudioInfo(sampleRate: 0, channels: 0, supported: false) }
+        return VideoAudioInfo(sampleRate: Int(format.rate), channels: Int(format.channels), supported: true, mixed: format.isConverted)
     }
 
     private static func displayOrientation(_ transform: CGAffineTransform) throws -> Int {
@@ -447,7 +504,29 @@ public enum VideoMedia {
             .resizedPreview(width: width, height: height, profile: .rec709, checkCancellation: { try Task.checkCancellation() })
     }
 
-    public static func decode(_ buffer: CVPixelBuffer, orientation: Int = 1) throws -> [Float] {
+    /// A frame as normal Rec.709 video, with its original colours restored.
+    public static func decode(_ buffer: CVPixelBuffer, source: VideoSource) throws -> [Float] {
+        try decode(buffer, orientation: source.orientation, matrix: source.recognition.matrix,
+                   conversion: conversion(for: source))
+    }
+
+    /// The tables for a format are the same for every frame, so they are made once.
+    static func conversion(for source: VideoSource) -> VideoColorConversion? {
+        guard source.colorFormat != .rec709 else { return nil }
+        let key = ConversionKey(format: source.colorFormat, fullRange: source.fullRange)
+        return conversions.withLock { saved in
+            if let ready = saved[key] { return ready }
+            let made = VideoColorConversion(key.format, fullRange: key.fullRange)
+            saved[key] = made
+            return made
+        }
+    }
+
+    private struct ConversionKey: Hashable { let format: VideoColorFormat; let fullRange: Bool }
+    private static let conversions = OSAllocatedUnfairLock(initialState: [ConversionKey: VideoColorConversion]())
+
+    public static func decode(_ buffer: CVPixelBuffer, orientation: Int = 1, matrix: VideoMatrix = .rec709,
+                              conversion: VideoColorConversion? = nil) throws -> [Float] {
         let width = CVPixelBufferGetWidth(buffer)
         let height = CVPixelBufferGetHeight(buffer)
         let format = CVPixelBufferGetPixelFormatType(buffer)
@@ -460,6 +539,7 @@ public enum VideoMedia {
         case kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange: high = true; full = false; verticalFactor = 1
         case kCVPixelFormatType_422YpCbCr10BiPlanarFullRange: high = true; full = true; verticalFactor = 1
         case kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange: high = true; full = false; verticalFactor = 2
+        case kCVPixelFormatType_420YpCbCr10BiPlanarFullRange: high = true; full = true; verticalFactor = 2
         default: throw VideoMediaError.unsupported("The decoder did not provide a supported YCbCr buffer.")
         }
         guard CVPixelBufferGetPlaneCount(buffer) == 2, (1...8).contains(orientation),
@@ -512,9 +592,31 @@ public enum VideoMedia {
                 chromaRow: chromaRow, high: high, width: width, height: height, outWidth: outWidth,
                 orientation: orientation, horizontal: horizontal, vertical: vertical,
                 yOffset: full ? 0 : 16 * step, yDiv: full ? fullRangeDivisor : 219 * step,
-                cOffset: 128 * step, cDiv: full ? fullRangeDivisor : 224 * step)
+                cOffset: 128 * step, cDiv: full ? fullRangeDivisor : 224 * step,
+                weights: YCbCrWeights(matrix), conversion: conversion)
             try forEachVideoRowBatch(height: outHeight) { rows.decode($0) }
             initializedCount = count
+        }
+    }
+
+    private struct YCbCrWeights {
+        let redFromCr: Double
+        let greenFromCb: Double
+        let greenFromCr: Double
+        let blueFromCb: Double
+
+        init(_ matrix: VideoMatrix) {
+            // These exact numbers keep frames of ordinary video the same to the last bit.
+            if matrix == .rec709 {
+                (redFromCr, greenFromCb, greenFromCr, blueFromCb) = (1.5748, 0.1873242729306488, 0.4681242729306488, 1.8556)
+                return
+            }
+            let (red, blue) = matrix.weights
+            let green = 1 - red - blue
+            redFromCr = 2 * (1 - red)
+            blueFromCb = 2 * (1 - blue)
+            greenFromCb = blueFromCb * blue / green
+            greenFromCr = redFromCr * red / green
         }
     }
 
@@ -539,6 +641,8 @@ public enum VideoMedia {
         let yDiv: Double
         let cOffset: Double
         let cDiv: Double
+        let weights: YCbCrWeights
+        let conversion: VideoColorConversion?
 
         @inline(__always)
         func code(_ plane: UnsafeRawPointer, _ row: Int, _ col: Int, stride: Int) -> Double {
@@ -577,11 +681,12 @@ public enum VideoMedia {
                     let yp = (code(yPlane, sy, sx, stride: yRow) - yOffset) / yDiv
                     let cb = sampleChroma(horizontal[sx], vertical[sy], 0)
                     let cr = sampleChroma(horizontal[sx], vertical[sy], 1)
-                    row.advanced(by: x * 4).initialize(to: Float(yp + 1.5748 * cr))
-                    row.advanced(by: x * 4 + 1).initialize(to: Float(yp - 0.1873242729306488 * cb - 0.4681242729306488 * cr))
-                    row.advanced(by: x * 4 + 2).initialize(to: Float(yp + 1.8556 * cb))
+                    row.advanced(by: x * 4).initialize(to: Float(yp + weights.redFromCr * cr))
+                    row.advanced(by: x * 4 + 1).initialize(to: Float(yp - weights.greenFromCb * cb - weights.greenFromCr * cr))
+                    row.advanced(by: x * 4 + 2).initialize(to: Float(yp + weights.blueFromCb * cb))
                     row.advanced(by: x * 4 + 3).initialize(to: 1)
                 }
+                conversion?.apply(row, count: outWidth)
             }
         }
     }
@@ -621,7 +726,7 @@ public final class VideoFrameSource {
                   CVPixelBufferGetWidth(pixels) == profile.width, CVPixelBufferGetHeight(pixels) == profile.height else {
                 throw VideoMediaError.read("A decoded video frame has missing or mismatched picture data.")
             }
-            return (sample.presentationTimeStamp, try VideoMedia.decode(pixels, orientation: profile.orientation))
+            return (sample.presentationTimeStamp, try VideoMedia.decode(pixels, source: profile))
         }
         if let error = reader.error { throw error }
         return nil

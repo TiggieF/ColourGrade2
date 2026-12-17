@@ -56,6 +56,9 @@ final class VideoStudio {
     var drawingMask = false
     var preserveAudio = true
     var reviewCFR = false
+    /// The clip on screen looks like flat camera footage and its file doesn't say which kind (N28).
+    var looksUngraded = false
+    @ObservationIgnored var footageCheck: Task<Void, Never>?
     var scope = VideoEditScope.shot
     var rangeStart = 0
     var rangeStartWasSet = false
@@ -66,6 +69,7 @@ final class VideoStudio {
     private var displayedSample: Int?
     private var displayedGeneration: UUID?
     private var operationGeneration: UUID?
+    private(set) var operationStake = OperationStake.nothing
     @ObservationIgnored private var selectionLoad: (generation: UUID, task: Task<Void, Never>)?
     private var playGeneration: UUID?
     private var pendingPreview: PreviewRequest?
@@ -168,7 +172,7 @@ final class VideoStudio {
         let selectedProject = studio.project
         let selectedClip = studio.clip?.id
         stop()
-        launchOperation(status: "Reading video samples…") { scoped, id in
+        launchOperation(status: "Importing \(url.lastPathComponent)…", keepsRunning: .importing(project: selectedProject?.id)) { scoped, id in
             let work = Task.detached(priority: .userInitiated) {
                 let imported = try await NativeCapabilities.inspectVideoForImport(url)
                 try Task.checkCancellation()
@@ -182,21 +186,31 @@ final class VideoStudio {
                     frameIndex: index, codec: imported.codec, bitDepth: imported.bitDepth,
                     orientation: imported.orientation, expectedSourceDigest: imported.sha256, expectedByteLength: imported.byteLength)
                 input.development = development
+                input.colorFormat = imported.colorFormat.rawValue
                 try Task.checkCancellation()
                 return (imported, try library.prepare(input))
             }
             let (imported, prepared) = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
             try scoped.checkOperation(id)
-            guard scoped.studio.project == selectedProject, scoped.studio.clip?.id == selectedClip else {
-                throw VideoMediaError.read("The selection changed. Choose the video again.")
+            guard scoped.studio.project?.id == selectedProject?.id else {
+                throw VideoMediaError.read("Another project was opened. Choose the video again.")
             }
+            // Opening something else in the meantime is fine. The video then arrives in the media list.
+            let stays = scoped.studio.clip?.id != selectedClip
             if selectedProject == nil {
                 scoped.studio.createProject(url.deletingPathExtension().lastPathComponent)
             }
-            guard let project = selectedProject ?? scoped.studio.project else { return }
+            guard let project = scoped.studio.project else { return }
             let input = prepared.asset
             let identity = RecipeV1(sourceAssetID: input.id, clipInstanceID: input.clipID, inputProfileID: .rec709)
             _ = try coordinator.importVideo(projectID: project.id, expectedRevision: project.revision, prepared: prepared, recipe: identity)
+            guard !stays else {
+                try scoped.studio.refreshMedia()
+                scoped.studio.status = "Imported \(url.lastPathComponent)"
+                scoped.status = scoped.source.map(scoped.openedStatus) ?? ""
+                return
+            }
+            scoped.operationStake = .nothing
             try scoped.studio.refreshProject(choose: input.clipID)
             try scoped.activate(imported, frameIndexDigest: prepared.frameIndexDigest)
         }
@@ -223,6 +237,7 @@ final class VideoStudio {
         invalidatePreview()
         selectionLoad?.task.cancel()
         selectionLoad = nil
+        footageCheck?.cancel()
         cancel()
     }
 
@@ -231,8 +246,9 @@ final class VideoStudio {
         invalidatePreview()
         selectionLoad?.task.cancel()
         selectionLoad = nil
-        // A frozen export owns its source, recipe and output. The new selection opens beside it.
-        let besideExport = operationJob?.method == "export"
+        // A frozen export owns its source, recipe and output, and an import owns its file. The new selection opens
+        // beside them.
+        let besideExport = operationJob?.method == "export" || isImportingIntoOpenProject
         guard let item = studio.clip, let asset = studio.asset, asset.mediaKind == .video,
               let coordinator = studio.coordinator else {
             if !besideExport { cancel() }
@@ -278,7 +294,7 @@ final class VideoStudio {
             try scoped.activate(inspected, frameIndexDigest: indexDigest)
         }
         guard besideExport else {
-            launchOperation(status: "Reading saved video…") { scoped, id in
+            launchOperation(status: "Reading saved video…", keepsRunning: .nothing) { scoped, id in
                 try await load(scoped) { try scoped.checkOperation(id) }
             }
             return
@@ -304,7 +320,7 @@ final class VideoStudio {
     private func activate(_ inspected: VideoSource, frameIndexDigest: String) throws {
         let recovering = sourceNeedsRelink && selectionMatches
         if clip?.id != studio.clip?.id { displayedSample = nil }
-        if inspected.sha256 != source?.sha256 {
+        if inspected.sha256 != source?.sha256 || inspected.colorFormat != source?.colorFormat {
             image = nil
             sourceFrameImage = nil
             sourcePreview = nil
@@ -335,9 +351,10 @@ final class VideoStudio {
             rangeStartWasSet = false
             rangeEnd = nil
         }
-        if operationJob?.method != "export" {
-            status = "\(inspected.codec.uppercased()) · \(inspected.bitDepth)-bit · \(inspected.frameIndex.isVariableFrameRate ? "variable frame rate" : "constant frame rate")"
+        if operationJob?.method != "export", !isImportingIntoOpenProject {
+            status = openedStatus(inspected)
         }
+        checkForUngradedFootage()
         let drawing = pendingMaskDrawing.flatMap { pending -> Int? in
             pending.frame.clipID == clip?.id && pending.frame.frameIndexDigest == frameIndexDigest ? pending.frame.sampleIndex : nil
         }
@@ -535,7 +552,7 @@ final class VideoStudio {
         clearPreviewCache()
     }
 
-    private func invalidatePreview() {
+    func invalidatePreview() {
         focusGeneration = UUID()
         pendingPreview = nil
         frameTask?.cancel()
@@ -633,7 +650,21 @@ final class VideoStudio {
         } catch { issue = error.localizedDescription }
     }
 
-    func launchOperation(status: String, ticket: JobTicket? = nil,
+    /// What would be lost if the running operation stopped.
+    enum OperationStake: Equatable {
+        /// Opening a saved clip, which can simply be opened again.
+        case nothing
+        /// A new video being added to a project.
+        case importing(project: UUID?)
+        case work
+    }
+
+    private var isImportingIntoOpenProject: Bool {
+        guard operation != nil, case .importing(let owner) = operationStake else { return false }
+        return owner == studio.project?.id
+    }
+
+    func launchOperation(status: String, ticket: JobTicket? = nil, keepsRunning stake: OperationStake = .work,
                          action: @escaping @MainActor (VideoStudio, UUID) async throws -> Void) {
         let previous = operation
         cancel()
@@ -641,6 +672,7 @@ final class VideoStudio {
         let generation = UUID()
         operationGeneration = generation
         operationJob = ticket
+        operationStake = stake
         self.status = status
         operation = Task { [weak self] in
             defer {
@@ -678,6 +710,7 @@ final class VideoStudio {
         // Its verification task must no longer clear the export when it returns.
         operationGeneration = nil
         operationJob = ticket
+        operationStake = .work
     }
 
     func cancel() {
@@ -890,6 +923,7 @@ private actor VideoViewportDecoder {
             let height: Int
             let orientation: Int
             let decoderPixelFormat: OSType
+            let colorFormat: VideoColorFormat
 
             init(_ request: PreviewRequest) {
                 clipID = request.recipe.clipInstanceID
@@ -902,6 +936,7 @@ private actor VideoViewportDecoder {
                 height = request.source.height
                 orientation = request.source.orientation
                 decoderPixelFormat = request.source.decoderPixelFormat
+                colorFormat = request.source.colorFormat
             }
         }
 
@@ -914,6 +949,7 @@ private actor VideoViewportDecoder {
 
     private struct RecentProxy: Sendable {
         let sourceDigest: String
+        let colorFormat: VideoColorFormat
         let pts: RationalTime
         let image: StillImage
     }
@@ -967,6 +1003,7 @@ private actor VideoViewportDecoder {
             current.lockedInput = nil
             guard version.matchesInspection, !request.sourcePixels, request.recipe.appearanceLocks.isEmpty,
                   let recent = current.recentProxy, recent.sourceDigest == request.source.sha256,
+                  recent.colorFormat == request.source.colorFormat,
                   recent.pts == request.frame.pts else { return (nil, nil) }
             return (nil, recent)
         }
@@ -1007,6 +1044,7 @@ private actor VideoViewportDecoder {
                     current.lockedInput = LockedInput(key: lockedKey, sourceRGBA: frame.rgba, proxy: result.0.proxy)
                 } else if version.matchesInspection, request.recipe.appearanceLocks.isEmpty {
                     current.recentProxy = RecentProxy(sourceDigest: request.source.sha256,
+                                                       colorFormat: request.source.colorFormat,
                                                        pts: request.frame.pts, image: result.0.proxy)
                 }
             }

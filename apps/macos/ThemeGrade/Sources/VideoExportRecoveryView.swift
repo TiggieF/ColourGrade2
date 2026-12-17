@@ -96,6 +96,10 @@ struct FrozenVideoRetry {
     }
 
     func rebuild(_ source: VideoSource) throws -> (options: VideoEncodeOptions, geometry: VideoOutputGeometry) {
+        let platform = settings["platform_encoder_settings"]
+        guard platform?["source_color_format"]?.stringValue ?? AssetRecord.ordinaryColorFormat == source.colorFormat.rawValue else {
+            throw VideoMediaError.unsupported("The colour format was changed after this export. Export the video again.")
+        }
         guard source.sha256 == asset.sha256,
               ContentDigest.sha256(try CanonicalJSON.encode(source.frameIndex)) == frameIndexDigest,
               let preset = settings["preset_id"]?.stringValue.flatMap(VideoEncodePreset.init(rawValue:)),

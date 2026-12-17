@@ -314,6 +314,7 @@ struct VideoWorkspace: View {
             }), video: true)
             .disabled(maskEditor.hasDrawing || video.hasDraftControls)
             Divider()
+            UngradedFootageNotice(video: video)
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
@@ -382,6 +383,7 @@ struct VideoWorkspace: View {
             Spacer()
             HelpLink(.video)
         }
+        OriginalColourControls(video: video)
         DeskHint("Choose what the change covers: this shot, the whole clip or a range.")
         Picker("Adjustment scope", selection: $video.scope) {
             ForEach(VideoStudio.VideoEditScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }

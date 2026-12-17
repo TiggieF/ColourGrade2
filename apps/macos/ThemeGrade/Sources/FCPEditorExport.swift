@@ -50,12 +50,13 @@ struct FrozenEditorExport: Sendable {
         })
         var inputs: [Occurrence] = []
         for binding in plan.bindings {
-            guard let source = timeline.pictureSources[binding.sourceAssetID]?.nativeSource,
+            guard let verified = timeline.pictureSources[binding.sourceAssetID]?.nativeSource,
                   let clip = clipsByID[binding.clipInstanceID], let recipe = recipes[binding.clipInstanceID] else {
                 throw VideoMediaError.read("A Final Cut source could not be resolved from its verified media.")
             }
+            let source = try verified.reading(as: state.asset(id: recipe.sourceAssetID).savedColorFormat())
             let preserveAudio = clip.attributes["srcEnable"] != "video" && source.audio != nil
-            if preserveAudio && source.audio?.supported != true {
+            if preserveAudio && (source.audio?.supported != true || source.audio?.mixed == true) {
                 throw VideoMediaError.unsupported("A Final Cut cut has an unsupported linked audio programme.")
             }
             let geometry = try VideoOutputGeometry(sourceWidth: source.orientedWidth, sourceHeight: source.orientedHeight,

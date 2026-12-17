@@ -18,7 +18,7 @@ struct CalibrateLookButton: View {
             Label("Full Look Match…", systemImage: "eyedropper.halffull").frame(maxWidth: .infinity)
         }
         .buttonStyle(DeskButton())
-        .disabled(studio.isBusy || studio.importing != nil ||
+        .disabled(studio.isBusy || studio.isImporting ||
                   !(video?.canFitCurrentFrame ?? (studio.canFitStillReference && !studio.isPreviewing)))
         .sheet(item: $snapshot) { request in
             LookCalibrationSheet(request: request, studio: studio, video: video)

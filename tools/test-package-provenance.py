@@ -456,6 +456,7 @@ class PackageProvenanceTests(unittest.TestCase):
             statuses = dict.fromkeys(("still_png16_srgb", "still_jpeg_srgb", "png8_still_import", "tiff_still_import",
                                       "lut_cube_global", "render_cpu", "render_metal", "prores422_video_import",
                                       "master_prores422hq_709", "review_h264_709", "hevc_main_main10",
+                                      "prores_family_video_import",
                                       "fcpxml_editor_replacements"), "unavailable")
             statuses.update(still_png16_srgb="validated_experimental", anthropic_messages_v1="installed_unvalidated")
             probes = [{"id": name, "status": status, "explanation": "Fixture", "evidence": {}}
@@ -470,7 +471,7 @@ class PackageProvenanceTests(unittest.TestCase):
 
             snapshot = {
                 **{key: build[key] for key in ("buildID", "commit", "sourceTreeDirty")}, **schema,
-                "application": "ThemeGrade", "schemaVersion": "1.0.0", "probeVersion": "tg-native-media-probe-1",
+                "application": "ThemeGrade", "schemaVersion": "1.0.0", "probeVersion": "tg-native-media-probe-2",
                 "appVersion": "0.1.0", "build": "1", "deploymentTarget": "macOS 14.0 arm64",
                 "osVersion": "14.0", "osBuild": "fixture-os", "machineModel": "fixture-machine",
                 "hostProfiles": [], "optionalModels": [], "workerVersions": worker,

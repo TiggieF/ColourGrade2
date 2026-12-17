@@ -71,7 +71,8 @@ Darken a sky without touching the mountains. **Add Area** finds the **sky**, **s
 | **Grade video** | Finds the shots, gives each its own grade and follows changing light. Exports ProRes masters or H.264 review files with the original audio. |
 | **Fine-tune by hand** | Exposure, warmth, tint, contrast, saturation, tone curve, split toning and `.cube` files. |
 | **Never lose work** | Every grade is a version you can return to. Unsaved changes come back after a crash (New). |
-| **Fit into your workflow** | Opens iPhone HEIC, Display P3, camera Log, DNG and CinemaDNG. Exports 16-bit PNG, JPEG, `.cube` and Final Cut Pro XML. |
+| **Start from the original colours** | Recognises iPhone HDR, Apple Log and other labelled video, and restores its colours before you grade. If a flat clip doesn't say how it was filmed, you compare the likely formats on your own footage and pick one. Covers 20 camera formats (New). |
+| **Fit into your workflow** | Opens camera RAW, iPhone HEIC and Display P3 photos, and H.264, HEVC and ProRes video up to 4K. Exports 16-bit PNG, JPEG, `.cube` and Final Cut Pro XML. |
 
 ThemeGrade suggests and you decide. It never approves a grade for you, and it learns only from the looks you choose to teach it.
 
@@ -109,6 +110,7 @@ These are our own tests of the current source, on photos kept back from tuning. 
 - The sky finder can mistake bright rock or sea for sky. Check the red tint before you grade.
 - For faded, low-colour looks, it can guess the wrong half as the "before". It tells you when it isn't sure, and one click swaps them.
 - Areas and **Make Clearer** work on photos, not on video yet.
+- HDR video becomes normal video, because ThemeGrade doesn't export HDR. The camera formulas are checked against the makers' published numbers, but no clip straight from a Log camera has been tried yet.
 - **Make Clearer** helps a photo that is slightly soft. It can't repair one that is badly out of focus or shaken, because that detail was never recorded.
 
 The [stage plans](docs/next-stage-plans.md) record every test, including the ones that missed their mark.

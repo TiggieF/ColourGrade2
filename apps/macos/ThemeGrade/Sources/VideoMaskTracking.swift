@@ -54,7 +54,7 @@ enum VideoMaskTracking {
         let sourceURL = try state.sourceURL(assetID: asset.id)
         let scoped = sourceURL.startAccessingSecurityScopedResource()
         defer { if scoped { sourceURL.stopAccessingSecurityScopedResource() } }
-        let source = try await VideoMedia.inspect(sourceURL)
+        let source = try await VideoMedia.inspect(sourceURL).reading(as: asset.savedColorFormat())
         guard source.sha256 == asset.sha256, source.byteLength == asset.byteLength, source.frameIndex == index,
               source.orientation == anchor.orientation, source.orientedWidth == anchor.orientedWidth,
               source.orientedHeight == anchor.orientedHeight, asset.profile == .rec709 else {

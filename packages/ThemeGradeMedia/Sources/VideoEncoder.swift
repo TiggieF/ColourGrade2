@@ -164,48 +164,55 @@ private func commonTimeScale(_ video: Int32, _ audio: Int32?) throws -> Int32 {
     return Int32(result)
 }
 
-private struct AudioFormat {
+/// The sound an export writes. Mono and stereo at 44.1 or 48 kHz keep their rate and channels.
+/// Anything else, such as surround, four camera channels or 32 and 96 kHz, is mixed to 48 kHz stereo.
+struct AudioFormat {
     let rate: Int32
     let channels: UInt32
     let codec: FourCharCode
+    let isConverted: Bool
 
     init(formats: [CMFormatDescription]) throws {
         guard let first = formats.first,
               let stream = CMAudioFormatDescriptionGetStreamBasicDescription(first)?.pointee,
+              stream.mSampleRate > 0, stream.mChannelsPerFrame > 0 else {
+            throw VideoEncodingError.unsupported("This video’s sound can’t be read. Turn off Preserve source audio to export without it.")
+        }
+        codec = stream.mFormatID
+        isConverted = !Self.isPlain(formats)
+        rate = isConverted ? 48_000 : Int32(stream.mSampleRate)
+        channels = isConverted ? min(stream.mChannelsPerFrame, 2) : stream.mChannelsPerFrame
+    }
+
+    /// Whether every part is AAC or PCM with one or two ordinary channels at 44.1 or 48 kHz.
+    static func isPlain(_ formats: [CMFormatDescription]) -> Bool {
+        guard let first = formats.first,
+              let stream = CMAudioFormatDescriptionGetStreamBasicDescription(first)?.pointee,
               [kAudioFormatLinearPCM, kAudioFormatMPEG4AAC].contains(stream.mFormatID),
               stream.mSampleRate == 44_100 || stream.mSampleRate == 48_000,
-              stream.mChannelsPerFrame == 1 || stream.mChannelsPerFrame == 2 else {
-            throw VideoEncodingError.unsupported("Audio must be one AAC-LC or PCM mono/stereo programme at 44.1 or 48 kHz.")
-        }
-        for format in formats {
+              stream.mChannelsPerFrame == 1 || stream.mChannelsPerFrame == 2 else { return false }
+        return formats.allSatisfy { format in
             guard let details = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee,
                   details.mFormatID == stream.mFormatID, details.mSampleRate == stream.mSampleRate,
-                  details.mChannelsPerFrame == stream.mChannelsPerFrame else {
-                throw VideoEncodingError.unsupported("Audio layout or rate changes inside this source.")
-            }
-            if let layout = CMAudioFormatDescriptionGetChannelLayout(format, sizeOut: nil)?.pointee {
-                let tag = layout.mChannelLayoutTag
-                let conventionalTag = details.mChannelsPerFrame == 1
-                    ? kAudioChannelLayoutTag_Mono : kAudioChannelLayoutTag_Stereo
-                guard tag == conventionalTag || tag == kAudioChannelLayoutTag_UseChannelDescriptions
-                        || tag == (kAudioChannelLayoutTag_DiscreteInOrder | details.mChannelsPerFrame) else {
-                    throw VideoEncodingError.unsupported("Audio uses a layout other than the supported mono/stereo programme.")
-                }
-            }
+                  details.mChannelsPerFrame == stream.mChannelsPerFrame else { return false }
+            guard let layout = CMAudioFormatDescriptionGetChannelLayout(format, sizeOut: nil)?.pointee else { return true }
+            let tag = layout.mChannelLayoutTag
+            return tag == (details.mChannelsPerFrame == 1 ? kAudioChannelLayoutTag_Mono : kAudioChannelLayoutTag_Stereo)
+                || tag == kAudioChannelLayoutTag_UseChannelDescriptions
+                || tag == (kAudioChannelLayoutTag_DiscreteInOrder | details.mChannelsPerFrame)
         }
-        rate = Int32(stream.mSampleRate)
-        channels = stream.mChannelsPerFrame
-        codec = stream.mFormatID
     }
 
     var readerSettings: [String: Any] {
-        [
+        let format: [String: Any] = [
             AVFormatIDKey: kAudioFormatLinearPCM,
             AVLinearPCMBitDepthKey: 24,
             AVLinearPCMIsFloatKey: false,
             AVLinearPCMIsBigEndianKey: false,
             AVLinearPCMIsNonInterleaved: false
         ]
+        guard isConverted else { return format }
+        return format.merging([AVSampleRateKey: rate, AVNumberOfChannelsKey: channels]) { _, value in value }
     }
 
     func writerSettings(preset: VideoEncodePreset) -> [String: Any] {
@@ -347,8 +354,8 @@ private final class VideoReader {
             cfrStep = nil
             outputTimeScale = sourceTimeScale
         case let .cfrSampleHold(numerator, denominator):
-            guard numerator > 0, denominator > 0, Int64(numerator) <= Int64(denominator) * 60 else {
-                throw VideoEncodingError.unsupported("CFR requires a positive rational frame rate at most 60 fps.")
+            guard numerator > 0, denominator > 0, Int64(numerator) <= Int64(denominator) * Int64(VideoMedia.maximumFrameRate) else {
+                throw VideoEncodingError.unsupported("A steady frame rate must be above 0 and at most \(VideoMedia.maximumFrameRate) fps.")
             }
             let factor = gcd(Int64(numerator), Int64(denominator))
             cfrStep = CMTime(value: Int64(denominator) / factor, timescale: Int32(Int64(numerator) / factor))
@@ -505,17 +512,7 @@ public enum VideoEncoder {
         guard videoTracks.count == 1, let videoTrack = videoTracks.first else {
             throw VideoEncodingError.unsupported("Export requires one validated source video stream.")
         }
-        var audioTracks: [AVAssetTrack] = []
-        if options.preserveAudio {
-            audioTracks = try await loaded(or: []) { try await asset.loadTracks(withMediaType: .audio) }
-        }
-        guard audioTracks.count <= 1 else {
-            throw VideoEncodingError.unsupported("This source has multiple audio programmes. Choose a supported source or omit audio explicitly.")
-        }
-        var audioFormats: [CMFormatDescription] = []
-        if let audioTrack = audioTracks.first {
-            audioFormats = try await loaded(or: []) { try await audioTrack.load(.formatDescriptions) }
-        }
+        let sound = options.preserveAudio ? try await loaded(or: nil) { try await VideoMedia.audioTrack(asset) } : nil
         let timeScale = try await loaded(or: 0) { try await videoTrack.load(.naturalTimeScale) }
         let segments = try await loaded(or: []) { try await videoTrack.load(.segments) }
 
@@ -523,8 +520,8 @@ public enum VideoEncoder {
             ".themegrade-export-\(UUID().uuidString.lowercased()).\(options.preset.fileExtension)"
         )
         defer { try? FileManager.default.removeItem(at: stage) }
-        let audio = try audioTracks.first.map {
-            try AudioReader(asset: asset, track: $0, formats: audioFormats, range: options.range)
+        let audio = try sound.map {
+            try AudioReader(asset: asset, track: $0.track, formats: $0.formats, range: options.range)
         }
         defer { audio?.reader.cancelReading() }
         let video = try VideoReader(asset: asset, track: videoTrack, timeScale: timeScale, segments: segments,
@@ -665,8 +662,8 @@ public enum VideoEncoder {
         }
         let rate = Int64(options.expectedFrameRateNumerator)
         let divisor = Int64(options.expectedFrameRateDenominator)
-        guard rate > 0, divisor > 0, rate <= divisor * 60 else {
-            throw VideoEncodingError.unsupported("A positive expected frame rate at most 60 fps is required.")
+        guard rate > 0, divisor > 0, rate <= divisor * Int64(VideoMedia.maximumFrameRate) else {
+            throw VideoEncodingError.unsupported("The frame rate must be above 0 and at most \(VideoMedia.maximumFrameRate) fps.")
         }
         guard options.range.start.isNumeric, options.range.end.isNumeric, options.range.duration.isNumeric,
               options.range.duration > .zero, options.range.duration <= CMTime(value: 1800, timescale: 1) else {

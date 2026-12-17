@@ -202,7 +202,7 @@ extension Studio {
     var photoBatchBlocker: String? {
         if coordinator == nil || project == nil { return "Open a project first." }
         if photoBatch?.isRunning == true { return "Another batch is still running." }
-        if isBusy || nativeExport != nil || importing != nil || linkingExternalOriginal {
+        if isBusy || nativeExport != nil || isImporting || linkingExternalOriginal {
             return "Wait for the current task to finish."
         }
         if draft != nil { return "Save or discard the changes to the open photo first." }

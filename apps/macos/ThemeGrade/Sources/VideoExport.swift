@@ -20,7 +20,7 @@ extension VideoStudio {
                                                    review: preset == .reviewH264)
             let conversion = preset == .reviewH264 && reviewCFR
             if audioTrack?.supported == false {
-                throw VideoMediaError.unsupported("The source audio layout or rate is unsupported. Choose video-only export explicitly.")
+                throw VideoMediaError.unsupported("This video’s sound can’t be read. Turn off Preserve source audio in Shots to export without it.")
             }
             let samples = source.frameIndex.samples
             guard samples.indices.contains(rangeStart) else { throw VideoMediaError.read("Select a valid export range.") }
@@ -74,7 +74,8 @@ extension VideoStudio {
                         container: master ? "mov" : "mp4", contentWidth: geometry.contentWidth, contentHeight: geometry.contentHeight,
                         encodedWidth: geometry.width, encodedHeight: geometry.height, alphaPolicy: "opaque", background: nil,
                         imageQuality: nil, video: videoSettings, audio: audio, frameRate: conversion ? rateJSON : .null,
-                        platform: .object(["pixel_format": .number(Double(preset.outputPixelFormat)), "colour_tags": .string("BT.709")]),
+                        platform: .object(["pixel_format": .number(Double(preset.outputPixelFormat)), "colour_tags": .string("BT.709")]
+                            .merging(Self.frozenColorFormat(source.colorFormat)) { _, format in format }),
                         sourceRange: try RationalRange(start: RationalTime(start), end: RationalTime(end)))
                     let token = UUIDv7.make()
                     let frozen = try NativeExportSnapshot.prepare(state: state, project: project, clip: clip, asset: record,
@@ -101,7 +102,8 @@ extension VideoStudio {
                 panel.nameFieldStringValue = source.url.deletingPathExtension().lastPathComponent + "-" +
                     clip.id.uuidString.suffix(8) + "-" + recipeDigest.prefix(8) + "." + preset.fileExtension
                 let audioSummary = source.audio == nil ? "No source audio"
-                    : (audioTrack == nil ? "Video only" : "Preserve audio programme")
+                    : audioTrack == nil ? "Video only"
+                    : audioTrack?.mixed == true ? "Sound converted to 48 kHz \(audioTrack?.channels == 1 ? "mono" : "stereo")" : "Preserve audio programme"
                 panel.message = "\(geometry.contentWidth) × \(geometry.contentHeight) · SDR Rec.709 · " +
                     (conversion ? "24 fps sample hold" : "Preserve source timing") + " · " +
                     audioSummary +
@@ -199,6 +201,11 @@ extension VideoStudio {
         return (Int32(max(1, source.nominalRate.rounded())), 1)
     }
 
+    /// What an export says about the format it read. Ordinary video adds nothing, so older exports still match.
+    nonisolated static func frozenColorFormat(_ format: VideoColorFormat) -> [String: JSONValue] {
+        format == .rec709 ? [:] : ["source_color_format": .string(format.rawValue)]
+    }
+
     nonisolated static func encodeVideo(
         source: VideoSource, recipe: RecipeV1, renderer: ColorRenderer, lut: CubeLUT?,
         destination: URL, options: VideoEncodeOptions, geometry: VideoOutputGeometry, localGrade: FrozenLocalGrade? = nil,
@@ -228,7 +235,7 @@ extension VideoStudio {
                   frame.time == sample.presentationTimeStamp else {
                 throw VideoMediaError.read("Export decode differs from the frozen presentation index.")
             }
-            let input = try VideoMedia.decode(pixel, orientation: source.orientation)
+            let input = try VideoMedia.decode(pixel, source: source)
             let output = try renderGradedVideoFrame(input, width: source.orientedWidth, height: source.orientedHeight,
                 recipe: recipe.resolved(at: frame.pts), renderer: renderer, lut: lut, frame: frame,
                 localGrade: localGrade, finalWorkingLinear: true)

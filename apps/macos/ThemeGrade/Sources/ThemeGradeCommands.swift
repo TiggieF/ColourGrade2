@@ -15,14 +15,14 @@ struct ThemeGradeCommands: Commands {
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             Button("Import Photo…") { studio.pickStill() }.keyboardShortcut("o")
-                .disabled(video.drawingMask || studio.importing != nil)
+                .disabled(video.drawingMask || studio.isImporting)
             Button("Import Video…") { video.pick() }.keyboardShortcut("o", modifiers: [.command, .shift])
                 .disabled(video.operation != nil || video.drawingMask)
             Button("Import Final Cut Timeline…") { video.pickFinalCutTimeline() }
                 .disabled(video.operation != nil || video.drawingMask)
             ExperimentalImportItem(studio: studio, video: video, ui: ui)
             Divider()
-            Button("Open Sample") { studio.openSample() }.disabled(video.drawingMask || studio.importing != nil)
+            Button("Open Sample") { studio.openSample() }.disabled(video.drawingMask || studio.isImporting)
             Button("Open ThemeGrade Bundle…") { studio.importProjectBundle() }.disabled(video.drawingMask)
             Button("Import Theme…") { studio.importTheme() }.disabled(video.drawingMask)
             Menu("Save Project Bundle") {
@@ -119,7 +119,7 @@ struct ThemeGradeCommands: Commands {
                 studio.pickStill(asReference: true, appendReference: studio.primaryReference != nil)
             }
             .keyboardShortcut("r", modifiers: [.command, .shift])
-            .disabled(studio.project == nil || studio.importing != nil || studio.selectedReferences.count >= 3)
+            .disabled(studio.project == nil || studio.isImporting || studio.selectedReferences.count >= 3)
             Divider()
             Button("Learn a Style…") { ui.learnStyle() }.disabled(studio.coordinator == nil || video.drawingMask)
             Button("Save Grade as Style…") {
@@ -180,7 +180,7 @@ private struct ExperimentalImportItem: View {
             Button("Develop Camera Media (Experimental)…") {
                 video.stop()
                 ui.showsCameraDevelopment = true
-            }.disabled(video.operation != nil || studio.importing != nil || studio.isBusy || video.drawingMask)
+            }.disabled(video.operation != nil || studio.isImporting || studio.isBusy || video.drawingMask)
         }
     }
 }
