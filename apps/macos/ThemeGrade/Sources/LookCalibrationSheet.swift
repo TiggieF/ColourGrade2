@@ -38,14 +38,24 @@ struct LookCalibrationSheet: View {
     @State private var paletteOnly = false
     @State private var settings = LookCalibration.Settings()
     @State private var fit: LookCalibration.Fit?
-    @State private var fitMode: Bool?
+    @State private var fittedPlan: Plan?
     @State private var review: LookCalibration.Review?
     @State private var failure: String?
     @State private var saving = false
     @State private var editingGuide = false
+    @State private var keeping: [UUID: LookCalibration.AreaColours] = [:]
+
+    /// What the match itself depends on. Changing the mix only needs a new preview.
+    private struct Plan: Equatable {
+        let paletteOnly: Bool
+        let keeping: [UUID: LookCalibration.AreaColours]
+    }
+    private var plan: Plan { Plan(paletteOnly: paletteOnly, keeping: keeping) }
+    /// True while the match is being solved again for a new choice. The last one stays on screen.
+    private var isPlanning: Bool { fittedPlan != plan && failure == nil }
 
     private var ready: Bool {
-        guard let review, fitMode == paletteOnly, review.settings == settings,
+        guard let review, fittedPlan == plan, review.settings == settings,
               failure == nil, !saving, !editingGuide, review.recipe != request.base else { return false }
         return settings.strength > 0 && (settings.mix.tone > 0 || settings.mix.colour > 0)
     }
@@ -63,10 +73,10 @@ struct LookCalibrationSheet: View {
                     Text("Palette only").tag(true)
                 }.pickerStyle(.segmented).labelsHidden().frame(width: 235)
             }
-            if let fit, fitMode == paletteOnly {
-                CalibrationComparison(fit: fit, review: review, updating: review?.settings != settings && failure == nil,
+            if let fit, fittedPlan?.paletteOnly == paletteOnly {
+                CalibrationComparison(fit: fit, review: review, updating: (isPlanning || review?.settings != settings) && failure == nil,
                                       sampling: editingGuide || !settings.mix.guides.isEmpty || settings.mix.protectedColour != nil)
-                    .task(id: settings) { await refresh(fit, using: settings) }
+                    .task(id: PreviewKey(settings: settings, plan: fittedPlan)) { await refresh(fit, using: settings) }
                 description(fit)
             } else {
                 ZStack {
@@ -99,6 +109,10 @@ struct LookCalibrationSheet: View {
                 }
                 CalibrationGuideEditor(mix: $settings.mix, sampling: $editingGuide)
             }.disabled(fit == nil || saving)
+            if let fit, fittedPlan?.paletteOnly == paletteOnly, !fit.areas.isEmpty {
+                ProtectedAreaCosts(areas: fit.areas, names: studio.protectionLabels, choices: $keeping, isWorking: isPlanning)
+                    .disabled(saving)
+            }
             if request.base.globalLUT != nil {
                 Text("This replaces the current LUT. Sample colours before that LUT. Undo restores the previous grade.")
                     .font(.caption).foregroundStyle(.orange)
@@ -129,21 +143,29 @@ struct LookCalibrationSheet: View {
             }
         }
         .padding(20).frame(width: 884).background(Desk.panel).preferredColorScheme(.dark)
-        .task(id: paletteOnly) {
-            let mode = paletteOnly
-            if settings.detailMode == .matched { settings.detailMode = .off }
+        .task(id: plan) {
+            let wanted = plan
             failure = nil
-            review = nil
-            fit = nil
-            fitMode = nil
+            if fittedPlan?.paletteOnly != wanted.paletteOnly {
+                if settings.detailMode == .matched { settings.detailMode = .off }
+                review = nil
+                fit = nil
+                fittedPlan = nil
+            }
             do {
-                let result = try await request.fit(paletteOnly: mode)
+                let result = try await request.fit(paletteOnly: wanted.paletteOnly, keeping: wanted.keeping)
                 try Task.checkCancellation()
-                fitMode = mode
+                review = nil
                 fit = result
+                fittedPlan = wanted
             } catch is CancellationError {
             } catch { if !Task.isCancelled { failure = error.localizedDescription } }
         }
+    }
+
+    private struct PreviewKey: Equatable {
+        let settings: LookCalibration.Settings
+        let plan: Plan?
     }
 
     private func refresh(_ fit: LookCalibration.Fit, using values: LookCalibration.Settings) async {
@@ -202,11 +224,48 @@ struct LookCalibrationSheet: View {
     }
 }
 
+/// What each protected area asks of the match, and what that costs (N15).
+struct ProtectedAreaCosts: View {
+    let areas: [LookCalibration.AreaCost]
+    let names: [UUID: String]
+    @Binding var choices: [UUID: LookCalibration.AreaColours]
+    let isWorking: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DeskCaption("Protected areas")
+            ForEach(Array(areas.enumerated()), id: \.element.id) { index, area in
+                let name = "\(index + 1) · \(names[area.id] ?? "Area")"
+                HStack(spacing: 10) {
+                    Text(name).font(.callout).lineLimit(1).frame(width: 150, alignment: .leading)
+                    Picker(name, selection: Binding(get: { choices[area.id] ?? .thisArea }, set: { choices[area.id] = $0 })) {
+                        ForEach(LookCalibration.AreaColours.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }.labelsHidden().frame(width: 215).accessibilityLabel("Area \(name)")
+                    Text(isWorking ? "Working it out…" : Self.price(area)).font(.callout).foregroundStyle(Desk.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+            }
+            Text("Protected areas always stay as they are. Keeping an area’s colours everywhere also avoids a visible edge around it, but the same colours elsewhere then change less. The cost is how much further the match ends up from the reference (ΔE76).")
+                .font(.caption).foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    static func price(_ area: LookCalibration.AreaCost) -> String {
+        let cost = max(0, area.cost).formatted(.number.precision(.fractionLength(1)))
+        if area.colours == .thisArea { return "Keeping its colours exact everywhere would cost \(cost)." }
+        return "Keeping its colours \(area.colours == .exact ? "exact" : "close") everywhere costs \(cost)."
+    }
+}
+
 struct CalibrationComparison: View {
     let fit: LookCalibration.Fit
     let review: LookCalibration.Review?
     let updating: Bool
     let sampling: Bool
+
+    /// Each listed area takes a row, so the pictures give up that height and the sheet still fits a small screen.
+    private var height: CGFloat { 300 - 32 * CGFloat(max(0, fit.areas.count - 1)) }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -228,7 +287,7 @@ struct CalibrationComparison: View {
                 if primary && updating {
                     WorkspaceActivityIndicator().padding(10).background(.ultraThinMaterial, in: Circle())
                 }
-            }.frame(maxWidth: .infinity).frame(height: 300).clipShape(RoundedRectangle(cornerRadius: 4))
+            }.frame(maxWidth: .infinity).frame(height: height).clipShape(RoundedRectangle(cornerRadius: 4))
         }
     }
 }

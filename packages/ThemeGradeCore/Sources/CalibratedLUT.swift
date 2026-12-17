@@ -10,6 +10,49 @@ public enum CalibratedLUT {
         /// Median CIE76 ΔE on the held-out pairs, before and after the full-strength LUT.
         public let before: Double
         public let after: Double
+        /// Clearly closer to the target than no change at all.
+        public let isUseful: Bool
+    }
+
+    /// A colour to keep as it is shown, wherever it appears. Coordinates don't matter to a colour table.
+    public struct Kept: Sendable {
+        public enum Closeness: Sendable {
+            case exact, close
+            /// The most any channel may move. Exact keeps 95% of pixels within 1.0 CIEDE2000.
+            var slack: Double { self == .exact ? 0.002 : 0.008 }
+        }
+        public let colour: SIMD3<Double>, shown: SIMD3<Double>, closeness: Closeness
+
+        /// One entry per small box of colours, holding the average of its pixels.
+        public static func gather(_ pixels: [(colour: SIMD3<Double>, shown: SIMD3<Double>)], _ closeness: Closeness) -> [Kept] {
+            var boxes: [SIMD3<Int>: (colour: SIMD3<Double>, shown: SIMD3<Double>, count: Double)] = [:]
+            for pixel in pixels {
+                let box = SIMD3<Int>((simd_clamp(pixel.colour, .zero, .one) * 64).rounded(.down))
+                let sum = boxes[box] ?? (.zero, .zero, 0)
+                boxes[box] = (sum.colour + pixel.colour, sum.shown + pixel.shown, sum.count + 1)
+            }
+            // A fixed order, so the same photo always gives the same table.
+            return boxes.sorted { ($0.key.x, $0.key.y, $0.key.z) < ($1.key.x, $1.key.y, $1.key.z) }.map {
+                Kept(colour: $0.value.colour / $0.value.count, shown: $0.value.shown / $0.value.count, closeness: closeness)
+            }
+        }
+    }
+
+    /// Like `fit`, but a brighter input never comes out darker, and kept colours stay as shown (N15).
+    /// Keeping colours can leave little improvement, so only a match without them is refused as no use.
+    public static func fitInOrder(samples: [CalibrationSample], validation: [CalibrationSample], keeping kept: [Kept] = []) throws -> Result? {
+        try Task.checkCancellation()
+        guard (256...300_000).contains(samples.count), (64...120_000).contains(validation.count) else { return nil }
+        var places = Set<SIMD2<Int>>(minimumCapacity: validation.count + samples.count)
+        for pair in validation + samples {
+            guard valid(pair), places.insert(SIMD2(pair.x, pair.y)).inserted else { return nil }
+        }
+        let solution = try ConstrainedLUT.solve(samples, keeping: kept.map {
+            .init(colour: simd_clamp($0.colour, .zero, .one), shown: simd_clamp($0.shown, .zero, .one), slack: $0.closeness.slack)
+        })
+        let vertices = ConstrainedLUT.doubled(solution.vertices, side: ConstrainedLUT.side).map { RGB(SIMD3<Float>($0)) }
+        let result = try checked(vertices, validation)
+        return kept.isEmpty && !result.isUseful ? nil : result
     }
 
     private typealias RGB = SIMD3<Double>
@@ -41,6 +84,11 @@ public enum CalibratedLUT {
             cells.append(Cell(pair.source))
         }
         let vertices = try solve(samples, cells, start.map { grid.map($0) })
+        let result = try checked(vertices, validation)
+        return result.isUseful ? result : nil
+    }
+
+    private static func checked(_ vertices: [RGB], _ validation: [CalibrationSample]) throws -> Result {
         var before = [Double]()
         var after = [Double]()
         for (i, pair) in validation.enumerated() {
@@ -49,12 +97,10 @@ public enum CalibratedLUT {
             before.append(simd_distance(lab(pair.source), target))
             after.append(simd_distance(lab(Cell(pair.source).interpolate(vertices)), target))
         }
+        let original = median(before), fitted = median(after)
         // A better median must also improve the mean. Reject small changes within measurement noise.
-        guard after.reduce(0, +) < before.reduce(0, +) else { return nil }
-        let original = median(before)
-        let fitted = median(after)
-        guard fitted + 0.25 < original, fitted < original * 0.9 else { return nil }
-        return try Result(data: encode(vertices), before: original, after: fitted)
+        let useful = after.reduce(0, +) < before.reduce(0, +) && fitted + 0.25 < original && fitted < original * 0.9
+        return try Result(data: encode(vertices), before: original, after: fitted, isUseful: useful)
     }
 
     private static func valid(_ pair: CalibrationSample) -> Bool {

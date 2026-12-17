@@ -72,9 +72,26 @@ struct LookCalibration: Identifiable, Sendable {
         }
     }
 
+    /// What a protected area asks of the match (N15). The area itself always stays as it is. Its colours can
+    /// also be kept wherever else they appear, which leaves no visible edge around it.
+    enum AreaColours: String, CaseIterable, Sendable {
+        case thisArea = "This area only"
+        case close = "Keep its colours close"
+        case exact = "Keep its colours exact"
+    }
+
+    /// How much further from the reference the match ends up when an area's colours are kept, from two real solves.
+    struct AreaCost: Equatable, Identifiable, Sendable {
+        let id: UUID
+        let colours: AreaColours
+        let cost: Double
+    }
+
     struct Fit: Sendable {
         fileprivate let requestID: UUID
         let method: Method
+        /// One for each protected area that can be planned around. Empty for a clip or a palette match.
+        let areas: [AreaCost]
         let matchedDetail: LocalContrast?
         let viewpoint: Bool
         let cube: CubeLUT
@@ -180,21 +197,29 @@ struct LookCalibration: Identifiable, Sendable {
 
     /// Calibrate at the actual LUT input. Local layers and saved appearance locks
     /// are rendered on the comparisons but do not train a global colour table.
-    func fit(paletteOnly: Bool = false) async throws -> Fit {
+    func fit(paletteOnly: Bool = false, keeping choices: [UUID: AreaColours] = [:]) async throws -> Fit {
         try Task.checkCancellation()
         var verifier = VideoPreviewSourceVerifier()
         let version = try movie.map { try verifier.verify($0.source) }
         let renderer = try ColorRenderer(backend: .cpu)
         let source = try Self.lutInput(sample, recipe: base, time: movie?.frame.pts ?? stillPlan?.time,
             sampleIndex: movie?.frame.sampleIndex ?? 0, plan: movie?.local ?? stillPlan?.grade, renderer: renderer)
+        let saved = try await render(base, lut: savedLUT, renderer: renderer)
         let data: Data
         let method: Method
         var training: [CalibrationSample] = []
         var viewpoint = false
+        var areas: [AreaCost] = []
         if !paletteOnly, let alignment = try ReferenceAlignment.estimate(
             source: source, width: sample.width, height: sample.height, reference: target.rgba,
             referenceWidth: target.width, referenceHeight: target.height) {
-            guard let result = try CalibratedLUT.fit(samples: alignment.samples, validation: alignment.validation) else {
+            let result: CalibratedLUT.Result?
+            if movie == nil {
+                (result, areas) = try await planned(alignment, source: source, shown: saved.rgba, choices: choices)
+            } else {
+                result = try CalibratedLUT.fit(samples: alignment.samples, validation: alignment.validation)
+            }
+            guard let result else {
                 throw ContractError.invalid("No reliable improvement on the aligned areas. Keep your grade or try Palette only.")
             }
             data = result.data
@@ -213,13 +238,82 @@ struct LookCalibration: Identifiable, Sendable {
         try Task.checkCancellation()
         let cube = try CubeLUT.parse(data, inputProfile: .sRGB, outputProfile: .sRGB)
         let detail = try LocalContrast.estimate(matched: training, lut: cube)
-        let saved = try await render(base, lut: savedLUT, renderer: renderer)
         let reference = try StillMedia.displayImage(target.rgba, width: target.width, height: target.height)
         try version?.checkCurrent()
         let inputImage = try StillMedia.displayImage(source, width: sample.width, height: sample.height)
-        return Fit(requestID: id, method: method, matchedDetail: detail, viewpoint: viewpoint,
+        return Fit(requestID: id, method: method, areas: areas, matchedDetail: detail, viewpoint: viewpoint,
                    cube: cube, input: inputImage, saved: saved.image, reference: reference,
                    sourceVersion: version)
+    }
+
+    /// Solves the match with the chosen areas' colours kept, and once more for every area with its choice turned round,
+    /// so each price is the difference between two real answers.
+    private func planned(_ alignment: ReferenceAlignment.Result, source: [Float], shown: [Float],
+                         choices: [UUID: AreaColours]) async throws -> (CalibratedLUT.Result?, [AreaCost]) {
+        let areas = try protectedPixels()
+        func pixel(_ rgba: [Float], _ i: Int) -> SIMD3<Double> {
+            SIMD3(Double(rgba[i * 4]), Double(rgba[i * 4 + 1]), Double(rgba[i * 4 + 2]))
+        }
+        func kept(_ area: (id: UUID, pixels: Set<Int>), _ closeness: CalibratedLUT.Kept.Closeness) -> [CalibratedLUT.Kept] {
+            CalibratedLUT.Kept.gather(area.pixels.sorted().map { (pixel(source, $0), pixel(shown, $0)) }, closeness)
+        }
+        let inside = areas.reduce(into: Set<Int>()) { $0.formUnion($1.pixels) }
+        // Protected pixels are put back afterwards, so how well the table matches there doesn't count.
+        let open = alignment.validation.filter { !inside.contains($0.y * sample.width + $0.x) }
+        let judged = open.count >= 64 ? open : alignment.validation
+        @Sendable func solve(_ held: [UUID: [CalibratedLUT.Kept]]) throws -> CalibratedLUT.Result? {
+            guard !held.isEmpty else { return try CalibratedLUT.fitInOrder(samples: alignment.samples, validation: judged) }
+            let around = areas.filter { held[$0.id] != nil }.reduce(into: Set<Int>()) { $0.formUnion($1.pixels) }
+            let free = alignment.samples.filter { !around.contains($0.y * sample.width + $0.x) }
+            return try CalibratedLUT.fitInOrder(samples: free.count >= 256 ? free : alignment.samples, validation: judged,
+                                                keeping: areas.flatMap { held[$0.id] ?? [] })
+        }
+        var now: [UUID: [CalibratedLUT.Kept]] = [:]
+        for area in areas {
+            switch choices[area.id] ?? .thisArea {
+            case .thisArea: break
+            case .close: now[area.id] = kept(area, .close)
+            case .exact: now[area.id] = kept(area, .exact)
+            }
+        }
+        return try await withThrowingTaskGroup(of: (UUID?, CalibratedLUT.Result?).self) { [now] group in
+            group.addTask { (nil, try solve(now)) }
+            for area in areas {
+                var other = now
+                if now[area.id] == nil { other[area.id] = kept(area, .exact) } else { other[area.id] = nil }
+                group.addTask { [other] in (area.id, try solve(other)) }
+            }
+            var chosen: CalibratedLUT.Result?, turned: [UUID: CalibratedLUT.Result] = [:]
+            for try await (id, result) in group {
+                if let id { turned[id] = result } else { chosen = result }
+            }
+            guard let chosen else { return (nil, []) }
+            return (chosen, areas.compactMap { area in
+                guard let result = turned[area.id] else { return nil }
+                let colours = choices[area.id] ?? .thisArea
+                return AreaCost(id: area.id, colours: colours, cost: colours == .thisArea
+                    ? result.after - chosen.after : chosen.after - result.after)
+            })
+        }
+    }
+
+    /// The fully protected pixels of each area on the sample, in list order.
+    private func protectedPixels() throws -> [(id: UUID, pixels: Set<Int>)] {
+        guard let stillPlan else { return [] }
+        let frame = try stillPlan.grade.frame(at: stillPlan.time, sampleIndex: 0)
+        return (frame.nodes[frame.rootRecipeDigest]?.appearanceLocks ?? []).compactMap { lock in
+            let values = lock.coverage.withUnsafeBytes { raw in
+                (0..<(raw.count / 2)).map { UInt16(littleEndian: raw.loadUnaligned(fromByteOffset: $0 * 2, as: UInt16.self)) }
+            }
+            var pixels = Set<Int>()
+            for y in 0..<sample.height {
+                let row = (2 * y + 1) * lock.height / (2 * sample.height) * lock.width
+                for x in 0..<sample.width where values[row + (2 * x + 1) * lock.width / (2 * sample.width)] > 64_000 {
+                    pixels.insert(y * sample.width + x)
+                }
+            }
+            return pixels.isEmpty ? nil : (lock.lock.id, pixels)
+        }
     }
 
     func review(_ fit: Fit, settings: Settings) async throws -> Review {
@@ -235,7 +329,7 @@ struct LookCalibration: Identifiable, Sendable {
     }
 
     private func render(_ recipe: RecipeV1, lut: CubeLUT?, renderer: ColorRenderer) async throws
-        -> (image: CGImage, diagnostics: RenderDiagnostics) {
+        -> (image: CGImage, rgba: [Float], diagnostics: RenderDiagnostics) {
         try Task.checkCancellation()
         let rgba: [Float]
         let diagnostics: RenderDiagnostics
@@ -252,7 +346,7 @@ struct LookCalibration: Identifiable, Sendable {
             diagnostics = result.diagnostics
         }
         try Task.checkCancellation()
-        return try (StillMedia.displayImage(rgba, width: sample.width, height: sample.height), diagnostics)
+        return try (StillMedia.displayImage(rgba, width: sample.width, height: sample.height), rgba, diagnostics)
     }
 
     @MainActor func apply(_ review: Review, settings: Settings, studio: Studio, video: VideoStudio? = nil) throws {
