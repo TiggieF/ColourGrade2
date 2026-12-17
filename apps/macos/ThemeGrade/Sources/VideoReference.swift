@@ -101,18 +101,18 @@ struct ReferenceControls<Actions: View>: View {
                 DeskHint(studio.selectedReferences.count > 1
                          ? "Matching the highlighted reference. Click another to switch. References stay with this project, so every photo and clip in it can use them."
                          : "This reference stays with the project, so every photo and clip you add can be matched to it.")
-                let strength = studio.strength.formatted(.percent.precision(.fractionLength(0)))
+                let strength = studio.shownStrength.formatted(.percent.precision(.fractionLength(0)))
                 HStack {
                     Text("Strength").fontWeight(.medium)
                     Spacer()
                     Text(strength).font(Desk.mono).foregroundStyle(Desk.accent)
                 }
-                Slider(value: Binding(get: { studio.strength }, set: { studio.setMatchStrength($0) }), in: 0...1,
+                Slider(value: Binding(get: { studio.shownStrength }, set: { studio.setMatchStrength($0) }), in: 0...1,
                        onEditingChanged: { editing in if !editing { studio.finishStrengthChange() } })
                     .accessibilityLabel("Match strength").accessibilityValue(strength)
                 HStack(spacing: 5) {
                     ForEach(MatchIntensity.allCases) { intensity in
-                        let selected = studio.strength == intensity.strength
+                        let selected = studio.shownStrength == intensity.strength
                         Button { studio.selectIntensity(intensity) } label: {
                             Text(intensity.rawValue).frame(maxWidth: .infinity)
                         }.buttonStyle(DeskButton(selected: selected))

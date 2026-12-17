@@ -25,11 +25,14 @@ enum ConstrainedLUT {
     /// 33³ holds a 17³ table exactly, so the table is solved small and written at the usual size.
     static let side = 17
     static let smoothing = 0.7
+    /// For a reference that also changes by place. Close colours then have to move together, so that a dark sky stays one sky.
+    static let gentleSmoothing = 100.0
     static let prior = 0.12
     static let huber = 0.038 * 3.0.squareRoot()
     private static let passes = 5
 
-    static func solve(_ pairs: [CalibrationSample], keeping keeps: [Keep] = [], side n: Int = side) throws -> Solution {
+    static func solve(_ pairs: [CalibrationSample], keeping keeps: [Keep] = [], side n: Int = side,
+                      smoothing: Double = smoothing) throws -> Solution {
         let count = n * n * n
         let grid: [RGB] = (0..<count).map { RGB(Double($0 % n), Double($0 / n % n), Double($0 / n / n)) / Double(n - 1) }
         let scale = max(0.15, Double(pairs.count) / 100_000), smooth = smoothing * scale, pull = prior * scale

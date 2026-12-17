@@ -207,8 +207,8 @@ extension Studio {
         }
         if draft != nil { return "Save or discard the changes to the open photo first." }
         if liveStyle != nil { return "Keep or discard the style on the open photo first." }
-        if activeCandidate != nil || pendingStillRegionFit != nil {
-            return activeCandidate != nil && liveMatchGradeID != nil
+        if liveLook != nil || activeCandidate != nil || pendingStillRegionFit != nil {
+            return liveLook != nil || (activeCandidate != nil && liveMatchGradeID != nil)
                 ? "Keep or discard the match on the open photo first."
                 : "Finish the preview on the open photo first: use it or go back."
         }
@@ -470,7 +470,7 @@ extension Studio {
         // Fitted at full strength like Match to Reference, then blended to the batch strength (N11).
         let full = try request.version.candidate(from: output)
         try assertValidFacets(base: request.base, fit: full, allowed: match.allowed)
-        var fitted = base
+        var fitted = request.start
         fitted.globalOps = LiveMatch.blend(base: request.base, full: full, strength: match.strength)
         guard full != request.base, fitted != base else {
             return PhotoBatch.Outcome(detail: request.version.noChangeMessage(for: output))

@@ -1318,7 +1318,7 @@ The baseline mask editor supports Gaussian feathering with a declared radius r i
 
 #### 5.1 Required non-model path
 
-P3 MUST work with a manually selected brush/polygon mask and a classical tracking adapter. Model weights are not a launch dependency. The reference implementation may use OpenCV's Farneback dense optical flow with all parameters pinned:
+P3 MUST work with a manually selected brush/polygon mask and a classical tracking adapter. Model weights are not a launch dependency. The implementation uses Farneback dense optical flow with all parameters pinned:
 
 ~~~
 pyr_scale = 0.5
@@ -1330,7 +1330,7 @@ poly_sigma = 1.2
 flags = 0
 ~~~
 
-The worker MUST record the actual OpenCV version, CPU backend and build digest. For reproducible reference runs, disable OpenCL and use one OpenCV thread. Cross-version bit equality is not assumed; the accepted output is the saved mask artifact.
+The routine is ThemeGrade's own numpy version, so every build can track masks. The developer tests compare it with OpenCV 4.10.0.84 [S50]. The worker MUST record the implementation, its source digest and the numpy version. Bit equality across versions is not assumed; the accepted output is the saved mask artifact.
 
 Flow images use the mask raster dimensions. Derive uint8 grayscale as floor(255*encode_srgb(clamp(Y,0,1))+0.5), with Y from working-linear RGB. Compute forward flow F from previous to current and backward flow B from current to previous.
 
@@ -5338,7 +5338,7 @@ The following are authoritative specifications or official implementation docume
 | S47 | [FFmpeg legal/build guidance](https://ffmpeg.org/legal.html) | Licence obligations depend on enabled components. Optional media tooling must record its actual build, not just the name FFmpeg. |
 | S48 | [PyTorch previous versions](https://pytorch.org/get-started/previous-versions/), [licence](https://github.com/pytorch/pytorch/blob/main/LICENSE) | Optional inference-runtime version combinations and upstream terms; not a licence for separately downloaded weights. |
 | S49 | [pytest licence](https://docs.pytest.org/en/stable/license.html), [8.3.5 package](https://pypi.org/project/pytest/8.3.5/) | Development test-runner terms and a candidate pin. Native tests remain usable without a model framework. |
-| S50 | [OpenCV licence](https://opencv.org/license/), [headless 4.10.0.84 package](https://pypi.org/project/opencv-python-headless/4.10.0.84/) | OpenCV 4.5+ uses Apache-2.0; bundled codec/third-party components need separate identification. Analysis/tracking profile dependency. |
+| S50 | [OpenCV licence](https://opencv.org/license/), [headless 4.10.0.84 package](https://pypi.org/project/opencv-python-headless/4.10.0.84/) | OpenCV 4.5+ uses Apache-2.0; bundled codec/third-party components need separate identification. Developer tests only; the app doesn't include it. |
 | S51 | [Apple Image I/O](https://developer.apple.com/documentation/imageio), [VideoToolbox](https://developer.apple.com/documentation/videotoolbox) | Native image decoding/metadata and video codec services. Query capabilities and validate colour handling. |
 | S52 | [MIT–Adobe FiveK](https://data.csail.mit.edu/graphics/fivek/) | RAW images, expert edits and associated research licences. Not a default product asset set. |
 | S53 | [PPR10K official repository](https://github.com/csjliang/PPR10K) | Portrait-retouching dataset with human-region masks/group structure. Dataset agreement says non-commercial research, distinct from project-code Apache terms. |
@@ -5428,7 +5428,7 @@ SQLite builds must support the schema features actually used and must pass migra
 | Cloud VLM adapter | Optional bounded planning using selected frames/context. Provider/model is pinned in configuration and capability-tested; API credentials are never needed for core tests. | Manual controls, saved recipes, reference fitting, recorded development planner. |
 | PyTorch 2.5.1 + torchvision 0.20.1 | Candidate isolated research/inference combination, not a current-latest claim. Verify required operators on CPU/MPS or separately on CUDA. Do not silently run unsupported CUDA code on a Mac [S48]. | Adapter unavailable; other grading remains operational. |
 | SAM 2.1 | Candidate segmentation/tracking adapter with official checkpoints. Pin repository revision, model config, weight hash and device behaviour. Benchmark before product support [S18]. | Manual masks, manual keyframes and the baseline tracking implementation defined in document 06. |
-| OpenCV headless 4.10.0.84 | Required in the P3 baseline Farneback-tracker worker profile from document 06; optional for P0/P1/manual-only runtime. Install only one cv2 distribution. Record embedded third-party components [S50]. | Manual masks/keyframes remain available when the tracking profile is absent; that reduced profile does not claim the complete P3 tracking capability. |
+| OpenCV headless 4.10.0.84 | Developer environment only, as the comparison for ThemeGrade's own tracking routine from document 06 [S50]. The app doesn't include it. | Every build tracks masks without it. |
 | OpenColorIO | Later colour-management adapter. Exact library/config version chosen with a validated camera/HDR capability, not installed speculatively [S20]. | Explicit supported SDR pipeline; reject unverified profiles. |
 | FFmpeg | Optional benchmark/transcode tool; not required for the native default runtime. Pin exact executable, build flags, linked libraries and provenance [S47]. | AVFoundation/VideoToolbox supported formats. |
 | Sequential line search | Optional preference-query baseline, MIT-licensed author code plus its actual transitive dependencies [S13]. | Deterministic candidate variation and the v1 regularised ranker. |
@@ -6377,7 +6377,7 @@ Owners are [05_COLOR_ENGINE.md](#document-05), [06_VIDEO_AND_MASKS.md](#document
 | Keyframe interpolation | Per-shot compile uses `hold`. Valid authored transitions use `hold` or `linear`. | Recipe, P2 global/P3 local. Complete OpsV1, exact PTS and deterministic behaviour at boundaries; terminate interpolation at cuts under 06. |
 | Region selection | Manual polygon/box/brush with additive/subtractive corrections. Optional model click/box suggestions **gated**. | Mask artifact, P3. Coordinates use the orientation-normalized source. |
 | Mask feather | **Proposed** 0 px for new manual masks; valid radius [0,32] in mask pixels. | Mask revision, P3. Store the processed plane and parameters. Map the overlay through the recorded view-to-source transform. |
-| Mask tracking and anchor | Manual anchor path. The development build opts into the pinned `farneback_v1` worker with `THEMEGRADE_PACKAGE_TRACKING=1`. Optional `sam2_adapter` **gated**. | Analysis job/artifact, P3. Correct anchors, explicitly mark invisibility or restrict source range. Store immutable revision and provenance. |
+| Mask tracking and anchor | Manual anchor path. Every build includes the pinned `farneback_v1` worker. Optional `sam2_adapter` **gated**. | Analysis job/artifact, P3. Correct anchors, explicitly mark invisibility or restrict source range. Store immutable revision and provenance. |
 | Tracking review | `proposed`, `needs_review`, `approved`, `rejected`; individual sample visibility `visible`, `invisible`, `unknown`. | Mask revision, P3. Review exact span; final export requires approved coverage. Confidence is a diagnostic. |
 | Local layer enable/range | Select a validated mask revision and exact half-open range. A layer is inactive outside its range. | Recipe, P3. Range and keyframe edits create new versions; scope remains explicit. |
 | Local layer opacity/order | **Proposed** initial 1; finite [0,1]. Apply in explicit array order. | Recipe, P3. Uses full OpsV1. LUT is global only. |

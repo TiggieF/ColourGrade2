@@ -120,6 +120,8 @@ extension Studio {
         let anchor = first.recipe
         var sharedRecipe = anchor
         sharedRecipe.globalOps = base.globalOps
+        // A match may take an earlier match's table out (N20).
+        if anchor.globalLUT == nil { sharedRecipe.globalLUT = base.globalLUT }
         guard sharedRecipe == base else {
             throw ContractError.invalid("Comparison candidates must share the source interpretation and protected recipe state.")
         }

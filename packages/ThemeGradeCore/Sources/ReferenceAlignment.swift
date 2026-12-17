@@ -3,7 +3,8 @@ import simd
 
 /// Registers two oriented, encoded-sRGB RGBA frames on the source analysis grid.
 /// Tries the original pixel grids first. For matching aspect ratios, it can also reduce
-/// the larger frame once to the smaller grid. Ambiguous geometry returns nil.
+/// the larger frame once to the smaller grid. A crop saved at another size is found last (N20).
+/// Ambiguous geometry returns nil.
 public enum ReferenceAlignment {
     public struct Result: Sendable {
         public let samples: [CalibrationSample]
@@ -36,9 +37,14 @@ public enum ReferenceAlignment {
         guard let a = try Frame(source, width, height),
               let b = try Frame(reference, referenceWidth, referenceHeight) else { return nil }
         if let native = try translated(a, b) { return native }
-        if let reduced = try a.reduced(to: b) { return try align(reduced, b) }
-        if let reduced = try b.reduced(to: a) { return try align(a, reduced) }
-        return try projective(a, b)
+        let found = if let reduced = try a.reduced(to: b) {
+            try align(reduced, b)
+        } else if let reduced = try b.reduced(to: a) {
+            try align(a, reduced)
+        } else {
+            try projective(a, b)
+        }
+        return try found ?? rescaled(a, b)
     }
 
     private static func align(_ a: Frame, _ b: Frame) throws -> Result? {
@@ -102,12 +108,14 @@ public enum ReferenceAlignment {
                 }
             }
         }
-        guard quadrants.count >= 3, matched * 10 >= total, matched * 3 >= detailed * 2,
+        // Half of the detail is enough: people, boats, captions and lights change between two pictures of one scene, and
+        // a wrong pairing agrees in far fewer places (N20).
+        guard quadrants.count >= 3, matched * 10 >= total, matched * 2 >= detailed,
               !checking.isEmpty, !training.isEmpty else { return nil }
         var centreOffset = offset
         if let warp {
             guard visible * 2 >= total, independentMatches >= 2,
-                  independentMatches * 3 >= independentDetail * 2 else { return nil }
+                  independentMatches * 2 >= independentDetail else { return nil }
             let c = SIMD2(Double(width - 1), Double(height - 1)) / 2
             centreOffset = SIMD2<Int>((project(warp, c) - c).rounded(.toNearestOrAwayFromZero))
         }
@@ -120,7 +128,7 @@ public enum ReferenceAlignment {
         )
     }
 
-    struct Frame {
+    struct Frame: Sendable {
         let width: Int, height: Int
         let rgba: [Float], luma: [Float]
         let offsets: [Int]
@@ -152,6 +160,15 @@ public enum ReferenceAlignment {
             let w = other.width, h = other.height
             guard width >= w, height >= h, width > w || height > h,
                   abs(width * h - height * w) <= max(width, height) else { return nil }
+            return try averaged(w, h)
+        }
+
+        func averaged(by scale: Double) throws -> Frame? {
+            try averaged(Int((Double(width) * scale).rounded()), Int((Double(height) * scale).rounded()))
+        }
+
+        private func averaged(_ w: Int, _ h: Int) throws -> Frame? {
+            guard min(w, h) >= 64 else { return nil }
             func linear(_ v: Double) -> Double {
                 v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
             }
@@ -222,16 +239,19 @@ public enum ReferenceAlignment {
         let columns = a.width + b.width - 1
         // Each translation gets at most one vote per source grid point (under 20k).
         var votes = [UInt16](repeating: 0, count: columns * (a.height + b.height - 1))
-        for y in 4..<(b.height - 4) {
-            try Task.checkCancellation()
-            for x in 4..<(b.width - 4) {
-                guard let key = b.descriptor(y * b.width + x), sourceIndex[key] > 0 else { continue }
-                let i = sourceIndex[key]
-                let column = x - i % a.width + a.width - 1
-                let row = y - i / a.width + a.height - 1
-                votes[row * columns + column] += 1
+        try Task.checkCancellation()
+        let known = sourceIndex
+        for row in inParallel(b.height - 8, { row in
+            (4..<(b.width - 4)).compactMap { x -> Int? in
+                let y = row + 4
+                guard let key = b.descriptor(y * b.width + x), known[key] > 0 else { return nil }
+                let i = known[key]
+                return (y - i / a.width + a.height - 1) * columns + x - i % a.width + a.width - 1
             }
+        }) {
+            for vote in row { votes[vote] += 1 }
         }
+        try Task.checkCancellation()
         var best = 0, runnerUp = 0, winner = 0
         for i in votes.indices {
             if i.isMultiple(of: 65536) { try Task.checkCancellation() }

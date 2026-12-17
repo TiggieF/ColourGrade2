@@ -42,6 +42,8 @@ Colour profiles, Log, RAW and HDR stay on the existing [lighting and camera road
 | [N16](#n16--steady-light-as-one-problem) | Video light correction follows real changes without wobble. | — | N14, N15 |
 | [N17](#n17--styles-from-a-before-and-after) | One before-and-after picture becomes a named style for any number of photos. | N11, N12 | — |
 | [N18](#n18--grade-part-of-a-photo) | The sky, a person or one side of a line can be graded on its own. | N12, N13 | N14, N15 |
+| [N19](#n19--a-smaller-quicker-app) | The app is much smaller, starts each analysis sooner, and tracks masks in every build. | N1 | N20 |
+| [N20](#n20--the-right-match-by-itself) | Match to Reference uses the closer method by itself when both pictures show the same scene. | N11, N15 | N19 |
 
 States follow the project convention: not started → implementing → validating → complete.
 
@@ -74,6 +76,8 @@ States follow the project convention: not started → implementing → validatin
 * **N18: validating** (16 December 2026). Grading the sky, the subject, a person, the background or one side of a fading line; see [N18](#n18--grade-part-of-a-photo). Its checks pass on this Mac's system photos. The very first sky search after starting the app takes 1.00 s, which is right at the limit.
 * **N14: validating** (16 December 2026). A match from a different scene is now 21% closer to the right answer than no edit, where it used to be further away; see [N14](#n14--match-the-look-not-the-scene). One mark is narrowly missed (N14-T02), and the owner's own photos and blind comparison still have to confirm it.
 * **N15: validating** (17 December 2026). Full Look Match keeps tones in order and can hold a protected area's colours, with the cost beside each; see [N15](#n15--protection-inside-the-match).
+* **N19: complete** (17 December 2026). The app and its download are less than half their size, every build tracks masks, and each analysis starts sooner; see [N19](#n19--a-smaller-quicker-app).
+* **N20: validating** (17 December 2026). **Match to Reference** copies the whole look when the reference shows the same scene; see [N20](#n20--the-right-match-by-itself). One mark is missed for three drawings taken from night to day (N20-T04).
 * **Full suites, 17 December 2026.** All native tests pass together, and so do the 64 worker tests. One evaluation test still needs a renderer path that isn't set on this Mac; the other 40 pass. The new panels were drawn in real windows by tests. Nobody has clicked through them in the packaged app yet.
 * **N9: not started.** Its spike loads an extension into Apple Photos and edits photos there, so it waits until the owner can supervise it with a library they choose.
 
@@ -800,3 +804,88 @@ Planned 16 December 2026, to close the weak spots the first version left.
 | N18-T07 | Pass | Each state is drawn and every control has a name. A line and an oval can be placed with sliders. A VoiceOver pass by a person belongs with N5-T04. |
 
 **Known limits.** Areas work on photos, not video. A .cube file can't hold an area, so that export stays off for a photo with one. Copy and Paste Grade and batch grading leave areas behind.
+
+## N19 — A smaller, quicker app
+
+**Outcome.** The download is a fraction of its size, every analysis starts sooner, and nothing the app does is lost.
+
+**Why.** Owner request, 17 December 2026. The 0.1.0 download is 106 MB. Measured on that day, the standard package was 147 MB (52 MB zipped). Most of it was never used: debugging names, Python's installers and window toolkit, a second copy of Python, numpy's tests, and a maths library that macOS already has. The other half of the public download was OpenCV, used for one routine in mask tracking.
+
+**Decisions.**
+
+* **Check first, then trim.** Packaging still compares every Python and numpy file with its pinned archive. Only then does `tools/package_payload.py` remove, replace and compile. The manifest records what it did. A pattern that stops matching is an error, so a new version can't quietly bring something back.
+* **Mask tracking without OpenCV.** `optical_flow.py` does the same steps in numpy, so every build can track masks. OpenCV stays in the developer environment only, to test against.
+* **macOS's own maths.** numpy asks its bundled OpenBLAS for 57 routines. A 40 KB library forwards them to Apple's Accelerate.
+* **Compiled Python.** The app can't write inside itself, so it used to recompile the library on every launch. The worker's own source stays, because its version is computed from it.
+
+| ID | Claim | Validation | Pass criterion |
+|---|---|---|---|
+| N19-T01 | The app is much smaller. | Build the standard package and zip it. | At most 85 MB installed and 30 MB zipped. |
+| N19-T02 | Tracking is unchanged. | Compare the new routine with OpenCV on shifts, turns, zooms and a cut. | 99.9% of pixels within 0.001 pixel of OpenCV's answer. |
+| N19-T03 | Tracking isn't slow. | Time a 512 × 288 mask, both directions. | A 1,000-frame job finishes in half its 10-minute limit. |
+| N19-T04 | Nothing else changed. | Worker tests on the slimmed copy; matches on photos with both maths libraries. | All tests pass. Slider values agree to 0.001. |
+| N19-T05 | Analysis starts sooner. | Time loading the worker, before and after. | Under half the time. |
+| N19-T06 | The finished app works. | The package's own checks: signature, static audit, sandbox, photo workflow, areas and tracking. | All pass in the packaged app. |
+
+**Results (17 December 2026).**
+
+| ID | Result | Evidence |
+|---|---|---|
+| N19-T01 | Pass | The app is 55 MB instead of 147 MB, and its zip is 23.3 MB instead of 52 MB. |
+| N19-T02 | Pass | Every pixel is within 0.00003 of OpenCV's answer. |
+| N19-T03 | Pass | 85 ms for a frame in both directions, so 1,000 frames take about a minute and a half. |
+| N19-T04 | Pass | Worker tests pass. 200 matches on real photo pairs give the same slider values with both maths libraries, to the last decimal place. |
+| N19-T05 | Pass | Loading the worker takes 0.07 s instead of 0.37 s. |
+| N19-T06 | Pass | In the packaged app, the photo workflow, protected places, the worker's recovery after a crash, and tracking a video mask with the built-in tracker all pass. The signature is valid. |
+
+## N20 — The right match by itself
+
+**Outcome.** **Match to Reference** notices when the reference is the same picture with a finished look, and copies that look in full. Other references work as before.
+
+**Why.** The app has two methods. The ordinary match moves eight sliders. Full Look Match compares the two pictures place by place and gets far closer, but only works when both show the same scene, and it sat under **Other ways to match**. Someone who didn't know that got the weaker result.
+
+**Decisions.**
+
+* **One button.** **Match to Reference** looks for the same scene first. If it finds it, and the look can be learned, the preview is the full look. If not, the ordinary match runs.
+* **Same preview.** Strength, **Discard** and **Keep Match** work as they do now. A full look starts at 100%, because the reference is the answer, not a suggestion. Nothing is saved before **Keep Match**.
+* **Say so, and allow the other way.** A note says the pictures show the same scene. **Adjustable Match** always runs the slider method.
+* **Stay out of the way.** The ordinary match runs when only some parts are chosen, or when the photo has a LUT or style the match didn't make.
+* **Two levels of detail.** One colour table can't add fog or turn day into dusk, because the same colour then needs different changes in different places. Forcing it breaks skies into patches. So a detailed look is used only when most of the scene follows it and the photo's own light and dark stay the right way round. Otherwise a gentler table copies the overall look, and the note says so. If that would still do damage, the ordinary match runs.
+* **Allow for movement.** People, boats, captions and lights change between two pictures of one scene. So only half of the detail has to line up, and only three quarters of the areas have to follow the look.
+* **Video only suggests it.** Full Look Match changes a whole clip and **Match to Reference** changes one shot, so the app says which would get closer and leaves the choice to the person.
+
+| ID | Claim | Validation | Pass criterion |
+|---|---|---|---|
+| N20-T01 | The same scene is recognised. | macOS's own photos, each with a known look, then saved smaller, cropped or as a JPEG. | At least 95% recognised. |
+| N20-T02 | Choosing it helps. | The same pairs: distance from the right answer for each method at 100%. | Closer than the ordinary match in at least 95%; median at most 1.5 CIEDE2000. |
+| N20-T03 | Different scenes aren't mistaken. | Each photo against other photos with a look, similar ones first. | At most 1% chosen. |
+| N20-T04 | The same place in other light is safe. | macOS's pictures of one place at different times of day. | Whenever it is chosen, it is closer to the reference than the ordinary match. A detailed look also has 95% of small areas within 5 CIEDE2000 of it. A gentle look can't follow changes by place, so instead it must show no false colours, blocks or reversed light when looked at. |
+| N20-T05 | It isn't slow. | Release build on this Mac. | Looking for the same scene adds at most 0.3 s (95%). A full look appears within 2.5 s (95%). |
+| N20-T07 | Movement doesn't stop it. | Looks where other things cover 5 to 25% of the picture, and the owner's before and after of a night skyline. Added on 17 December 2026, after that pair was wrongly refused. | No mark was set beforehand, so this is a record, not a test. |
+| N20-T06 | It behaves like a match. | Keep, discard, strength, match again, undo, reopen, and each case that must use the ordinary match. | All pass. Nothing is saved before Keep, and nothing is approved. |
+
+**Results (17 December 2026).** The limits were chosen on 57 development photos. The figures below are from 31 others.
+
+| ID | Result | Evidence |
+|---|---|---|
+| N20-T01 | Pass | 122 of 124 recognised (98.4%). |
+| N20-T02 | Pass | Always closer than the ordinary match. Median 0.45 CIEDE2000 from the right answer, where the ordinary match gets to 4.44. The worst is 1.79. |
+| N20-T03 | Pass | 3 of 522 chosen. All three really are two shots of one place: a skyline both ways round, and an island. None of 1,496 development pairs was chosen. |
+| N20-T04 | Missed for 3 of 22 | 7 chosen, all with a gentle look and all far closer than the ordinary match. The four day-to-night results are clean. Three drawings taken from night to day get some wrong colours, such as pale blue flowers, because an almost all-blue picture doesn't show which parts were orange. |
+| N20-T05 | Pass | Looking adds 0.17 s, and a full look takes 2.0 s (both 95%, one at a time). |
+| N20-T06 | Pass | All native, worker and packaging tests pass. One limit, one second to suggest protected places in a 24-megapixel photo, was missed in the full run, when Apple's Vision framework took 1.1 s to load while other tests ran. On its own it takes 0.1 s. |
+| N20-T07 | Recorded | 29 of 31 chosen, always closer than the ordinary match, median 0.46 from the right answer. |
+
+**The owner's own pictures.** Three real before-and-after pairs, as screenshots with captions, buttons and people who had moved. They stay off GitHub. Distances are mean CIEDE2000 over the parts both pictures share.
+
+| Pair | Before | Sliders | Full look |
+|---|---|---|---|
+| City at night | 15.5 | 9.1 | 4.1 |
+| Beach at sunset | 8.7 | 7.5 | 3.4 |
+| Shop in the rain, with added fog, glow and dark edges | 9.0 | 7.0 | 4.3 (gentle) |
+
+**What these pairs changed.** The first version refused the city pair, because one limit took a person and a boat's changing light for a different scene. It also asked for more matching detail than a captioned screenshot has. The limit now allows for movement, and a second one measures the damage itself: how much of the picture has its light and dark turned around. The shop pair was rightly refused at first, since a detailed table broke its sky into blocks. That led to the gentle look.
+
+**A pass mark that moved.** N20-T04 first asked for 95% of small areas within 5 CIEDE2000. That still holds for a detailed look. A gentle look can't meet it by design, so its mark became a check by eye, written down before the held-out photos were run again. The light-and-dark check is also why the earlier mark alone wasn't enough: it passed pictures with visible damage.
+
+**Known limits.** Batch grading always uses the ordinary match. On video the app only suggests Full Look Match. Full Look Match itself has no gentle option yet.

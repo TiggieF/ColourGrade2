@@ -19,7 +19,7 @@ struct CalibrateLookButton: View {
         }
         .buttonStyle(DeskButton())
         .disabled(studio.isBusy || studio.importing != nil ||
-                  !(video?.canFitCurrentFrame ?? (studio.canFitStillReference && studio.activeCandidate == nil)))
+                  !(video?.canFitCurrentFrame ?? (studio.canFitStillReference && !studio.isPreviewing)))
         .sheet(item: $snapshot) { request in
             LookCalibrationSheet(request: request, studio: studio, video: video)
         }

@@ -28,6 +28,10 @@ extension ReferenceAlignment {
             guard let next = try refine(warp, source, target) else { return nil }
             warp = next
         }
+        return try warped(a, b, target, warp, translation: translation)
+    }
+
+    private static func warped(_ a: Frame, _ b: Frame, _ target: Plane, _ warp: Matrix, translation: SIMD2<Int>? = nil) throws -> Result? {
         if let translation {
             // Reject tiny deviations caused by compression and small photometric changes.
             let estimated = project(warp, .zero)
@@ -54,19 +58,20 @@ extension ReferenceAlignment {
 
     /// A short low-pass filter reduces sensitivity to fractional sampling and noise.
     /// Negative entries and their bilinear footprints are excluded from every patch.
-    private struct Plane {
+    private struct Plane: Sendable {
         let w: Int, h: Int
         let luma: [Float]
 
-        init(_ frame: Frame) throws {
-            w = frame.width
-            h = frame.height
-            let l = frame.luma
+        init(_ frame: Frame) throws { try self.init(frame.luma, width: frame.width, height: frame.height) }
+
+        init(_ l: [Float], width: Int, height: Int) throws {
+            w = width
+            h = height
             var filtered = [Float](repeating: -1, count: l.count)
             for y in 1..<(h - 1) {
                 try Task.checkCancellation()
                 for i in (y * w + 1)..<(y * w + w - 1) {
-                    if min(l[i], l[i - 1], l[i + 1], l[i - w], l[i + w]) < 0 { continue }
+                    if l[i] < 0 || l[i - 1] < 0 || l[i + 1] < 0 || l[i - w] < 0 || l[i + w] < 0 { continue }
                     filtered[i] = (4 * l[i] + l[i - 1] + l[i + 1] + l[i - w] + l[i + w]) * 0.125
                 }
             }
@@ -77,7 +82,7 @@ extension ReferenceAlignment {
             guard p.x >= 0, p.y >= 0, p.x < Double(w - 1), p.y < Double(h - 1) else { return nil }
             let x = Int(p.x), y = Int(p.y)
             let i = y * w + x
-            guard min(luma[i], luma[i + 1], luma[i + w], luma[i + w + 1]) >= 0 else { return nil }
+            guard luma[i] >= 0, luma[i + 1] >= 0, luma[i + w] >= 0, luma[i + w + 1] >= 0 else { return nil }
             return (i, p.x - Double(x), p.y - Double(y))
         }
 
@@ -100,7 +105,7 @@ extension ReferenceAlignment {
             return values / energy.squareRoot()
         }
 
-        struct Feature {
+        struct Feature: Sendable {
             let location: Point
             let values: SIMD64<Float>
             let signs: UInt64
@@ -109,10 +114,12 @@ extension ReferenceAlignment {
         /// One corner per cell. On the source, exclude held-out 32 px blocks
         /// including the filter footprint before proposing any geometry.
         func features(source: Bool) throws -> [Feature] {
-            var answer: [Feature] = []
             let cell = max(8, Int((Double(w * h) / 1250).squareRoot().rounded(.up)))
-            for sy in stride(from: 6, to: h - 6, by: cell) {
-                try Task.checkCancellation()
+            let rows = Array(stride(from: 6, to: h - 6, by: cell))
+            try Task.checkCancellation()
+            return inParallel(rows.count) { row in
+                var answer: [Feature] = []
+                let sy = rows[row]
                 for sx in stride(from: 6, to: w - 6, by: cell) {
                     var best = 0.003, centre: Point?
                     for y in sy..<min(sy + cell, h - 6) {
@@ -137,8 +144,8 @@ extension ReferenceAlignment {
                         answer.append(Feature(location: centre, values: values, signs: signs))
                     }
                 }
-            }
-            return answer
+                return answer
+            }.flatMap { $0 }
         }
     }
 
@@ -146,15 +153,32 @@ extension ReferenceAlignment {
         (x / 32 + 2 * (y / 32)) % 5 != 0 && (5...26).contains(x % 32) && (5...26).contains(y % 32)
     }
 
-    private struct Pair {
+    private struct Pair: Sendable {
         let p: Point, q: Point
+    }
+
+    /// Every index on several threads, with the answers in order.
+    static func inParallel<T: Sendable>(_ count: Int, _ work: @Sendable (Int) -> T) -> [T] {
+        var answers = [T?](repeating: nil, count: count)
+        answers.withUnsafeMutableBufferPointer { buffer in
+            nonisolated(unsafe) let slots = buffer.baseAddress
+            DispatchQueue.concurrentPerform(iterations: count) { slots?[$0] = work($0) }
+        }
+        return answers.map { $0! }
     }
 
     private static func pairFeatures(_ a: Plane, _ b: Plane) throws -> [Pair] {
         let left = try a.features(source: true), right = try b.features(source: false)
+        try Task.checkCancellation()
+        let share = 64
+        return inParallel((left.count + share - 1) / share) {
+            paired(left[($0 * share)..<min(left.count, ($0 + 1) * share)], right)
+        }.flatMap { $0 }
+    }
+
+    private static func paired(_ left: ArraySlice<Plane.Feature>, _ right: [Plane.Feature]) -> [Pair] {
         var matches: [Pair] = []
         for source in left {
-            try Task.checkCancellation()
             var best: Float = 0, next: Float = 0, candidate: Point?
             for target in right {
                 // Coarse binary correlation rejects dissimilar patches without a dense dot product.
@@ -171,6 +195,150 @@ extension ReferenceAlignment {
             }
         }
         return matches
+    }
+
+    /// A finished picture is often cropped and then saved at another size, so its detail is larger or smaller than the
+    /// photo's (N20). Small copies are compared at several enlargements, and the one that most places agree on says where
+    /// to start. Larger copies at the same enlargement then settle it. `validated` still has to agree at full size.
+    static func rescaled(_ a: Frame, _ b: Frame) throws -> Result? {
+        let photo = Shrinker(a), finished = Shrinker(b)
+        let longest = Double(max(a.width, a.height)), other = Double(max(b.width, b.height))
+        // Copies only ever shrink, so a small reference asks for a smaller copy of the photo.
+        let first = min(1, 480 / longest, other / longest)
+        guard let small = try photo.plane(first) else { return nil }
+        let left = try small.features(source: false)
+        guard left.count >= 12 else { return nil }
+        // How much larger the detail looks than when both pictures are the same size.
+        let enlargements = (-4...6).map { pow(1.08, Double($0)) }
+        try Task.checkCancellation()
+        let found = inParallel(enlargements.count) { i -> (plane: Plane, inliers: [Pair])? in
+            guard let plane = try? finished.plane(first * longest / (enlargements[i] * other)),
+                  let right = try? plane.features(source: false) else { return nil }
+            return (plane, agreeing(paired(left[...], right)))
+        }.compactMap { $0 }
+        guard let best = found.max(by: { $0.inliers.count < $1.inliers.count }), best.inliers.count >= 10,
+              let start = similarity(best.inliers) else { return nil }
+        var warp = enlarged(start, from: (small, best.plane), to: (a, b))
+        for edge in [first * longest, 800, longest] where edge <= longest {
+            let ratio = (warp[0][0] + warp[1][1]) / 2
+            guard let source = try photo.plane(edge / longest), let target = try finished.plane(edge / longest / ratio) else { continue }
+            var local = shrunk(warp, from: (a, b), to: (source, target))
+            for _ in 0..<2 {
+                guard let next = try refine(local, source, target) else { break }
+                local = next
+                warp = enlarged(local, from: (source, target), to: (a, b))
+            }
+        }
+        // One picture may hold far more pixels than the other. Averaging it first keeps the colour pairs fair.
+        let ratio = (warp[0][0] + warp[1][1]) / 2
+        var (source, reference) = (a, b)
+        if ratio < 0.8, let less = try a.averaged(by: ratio) { source = less }
+        if ratio > 1.3, let less = try b.averaged(by: 1 / ratio) { reference = less }
+        warp = moved(warp, (Double(source.width) / Double(a.width), Double(source.height) / Double(a.height)),
+                     (Double(reference.width) / Double(b.width), Double(reference.height) / Double(b.height)))
+        return try warped(source, reference, Plane(reference), warp)
+    }
+
+    private static func enlarged(_ warp: Matrix, from planes: (Plane, Plane), to frames: (Frame, Frame)) -> Matrix {
+        moved(warp, (Double(frames.0.width) / Double(planes.0.w), Double(frames.0.height) / Double(planes.0.h)),
+              (Double(frames.1.width) / Double(planes.1.w), Double(frames.1.height) / Double(planes.1.h)))
+    }
+
+    private static func shrunk(_ warp: Matrix, from frames: (Frame, Frame), to planes: (Plane, Plane)) -> Matrix {
+        moved(warp, (Double(planes.0.w) / Double(frames.0.width), Double(planes.0.h) / Double(frames.0.height)),
+              (Double(planes.1.w) / Double(frames.1.width), Double(planes.1.h) / Double(frames.1.height)))
+    }
+
+    /// The same motion after both pictures change size. Pixel centres are whole numbers, so a resize moves them a little.
+    private static func moved(_ warp: Matrix, _ source: (Double, Double), _ target: (Double, Double)) -> Matrix {
+        func resize(_ by: (Double, Double)) -> Matrix {
+            Matrix(rows: [SIMD3(by.0, 0, (by.0 - 1) / 2), SIMD3(0, by.1, (by.1 - 1) / 2), SIMD3(0, 0, 1)])
+        }
+        let result = resize(target) * warp * resize(source).inverse
+        return result * (1 / result[2][2])
+    }
+
+    /// Averages over any rectangle in constant time, from running sums.
+    private struct Shrinker: Sendable {
+        let w: Int, h: Int
+        private let light: [Double], missing: [Int32]
+
+        init(_ frame: Frame) {
+            w = frame.width
+            h = frame.height
+            var light = [Double](repeating: 0, count: (w + 1) * (h + 1)), missing = [Int32](repeating: 0, count: light.count)
+            for y in 0..<h {
+                var row = 0.0, gaps: Int32 = 0
+                for x in 0..<w {
+                    let value = frame.luma[y * w + x]
+                    if value < 0 { gaps += 1 } else { row += Double(value) }
+                    let i = (y + 1) * (w + 1) + x + 1
+                    light[i] = light[i - w - 1] + row
+                    missing[i] = missing[i - w - 1] + gaps
+                }
+            }
+            self.light = light
+            self.missing = missing
+        }
+
+        func plane(_ scale: Double) throws -> Plane? {
+            let width = min(w, Int((Double(w) * scale).rounded())), height = min(h, Int((Double(h) * scale).rounded()))
+            guard min(width, height) >= 32 else { return nil }
+            let columns = (0...width).map { Double($0) * Double(w) / Double(width) }
+            func sum(_ x: Double, _ y: Double) -> Double {
+                let i = min(w - 1, Int(x)), j = min(h - 1, Int(y)), k = j * (w + 1) + i
+                let u = x - Double(i), v = y - Double(j)
+                return (light[k] * (1 - u) + light[k + 1] * u) * (1 - v) + (light[k + w + 1] * (1 - u) + light[k + w + 2] * u) * v
+            }
+            func gaps(_ x: Int, _ y: Int) -> Int32 { missing[y * (w + 1) + x] }
+            var output = [Float](repeating: -1, count: width * height)
+            for y in 0..<height {
+                let top = Double(y) * Double(h) / Double(height), bottom = Double(y + 1) * Double(h) / Double(height)
+                let (t, b) = (Int(top), min(h, Int(bottom.rounded(.up))))
+                for x in 0..<width {
+                    let (l, r) = (Int(columns[x]), min(w, Int(columns[x + 1].rounded(.up))))
+                    // A partly transparent average can't be compared.
+                    guard gaps(r, b) - gaps(l, b) - gaps(r, t) + gaps(l, t) == 0 else { continue }
+                    let total = sum(columns[x + 1], bottom) - sum(columns[x], bottom) - sum(columns[x + 1], top) + sum(columns[x], top)
+                    output[y * width + x] = Float(max(0, total / ((columns[x + 1] - columns[x]) * (bottom - top))))
+                }
+            }
+            return try Plane(output, width: width, height: height)
+        }
+    }
+
+    /// One size and one shift, which is all a crop can do.
+    private static func similarity(_ pairs: [Pair]) -> Matrix? {
+        guard pairs.count >= 2 else { return nil }
+        let p = pairs.reduce(Point.zero) { $0 + $1.p } / Double(pairs.count)
+        let q = pairs.reduce(Point.zero) { $0 + $1.q } / Double(pairs.count)
+        var product = 0.0, size = 0.0
+        for pair in pairs {
+            product += simd_dot(pair.p - p, pair.q - q)
+            size += simd_length_squared(pair.p - p)
+        }
+        guard size > 1 else { return nil }
+        let scale = product / size
+        guard (0.9...1.12).contains(scale) else { return nil }
+        let shift = q - p * scale
+        return Matrix(rows: [SIMD3(scale, 0, shift.x), SIMD3(0, scale, shift.y), SIMD3(0, 0, 1)])
+    }
+
+    /// The largest group of places that one size and one shift explain.
+    private static func agreeing(_ pairs: [Pair]) -> [Pair] {
+        guard pairs.count >= 10 else { return [] }
+        var best: [Pair] = [], seed: UInt64 = 911
+        for _ in 0..<400 {
+            var two: [Pair] = []
+            for _ in 0..<2 {
+                seed = seed &* 6364136223846793005 &+ 1
+                two.append(pairs[Int(seed >> 32) % pairs.count])
+            }
+            guard simd_distance_squared(two[0].p, two[1].p) > 900, let m = similarity(two) else { continue }
+            let inliers = pairs.filter { simd_distance_squared(project(m, $0.p), $0.q) < 4 }
+            if inliers.count > best.count { best = inliers }
+        }
+        return best
     }
 
     /// Fit the eight free homography parameters in scaled pixel coordinates.

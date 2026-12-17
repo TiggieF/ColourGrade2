@@ -46,6 +46,14 @@ struct LiveMatch {
         return ops
     }
 
+    /// The whole recipe without what earlier matches added: their slider changes, and the table of a full look (N20).
+    static func unmatchedRecipe(_ recipe: RecipeV1, gradeID: UUID, state: ProjectCoordinator) throws -> RecipeV1 {
+        var start = recipe
+        start.globalOps = try unmatched(recipe, gradeID: gradeID, state: state)
+        if try LiveLook.madeTable(of: recipe, gradeID: gradeID, state: state) { start.globalLUT = nil }
+        return start
+    }
+
     /// The adjustments without what earlier matches added, so matching again replaces a look instead of adding to it.
     /// A control that was set by hand since keeps that change.
     static func unmatched(_ recipe: RecipeV1, gradeID: UUID, at time: RationalTime? = nil, state: ProjectCoordinator) throws -> OpsV1 {
@@ -112,19 +120,20 @@ extension Studio {
     /// it only changes the value the next match starts from, which is saved when the change ends.
     func setMatchStrength(_ value: Double) {
         let value = min(1, max(0, value))
-        guard value != strength else { return }
-        strength = value
-        if isPreviewingLiveMatch { perform { _ in try renderViewer() } }
+        guard value != shownStrength else { return }
+        if liveLook != nil { liveLook?.strength = value } else { strength = value }
+        if isPreviewingMatch { perform { _ in try renderViewer() } }
     }
 
     /// Called when a strength drag or preset ends. A match preview saves its strength only on Keep Match.
     func finishStrengthChange() {
-        guard !isPreviewingLiveMatch, primaryReference != nil, primaryReference?.strength != strength else { return }
+        guard !isPreviewingMatch, primaryReference != nil, primaryReference?.strength != strength else { return }
         perform { _ in try saveReferenceOptions() }
     }
 
     /// Keeps the previewed match at the strength on screen as one new current version. It never approves.
     func keepMatch() {
+        if liveLook != nil { return keepLook() }
         guard let live = liveMatch, let gradeID = liveMatchGradeID, let request = comparisonRequest,
               let project, clip?.id == request.binding.clipID, draft == nil, !bypass else { return }
         let chosen = live.recipe(at: strength)
@@ -159,6 +168,7 @@ extension Studio {
 
     /// Closes the match preview without saving anything, and puts the strength back to the saved value.
     func discardMatch() {
+        if liveLook != nil { return discardLook() }
         liveMatch = nil
         keepCurrentTreatment()
         if let saved = primaryReference?.strength { strength = saved }

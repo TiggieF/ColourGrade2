@@ -99,7 +99,7 @@ struct WorkflowSteps: View {
     @ViewBuilder private var nextAction: some View {
         if studio.liveStyle != nil {
             hint("Next: keep or discard this style, below the photo", short: "Keep or discard this style")
-        } else if studio.liveMatchGradeID != nil && !studio.candidates.isEmpty {
+        } else if studio.liveLook != nil || (studio.liveMatchGradeID != nil && !studio.candidates.isEmpty) {
             hint("Next: keep or discard this match, below the photo", short: "Keep or discard this match")
         } else {
             stepAction

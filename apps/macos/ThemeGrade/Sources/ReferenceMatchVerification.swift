@@ -350,7 +350,8 @@ enum ReferenceMatchVerification {
                   }) else { throw ContractError.invalid("The matched video did not retain its presentation intervals.") }
             details = try CanonicalJSON.decode(JSONValue.self, from: receipt)
         } else {
-            studio.fitSelectedReference(version: version)
+            // This check measures the worker's fit, so a same-scene reference must not replace it.
+            studio.fitSelectedReference(version: version, adjustable: true)
             let fitTicket = studio.analysis?.ticket
             await studio.analysis?.task.value
             guard studio.error == nil, try state.clip(id: clip.id).workingGradeID == clip.workingGradeID else {

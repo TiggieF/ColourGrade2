@@ -48,6 +48,12 @@ enum ReferenceFitVersion: String, Sendable {
         return "The reference shows a different scene. Brightness, contrast and colour strength follow its look. Its warmth could be the light that day, so set Warmth yourself if you want it."
     }
 
+    /// A whole look changes the clip, not only this shot, so on video it is suggested instead of chosen (N20).
+    func wholeLookHint(for result: JSONValue) -> String? {
+        guard self == .scene, case let .number(same)? = result["fit_same_scene"], same >= 0.9 else { return nil }
+        return "Reference match ready for review. If the reference shows this scene, Full Look Match under Other ways to match gets closer."
+    }
+
     /// The version a request needs. Only the first one lacks shadow colour and spatial edits.
     func covering(_ facets: Set<ReferenceFacet>, recipe: RecipeV1) -> Self {
         self == .baseline && (facets.contains(.shadowColour) || recipe.hasSpatialEdits) ? .enhanced : self
@@ -91,7 +97,7 @@ extension Studio {
         guard let project, let coordinator else { return }
         self.project = try coordinator.project(id: project.id)
         try restoreReference()
-        let showingComparison = candidates.contains { $0.gradeID == activeCandidate }
+        let showingComparison = liveLook != nil || candidates.contains { $0.gradeID == activeCandidate }
         resetComparison()
         if showingComparison {
             if pendingStillRegionFit == nil { stagedStillRegionFit = nil }
@@ -120,9 +126,12 @@ extension Studio {
 
     var canFitStillReference: Bool { photo != nil && draft == nil && pendingStillRegionFit == nil && liveStyle == nil && !isBusy }
 
-    func fitSelectedReference(version: ReferenceFitVersion = .scene, run: AnalysisRunner? = nil) {
+    /// Copies the whole look when the reference shows the same scene, and fits the sliders otherwise. `adjustable` always
+    /// fits the sliders (N20).
+    func fitSelectedReference(version: ReferenceFitVersion = .scene, adjustable: Bool = false, run: AnalysisRunner? = nil) {
         guard let reference, let primaryReference else { return }
-        fitReference(reference, id: primaryReference.id, label: "Reference match", version: version, run: run)
+        fitReference(reference, id: primaryReference.id, label: "Reference match", version: version,
+                     tryingWholeLook: version == .scene && !adjustable, run: run)
     }
 
     func fitApprovedExample(_ example: ApprovedExampleRecord, run: AnalysisRunner? = nil) {
@@ -142,15 +151,17 @@ extension Studio {
         let fields: [String: JSONValue]
         let inputs: [WorkerInput]
         let version: ReferenceFitVersion
-        /// The adjustments the fit starts from, which its result and its strength are measured against.
-        let base: OpsV1
+        /// The saved recipe without earlier matches. The fit's result and its strength are measured against it.
+        let start: RecipeV1
+        var base: OpsV1 { start.globalOps }
     }
 
     func referenceFitRequest(base recipe: RecipeV1, gradeID: UUID, sample image: StillImage, reference target: StillImage,
                              referenceID id: UUID, allowed: Set<ReferenceFacet>, strength: Double,
                              version requested: ReferenceFitVersion, state: ProjectCoordinator) throws -> ReferenceFitRequest {
         let version = requested.covering(allowed, recipe: recipe)
-        let lookup = try lut(for: recipe)
+        let start = version == .scene ? try LiveMatch.unmatchedRecipe(recipe, gradeID: gradeID, state: state) : recipe
+        let lookup = try lut(for: start)
         guard lookup?.localContrast == nil else { throw LocalContrastRestriction.selectiveMatch }
         let range = try state.clipSourceRange(clipID: recipe.clipInstanceID)
         let time = range.start
@@ -159,7 +170,7 @@ extension Studio {
             : nil
         var prepared = try ReferenceFitRegion.prepare(sample: image, resolved: recipe, time: time, sampleIndex: 0, plan: spatial,
                                                       keepsLayers: version == .scene)
-        if version == .scene { prepared.recipe.globalOps = try LiveMatch.unmatched(recipe, gradeID: gradeID, state: state) }
+        (prepared.recipe.globalOps, prepared.recipe.globalLUT) = (start.globalOps, start.globalLUT)
         let source = WorkerInput(filename: "source.rgba", bytes: prepared.rgba,
                                  mediaType: "application/x-themegrade-rgbaf32le", role: "source")
         let reference = Self.workerImage("reference.rgba", target, role: "reference")
@@ -186,24 +197,40 @@ extension Studio {
             "global_lut_vertices": globalLUT
         ]
         if version != .baseline { fields["fit_version"] = .string(version.rawValue) }
-        return ReferenceFitRequest(fields: fields, inputs: inputs, version: version, base: prepared.recipe.globalOps)
+        return ReferenceFitRequest(fields: fields, inputs: inputs, version: version, start: start)
     }
 
     private func fitReference(_ target: StillImage, id: UUID, label: String,
                               version requested: ReferenceFitVersion, example: ApprovedExampleRecord? = nil,
-                              run: AnalysisRunner?) {
-        guard canFitStillReference, let recipe, let image = preview, worker != nil, let clip else { return }
+                              tryingWholeLook: Bool = false, run: AnalysisRunner?) {
+        guard canFitStillReference, let recipe, let image = preview, let worker, let clip else { return }
         let allowed = facets
         perform { state in
+            if liveLook != nil {
+                closeLookPreviews()
+                try renderViewer()
+            }
             // Fit once at full strength. The preview shows `strength` by blending, so the slider stays live (N11).
             let request = try referenceFitRequest(base: recipe, gradeID: clip.workingGradeID, sample: image, reference: target,
                                                   referenceID: id, allowed: allowed, strength: 1,
                                                   version: requested, state: state)
             let current = try refreshScope()
             let (fields, inputs, version) = (request.fields, request.inputs, request.version)
+            let wholeLook = tryingWholeLook && mayCopyWholeLook(from: request.start)
+            let plan = try wholeLook ? stillPreviewPlan(for: recipe, gradeID: clip.workingGradeID) : nil
+            let (start, answer) = (request.start, SameSceneAnswer())
+            let choosing: AnalysisRunner = { scope, payload, inputs in
+                if wholeLook, let look = try SameSceneLook.find(sample: image, recipe: start, plan: plan, reference: target) {
+                    answer.look = look
+                    return look.record
+                }
+                if let run { return try run(scope, payload, inputs) }
+                return try worker.run(method: "reference.fit", scope: scope, payload: payload, inputs: inputs)
+            }
             launchWorker(method: "reference.fit", scope: current, payload: .object(fields), inputs: inputs,
-                         status: "Matching reference…", run: run) { [weak self] output, state, scope in
+                         status: "Matching reference…", run: choosing) { [weak self] output, state, scope in
                 guard let self else { return }
+                if let look = answer.look { return try self.preview(look, base: recipe, start: start) }
                 var examplePreview: CGImage?
                 if let example {
                     guard try state.approvedExamples(projectID: scope.projectID).contains(example) else {
@@ -215,8 +242,7 @@ extension Studio {
                 try self.assertValidFacets(base: request.base, fit: full, allowed: allowed)
                 guard full != request.base else { self.status = version.noChangeMessage(for: output); return }
                 let shown = self.strength
-                var start = recipe, fitted = recipe
-                start.globalOps = request.base
+                var fitted = start
                 fitted.globalOps = LiveMatch.blend(base: request.base, full: full, strength: shown)
                 let fit = ProposedGrade(recipe: fitted, label: LiveMatch.label(label, strength: shown))
                 let current = ProposedGrade(recipe: recipe, label: "Current treatment")

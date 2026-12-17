@@ -95,12 +95,13 @@ struct BatchStyle {
 
 extension Studio {
     /// A match, a version or a style is on screen that has not been saved as the current version.
-    var isPreviewing: Bool { activeCandidate != nil || liveStyle != nil }
+    var isPreviewing: Bool { activeCandidate != nil || liveStyle != nil || liveLook != nil }
 
     /// Why a style can't be previewed now, or nil. A style preview never blocks trying another style.
     var styleUnavailableReason: String? {
         if photo == nil || preview == nil || recipe == nil { return "Open a photo first." }
         if pendingStillRegionFit != nil { return "Keep or discard the area match first." }
+        if liveLook != nil { return "Keep or discard the match you’re previewing first." }
         if activeCandidate != nil { return "Keep or discard the version you’re previewing first." }
         if draft != nil { return "Let go of the slider or press Esc to finish your unsaved change first." }
         if isBusy { return "Wait for the current task to finish, or cancel it in the status bar." }

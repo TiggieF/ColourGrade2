@@ -8,7 +8,7 @@ extension Studio {
 
     /// A reference match is being previewed, or a match or style has been saved for this photo.
     var hasMatchedStill: Bool {
-        (activeCandidate != nil && comparisonRequest != nil) || keptVersions.contains { Self.isMatchLabel($0.label) }
+        liveLook != nil || (activeCandidate != nil && comparisonRequest != nil) || keptVersions.contains { Self.isMatchLabel($0.label) }
     }
 
     /// Versions that were current at some point, newest first: History's main list (N11).
@@ -49,6 +49,7 @@ extension Studio {
         if isBusy { return "Wait for the current task to finish, or cancel it in the status bar." }
         if bypass { return "Show the grade again first. Export uses the saved grade." }
         if liveStyle != nil { return "Keep or discard the style you’re previewing first. Export uses the saved grade." }
+        if liveLook != nil { return "Keep or discard the match you’re previewing first. Export uses the saved grade." }
         if activeCandidate != nil { return "Keep or discard the version you’re previewing first. Export uses the saved grade." }
         if pendingStillRegionFit != nil { return "Keep or discard the area match first." }
         if draft != nil { return "Let go of the slider or press Esc to finish your unsaved change first." }

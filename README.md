@@ -43,7 +43,7 @@ This is a development build that Apple hasn't notarized, so macOS blocks the fir
 
 ### Copy a finished look
 
-Have one frame that's already perfect? **Full Look Match** works out the whole grade and puts it on the next photo from the same scene. Brighter tones stay brighter than darker ones, so gradients stay clean (New). You can also export the look as a `.cube` file for other editors.
+Have a finished picture of the same scene? **Match to Reference** notices, works out the whole grade and puts it on your photo (New). It still works if the finished picture was cropped, made smaller or saved as a JPEG, or if people and lights moved in between. Brighter tones stay brighter than darker ones, so gradients stay clean (New). For more control, **Full Look Match** lets you compare first, hold chosen colours and export the look as a `.cube` file.
 
 <img src="docs/images/full-look-match.jpg" width="920" alt="A finished reference frame above, and the matched photo below with the same warm light and contrast">
 
@@ -78,7 +78,7 @@ ThemeGrade suggests and you decide. It never approves a grade for you, and it le
 
 1. Choose **Import Photo**, **Import Video** or **Try the sample**.
 2. In **Match**, pick a photo or video frame with the look you want.
-3. Choose **Match to Reference**, set the strength and choose **Keep Match**. For two pictures of the same scene, try **Other ways to match → Full Look Match**.
+3. Choose **Match to Reference**, set the strength and choose **Keep Match**.
 4. Refine it in **Adjust**, protect areas in **Protect**, then **Export**.
 
 A step bar above the photo always shows what comes next. The [user guide](docs/user-guide.md) covers everything else.
@@ -89,17 +89,20 @@ These are our own tests of the current source, on photos kept back from tuning. 
 
 | | Result |
 |---|---|
+| Match from a finished picture of the **same** scene | Noticed in 98% of pairs. The result is typically 0.45 from the right look, where the sliders alone get to 4.4 (average CIEDE2000; about 1 is just visible) |
 | Match from a photo of a **different** scene | 21% closer to the right look than leaving the photo alone, and better in 83% of pairs |
 | A style on a photo that starts out differently | 33% closer than pasting the same edit on |
+| Following a mask through video | Agrees with OpenCV, the standard library for it, to a thousandth of a pixel |
 | Finding the two halves of a before-and-after | Right in 98% of our test pictures |
 | Sky outline | 98.7% of pixels right on a typical photo, 89.4% on the hardest tenth |
-| Speed of **Match to Reference** | Within 0.6 seconds, 95% of the time |
+| Speed of **Match to Reference** | Within 0.8 seconds for a different scene and 2 seconds when it copies a whole look, 95% of the time |
 | Speed of **Full Look Match** | The main calculation takes under 2 seconds, 95% of the time |
 | Moving a slider on one area of a 12-megapixel photo | Redraws in 24 milliseconds |
 
 **Where it still falls short**
 
 - A match from a different scene is careful, so it can look too subtle. One picture can't show whether its warmth came from the light or the edit, so ThemeGrade mostly leaves warmth to you and says so.
+- A copied look changes colours, not places. If the finished picture has added fog, glow or darker edges, ThemeGrade copies its overall look and says so.
 - The sky finder can mistake bright rock or sea for sky. Check the red tint before you grade.
 - For faded, low-colour looks, it can guess the wrong half as the "before". It tells you when it isn't sure, and one click swaps them.
 - Areas work on photos, not on video yet.
@@ -111,6 +114,7 @@ The [stage plans](docs/next-stage-plans.md) record every test, including the one
 <br>
 
 - **Full Look Match is a convex optimisation problem.** It solves for a colour table of 17 × 17 × 17 points at once, under rules that keep tones in order and protected colours in place. The solver is written in Swift on Apple's Accelerate library. It came within 0.005% of an independent solver on ten test problems.
+- **Noticing the same scene is geometry.** It finds matching corners in the two pictures and works out how one was cropped, scaled or tilted. Then it checks that the detail really lines up, and that the copied look doesn't turn the photo's own light and dark around.
 - **Matching a different scene uses a small regression.** It was trained on photos with known edits, so it can tell a look from its scene. It's a short table of numbers, not a large neural network.
 - **Colour runs on the GPU with Metal.** A matching CPU version takes over when Metal isn't available.
 - **Every grade is a recipe.** The app stores the steps and leaves your original alone, so a saved version can always be drawn again.
@@ -146,7 +150,7 @@ Run the tests with `tools/themegrade test-native` and `tools/themegrade test-wor
 
 ## Status
 
-ThemeGrade is an early development build. More than 400 native tests and 64 analysis tests cover it. These checks are still open: live Final Cut Pro round trips, a VoiceOver review by a person, real camera footage, and the cloud planner against the live service. The [release readiness audit](docs/tg-071-release-readiness.md) has the full list.
+ThemeGrade is an early development build. More than 400 native tests and 69 analysis tests cover it. These checks are still open: live Final Cut Pro round trips, a VoiceOver review by a person, real camera footage, and the cloud planner against the live service. The [release readiness audit](docs/tg-071-release-readiness.md) has the full list.
 
 ## Credits and licence
 

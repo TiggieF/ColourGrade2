@@ -73,6 +73,8 @@ enum GuideContent {
         case .match: [
             .init(heading: "Strength",
                   text: "Strength sets how far your photo moves towards the reference. Balanced (70%) is where a new reference starts. While a match preview is open, moving Strength changes the preview at once."),
+            .init(heading: "A reference of the same scene",
+                  text: "When the reference is the same picture with a finished look, Match to Reference copies that whole look as a colour table and starts at 100%. Adjustable Match, beside Strength or under Other ways to match, uses the sliders instead. Choosing only some items under More options does the same."),
             .init(heading: "Other ways to match",
                   text: "Full Look Match opens a review where you can compare before saving. Choose Palette only when the reference shows a different kind of scene. When it shows the same scene, each protected area can also keep its colours wherever else they appear, and the sheet shows what that costs."),
             .init(heading: "A reference of something else",
@@ -154,7 +156,7 @@ enum GuideContent {
             .init(heading: "Play and scrub",
                   text: "Use the controls under the viewer. The time reads hours, minutes, seconds and frames from the start of the clip. Shots splits the video at cuts and sets the range you work on."),
             .init(heading: "Match",
-                  text: "Choose a reference, then Match to Reference. Review the match before you apply it. Other ways to match include Full Look Match for the whole clip, matching across several frames, and Check Colour Drift."),
+                  text: "Choose a reference, then Match to Reference. Review the match before you apply it. Other ways to match include Full Look Match for the whole clip, which gets closest when the reference shows the same scene, matching across several frames, and Check Colour Drift."),
             .init(heading: "Adjust",
                   text: "Change exposure, warmth, tint, contrast and saturation for the shot, the clip or a range, then choose Save Adjustment. A video change covers a range of frames, so it waits for Save Adjustment instead of saving when you let go. Side by Side in the viewer picker shows the reference beside the result."),
             .init(heading: "Final Cut Pro",

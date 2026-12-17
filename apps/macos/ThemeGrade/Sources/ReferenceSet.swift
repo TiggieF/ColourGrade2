@@ -19,7 +19,7 @@ enum MatchIntensity: String, CaseIterable, Identifiable {
 
 extension Studio {
     func selectIntensity(_ option: MatchIntensity) {
-        guard !isBusy, primaryReference != nil, strength != option.strength else { return }
+        guard !isBusy, primaryReference != nil, shownStrength != option.strength else { return }
         setMatchStrength(option.strength)
         finishStrengthChange()
     }

@@ -41,7 +41,7 @@ struct StillWorkspace: View {
                 viewer
                 if let live = studio.liveStyle {
                     StyleTray(studio: studio, live: live)
-                } else if studio.liveMatchGradeID != nil && !studio.candidates.isEmpty {
+                } else if studio.liveLook != nil || (studio.liveMatchGradeID != nil && !studio.candidates.isEmpty) {
                     matchTray
                 } else if !studio.candidates.isEmpty {
                     candidateTray
@@ -106,6 +106,7 @@ struct StillWorkspace: View {
         if studio.bypass { return "Bypass" }
         if studio.pendingStillRegionFit != nil { return "Regional match · preview" }
         if let live = studio.liveStyle { return live.label + " · preview" }
+        if let live = studio.liveLook { return LiveMatch.label(LiveLook.label, strength: live.strength) + " · preview" }
         if studio.isPreviewingLiveMatch, let live = studio.liveMatch {
             return LiveMatch.label(live.label, strength: studio.strength) + " · preview"
         }
@@ -151,7 +152,7 @@ struct StillWorkspace: View {
                         .font(.caption).foregroundStyle(Desk.accent)
                     Spacer()
                     // A match or style preview ends with Keep or Discard in the tray, so it has no second way back (N11).
-                    if !(studio.isPreviewingLiveMatch || studio.liveStyle != nil) || studio.bypass { backToCurrent }
+                    if !(studio.isPreviewingMatch || studio.liveStyle != nil) || studio.bypass { backToCurrent }
                 }.padding(.horizontal, 14).padding(.bottom, 9)
             }
         }
@@ -408,12 +409,14 @@ struct StillWorkspace: View {
         .buttonStyle(DeskButton(primary: true))
         .disabled(!studio.canFitStillReference || studio.pendingStillRegionFit != nil)
         .help(studio.matchUnavailableReason ?? "Match the whole photo to the selected reference at this strength")
-        if studio.isPreviewingLiveMatch, let note = studio.liveMatch?.note { DeskHint(note) }
+        if studio.liveLook == nil, let note = studio.matchNote { DeskHint(note) }
         if let reason = studio.matchUnavailableReason, studio.reference != nil {
             DeskHint(reason)
         }
         DisclosureGroup(isExpanded: $showsOtherMatches) {
             VStack(alignment: .leading, spacing: 10) {
+                adjustableMatch
+                DeskHint("Match with the sliders even when the reference shows the same scene.")
                 CalibrateLookButton(studio: studio, video: nil)
                 Button("Compare Treatments") { studio.compareTreatments() }
                     .buttonStyle(DeskButton()).disabled(!studio.canCompareTreatments)
@@ -426,6 +429,12 @@ struct StillWorkspace: View {
         } label: {
             Text("Other ways to match").font(.system(size: 13, weight: .semibold))
         }
+    }
+
+    private var adjustableMatch: some View {
+        Button("Adjustable Match") { studio.fitSelectedReference(adjustable: true) }
+            .buttonStyle(DeskButton()).disabled(!studio.canFitStillReference)
+            .help(studio.matchUnavailableReason ?? "Match with sliders you can change afterwards. It gets less close than the whole look.")
     }
 
     private func approvedOutcomes(_ outcomes: [ApprovedOutcomeDetails], emptyMessage: String) -> some View {
@@ -491,11 +500,11 @@ struct StillWorkspace: View {
 
     /// One decision for a match: the strength to keep it at, Discard or Keep Match (N11).
     private var matchTray: some View {
-        let percent = studio.strength.formatted(.percent.precision(.fractionLength(0)))
+        let percent = studio.shownStrength.formatted(.percent.precision(.fractionLength(0)))
         return VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 10) {
                 Text("Strength").fontWeight(.medium)
-                Slider(value: Binding(get: { studio.strength }, set: { studio.setMatchStrength($0) }), in: 0...1)
+                Slider(value: Binding(get: { studio.shownStrength }, set: { studio.setMatchStrength($0) }), in: 0...1)
                     .accessibilityLabel("Match strength").accessibilityValue(percent)
                     .disabled(studio.bypass)
                 Text(percent).font(Desk.mono).foregroundStyle(Desk.accent).frame(width: 44, alignment: .trailing)
@@ -509,7 +518,13 @@ struct StillWorkspace: View {
                     .help(studio.bypass ? "Show the grade again to keep the match."
                           : "Save the match at \(percent) as a new version (⌘Return). Approving stays a separate step.")
             }
-            if studio.comparisonPair != nil {
+            if studio.liveLook != nil {
+                HStack(spacing: 10) {
+                    Text(studio.liveLook?.note ?? "").font(.system(size: 12)).foregroundStyle(Desk.muted).lineLimit(2)
+                    Spacer(minLength: 0)
+                    adjustableMatch
+                }
+            } else if studio.comparisonPair != nil {
                 comparisonButtons.disabled(studio.strength != studio.liveMatch?.storedStrength)
                 if studio.strength != studio.liveMatch?.storedStrength {
                     DeskHint("A and B compare the match at the strength it was made at. Move Strength back to compare them.")

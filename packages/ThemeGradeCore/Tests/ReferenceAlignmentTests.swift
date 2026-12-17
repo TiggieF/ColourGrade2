@@ -88,6 +88,47 @@ final class ReferenceAlignmentTests: XCTestCase {
         }
     }
 
+    /// A finished picture is cropped, then saved so that its detail is larger or smaller than the photo's (N20).
+    func testRegistersACropSavedAtAnotherSize() throws {
+        // A patchwork of sharp-edged shapes, each with its own brightness.
+        let side = 40, size = 24.0
+        let random = texture(side, side * 3, seed: 5)
+        func value(_ i: Int, _ j: Int, _ part: Int) -> Double { Double(random[((j + part * side) * side + i) * 4]) }
+        let shapes = (0..<side).map { j in
+            (0..<side).map { i in SIMD3(Double(i) + value(i, j, 0), Double(j) + value(i, j, 1), 0.1 + 0.8 * value(i, j, 2)) }
+        }
+        func light(_ x: Double, _ y: Double) -> Double {
+            let u = x / size + 2, v = y / size + 2
+            var nearest = Double.infinity, brightness = 0.0
+            for j in (Int(v) - 1)...(Int(v) + 1) {
+                for i in (Int(u) - 1)...(Int(u) + 1) {
+                    let shape = shapes[j][i], away = (shape.x - u) * (shape.x - u) + (shape.y - v) * (shape.y - v)
+                    if away < nearest { (nearest, brightness) = (away, shape.z) }
+                }
+            }
+            return brightness
+        }
+        func picture(_ width: Int, _ height: Int, from origin: SIMD2<Double>, step: Double, graded: Bool) -> [Float] {
+            (0..<(width * height)).flatMap { i -> [Float] in
+                let x = origin.x + Double(i % width) * step, y = origin.y + Double(i / width) * step
+                // A pixel averages what it covers.
+                var v = 0.0
+                for part in 0..<9 { v += light(x + (Double(part % 3) - 1) * step / 3, y + (Double(part / 3) - 1) * step / 3) / 9 }
+                return (graded ? [0.9 * v + 0.08, v * v * (3 - 2 * v), 0.8 * v, 1] : [v, v, v, 1]).map(Float.init)
+            }
+        }
+        let photo = picture(512, 384, from: .zero, step: 1, graded: false)
+        for (step, width, height) in [(1 / 1.28, 512, 384), (1 / 1.4, 440, 480), (1.4, 320, 230)] {
+            let crop = picture(width, height, from: SIMD2(30, 24), step: step, graded: true)
+            let found = try XCTUnwrap(ReferenceAlignment.estimate(source: photo, width: 512, height: 384, reference: crop,
+                                                                  referenceWidth: width, referenceHeight: height), "\(step)")
+            // Away from edges, every pair has to be one shape before and after the look.
+            let errors = found.validation.map { abs($0.target.x - (0.9 * $0.source.x + 0.08)) }.sorted()
+            XCTAssertLessThan(errors[errors.count * 8 / 10], 0.01, "\(step)")
+            XCTAssertGreaterThan(found.samples.count, 10_000, "\(step)")
+        }
+    }
+
     func testDeterministicBoundedSamplingSkipsTransparency() throws {
         let width = 608, height = 544
         var pixels = texture(width, height)

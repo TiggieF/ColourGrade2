@@ -365,7 +365,7 @@ extension VideoStudio {
             onReady(VideoReferenceMatch(project: project, clip: clip, gradeID: gradeID, label: label,
                                         sourceDigest: source.sha256, reviewSample: frame.sampleIndex,
                                         referenceID: referenceID))
-            model.status = version.note(for: fitted) ?? "Reference match ready for review"
+            model.status = version.note(for: fitted) ?? version.wholeLookHint(for: fitted) ?? "Reference match ready for review"
         }
     }
 

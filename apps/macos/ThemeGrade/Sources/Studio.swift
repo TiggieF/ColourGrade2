@@ -95,6 +95,8 @@ final class Studio {
     /// Saved styles, oldest first, and the one previewed on the open photo (N17).
     var styles: [StyleRecord] = []
     var liveStyle: LiveStyle?
+    /// The whole look of a same-scene reference, previewed on the open photo at `strength` (N20).
+    var liveLook: LiveLook?
     @ObservationIgnored var styleTask: Task<Void, Never>?
     /// Counts prepared comparisons, so the viewer can switch to a comparison once for each new one (N10).
     var comparisonSerial = 0
@@ -249,7 +251,7 @@ final class Studio {
         thumbnailSample = nil
         clearApprovedExampleReplay()
         activeCandidate = nil
-        liveStyle = nil
+        closeLookPreviews()
         resetComparison()
         retireStaleProtectionSuggestions()
     }
@@ -296,7 +298,7 @@ final class Studio {
         draft = nil
         movingArea = nil
         activeCandidate = nil
-        liveStyle = nil
+        closeLookPreviews()
         versions = try coordinator.grades(clipID: item.id)
         triedVersionIDs = try coordinator.neverCurrentCandidates(clipID: item.id)
         hasLocalContrast = false
@@ -577,7 +579,7 @@ final class Studio {
             if let pendingArea, next.localLayers.contains(where: { $0.id == pendingArea.id }) { self.pendingArea = nil }
             bypass = false
             activeCandidate = nil
-            liveStyle = nil
+            closeLookPreviews()
             if viewerMode == .original || viewerMode == .reference || viewerMode == .approvedExample { viewerMode = .result }
             try renderViewer()
         } catch { self.error = error.localizedDescription }
@@ -608,7 +610,7 @@ final class Studio {
         movingArea = nil
         if pendingArea != nil { pendingArea = nil; selectedAreaID = nil }
         activeCandidate = nil
-        liveStyle = nil
+        closeLookPreviews()
         perform { _ in try renderViewer() }
     }
 
@@ -634,7 +636,7 @@ final class Studio {
         perform {
             let saved = try $0.recipe(gradeID: id)
             activeCandidate = id
-            liveStyle = nil
+            closeLookPreviews()
             try renderViewer(override: saved, savedGradeID: id)
         }
     }
@@ -679,6 +681,8 @@ final class Studio {
 
     func lut(for recipe: RecipeV1) throws -> CubeLUT? {
         guard let value = recipe.globalLUT, let coordinator else { return nil }
+        // A previewed look isn't stored until it is kept.
+        if let liveLook, liveLook.lut.sha256 == value.sha256 { return liveLook.cube }
         return try Self.cube(digest: value.sha256, in: coordinator)
     }
 
@@ -711,7 +715,7 @@ final class Studio {
         next.globalLUT?.strength = strength
         cancelReferenceFit(for: next)
         draft = next
-        liveStyle = nil
+        closeLookPreviews()
         perform { _ in try renderViewer() }
     }
 
@@ -737,7 +741,7 @@ final class Studio {
             next.globalLUT = try colourOnly.reference(strength: reference.strength)
             try storeLUT(colourOnly, in: state)
             video?.stop()
-            commit(next, label: "Remove local contrast")
+            commit(next, label: Self.removedLocalContrast)
             video?.synchronizeGrade()
         }
     }
@@ -763,7 +767,7 @@ final class Studio {
         let regionCandidate = override == nil && draft == nil && activeCandidate == nil ? pendingStillRegionFit : nil
         let regionRecipe = try regionCandidate.flatMap { try coordinator?.recipe(gradeID: $0.gradeID) }
         guard let sample = fullResolution ? photo : preview,
-              let chosen = override ?? draft ?? comparisonRecipe ?? regionRecipe ?? liveStyle?.recipe ?? recipe else { return }
+              let chosen = override ?? draft ?? comparisonRecipe ?? regionRecipe ?? liveStyle?.recipe ?? liveLook?.recipe ?? recipe else { return }
         guard let renderer else { throw ContractError.unsupported("The renderer could not start.") }
         let needOriginal = originalImage?.width != sample.width || originalImage?.height != sample.height
         let lookup = bypass ? nil : try lut(for: chosen)

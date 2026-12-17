@@ -165,7 +165,7 @@ struct LookCalibration: Identifiable, Sendable {
                   video.clip == clip, video.recipe == base, video.sample == movie.frame.sampleIndex,
                   video.source?.sha256 == movie.source.sha256 else { throw Self.stale }
         } else {
-            guard video == nil, studio.canFitStillReference, studio.activeCandidate == nil,
+            guard video == nil, studio.canFitStillReference, !studio.isPreviewing,
                   studio.preview?.sourceDigest == sample.sourceDigest else { throw Self.stale }
         }
         return state
@@ -250,7 +250,7 @@ struct LookCalibration: Identifiable, Sendable {
     /// so each price is the difference between two real answers.
     private func planned(_ alignment: ReferenceAlignment.Result, source: [Float], shown: [Float],
                          choices: [UUID: AreaColours]) async throws -> (CalibratedLUT.Result?, [AreaCost]) {
-        let areas = try protectedPixels()
+        let areas = try Self.protectedPixels(stillPlan, sample: sample)
         func pixel(_ rgba: [Float], _ i: Int) -> SIMD3<Double> {
             SIMD3(Double(rgba[i * 4]), Double(rgba[i * 4 + 1]), Double(rgba[i * 4 + 2]))
         }
@@ -259,12 +259,12 @@ struct LookCalibration: Identifiable, Sendable {
         }
         let inside = areas.reduce(into: Set<Int>()) { $0.formUnion($1.pixels) }
         // Protected pixels are put back afterwards, so how well the table matches there doesn't count.
-        let open = alignment.validation.filter { !inside.contains($0.y * sample.width + $0.x) }
+        let open = alignment.validation.filter { !inside.contains(Self.pixel($0, of: alignment, in: sample)) }
         let judged = open.count >= 64 ? open : alignment.validation
         @Sendable func solve(_ held: [UUID: [CalibratedLUT.Kept]]) throws -> CalibratedLUT.Result? {
             guard !held.isEmpty else { return try CalibratedLUT.fitInOrder(samples: alignment.samples, validation: judged) }
             let around = areas.filter { held[$0.id] != nil }.reduce(into: Set<Int>()) { $0.formUnion($1.pixels) }
-            let free = alignment.samples.filter { !around.contains($0.y * sample.width + $0.x) }
+            let free = alignment.samples.filter { !around.contains(Self.pixel($0, of: alignment, in: sample)) }
             return try CalibratedLUT.fitInOrder(samples: free.count >= 256 ? free : alignment.samples, validation: judged,
                                                 keeping: areas.flatMap { held[$0.id] ?? [] })
         }
@@ -298,9 +298,9 @@ struct LookCalibration: Identifiable, Sendable {
     }
 
     /// The fully protected pixels of each area on the sample, in list order.
-    private func protectedPixels() throws -> [(id: UUID, pixels: Set<Int>)] {
-        guard let stillPlan else { return [] }
-        let frame = try stillPlan.grade.frame(at: stillPlan.time, sampleIndex: 0)
+    static func protectedPixels(_ plan: StillGradeFramePlan?, sample: StillImage) throws -> [(id: UUID, pixels: Set<Int>)] {
+        guard let plan else { return [] }
+        let frame = try plan.grade.frame(at: plan.time, sampleIndex: 0)
         return (frame.nodes[frame.rootRecipeDigest]?.appearanceLocks ?? []).compactMap { lock in
             let values = lock.coverage.withUnsafeBytes { raw in
                 (0..<(raw.count / 2)).map { UInt16(littleEndian: raw.loadUnaligned(fromByteOffset: $0 * 2, as: UInt16.self)) }
@@ -314,6 +314,12 @@ struct LookCalibration: Identifiable, Sendable {
             }
             return pixels.isEmpty ? nil : (lock.lock.id, pixels)
         }
+    }
+
+    /// Where a compared place is on the sample. Places are counted on a smaller grid when the reference has fewer pixels.
+    static func pixel(_ place: CalibrationSample, of alignment: ReferenceAlignment.Result, in sample: StillImage) -> Int {
+        (2 * place.y + 1) * sample.height / (2 * alignment.analysisHeight) * sample.width
+            + (2 * place.x + 1) * sample.width / (2 * alignment.analysisWidth)
     }
 
     func review(_ fit: Fit, settings: Settings) async throws -> Review {
@@ -358,7 +364,7 @@ struct LookCalibration: Identifiable, Sendable {
         try review.fit.sourceVersion?.checkCurrent()
         if movie == nil { _ = try state.sourceURL(assetID: clip.sourceAssetID) }
         try studio.storeLUT(review.cube, in: state)
-        let label = "Full look match · " + review.fit.method.title
+        let label = LiveLook.label + " · " + review.fit.method.title
         _ = try state.commitManualGrade(projectID: project.id, expectedRevision: project.revision,
             clipID: clip.id, baseGradeID: clip.workingGradeID, recipe: review.recipe, label: label)
         studio.bypass = false

@@ -142,7 +142,7 @@ The baseline mask editor supports Gaussian feathering with a declared radius r i
 
 ### 5.1 Required non-model path
 
-P3 MUST work with a manually selected brush/polygon mask and a classical tracking adapter. Model weights are not a launch dependency. The reference implementation may use OpenCV's Farneback dense optical flow with all parameters pinned:
+P3 MUST work with a manually selected brush/polygon mask and a classical tracking adapter. Model weights are not a launch dependency. The implementation uses Farneback dense optical flow with all parameters pinned:
 
 ~~~
 pyr_scale = 0.5
@@ -154,7 +154,7 @@ poly_sigma = 1.2
 flags = 0
 ~~~
 
-The worker MUST record the actual OpenCV version, CPU backend and build digest. For reproducible reference runs, disable OpenCL and use one OpenCV thread. Cross-version bit equality is not assumed; the accepted output is the saved mask artifact.
+The routine is ThemeGrade's own numpy version, so every build can track masks. The developer tests compare it with OpenCV 4.10.0.84 [S50]. The worker MUST record the implementation, its source digest and the numpy version. Bit equality across versions is not assumed; the accepted output is the saved mask artifact.
 
 Flow images use the mask raster dimensions. Derive uint8 grayscale as floor(255*encode_srgb(clamp(Y,0,1))+0.5), with Y from working-linear RGB. Compute forward flow F from previous to current and backward flow B from current to previous.
 

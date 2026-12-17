@@ -8,8 +8,12 @@ tools/themegrade package
 tools/themegrade verify-package
 ```
 
-Set `THEMEGRADE_PACKAGE_TRACKING=1` while packaging to include the pinned OpenCV wheel.
-Verification uses the profile recorded in the app and works with either package.
+Packaging first compares every Python and numpy file with its pinned archive. Then
+`tools/package_payload.py` removes what the worker never loads, such as Python's
+installers and numpy's tests, and ships the Python library compiled. It also replaces
+numpy's own copy of OpenBLAS with a small library that forwards to Apple's
+Accelerate. The manifest records each of these changes. Mask tracking needs no extra
+package, so every build has it.
 `tools/themegrade package-public` builds the same ad hoc package without verification
 modes, in `dist/public/ThemeGrade.app` by default. `BuildInfo.json` records the choice
 as `verificationModes`.
@@ -36,11 +40,11 @@ file maps the developer lock to the installed environment and identifies the
 wheels copied from it into this package.
 
 The SQLite archive is rehashed and its build inputs are compared with the three
-archive members. The selected NumPy and OpenCV wheel hashes came from uv's local
-download cache and are present in the developer lock. The staged wheel files are
+archive members. The NumPy wheel hash came from uv's local download cache and is
+present in the developer lock. Before trimming, the staged wheel files are
 independently checked against the cached archives’ extracted RECORD fingerprints.
-If those wheel files are retained under `.build/downloads/` with their original
-filenames, packaging rehashes them directly too.
+If the wheel file is retained under `.build/downloads/` with its original
+filename, packaging rehashes it directly too.
 
 Bootstrap retains the pinned Python Build Standalone archive under
 `.build/downloads/`. Packaging verifies its SHA-256 before extracting the

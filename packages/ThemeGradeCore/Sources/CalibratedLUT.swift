@@ -12,6 +12,10 @@ public enum CalibratedLUT {
         public let after: Double
         /// Clearly closer to the target than no change at all.
         public let isUseful: Bool
+        /// What is left over on whole small areas: three quarters of them are within this. Noise averages out inside an
+        /// area, so a high value means the same colour needed different changes in different places, which a table can't
+        /// do. The last quarter is left out because people, boats and lights move between two pictures (N20).
+        public let uneven: Double
     }
 
     /// A colour to keep as it is shown, wherever it appears. Coordinates don't matter to a colour table.
@@ -40,7 +44,9 @@ public enum CalibratedLUT {
 
     /// Like `fit`, but a brighter input never comes out darker, and kept colours stay as shown (N15).
     /// Keeping colours can leave little improvement, so only a match without them is refused as no use.
-    public static func fitInOrder(samples: [CalibrationSample], validation: [CalibrationSample], keeping kept: [Kept] = []) throws -> Result? {
+    /// A gentle fit copies the overall look and leaves out what only a few places show.
+    public static func fitInOrder(samples: [CalibrationSample], validation: [CalibrationSample], keeping kept: [Kept] = [],
+                                  gentle: Bool = false) throws -> Result? {
         try Task.checkCancellation()
         guard (256...300_000).contains(samples.count), (64...120_000).contains(validation.count) else { return nil }
         var places = Set<SIMD2<Int>>(minimumCapacity: validation.count + samples.count)
@@ -49,7 +55,7 @@ public enum CalibratedLUT {
         }
         let solution = try ConstrainedLUT.solve(samples, keeping: kept.map {
             .init(colour: simd_clamp($0.colour, .zero, .one), shown: simd_clamp($0.shown, .zero, .one), slack: $0.closeness.slack)
-        })
+        }, smoothing: gentle ? ConstrainedLUT.gentleSmoothing : ConstrainedLUT.smoothing)
         let vertices = ConstrainedLUT.doubled(solution.vertices, side: ConstrainedLUT.side).map { RGB(SIMD3<Float>($0)) }
         let result = try checked(vertices, validation)
         return kept.isEmpty && !result.isUseful ? nil : result
@@ -91,16 +97,22 @@ public enum CalibratedLUT {
     private static func checked(_ vertices: [RGB], _ validation: [CalibrationSample]) throws -> Result {
         var before = [Double]()
         var after = [Double]()
+        var areas: [SIMD2<Int>: (error: SIMD3<Double>, count: Double)] = [:]
         for (i, pair) in validation.enumerated() {
             if i.isMultiple(of: 4096) { try Task.checkCancellation() }
             let target = lab(pair.target)
+            let error = lab(Cell(pair.source).interpolate(vertices)) - target
             before.append(simd_distance(lab(pair.source), target))
-            after.append(simd_distance(lab(Cell(pair.source).interpolate(vertices)), target))
+            after.append(simd_length(error))
+            let area = areas[SIMD2(pair.x / 16, pair.y / 16)] ?? (.zero, 0)
+            areas[SIMD2(pair.x / 16, pair.y / 16)] = (area.error + error, area.count + 1)
         }
         let original = median(before), fitted = median(after)
         // A better median must also improve the mean. Reject small changes within measurement noise.
         let useful = after.reduce(0, +) < before.reduce(0, +) && fitted + 0.25 < original && fitted < original * 0.9
-        return try Result(data: encode(vertices), before: original, after: fitted, isUseful: useful)
+        let uneven = areas.values.map { simd_length($0.error / $0.count) }.sorted()
+        return try Result(data: encode(vertices), before: original, after: fitted, isUseful: useful,
+                          uneven: uneven[min(uneven.count - 1, uneven.count * 3 / 4)])
     }
 
     private static func valid(_ pair: CalibrationSample) -> Bool {

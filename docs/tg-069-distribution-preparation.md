@@ -32,11 +32,11 @@ Use the ad hoc development app and its detached checksum catalogue. The generato
 
 The CycloneDX 1.6 document binds the detached catalogue and sealed manifest and capability snapshot by SHA-256. It records component versions, known PyPI identities, pinned archive digests, notice paths and digests, and each bundled arm64 Mach-O file's digest, deployment target and verified bundled load targets. Package and notice locations are bundle-relative. The output omits local account and machine details. Its `incomplete` composition marks the remaining inventory of vendored and other transitive constituents. Licence descriptions and review status come from the sealed manifest. Redistribution approval remains a separate release requirement. [CycloneDX 1.6 JSON reference](https://cyclonedx.org/docs/1.6/json/)
 
-Verification regenerates the document and compares the exact JSON bytes. Keep it alongside the catalogue for the exact package that produced it. The development SBOM covers both package profiles, including the presence of OpenCV only when tracking is staged.
+Verification regenerates the document and compares the exact JSON bytes. Keep it alongside the catalogue for the exact package that produced it.
 
 ## Build a Developer ID candidate locally
 
-On a clean checkout with an installed Developer ID Application identity, pass its certificate SHA-1 and Team ID to the release packager. It uses the release configuration, compiles out the verification modes and writes to `dist/release/ThemeGrade.app` by default. Set `THEMEGRADE_PACKAGE_TRACKING=1` when preparing the tracking profile.
+On a clean checkout with an installed Developer ID Application identity, pass its certificate SHA-1 and Team ID to the release packager. It uses the release configuration, compiles out the verification modes and writes to `dist/release/ThemeGrade.app` by default.
 
 ```sh
 tools/themegrade package-release "$DEVELOPER_ID_CERTIFICATE_SHA1" "$APPLE_TEAM_ID"
@@ -61,7 +61,7 @@ The command records whether Apple ticket validation ran. Add `--validate-ticket`
 
 **Project licence.** The owner has not chosen a licence. The public repository has no licence file, so all rights are reserved by default. The package manifest records the licence of each first-party component and the generated sample as `pending`. This record does not choose a licence.
 
-**Component redistribution.** The tracking package manifest records ten components whose redistribution status is `pending`. The core package has the same records without OpenCV. Each needs an owner decision before public distribution.
+**Component redistribution.** The package manifest records eight components whose redistribution status is `pending`. Each needs an owner decision before public distribution. Since 17 December 2026 the package no longer contains pip, setuptools, OpenBLAS, its compiler runtimes or OpenCV, so their terms no longer need a review; see [N19](next-stage-plans.md#n19--a-smaller-quicker-app).
 
 | Component | Upstream owner | Declared licence | Open review |
 |---|---|---|---|
@@ -69,12 +69,10 @@ The command records whether Apple ticket validation ran. Add `--validate-ticket`
 | `analysis-host` | ThemeGrade | Pending | Project owner release terms. |
 | `themegrade-worker` | ThemeGrade | Pending | Project owner release terms. |
 | `tagged-srgb-sample` | ThemeGrade | Pending | Owner permission to redistribute the generated sample. |
+| `nasa-sample` | NASA | NASA public-domain imagery | NASA media guidelines for redistribution. |
 | `sqlite` | SQLite project | Public domain dedication | Release verification of the pinned SQLite build. |
 | `cpython` | Python Software Foundation / Astral | PSF-2.0 with additional component terms | Full runtime component terms. |
-| `cpython-pip` | Python Packaging Authority | MIT | Bundled installer and vendored components. |
-| `cpython-setuptools` | Python Packaging Authority | MIT | Bundled installer and vendored components. |
-| `numpy` | NumPy developers | BSD-3-Clause with embedded library terms | Bundled OpenBLAS and compiler runtime terms. |
-| `opencv-python-headless` | opencv-python maintainers / OpenCV team | MIT packaging and Apache-2.0 OpenCV with third-party terms | Bundled FFmpeg build, codec libraries and other wheel components. Tracking profile only. |
+| `numpy` | NumPy developers | BSD-3-Clause with embedded library terms | The numpy library itself. Apple's Accelerate replaces its maths library. |
 
 ## Distribution acceptance sequence
 
