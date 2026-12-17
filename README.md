@@ -4,7 +4,7 @@
 
 # ThemeGrade
 
-### Show it a look you love. It grades your photos and video to match.
+### Automatic Grading Machine. Give a reference and we try to recreate m!
 
 Colour grading by example, for the Mac. Pick a reference, match it, fine-tune one part of the picture, and export.
 Your media never has to leave your computer.
