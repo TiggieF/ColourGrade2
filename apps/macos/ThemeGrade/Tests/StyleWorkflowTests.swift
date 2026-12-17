@@ -138,6 +138,39 @@ import ThemeGradePersistence
         }
     }
 
+    /// N17-T09: a style learned from a faded picture has steep shadows. They must not turn a darker photo black.
+    @Test func aSteepStyleKeepsTheDarksOfADarkPhotoAndLeavesItsOwnPictureAlone() async throws {
+        try await withStudio { studio, root in
+            let faded = Self.changed(Self.scene) { 0.22 + 0.6 * $0 }
+            var text = "DOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\nLUT_3D_SIZE 17\n"
+            func steep(_ v: Int) -> Double { min(1, max(0, (Double(v) / 16 - 0.22) / 0.6)) }
+            for b in 0...16 { for g in 0...16 { for r in 0...16 {
+                text += [r, g, b].map { String(format: "%.6f", steep($0)) }.joined(separator: " ") + "\n"
+            } } }
+            let cube = try CubeLUT.parse(Data(text.utf8), inputProfile: .sRGB, outputProfile: .sRGB)
+            let start = try #require(try faded.measure())
+            let style = try studio.addStyle(named: "Steep", cube: cube, thumbnail: faded.thumbnail(with: cube), details: .init(
+                origin: "picture", start: start.values, startVersion: StyleAdapter.version))
+
+            try importing(Self.changed(Self.scene) { 0.6 * $0 }, "Dark", studio, root)
+            await studio.useStyle(style)?.value
+            try #require(studio.error == nil, Comment(rawValue: studio.error ?? ""))
+            let photo = try #require(studio.photo)
+            let adapted = try StyleAdapter.blackened(from: photo.rgba, to: pixels(studio, try #require(studio.liveStyle?.recipe)))
+            let curve = try #require(studio.liveStyle?.recipe.globalOps.curve)
+            studio.setStyleAdapts(false)
+            let pasted = try StyleAdapter.blackened(from: photo.rgba, to: pixels(studio, try #require(studio.liveStyle?.recipe)))
+            #expect(pasted > 0.1 && adapted <= 0.04, "\(pasted) to \(adapted)")
+            #expect(curve[0] > 0.05 && zip(curve, curve.dropFirst()).allSatisfy { $0 <= $1 }, "\(curve)")
+            studio.discardStyle()
+
+            try importing(faded, "Faded", studio, root)
+            await studio.useStyle(style)?.value
+            let own = try #require(studio.liveStyle?.move)
+            #expect(own.lift < 0.03 && abs(own.black) < 0.01, "\(own)")
+        }
+    }
+
     @Test func movingASliderOrPressingEscapeClosesThePreviewAndZeroStrengthSavesNothing() async throws {
         try await withStudio { studio, root in
             try importing(Self.scene, "Plain", studio, root)

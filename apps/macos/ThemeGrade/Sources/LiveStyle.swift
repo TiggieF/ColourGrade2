@@ -19,8 +19,8 @@ struct LiveStyle {
     var recipe: RecipeV1 { Self.recipe(base: base, lut: lut, move: adapts ? move : nil, strength: strength) }
     var label: String { Self.label(style.name, strength: strength) }
 
-    /// The style's table comes after the ordinary sliders, so the move is three slider changes on top of what
-    /// the photo already has. The table replaces any LUT. Strength scales all of it, and 0 changes nothing.
+    /// The style's table comes after the ordinary sliders, so the move is a few slider and curve changes on top of
+    /// what the photo already has. The table replaces any LUT. Strength scales all of it, and 0 changes nothing.
     static func recipe(base: RecipeV1, lut: LUTReference, move: StyleAdapter.Move?, strength: Double) -> RecipeV1 {
         guard strength > 0 else { return base }
         let amount = min(1, strength), move = move ?? .none
@@ -29,6 +29,7 @@ struct LiveStyle {
         next.globalOps.exposureEV = held(base.globalOps.exposureEV + amount * move.exposureEV, -4...4)
         next.globalOps.contrast = held(base.globalOps.contrast * (1 + amount * (move.contrast - 1)), 0.5...1.5)
         next.globalOps.saturation = held(base.globalOps.saturation * (1 + amount * (move.saturation - 1)), 0...2)
+        next.globalOps.curve = zip(base.globalOps.curve, move.curve(from: base.globalOps.curve)).map { $0 + amount * ($1 - $0) }
         next.globalLUT = lut
         next.globalLUT?.strength = amount
         return next
@@ -38,12 +39,43 @@ struct LiveStyle {
         "Style “\(name)” \(strength.formatted(.percent.precision(.fractionLength(0))))"
     }
 
-    /// How a photo looks where the style's table reads it: after its own adjustments, before any table.
-    static func start(of sample: StillImage, recipe: RecipeV1, plan: StillGradeFramePlan?) throws -> StyleAdapter.Measurement? {
+    /// What takes a photo to a style's own starting point. The style's table then reads colours like the ones it
+    /// learned from, and its steep shadows don't turn the photo's darks black. Nil when there is too little to measure.
+    static func move(for sample: StillImage, recipe: RecipeV1, plan: StillGradeFramePlan?,
+                     toward style: StyleAdapter.Measurement, cube: CubeLUT) throws -> StyleAdapter.Move? {
+        let renderer = try ColorRenderer(backend: .cpu)
         let small = sample.preview(maxEdge: 480)
         let input = try LookCalibration.lutInput(small, recipe: recipe, time: plan?.time, sampleIndex: 0,
-                                                 plan: plan?.grade, renderer: ColorRenderer(backend: .cpu))
-        return try StyleAdapter.measure(input, width: small.width, height: small.height)
+                                                 plan: plan?.grade, renderer: renderer)
+        guard let start = try StyleAdapter.measure(input, width: small.width, height: small.height) else { return nil }
+        var move = StyleAdapter.move(from: start, to: style)
+        // The darks are judged on the whole photo without its areas and protected places.
+        let tiny = sample.preview(maxEdge: 160)
+        var plain = recipe
+        plain.localLayers = []
+        plain.appearanceLocks = []
+        plain.globalLUT = nil
+        func render(_ recipe: RecipeV1, _ cube: CubeLUT?) throws -> [Float] {
+            try renderer.render(tiny.rgba, width: tiny.width, height: tiny.height, recipe: recipe, lut: cube, viewProfile: .sRGB).rgba
+        }
+        let shown = try render(plain, nil), table = try cube.reference()
+        func blackened(_ lift: Double) throws -> Double {
+            move.lift = lift
+            return try StyleAdapter.blackened(from: shown, to: render(Self.recipe(base: plain, lut: table, move: move, strength: 1), cube))
+        }
+        guard try blackened(0) > StyleAdapter.blackShare else { return move }
+        var moved = Self.recipe(base: plain, lut: table, move: move, strength: 1)
+        moved.globalLUT = nil
+        guard let after = try StyleAdapter.measure(render(moved, nil), width: tiny.width, height: tiny.height) else { return move }
+        var low = 0.0, high = StyleAdapter.liftLimit(for: after, style: style)
+        guard high >= 0.004 else { return move }
+        for _ in 0..<7 {
+            try Task.checkCancellation()
+            let middle = (low + high) / 2
+            if try blackened(middle) <= StyleAdapter.blackShare { high = middle } else { low = middle }
+        }
+        move.lift = high
+        return move
     }
 }
 
@@ -82,18 +114,17 @@ extension Studio {
         guard let base = recipe, let clip, let sample = preview else { return nil }
         styleTask?.cancel()
         do {
-            let lut = try styleCube(style).reference()
+            let cube = try styleCube(style), lut = try cube.reference()
             let plan = try stillPreviewPlan(for: base, gradeID: clip.workingGradeID)
             let target = style.start
             let work = Task { [weak self] in
                 do {
-                    let start = target == nil ? nil : try await Task.detached(priority: .userInitiated) {
-                        try LiveStyle.start(of: sample, recipe: base, plan: plan)
+                    let move = try await Task.detached(priority: .userInitiated) {
+                        try target.flatMap { try LiveStyle.move(for: sample, recipe: base, plan: plan, toward: $0, cube: cube) }
                     }.value
                     // The photo, its grade or another preview may have changed while this was measured.
                     guard let self, !Task.isCancelled, self.clip?.id == clip.id, self.recipe == base,
                           self.styleUnavailableReason == nil else { return }
-                    let move = target.flatMap { target in start.map { StyleAdapter.move(from: $0, to: target) } }
                     var live = LiveStyle(style: style, base: base, lut: lut, move: move)
                     if let shown = self.liveStyle { (live.strength, live.adapts) = (shown.strength, shown.adapts) }
                     self.liveStyle = live

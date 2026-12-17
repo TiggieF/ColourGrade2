@@ -137,7 +137,8 @@ struct StyleTray: View {
             let changes = [
                 change("exposure", after.exposureEV - before.exposureEV, 2, unit: " EV"),
                 change("contrast", (after.contrast - before.contrast) * 100, 0),
-                change("saturation", (after.saturation - before.saturation) * 100, 0)
+                change("saturation", (after.saturation - before.saturation) * 100, 0),
+                change("blacks", (after.curve[0] - before.curve[0]) * 100, 0)
             ].compactMap { $0 }
             text = changes.isEmpty ? "This photo already starts like the style’s own picture." : changes.formatted(.list(type: .and)).capitalizedFirst
         } else {

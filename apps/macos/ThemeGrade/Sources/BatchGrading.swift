@@ -414,11 +414,11 @@ extension Studio {
         if use.adapts, let target = use.style.start {
             let plan = base.hasSpatialEdits
                 ? try StillGradeFramePlan.load(recipe: base, gradeID: clip.workingGradeID, state: state) : nil
+            let cube = try Self.cube(digest: use.style.lutSHA256, in: state)
             // Decode one photo at a time. Measure what the style's table will read on this photo.
-            let start = try await Self.offMain {
-                try LiveStyle.start(of: library.readStill(asset).preview(), recipe: base, plan: plan)
+            move = try await Self.offMain {
+                try LiveStyle.move(for: library.readStill(asset).preview(), recipe: base, plan: plan, toward: target, cube: cube)
             }
-            move = start.map { StyleAdapter.move(from: $0, to: target) }
         } else {
             try await Self.offMain { try library.verifyOriginal(asset) }
         }

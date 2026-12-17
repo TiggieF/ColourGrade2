@@ -153,6 +153,20 @@ import ThemeGradeContracts
         #expect(up.contrast > 1.05 && up.saturation > 1.05)
         #expect(down.contrast < 0.95 && down.saturation < 0.95)
         #expect(abs(up.exposureEV) <= 1 && up.contrast <= exp(0.5) && up.saturation <= exp(1.2))
+        // The flat picture has no real black, so the curve moves toward and away from it.
+        #expect(up.black < 0 && down.black > 0.02 && abs(up.black) <= 0.2 && down.black <= 0.2)
+        let plain = [0, 0.25, 0.5, 0.75, 1]
+        #expect(StyleAdapter.Move.none.curve(from: plain) == plain)
+        var lifted = down
+        lifted.lift = 0.2
+        for move in [up, down, lifted] {
+            let curve = move.curve(from: plain)
+            #expect(zip(curve, curve.dropFirst()).allSatisfy { $0 <= $1 } && curve[0] >= 0 && curve[4] <= 1, "\(curve)")
+        }
+        #expect(lifted.curve(from: plain)[0] > down.curve(from: plain)[0] + 0.1)
+        // Darks are only lifted on a photo that is darker than the style's own picture.
+        #expect(StyleAdapter.liftLimit(for: normal, style: normal) == 0 && StyleAdapter.liftLimit(for: flat, style: normal) == 0)
+        #expect(StyleAdapter.liftLimit(for: normal, style: flat) > 0.1)
         let stored = try JSONEncoder().encode(normal)
         #expect(try JSONDecoder().decode(StyleAdapter.Measurement.self, from: stored) == normal)
         #expect(throws: StyleLearningError.self) { try StyleAdapter.Measurement(values: [1, 2]) }
