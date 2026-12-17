@@ -317,6 +317,19 @@ The `fit_version` value `deterministic_reference_fit_v3` is the default of the m
 
 The result adds `fit_same_scene` (t) and `fit_reference_look` (the largest component of the reference's held-back estimate). The objective fields still report the section 7.5 distance for comparison, but do not decide whether a v3 result is kept. A v3 request must not contain `paired_regions`: chosen regions already say what corresponds and use v2. When t is low, the caller must say that the pictures show different scenes and that warmth may come from the light.
 
+### 7.8 Copied mood
+
+The `MoodLUT` fit serves an explicit request, Copy the Mood, to give a photo the light and colours of a reference that shows something else. It runs natively, without `reference.fit`, and returns a 33³ `.cube` with encoded-sRGB input and output. It MUST NOT be chosen automatically, because it copies warmth that section 7.7 holds back.
+
+1. Render the photo without any table, reduce both pictures to 256 pixels on the long edge, and keep opaque pixels. Return nothing if either has fewer than 256. Convert to Oklab, with L for lightness and (a, b) for colour.
+2. Tone: at 41 lightness levels, interpolate 0.35 times the difference of the two lightness quantiles (49 of them, 2% to 98%), each limited to ±0.10. Smooth it, limit the slope of the curve to [0.5, 1.7], keep it rising and keep black and white in place.
+3. Colour: at each level, take the weighted mean colour and the mean distance from it, with a Gaussian weight of width 0.08 in lightness. Blend both with the picture's overall median by 0.03 parts. Read the reference at the moved lightness.
+4. The offset at a level is the reference's mean minus 0.25 times the photo's, times d²/(d² + 0.03²), where d is the distance between the means. Its length is limited to 0.09 by a tanh, and it fades out toward black and white. The gain is the ratio of the two distances, each plus 0.02, within [0.65, 1.25].
+5. For each table colour, apply the gain around the photo's mean and add the offset divided by 1 + (r/0.12)², where r is the colour's distance from that mean. Hold back 70% of both for skin: hues near 53° with a width of 17°, and a chroma from about 0.03 to 0.17.
+6. Bring a colour outside sRGB back by lowering (a, b) only.
+
+A photo used as its own reference MUST change by no more than rounding. The recipe's other adjustments stay, and any earlier table is replaced, which the caller must say before saving.
+
 ## 8. Exporting an ordinary .cube LUT
 
 A LUT export samples the complete static global transform, including decode and encode, over a selected encoded input profile and the recipe's output profile. The export manifest MUST state both profile IDs and engine version. The file alone cannot reliably communicate those assumptions.

@@ -78,7 +78,7 @@ enum GuideContent {
             .init(heading: "Other ways to match",
                   text: "Full Look Match opens a review where you can compare before saving. Choose Palette only when the reference shows a different kind of scene. When it shows the same scene, each protected area can also keep its colours wherever else they appear, and the sheet shows what that costs."),
             .init(heading: "A reference of something else",
-                  text: "The reference doesn't have to show the same scene. ThemeGrade then copies its brightness, contrast and colour strength. One picture can't show whether its warmth came from the light or the edit, so set Warmth yourself in Adjust if you want it."),
+                  text: "The reference doesn't have to show the same scene. ThemeGrade then copies its brightness, contrast and colour strength. One picture can't show whether its warmth came from the light or the edit, so choose Copy the Mood if you want that too. It brings over the reference’s light and colours, and changes skin least. For many photos at once, select them and choose Apply…, then Copy the reference’s mood."),
             .init(heading: "More options",
                   text: "Choose what to borrow from the reference: the full look, only colour, or only tone. Untick an item to leave it as it is. Check Reference Details shows exactly which files and settings are used."),
             .init(heading: "Match a region",

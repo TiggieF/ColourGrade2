@@ -114,6 +114,8 @@ struct ThemeGradeCommands: Commands {
             Button("Match to Reference") { ui.stillPage = .match; studio.fitSelectedReference() }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
                 .disabled(!isStill || studio.reference == nil || !studio.canFitStillReference)
+            Button("Copy the Mood") { ui.stillPage = .match; studio.copyMood() }
+                .disabled(!isStill || studio.moodUnavailableReason != nil)
             ApplyToSelectedPhotosItem(studio: studio, ui: ui)
             Button(studio.primaryReference == nil ? "Choose Reference Photo…" : "Add Reference Photo…") {
                 studio.pickStill(asReference: true, appendReference: studio.primaryReference != nil)

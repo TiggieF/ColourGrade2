@@ -162,6 +162,7 @@ struct PhotoBatchApplySheet: View {
     @State private var mode = PhotoBatchMode.sameGrade
     @State private var strength = 1.0
     @State private var styleStrength = 1.0
+    @State private var moodStrength = 1.0
     @State private var styleID: UUID?
     @State private var adapts = true
 
@@ -190,6 +191,9 @@ struct PhotoBatchApplySheet: View {
                 case .matchReference:
                     DeskHint("Matches every photo to the active reference on its own, as Match to Reference does, with the current match settings.")
                     amount("Match strength", $strength)
+                case .copyMood:
+                    DeskHint("Gives every photo the light and colours of the active reference, even from a different scene. Skin changes least. It replaces any LUT or style a photo has.")
+                    amount("Mood strength", $moodStrength)
                 case .useStyle:
                     if studio.styles.isEmpty {
                         DeskHint("You have no styles yet. Learn one from a before and after, or save a grade as a style, in the Match panel.")
@@ -215,7 +219,7 @@ struct PhotoBatchApplySheet: View {
                 .buttonStyle(DeskButton()).keyboardShortcut(.cancelAction)
             Button(targets.count == 1 ? "Apply to 1 Photo" : "Apply to \(targets.count) Photos") {
                 if studio.applyToPhotos(Set(targets.map(\.id)), mode: mode,
-                                        strength: mode == .matchReference ? strength : mode == .useStyle ? styleStrength : nil,
+                                        strength: chosenStrength,
                                         style: mode == .useStyle ? style.map { BatchStyle(style: $0, adapts: adapts) } : nil) != nil {
                     media.sheet = nil
                 }
@@ -228,6 +232,15 @@ struct PhotoBatchApplySheet: View {
             styleID = media.batchStyle ?? studio.styles.first?.id
             if media.batchStyle != nil { mode = .useStyle }
             media.batchStyle = nil
+        }
+    }
+
+    private var chosenStrength: Double? {
+        switch mode {
+        case .sameGrade: nil
+        case .matchReference: strength
+        case .copyMood: moodStrength
+        case .useStyle: styleStrength
         }
     }
 
@@ -244,7 +257,7 @@ struct PhotoBatchApplySheet: View {
         if let blocker = studio.photoBatchBlocker { return blocker }
         switch mode {
         case .sameGrade where source == nil: return "Open the photo whose grade you want to copy."
-        case .matchReference where studio.reference == nil: return "Choose a reference in Match first."
+        case .matchReference where studio.reference == nil, .copyMood where studio.reference == nil: return "Choose a reference in Match first."
         case .useStyle where style == nil: return studio.styles.isEmpty ? "Make a style first." : "Choose a style."
         default: break
         }

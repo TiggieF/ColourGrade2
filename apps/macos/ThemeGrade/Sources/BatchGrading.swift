@@ -10,6 +10,7 @@ import ThemeGradePlanning
 enum PhotoBatchMode: String, CaseIterable, Identifiable {
     case sameGrade = "Apply the same grade"
     case matchReference = "Match each to the reference"
+    case copyMood = "Copy the reference’s mood"
     case useStyle = "Use a style"
 
     var id: Self { self }
@@ -100,6 +101,7 @@ final class PhotoBatch {
         switch kind {
         case .grade(.sameGrade): isRunning ? "Applying the same grade" : "Same grade applied"
         case .grade(.matchReference): isRunning ? "Matching each photo to the reference" : "Matching finished"
+        case .grade(.copyMood): isRunning ? "Copying the mood to each photo" : "Mood copied"
         case .grade(.useStyle): isRunning ? "Using the style on each photo" : "Style used"
         case .export: isRunning ? "Exporting photos" : "Export finished"
         }
@@ -229,7 +231,7 @@ extension Studio {
 
     /// Gives each selected photo a new working version. **Apply the same grade** copies the open photo's
     /// saved global adjustments and LUT; **Match each to the reference** runs Match to Reference on every
-    /// photo separately; **Use a style** adapts one saved style to each photo. Regions and protected areas stay with
+    /// photo separately; **Copy the reference’s mood** brings its light and colours to each one; **Use a style** adapts one saved style to each photo. Regions and protected areas stay with
     /// their own photo. Nothing is approved or taught.
     @discardableResult
     func applyToPhotos(_ ids: Set<UUID>, mode: PhotoBatchMode, strength: Double? = nil, style: BatchStyle? = nil,
@@ -272,6 +274,15 @@ extension Studio {
                                    strength: strength ?? self.strength, run: run)
             work = { studio, clip, asset in
                 try await studio.batchMatch(match, clip: clip, asset: asset, projectID: project.id, state: coordinator)
+            }
+        case .copyMood:
+            guard let reference else {
+                error = "Choose a reference in Match first."
+                return nil
+            }
+            work = { studio, clip, asset in
+                try await studio.batchCopyMood(reference, strength: strength ?? 1, clip: clip, asset: asset,
+                                               projectID: project.id, state: coordinator)
             }
         case .useStyle:
             guard let style else {
@@ -431,6 +442,30 @@ extension Studio {
                                                   label: LiveStyle.label(use.style.name, strength: strength))
         return PhotoBatch.Outcome(detail: move == nil ? "New version saved" : "New version saved, adapted to this photo",
                                   gradeID: receipt.gradeID)
+    }
+
+    private func batchCopyMood(_ reference: StillImage, strength: Double, clip: ClipRecord, asset: AssetRecord,
+                               projectID: UUID, state: ProjectCoordinator) async throws -> PhotoBatch.Outcome {
+        let library = SourceLibrary(state)
+        let base = try state.recipe(gradeID: clip.workingGradeID)
+        var start = try LiveMatch.unmatchedRecipe(base, gradeID: clip.workingGradeID, state: state)
+        start.globalLUT = nil
+        let plan = base.hasSpatialEdits
+            ? try StillGradeFramePlan.load(recipe: base, gradeID: clip.workingGradeID, state: state) : nil
+        // Decode one photo at a time and keep only its table.
+        let cube = try await Self.offMain { [start] in
+            try MoodMatch.find(sample: library.readStill(asset).preview(), recipe: start, plan: plan, reference: reference)
+        }
+        let look = try LiveLook(base: base, start: start, cube: cube, lut: cube.reference(),
+                                kind: .mood(replacesTable: false), strength: strength)
+        let next = look.recipe
+        guard next != base else { return PhotoBatch.Outcome(detail: "Already has this mood") }
+        try next.validated()
+        if next.globalLUT != nil { try storeLUT(cube, in: state) }
+        let live = try state.project(id: projectID)
+        let receipt = try state.commitManualGrade(projectID: projectID, expectedRevision: live.revision, clipID: clip.id,
+                                                  baseGradeID: clip.workingGradeID, recipe: next, label: look.title)
+        return PhotoBatch.Outcome(detail: "New version saved", gradeID: receipt.gradeID)
     }
 
     private func batchMatch(_ match: BatchMatch, clip: ClipRecord, asset: AssetRecord, projectID: UUID,

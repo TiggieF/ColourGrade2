@@ -27,7 +27,7 @@ curl -fsSL https://raw.githubusercontent.com/TiggieF/ColourGrade2/main/install.s
 
 The [installer](install.sh) downloads the latest release, checks its SHA-256 checksum, puts `ThemeGrade.app` in Applications and opens it. It's short, so you can read it first. A previous copy goes to the Trash.
 
-> **About the download.** The current release is 0.2.0, from 17 December 2026. It has everything on this page. If you have 0.1.0, the same command updates it and keeps your projects.
+> **About the download.** The current release is 0.2.0, from 17 December 2026. It has everything on this page except **Copy the Mood**, which comes in the next one. If you have 0.1.0, the same command updates it and keeps your projects.
 
 <details>
 <summary><b>Install by hand</b></summary>
@@ -61,13 +61,13 @@ Select your photos, pick a style or a reference, and grade them all at once. Eve
 
 <img src="docs/images/whole-shoot.jpg" width="920" alt="Six photos, each split down the middle with the original on the left and the Golden Hour style on the right">
 
-### Match a group of photos to one reference
+### Give a group of photos one mood
 
-The reference doesn't have to show the same place. Select a group of photos, choose **Match each to the reference**, and ThemeGrade matches every photo on its own.
+The reference doesn't have to show the same place. Select a group of photos and choose **Copy the reference's mood**. Each photo gets the reference's light and colours, worked out from where that photo starts. Skin changes least.
 
-<img src="docs/images/match-a-group.jpg" width="920" alt="A foggy forest as the reference, beside six different photos, each split with the original on the left and a softer, more muted version on the right">
+<img src="docs/images/copy-the-mood.jpg" width="920" alt="A beach at sunset as the reference, beside six photos of other places, each split with the original on the left and a version with the sunset's warm light on the right">
 
-<sub>Real output at full strength: one foggy forest, and six photos of other places. Muted looks like this one carry over best. Strong gold or teal looks come across only faintly, so use a style for those.</sub>
+<sub>Real output at full strength: one sunset, and six photos of other places. A night sky stays blue, because only the mood is copied. For a lighter touch, lower the strength or choose **Match each to the reference**.</sub>
 
 ### Grade one part of the picture
 
@@ -146,7 +146,7 @@ The numbers in each picture match the numbers below it.
 2. **Keep Match** saves it as a new version.
 3. **Discard** puts everything back.
 
-A reference of the *same* scene copies the whole look. A reference of something else gives a gentler match, and you can set the warmth yourself.
+A reference of the *same* scene copies the whole look. A reference of something else gives a gentler match. For its warmth and colours too, choose **Copy the Mood**.
 
 ### 4 · Fine-tune
 

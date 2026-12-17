@@ -43,12 +43,13 @@ enum ReferenceFitVersion: String, Sendable {
     }
 
     /// What the match could and couldn't tell, for the preview. Nil when the two photos plainly show one scene.
-    func note(for result: JSONValue) -> String? {
+    func note(for result: JSONValue, offersMood: Bool = false) -> String? {
         guard self == .scene, case let .number(same)? = result["fit_same_scene"], same < 0.5 else { return nil }
         if case let .number(look)? = result["fit_reference_look"], look < 0.15 {
             return "The reference looks close to an ordinary photo, so this is a small change."
         }
-        return "The reference shows a different scene. Brightness, contrast and colour strength follow its look. Its warmth could be the light that day, so set Warmth yourself if you want it."
+        return "The reference shows a different scene. Brightness, contrast and colour strength follow its look. Its warmth could be the light that day, so "
+            + (offersMood ? "choose Copy the Mood if you want that too." : "set Warmth yourself if you want it.")
     }
 
     /// A whole look changes the clip, not only this shot, so on video it is suggested instead of chosen (N20).
@@ -253,7 +254,7 @@ extension Studio {
                                                 referenceFacetsByCandidate: [fit.id: allowed], exampleImage: examplePreview)
                 // Recorded after preparing, which resets any earlier comparison and its live match.
                 self.liveMatch = LiveMatch(base: start, full: full, label: label, provenance: version.rawValue, facets: allowed,
-                                           candidateID: fit.id, storedStrength: shown, note: version.note(for: output))
+                                           candidateID: fit.id, storedStrength: shown, note: version.note(for: output, offersMood: true))
                 if self.liveMatchGradeID == nil {
                     self.liveMatch = nil
                 } else if self.isPreviewingLiveMatch {

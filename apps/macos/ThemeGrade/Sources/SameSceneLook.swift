@@ -115,24 +115,38 @@ final class SameSceneAnswer: @unchecked Sendable {
     }
 }
 
-/// A whole look on the open photo before anything is saved (N20).
+/// A whole look or a copied mood on the open photo before anything is saved (N20, N29).
 struct LiveLook {
+    enum Kind: Equatable {
+        case wholeLook(gentle: Bool)
+        case mood(replacesTable: Bool)
+    }
+
     /// The saved recipe the preview started from.
     let base: RecipeV1
     /// The same without what earlier matches added.
     let start: RecipeV1
     let cube: CubeLUT
     let lut: LUTReference
-    let gentle: Bool
+    let kind: Kind
     /// Full strength to begin with, because the reference is the answer here. The saved strength is the ordinary match's.
     var strength = 1.0
 
     var recipe: RecipeV1 { recipe(at: strength) }
 
-    static let label = "Full look match"
+    static let label = "Full look match", moodLabel = "Mood match"
+    var gentle: Bool { kind == .wholeLook(gentle: true) }
+    var isMood: Bool { if case .mood = kind { true } else { false } }
+    /// The name of the version that Keep Match saves at the strength on screen.
+    var title: String { LiveMatch.label(isMood ? Self.moodLabel : Self.label, strength: strength) }
     var note: String {
-        gentle ? "Both pictures show the same scene. The reference also changes by place, such as fog or darker edges, so only its overall look was copied."
-            : "Both pictures show the same scene, so the whole look was copied."
+        switch kind {
+        case .wholeLook(gentle: true):
+            "Both pictures show the same scene. The reference also changes by place, such as fog or darker edges, so only its overall look was copied."
+        case .wholeLook: "Both pictures show the same scene, so the whole look was copied."
+        case .mood(let replaces):
+            "The reference’s light and colours, with skin colours changed least." + (replaces ? " This replaces the LUT or style the photo had." : "")
+        }
     }
 
     func recipe(at strength: Double) -> RecipeV1 {
@@ -143,7 +157,7 @@ struct LiveLook {
         return next
     }
 
-    /// Whether the recipe's table came from a full look match, so that matching again replaces it.
+    /// Whether the recipe's table came from a full look match or a copied mood, so that matching again replaces it.
     static func madeTable(of recipe: RecipeV1, gradeID: UUID, state: ProjectCoordinator) throws -> Bool {
         guard var table = recipe.globalLUT?.sha256 else { return false }
         var next: UUID? = gradeID, label = "", steps = 0
@@ -156,7 +170,7 @@ struct LiveLook {
             }
             (label, next, steps) = (grade.label, grade.parentID, steps + 1)
         }
-        return label.hasPrefix(Self.label)
+        return label.hasPrefix(Self.label) || label.hasPrefix(Self.moodLabel)
     }
 }
 
@@ -180,9 +194,13 @@ extension Studio {
 
     /// Shows the copied look. Nothing is saved until Keep Match.
     func preview(_ look: SameSceneLook, base: RecipeV1, start: RecipeV1) throws {
+        try preview(LiveLook(base: base, start: start, cube: look.cube, lut: look.cube.reference(), kind: .wholeLook(gentle: look.gentle)))
+    }
+
+    func preview(_ look: LiveLook) throws {
         resetComparison()
         activeCandidate = nil
-        liveLook = try LiveLook(base: base, start: start, cube: look.cube, lut: look.cube.reference(), gentle: look.gentle)
+        liveLook = look
         bypass = false
         if viewerMode == .original || viewerMode == .reference || viewerMode == .approvedExample { viewerMode = .result }
         try renderViewer()
@@ -193,7 +211,7 @@ extension Studio {
     func keepLook() {
         guard let live = liveLook, let project, let clip, live.base == recipe, draft == nil, !bypass, !isBusy else { return }
         let chosen = live.recipe, percent = live.strength.formatted(.percent.precision(.fractionLength(0)))
-        let label = LiveMatch.label(LiveLook.label, strength: live.strength)
+        let label = live.title
         guard chosen != live.base else {
             discardLook()
             status = "At \(percent) the match changes nothing, so the current grade stays."

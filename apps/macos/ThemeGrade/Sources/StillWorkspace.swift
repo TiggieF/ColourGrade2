@@ -106,7 +106,7 @@ struct StillWorkspace: View {
         if studio.bypass { return "Bypass" }
         if studio.pendingStillRegionFit != nil { return "Regional match · preview" }
         if let live = studio.liveStyle { return live.label + " · preview" }
-        if let live = studio.liveLook { return LiveMatch.label(LiveLook.label, strength: live.strength) + " · preview" }
+        if let live = studio.liveLook { return live.title + " · preview" }
         if studio.isPreviewingLiveMatch, let live = studio.liveMatch {
             return LiveMatch.label(live.label, strength: studio.strength) + " · preview"
         }
@@ -414,6 +414,12 @@ struct StillWorkspace: View {
         .buttonStyle(DeskButton(primary: true))
         .disabled(!studio.canFitStillReference || studio.pendingStillRegionFit != nil)
         .help(studio.matchUnavailableReason ?? "Match the whole photo to the selected reference at this strength")
+        Button { studio.copyMood() } label: {
+            Label("Copy the Mood", systemImage: "paintpalette").frame(maxWidth: .infinity)
+        }
+        .buttonStyle(DeskButton()).disabled(studio.moodUnavailableReason != nil)
+        .help(studio.moodUnavailableReason ?? "Give the photo the reference’s light and colours, even from a different scene")
+        DeskHint("For a reference of something else. Brings over its warmth and colours too, and changes skin least.")
         if studio.liveLook == nil, let note = studio.matchNote { DeskHint(note) }
         if let reason = studio.matchUnavailableReason, studio.reference != nil {
             DeskHint(reason)
@@ -527,7 +533,7 @@ struct StillWorkspace: View {
                 HStack(spacing: 10) {
                     Text(studio.liveLook?.note ?? "").font(.system(size: 12)).foregroundStyle(Desk.muted).lineLimit(2)
                     Spacer(minLength: 0)
-                    adjustableMatch
+                    if studio.liveLook?.isMood == false { adjustableMatch }
                 }
             } else if studio.comparisonPair != nil {
                 comparisonButtons.disabled(studio.strength != studio.liveMatch?.storedStrength)
