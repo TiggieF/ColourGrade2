@@ -39,6 +39,7 @@ Most serious first.
 | [N25](#n25--even-out) | The app finds the odd ones out and evens out a set. | N24 |
 | [N26](#n26--one-app-for-photos-and-videos) | The same tools and habits for both, and work goes on in the background. | N24 |
 | [N27](#n27--ideas-worth-trying) | New ideas, each tried small before it is built. | N24 |
+| [N28](#n28--original-colour-first) | Almost any phone or camera clip opens, with its original colours restored before you grade. | – |
 
 ### N22 · Fix what is broken
 
@@ -194,8 +195,56 @@ Each gets a small trial first, and is built only if it helps. Best first.
 
 **Left out on purpose.** Models that generate pictures, because they make up detail. Cloud processing of whole shoots, because photos would leave the Mac. More panels, because the app has enough.
 
+### N28 · Original colour first
+
+**The question.** Should the app recognise how a photo or video stores its colours, undo that first, and only then grade?
+
+**Yes.** Every other tool works better after it. A flat camera clip breaks matching, styles and the colour scope, because they all see grey, washed-out colours. It is also what colourists do first. But it must be honest: some files say exactly what they are, and some say nothing.
+
+| What the file says | What the app does |
+|---|---|
+| **It says what it is.** iPhone video (HLG), Apple Log, HDR10 (PQ), Display P3, BT.2020, older TV standards, screen recordings, and Sony files with their camera notes inside. | Restores the colours by itself, and shows the name. |
+| **It says nothing, and looks normal.** Many web and messaging videos. | Treats it as ordinary video, and says so. |
+| **It says nothing, and looks flat and grey.** Most camera log clips, because makers label them as ordinary video. | Doesn't change it. Offers the likely formats as small pictures of your own clip; you pick the one that looks right. |
+
+A wrong guess would spoil every colour in the clip, so an uncertain one is never applied without you.
+
+**How it works.** It happens while the video is read. Your file isn't changed, and no second copy is stored.
+
+1. Undo the camera's curve, using the maker's published formula. This gives the light that reached the camera.
+2. Convert the camera's colour range to the normal one (Rec.709), easing colours that don't fit instead of cutting them off.
+3. Give it normal video contrast, with a soft shoulder that keeps bright detail.
+
+This is what a maker's conversion LUT does, but exact and without a table. The format belongs to the clip, not to the grade: a copied grade, a style or a theme never carries it. You can change it at any time, and the grade stays.
+
+**Formats.** Apple Log and Log 2, HLG, PQ; Sony S-Log2 and S-Log3; Canon Log, Log 2 and Log 3; Panasonic V-Log; Fujifilm F-Log and F-Log2; Nikon N-Log; DJI D-Log; ARRI LogC3 and LogC4; Blackmagic Film (Gen 5); RED Log3G10; DaVinci Intermediate; Leica L-Log; GoPro Protune.
+
+**What opens today, tested with 28 kinds of clip.** Only 7 open. Refused: every HEVC clip, so nearly all iPhone video; ProRes Proxy, LT and 4444; 120 frames a second; clips with no colour label; and macOS's own screen recordings.
+
+**Scope.**
+
+1. Recognise and restore, as above, for every place that reads video: viewer, matching, masks, small pictures and export.
+2. Open HEVC (8 and 10-bit) and every ProRes 422 and 4444 type, at up to 240 frames a second.
+3. Keep sound from clips with several sound tracks, as newer iPhones record, or with surround sound or unusual rates.
+4. A **Colour format** menu in **Adjust**, with **Compare Formats…** for the small pictures.
+5. Camera RAW photos import like any other photo, when macOS can read the camera.
+6. The likely faults from this check: a photo lost during import, and quitting without a warning (both from [N22](#n22--fix-what-is-broken)).
+
+| ID | Claim | Pass mark |
+|---|---|---|
+| N28-T01 | The formulas are right. | Each maker's published value for 18% grey within 1 step of 1023, and no jump where a curve changes shape. |
+| N28-T02 | Colours come back. | A colour chart encoded in each format and restored: middle colours within 1 level of 255 of the same chart seen through the same contrast curve. |
+| N28-T03 | Clips open. | All 28 test clips open, or give a clear reason. |
+| N28-T04 | Nothing old changes. | Ordinary Rec.709 clips decode to the same bytes as before. A clip already in a library keeps its colours. |
+| N28-T05 | It is never wrong in silence. | Only a labelled clip is converted by itself. Flat clips give a suggestion, ordinary dark, foggy or grey clips at most a suggestion. |
+| N28-T06 | Viewer and export agree. | Same frame, same grade: within 1 level of 255. |
+| N28-T07 | It is quick enough. | Restoring adds at most 50% to the time to decode a 4K frame. |
+| N28-T08 | It can be changed and undone. | Change the format, quit and reopen: the choice and the grade are both kept. |
+
+**Limits to state in the app.** DJI D-Log M and the newest phone makers' own logs have no published formula, so a wrong one isn't offered. HDR clips become normal video; the app doesn't export HDR. Interlaced video, and video larger than 4096 × 2160, still aren't supported.
+
 ## Order
 
-N22 first: it is small, and it fixes faults you can meet today. N23 next, because an overview of hundreds of photos needs a way to remove them. Then N24, which changes daily use the most. N25 and N26 build on it.
+N28 comes first, at your request, with the two faults from N22 that lose work. Then the rest of N22: it is small, and it fixes faults you can meet today. N23 next, because an overview of hundreds of photos needs a way to remove them. Then N24, which changes daily use the most. N25 and N26 build on it.
 
 **Needs a decision later.** New downloads: none. Schema 5 in N23 changes the library, so an older copy of the app can't open it afterwards. The backup made first can be.
