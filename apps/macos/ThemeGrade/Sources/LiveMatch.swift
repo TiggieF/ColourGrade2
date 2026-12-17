@@ -9,7 +9,7 @@ import ThemeGradePlanning
 /// (`services/analysis/themegrade_worker/reference.py`, pinned by `StrengthBlendTests`), so the app
 /// applies the same blend to the full-strength fit and can show any strength without another fit.
 struct LiveMatch {
-    /// The saved recipe the fit started from.
+    /// The saved recipe the fit started from, without what an earlier match added.
     let base: RecipeV1
     /// The worker's fit at strength 1.
     let full: OpsV1
@@ -19,6 +19,8 @@ struct LiveMatch {
     /// The stored preview candidate and the strength it was stored at.
     let candidateID: UUID
     let storedStrength: Double
+    /// What the match could and couldn't tell about the reference.
+    var note: String?
 
     func recipe(at strength: Double) -> RecipeV1 {
         var recipe = base
@@ -41,6 +43,50 @@ struct LiveMatch {
         ops.shadowRGB = mix(base.shadowRGB, full.shadowRGB)
         ops.highlightRGB = mix(base.highlightRGB, full.highlightRGB)
         ops.saturation = mix(base.saturation, full.saturation)
+        return ops
+    }
+
+    /// The adjustments without what earlier matches added, so matching again replaces a look instead of adding to it.
+    /// A control that was set by hand since keeps that change.
+    static func unmatched(_ recipe: RecipeV1, gradeID: UUID, at time: RationalTime? = nil, state: ProjectCoordinator) throws -> OpsV1 {
+        func ops(_ recipe: RecipeV1) -> OpsV1 { time.map { recipe.resolved(at: $0).globalOps } ?? recipe.globalOps }
+        var chain: [GradeRecord] = [], next: UUID? = gradeID
+        while let id = next, chain.count < 500 {
+            let grade = try state.grade(id: id)
+            chain.append(grade)
+            next = grade.parentID
+        }
+        guard let first = chain.lastIndex(where: { ReferenceFitVersion(rawValue: $0.provenance) != nil }) else { return ops(recipe) }
+        guard first + 1 < chain.count else { return ops(recipe) }
+        var saved = try ops(state.recipe(gradeID: chain[first + 1].id)), clean = saved
+        for grade in chain[...first].reversed() {
+            let current = try ops(state.recipe(gradeID: grade.id))
+            if ReferenceFitVersion(rawValue: grade.provenance) == nil { clean = carried(current, from: saved, to: clean) }
+            saved = current
+        }
+        let result = carried(ops(recipe), from: saved, to: clean)
+        var checked = recipe
+        checked.globalOps = result
+        checked.globalKeyframes = []
+        return (try? checked.validated()) == nil ? ops(recipe) : result
+    }
+
+    /// Moves `current` by the difference between `saved` and `clean`, except controls that already went back to `clean`.
+    private static func carried(_ current: OpsV1, from saved: OpsV1, to clean: OpsV1) -> OpsV1 {
+        func move(_ now: Double, _ saved: Double, _ clean: Double) -> Double {
+            if now == saved { return clean }
+            return abs(now - saved) < abs(now - clean) ? now - (saved - clean) : now
+        }
+        func move(_ now: [Double], _ saved: [Double], _ clean: [Double]) -> [Double] { now.indices.map { move(now[$0], saved[$0], clean[$0]) } }
+        var ops = current
+        ops.exposureEV = move(current.exposureEV, saved.exposureEV, clean.exposureEV)
+        ops.warmth = move(current.warmth, saved.warmth, clean.warmth)
+        ops.tint = move(current.tint, saved.tint, clean.tint)
+        ops.contrast = move(current.contrast, saved.contrast, clean.contrast)
+        ops.curve = move(current.curve, saved.curve, clean.curve)
+        ops.shadowRGB = move(current.shadowRGB, saved.shadowRGB, clean.shadowRGB)
+        ops.highlightRGB = move(current.highlightRGB, saved.highlightRGB, clean.highlightRGB)
+        ops.saturation = move(current.saturation, saved.saturation, clean.saturation)
         return ops
     }
 
@@ -84,9 +130,10 @@ extension Studio {
         let chosen = live.recipe(at: strength)
         let keptStrength = strength
         perform { state in
-            guard chosen != live.base else {
+            guard chosen != recipe else {
                 keepCurrentTreatment()
-                status = "At 0% the match changes nothing, so the current grade stays."
+                status = keptStrength == 0 ? "At 0% the match changes nothing, so the current grade stays."
+                    : "The photo already has this match at \(keptStrength.formatted(.percent.precision(.fractionLength(0))))."
                 return
             }
             let target: UUID

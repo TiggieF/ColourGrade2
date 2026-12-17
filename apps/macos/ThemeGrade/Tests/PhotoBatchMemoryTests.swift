@@ -140,7 +140,7 @@ struct PhotoBatchMemoryTests {
         let exportTime = clock.now - exportStart
 
         let matched = try #require(studio.applyToPhotos(all, mode: .matchReference) { _, _, _ in
-            try .object(["candidate_ops": CanonicalJSON.value(OpsV1(contrast: 1.05))])
+            try matchReply(OpsV1(contrast: 1.05))
         }, Comment(rawValue: studio.error ?? ""))
         await matched.finished()
         let matchPeak = sampler.take()

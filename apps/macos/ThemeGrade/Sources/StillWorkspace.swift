@@ -400,7 +400,6 @@ struct StillWorkspace: View {
     }
 
     @ViewBuilder private var matchActions: some View {
-        let usesEnhancedFit = studio.facets.contains(.shadowColour) || studio.recipe?.hasSpatialEdits == true
         Button {
             studio.fitSelectedReference()
         } label: {
@@ -409,11 +408,9 @@ struct StillWorkspace: View {
         .buttonStyle(DeskButton(primary: true))
         .disabled(!studio.canFitStillReference || studio.pendingStillRegionFit != nil)
         .help(studio.matchUnavailableReason ?? "Match the whole photo to the selected reference at this strength")
+        if studio.isPreviewingLiveMatch, let note = studio.liveMatch?.note { DeskHint(note) }
         if let reason = studio.matchUnavailableReason, studio.reference != nil {
             DeskHint(reason)
-        }
-        if usesEnhancedFit {
-            DeskHint("Uses the experimental look match because shadow colour or local edits are in use.")
         }
         DisclosureGroup(isExpanded: $showsOtherMatches) {
             VStack(alignment: .leading, spacing: 10) {
@@ -421,7 +418,7 @@ struct StillWorkspace: View {
                 Button("Compare Treatments") { studio.compareTreatments() }
                     .buttonStyle(DeskButton()).disabled(!studio.canCompareTreatments)
                 DeskHint("See other treatments beside your current grade and keep the one you prefer.")
-                if experimental && !usesEnhancedFit {
+                if experimental {
                     Button("Look Match (Experimental)") { studio.fitSelectedReference(version: .enhanced) }
                         .buttonStyle(DeskButton()).disabled(!studio.canFitStillReference)
                 }

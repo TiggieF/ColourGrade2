@@ -79,7 +79,7 @@ struct QuickFixTests {
         studio.facets = [.exposure]
         studio.importStill(try photo("Target", red: 0.65, in: root), asReference: true)
         #expect(!studio.hasMatchedStill)
-        studio.fitSelectedReference { _, _, _ in .object(["candidate_ops": try CanonicalJSON.value(OpsV1(exposureEV: 0.6))]) }
+        studio.fitSelectedReference { _, _, _ in try matchReply(OpsV1(exposureEV: 0.6)) }
         while let task = studio.analysis?.task { await task.value }
         try #require(studio.error == nil, Comment(rawValue: studio.error ?? ""))
         #expect(studio.activeCandidate != nil && studio.hasMatchedStill)

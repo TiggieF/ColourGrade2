@@ -7,6 +7,12 @@ import ThemeGradePersistence
 import ThemeGradePlanning
 @testable import ThemeGrade
 
+/// What the worker sends back for a match at full strength (N14).
+func matchReply(_ ops: OpsV1, sameScene: Double = 1, look: Double = 1, status: String = "matched") throws -> JSONValue {
+    try .object(["candidate_ops": CanonicalJSON.value(ops), "fit_version": .string(ReferenceFitVersion.scene.rawValue),
+                 "fit_status": .string(status), "fit_same_scene": .number(sameScene), "fit_reference_look": .number(look)])
+}
+
 /// N11: live strength, one Keep or Discard per match, and a History of what was used.
 @MainActor
 struct LiveMatchTests {
@@ -45,7 +51,7 @@ struct LiveMatchTests {
         let runner: AnalysisRunner = { _, payload, _ in
             calls.add()
             #expect(payload["options"]?["strength"] == .number(1))
-            return .object(["candidate_ops": try CanonicalJSON.value(OpsV1(exposureEV: 1))])
+            return try matchReply(OpsV1(exposureEV: 1))
         }
         studio.fitSelectedReference(run: runner)
         while let task = studio.analysis?.task { await task.value }
@@ -71,7 +77,7 @@ struct LiveMatchTests {
         let kept = try #require(studio.workingVersion)
         #expect(studio.recipe?.globalOps.exposureEV == 0.4)
         #expect(kept.parentID == original.workingGradeID && kept.label == "Reference match 40%")
-        #expect(kept.provenance == ReferenceFitVersion.baseline.rawValue && kept.referenceFacets == [.exposure])
+        #expect(kept.provenance == ReferenceFitVersion.scene.rawValue && kept.referenceFacets == [.exposure])
         let afterKeep = try state.grades(clipID: original.id).count
         #expect(afterKeep == before + 1 && studio.clip?.acceptedGradeID != kept.id)
         #expect(try state.approvedExamples(projectID: try #require(studio.project).id).isEmpty)
@@ -93,6 +99,8 @@ struct LiveMatchTests {
         #expect(studio.triedVersionIDs == [stored, discarded])
 
         // Keeping at the stored strength uses the stored preview instead of saving another.
+        studio.setMatchStrength(0.6)
+        studio.finishStrengthChange()
         studio.fitSelectedReference(run: runner)
         while let task = studio.analysis?.task { await task.value }
         let third = try #require(studio.liveMatchGradeID)
@@ -102,6 +110,67 @@ struct LiveMatchTests {
         #expect(studio.clip?.workingGradeID == third && afterThird == count)
         #expect(calls.value == 3)
         try state.verifyIntegrity()
+    }
+
+    /// N14: the look is read from the reference alone, so a second match has to replace the first one, not add to it.
+    @Test func matchingAgainReplacesTheEarlierMatchAndKeepsHandChanges() async throws {
+        _ = try await NativeCapabilities.current()
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let studio = Studio(root: root.appending(path: "Library"), acquireMetalRenderer: { try ColorRenderer(backend: .cpu) })
+        studio.importStill(try photo("Source", red: 0.3, in: root))
+        studio.facets = [.exposure, .contrast]
+        studio.importStill(try photo("Target", red: 0.65, in: root), asReference: true)
+        /// Adds 0.5 stop and 0.1 contrast to whatever the app says the photo started from.
+        let runner: AnalysisRunner = { _, payload, _ in
+            let recipe = try CanonicalJSON.decode(RecipeV1.self, from: CanonicalJSON.encode(#require(payload["base_recipe"])))
+            #expect(payload["fit_version"] == .string(ReferenceFitVersion.scene.rawValue))
+            var ops = recipe.globalOps
+            ops.exposureEV += 0.5
+            ops.contrast += 0.1
+            return try matchReply(ops, sameScene: 0.1)
+        }
+        func match(_ strength: Double) async throws {
+            studio.fitSelectedReference(run: runner)
+            while let task = studio.analysis?.task { await task.value }
+            try #require(studio.error == nil && studio.isPreviewingLiveMatch, Comment(rawValue: studio.error ?? studio.status))
+            studio.setMatchStrength(strength)
+            studio.keepMatch()
+            try #require(studio.error == nil, Comment(rawValue: studio.error ?? ""))
+        }
+        func near(_ exposure: Double, _ contrast: Double) -> Bool {
+            guard let ops = studio.recipe?.globalOps else { return false }
+            return abs(ops.exposureEV - exposure) < 1e-9 && abs(ops.contrast - contrast) < 1e-9
+        }
+        studio.edit { $0.exposureEV = 0.2 }
+        studio.commitDraft(label: "Exposure")
+        try await match(1)
+        #expect(near(0.7, 1.1))
+        // The same match again saves nothing, but opens its strength.
+        let versions = studio.versions.count
+        try await match(1)
+        #expect(studio.status == "The photo already has this match at 100%." && studio.keptVersions.count < versions + 1)
+        #expect(near(0.7, 1.1))
+        try await match(0.5)
+        #expect(near(0.45, 1.05))
+        // A change made by hand since then stays, and the match under it is still replaced.
+        studio.edit { $0.exposureEV = 0.55 }
+        studio.commitDraft(label: "Exposure")
+        try await match(1)
+        #expect(near(0.8, 1.1), "\(String(describing: studio.recipe?.globalOps))")
+        // After Reset there is no match left to replace.
+        studio.reset()
+        try await match(1)
+        #expect(near(0.5, 1.1))
+        try #require(studio.coordinator).verifyIntegrity()
+    }
+
+    @Test func aMatchSaysWhatItCouldNotTell() throws {
+        let other = try matchReply(.identity, sameScene: 0.2), plain = try matchReply(.identity, sameScene: 0.1, look: 0.05)
+        #expect(ReferenceFitVersion.scene.note(for: other)?.contains("different scene") == true)
+        #expect(ReferenceFitVersion.scene.note(for: plain)?.contains("small change") == true)
+        #expect(ReferenceFitVersion.scene.note(for: try matchReply(.identity, sameScene: 0.9)) == nil)
+        #expect(ReferenceFitVersion.enhanced.note(for: other) == nil)
     }
 
     @Test func historyFoldsSliderSavesAndApproveWaitsForAChange() throws {

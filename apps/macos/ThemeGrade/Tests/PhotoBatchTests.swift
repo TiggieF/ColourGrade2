@@ -156,7 +156,7 @@ struct PhotoBatchTests {
         let single = Recorder()
         studio.fitSelectedReference { scope, payload, _ in
             single.record(scope.clipInstanceID, payload)
-            return try .object(["candidate_ops": CanonicalJSON.value(OpsV1(contrast: 1.3))])
+            return try matchReply(OpsV1(contrast: 1.3))
         }
         await studio.analysis?.task.value
         #expect(studio.candidates.contains { $0.label == "Reference match 60%" })
@@ -169,7 +169,7 @@ struct PhotoBatchTests {
         let batch = try #require(studio.applyToPhotos(Set(clips.map(\.id)), mode: .matchReference, strength: 0.6) {
             scope, payload, _ in
             batched.record(scope.clipInstanceID, payload)
-            return try .object(["candidate_ops": CanonicalJSON.value(OpsV1(contrast: contrast[scope.clipInstanceID] ?? 1))])
+            return try matchReply(OpsV1(contrast: contrast[scope.clipInstanceID] ?? 1))
         }, Comment(rawValue: studio.error ?? ""))
         await batch.finished()
 
@@ -181,7 +181,7 @@ struct PhotoBatchTests {
             let current = try state.clip(id: clip.id)
             let grade = try state.grade(id: current.workingGradeID)
             #expect(grade.parentID == before[clip.id] && grade.label == "Batch match to reference")
-            #expect(grade.provenance == ReferenceFitVersion.baseline.rawValue)
+            #expect(grade.provenance == ReferenceFitVersion.scene.rawValue)
             let original = try state.recipe(gradeID: try #require(before[clip.id])).globalOps
             let expected = LiveMatch.blend(base: original, full: OpsV1(contrast: contrast[clip.id] ?? 0), strength: 0.6)
             #expect(try state.recipe(gradeID: current.workingGradeID).globalOps == expected)
@@ -271,7 +271,7 @@ struct PhotoBatchTests {
         #expect(files == ["Photo 0-graded.jpg", "Photo 1-graded.jpg", "Photo 2-graded.jpg", "Photo 4-graded.jpg"])
 
         let matched = try #require(studio.applyToPhotos(all, mode: .matchReference) { _, _, _ in
-            try .object(["candidate_ops": CanonicalJSON.value(OpsV1(contrast: 1.1))])
+            try matchReply(OpsV1(contrast: 1.1))
         }, Comment(rawValue: studio.error ?? ""))
         await matched.finished()
         #expect(matched.doneCount == 4 && matched.failedCount == 1 && matched.skippedCount == 1)
@@ -387,7 +387,7 @@ struct PhotoBatchTests {
         let match = try #require(studio.applyToPhotos(all, mode: .matchReference) { scope, _, _ in
             // One fit breaks the theme rule and is refused, as it would be in the candidate tray.
             let strong = scope.clipInstanceID == strongClip
-            return try .object(["candidate_ops": CanonicalJSON.value(OpsV1(contrast: strong ? 1.4 : 1.1))])
+            return try matchReply(OpsV1(contrast: strong ? 1.4 : 1.1))
         })
         await match.finished()
         let folder = root.appending(path: "Exports", directoryHint: .isDirectory)

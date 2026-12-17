@@ -76,7 +76,7 @@ struct ReferenceToolsTests {
             // The worker always fits at full strength; the preview blends to the saved 40% (N11).
             #expect(payload["options"]?["strength"] == .number(1))
             #expect(inputs.last?.reference["sha256"] == .string(ContentDigest.sha256(pixels)))
-            return try .object(["candidate_ops": CanonicalJSON.value(OpsV1(contrast: 1.1))])
+            return try matchReply(OpsV1(contrast: 1.1))
         }
         let fit = try #require(studio.analysis?.task)
         await fit.value
@@ -123,7 +123,7 @@ struct ReferenceToolsTests {
                     return .object(["examples": .array([.object(["approved_example_id": .uuid(selected)])])])
                 }
                 #expect(payload["reference_id"] == .uuid(example.id) && selected == example.id)
-                return try .object(["candidate_ops": CanonicalJSON.value(OpsV1(contrast: 1.12))])
+                return try matchReply(OpsV1(contrast: 1.12))
             }
             while let task = studio.analysis?.task { await task.value }
             #expect(studio.clip?.workingGradeID == before.workingGradeID)

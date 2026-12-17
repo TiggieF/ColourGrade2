@@ -25,7 +25,7 @@ struct ThemeSharingAppTests {
             let digest = ContentDigest.sha256(bytes)
             lock.withLock { seen = digest }
             let step = Double(Int(digest.prefix(2), radix: 16) ?? 0) / 255
-            return try .object(["candidate_ops": CanonicalJSON.value(OpsV1(contrast: 1.05 + 0.3 * step))])
+            return try matchReply(OpsV1(contrast: 1.05 + 0.3 * step))
         }
     }
 

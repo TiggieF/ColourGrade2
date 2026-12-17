@@ -7,7 +7,7 @@ import ThemeGradePersistence
 enum ReferenceFitRegion {
     struct Prepared: Sendable {
         let rgba: Data
-        let recipe: RecipeV1
+        var recipe: RecipeV1
     }
 
     struct CoveragePlane {
@@ -22,12 +22,15 @@ enum ReferenceFitRegion {
     }
 
     static func prepare(sample: StillImage, resolved: RecipeV1, frame: VideoFrameSample,
-                        plan: FrozenLocalGrade?) throws -> Prepared {
-        try prepare(sample: sample, resolved: resolved, time: frame.pts, sampleIndex: frame.sampleIndex, plan: plan)
+                        plan: FrozenLocalGrade?, keepsLayers: Bool = false) throws -> Prepared {
+        try prepare(sample: sample, resolved: resolved, time: frame.pts, sampleIndex: frame.sampleIndex, plan: plan,
+                    keepsLayers: keepsLayers)
     }
 
+    /// `keepsLayers` leaves places with an area's adjustments in the analysis: those are added after the whole-photo
+    /// ones being fitted. Protected places never change, so they are always left out.
     static func prepare(sample: StillImage, resolved: RecipeV1, time: RationalTime, sampleIndex: Int,
-                        plan: FrozenLocalGrade?) throws -> Prepared {
+                        plan: FrozenLocalGrade?, keepsLayers: Bool = false) throws -> Prepared {
         guard resolved.hasSpatialEdits else { return Prepared(rgba: sample.floatData, recipe: resolved) }
         guard let plan else {
             throw ContractError.invalid("Matching requires a saved grade with reviewed region coverage.")
@@ -40,12 +43,12 @@ enum ReferenceFitRegion {
         for lock in node.appearanceLocks {
             planes.append(try CoveragePlane(width: lock.width, height: lock.height, bytes: lock.coverage))
         }
-        for layer in node.localSamples where layer.opacity > 0 && layer.operations != .identity {
+        for layer in node.localSamples where !keepsLayers && layer.opacity > 0 && layer.operations != .identity {
             planes.append(try CoveragePlane(width: layer.width, height: layer.height, bytes: layer.coverage))
         }
 
         // The worker fits global controls only. Its analysis source excludes every pixel
-        // touched by a pinned lock or an active local grade. The candidate retains those
+        // touched by a pinned lock or, unless the caller keeps them, an active local grade. The candidate retains those
         // effects from the complete base recipe and renders them through the normal path.
         var analysisRecipe = resolved
         analysisRecipe.localLayers = []

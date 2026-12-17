@@ -442,7 +442,7 @@ extension Studio {
         let request = try referenceFitRequest(base: base, gradeID: clip.workingGradeID, sample: sample,
                                               reference: match.reference, referenceID: match.referenceID,
                                               allowed: match.allowed, strength: 1,
-                                              version: .baseline, state: state)
+                                              version: .scene, state: state)
         let project = try state.project(id: projectID)
         let payload = JSONValue.object(request.fields)
         let ticket = try state.beginJob(projectID: projectID, expectedRevision: project.revision,
@@ -469,10 +469,10 @@ extension Studio {
         }
         // Fitted at full strength like Match to Reference, then blended to the batch strength (N11).
         let full = try request.version.candidate(from: output)
-        try assertValidFacets(base: base.globalOps, fit: full, allowed: match.allowed)
+        try assertValidFacets(base: request.base, fit: full, allowed: match.allowed)
         var fitted = base
-        fitted.globalOps = LiveMatch.blend(base: base.globalOps, full: full, strength: match.strength)
-        guard full != base.globalOps, fitted != base else {
+        fitted.globalOps = LiveMatch.blend(base: request.base, full: full, strength: match.strength)
+        guard full != request.base, fitted != base else {
             return PhotoBatch.Outcome(detail: request.version.noChangeMessage(for: output))
         }
         // The same theme rules that filter the Use This candidates.

@@ -38,7 +38,7 @@ struct VideoReferenceFitInput: Sendable {
                                 "strength": .number(strength)]),
             "fit_bounds": .object([:]), "source_time": try CanonicalJSON.value(time), "global_lut_vertices": lutValue
         ]
-        if version == .enhanced { fields["fit_version"] = .string(version.rawValue) }
+        if version != .baseline { fields["fit_version"] = .string(version.rawValue) }
         payload = .object(fields)
         artifacts = inputs
     }

@@ -92,9 +92,6 @@ struct VideoOfflineControls: View {
                 }
                 .buttonStyle(DeskButton(primary: true)).disabled(!video.canFitCurrentFrame || video.studio.reference == nil)
                 .help("Match this frame's shot to the selected reference, then review it before applying")
-                if usesEnhancedFit {
-                    DeskHint("Uses the experimental look match because shadow colour or local edits are in use.")
-                }
                 if let draft {
                     Text(draft.label).font(.caption).foregroundStyle(Desk.muted)
                     HStack {
@@ -114,7 +111,7 @@ struct VideoOfflineControls: View {
                         DeskHint("Learn one look from two to five frames of this shot.")
                         ReferenceDriftButton(video: video)
                         DeskHint("Check the saved grade on every frame of this shot against the reference.")
-                        if experimental && !usesEnhancedFit {
+                        if experimental {
                             Button("Look Match (Experimental)") {
                                 if let reference = video.studio.reference, let primary = video.studio.primaryReference {
                                     fit(reference, referenceID: primary.id, label: "Video reference match", version: .enhanced)
@@ -177,10 +174,6 @@ struct VideoOfflineControls: View {
         }
     }
 
-    private var usesEnhancedFit: Bool {
-        video.studio.facets.contains(.shadowColour) || video.recipe?.hasSpatialEdits == true
-    }
-
     private func adapt(_ item: ApprovedExampleRecord) {
         guard let project = video.project, let state = video.studio.coordinator else { return }
         do {
@@ -203,7 +196,7 @@ struct VideoOfflineControls: View {
         } catch { self.error = error.localizedDescription }
     }
 
-    private func fit(_ target: StillImage, referenceID: UUID, label: String, version: ReferenceFitVersion = .baseline) {
+    private func fit(_ target: StillImage, referenceID: UUID, label: String, version: ReferenceFitVersion = .scene) {
         error = nil
         do {
             draft = nil
@@ -319,7 +312,7 @@ extension VideoStudio {
 
     func fitOfflineReference(
         _ target: StillImage, referenceID: UUID, label: String,
-        version requested: ReferenceFitVersion = .baseline,
+        version requested: ReferenceFitVersion = .scene,
         onReady: @escaping @MainActor (VideoReferenceMatch) -> Void
     ) throws {
         guard !hasDraftControls else {
@@ -341,9 +334,14 @@ extension VideoStudio {
             throw ContractError.invalid("This shot's grade changes over time. Choose a shot with a steady grade or adjust this shot manually.")
         }
         let facets = studio.facets
-        let version: ReferenceFitVersion = facets.contains(.shadowColour) || recipe.hasSpatialEdits ? .enhanced : requested
+        let version = requested.covering(facets, recipe: recipe)
         let spatial = try recipe.hasSpatialEdits ? state.freezeLocalGrade(gradeID: clip.workingGradeID, sourceRange: range) : nil
-        let prepared = try ReferenceFitRegion.prepare(sample: sample, resolved: resolved, frame: frame, plan: spatial)
+        var prepared = try ReferenceFitRegion.prepare(sample: sample, resolved: resolved, frame: frame, plan: spatial,
+                                                      keepsLayers: version == .scene)
+        if version == .scene {
+            prepared.recipe.globalOps = try LiveMatch.unmatched(resolved, gradeID: clip.workingGradeID, at: frame.pts, state: state)
+        }
+        let start = prepared.recipe.globalOps
         let request = try VideoReferenceFitInput(sourceBytes: prepared.rgba, source: sample, reference: target,
             referenceID: referenceID, recipe: prepared.recipe, time: frame.pts, facets: facets,
             strength: studio.strength, lut: studio.lut(for: resolved), version: version)
@@ -356,8 +354,7 @@ extension VideoStudio {
             try model.checkOperation(generation)
             let candidateOps = try version.candidate(from: fitted)
             guard try state.finishJob(ticket, output: CanonicalJSON.encode(fitted)) == .succeeded else { return }
-            try model.studio.assertValidFacets(base: resolved.globalOps, fit: candidateOps,
-                allowed: facets)
+            try model.studio.assertValidFacets(base: start, fit: candidateOps, allowed: facets)
             guard candidateOps != resolved.globalOps else { model.status = version.noChangeMessage(for: fitted); return }
             let adjusted = try recipe.replacing(range, with: candidateOps, sampleTimes: source.frameIndex.samples.map(\.pts))
             let proposed = ProposedGrade(recipe: adjusted, label: label)
@@ -368,7 +365,7 @@ extension VideoStudio {
             onReady(VideoReferenceMatch(project: project, clip: clip, gradeID: gradeID, label: label,
                                         sourceDigest: source.sha256, reviewSample: frame.sampleIndex,
                                         referenceID: referenceID))
-            model.status = "Reference match ready for review"
+            model.status = version.note(for: fitted) ?? "Reference match ready for review"
         }
     }
 
