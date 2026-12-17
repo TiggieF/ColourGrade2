@@ -2,7 +2,7 @@
 
 **The request.** Check how the whole app can improve: flow, navigation, memory, reliability and consistency. Work on many photos and videos at once and see them all zoomed out. Get a LUT out. Add new ideas. Make everything deletable, and make the app lighter without losing detail.
 
-**Status.** [N28](#n28--original-colour-first) is built and in validation, with findings 1 and 8 below fixed. Nothing else here is built yet.
+**Status.** [N28](#n28--original-colour-first) is built and in validation, with findings 1 and 8 below fixed. [N29](#n29--copy-the-mood) was added and built the same day. Nothing else here is built yet. An [outside review](#what-the-outside-review-changed) then changed the order, and added N30 to N33.
 
 **More ideas.** [What professionals would want next](pro-ideas-2026-12-17.md) looks at the app as a colourist, producer, photographer and vlogger, and has research prompts to paste.
 
@@ -42,6 +42,11 @@ Most serious first.
 | [N26](#n26--one-app-for-photos-and-videos) | The same tools and habits for both, and work goes on in the background. | N24 |
 | [N27](#n27--ideas-worth-trying) | New ideas, each tried small before it is built. | N24 |
 | [N28](#n28--original-colour-first) | Almost any phone or camera clip opens, with its original colours restored before you grade. | – |
+| [N29](#n29--copy-the-mood) | A bold look, such as gold or teal, carries over to photos of other places. | – |
+| [N30](#n30--ready-for-strangers) | Someone who has never met us can check, trust and install the app. | – |
+| [N31](#n31--a-better-match-for-different-scenes) | A match from another scene is stronger, and offers choices when the reference can be read in more than one way. | N30 |
+| [N32](#n32--ask-real-people) | People who didn't build the app judge its results, blind. | N31 |
+| [N33](#n33--finishing) | Scopes, crop, sizes for posting, noise and film finish. | N22, N24 |
 
 ### N22 · Fix what is broken
 
@@ -170,6 +175,7 @@ Pinch, ⌘-scroll or press **G** to move between them. Double-click a tile to op
 3. **Mixed sets.** Import, grade and export photos and videos together.
 4. **Background work.** Imports, batches and exports go into one queue that can be paused, and you keep working meanwhile.
 5. **More than three references.**
+6. **Join areas.** A sky area fades out along a line, so a strong sky looks natural.
 
 | ID | Claim | Pass mark |
 |---|---|---|
@@ -264,8 +270,145 @@ This is what a maker's conversion LUT does, but exact and without a table. The f
 
 **Limits to state in the app.** DJI D-Log M and the newest phone makers' own logs have no published formula, so a wrong one isn't offered. HDR clips become normal video; the app doesn't export HDR. Interlaced video, and video larger than 4096 × 2160, still aren't supported.
 
+### N29 · Copy the Mood
+
+**The request.** Turn a group of photos into the style of one reference, even when they show different places.
+
+**Why.** 15 references were tried on groups of six photos. **Match to Reference** carried muted looks over. Gold and teal barely came across, because it holds back warmth it can't explain. Here you ask for the warmth, so it can be copied.
+
+**What it does.** **Copy the Mood** sits under **Match to Reference** and opens a preview with **Strength**, **Keep Match** and **Discard**. **Apply to Selected Photos…** has the same choice for a group. The method is in [the colour contract](../themegrade-spec/05_COLOR_ENGINE.md#78-copied-mood). The careful match is unchanged.
+
+**What was tried first.** The palette method in Full Look Match broke clouds into steps and blackened dunes. Optimal transport with one matrix washed pictures out. A first version of this method turned skin grey and green, so skin is now held back.
+
+The marks were set before the final check. It used 31 held-out photos that came with macOS, each with 10 references of another kind, half of them with a random grade.
+
+| ID | Claim | Pass mark | Result |
+|---|---|---|---|
+| N29-T01 | The mood comes across. | Colours at least 25% closer to the reference's. | Pass: 28%. |
+| N29-T02 | It does more than the careful match. | Closer than **Match to Reference** in 90% of pairs. | **Missed:** 88%. |
+| N29-T03 | It invents nothing. | A photo used as its own reference moves at most 0.1. | Pass: 0.0. |
+| N29-T04 | Detail isn't turned around. | At most 1.2% of small squares, in 99% of pairs. | Pass: 99.7%. The worst pair has 1.3%. |
+| N29-T05 | Skin stays natural. | Skin colours move at most half as far as the rest of photos of people. | Pass: 37%. |
+| N29-T06 | Little is lost. | At most 2% more of the photo turns black or white, in 95% of pairs. | Pass: 1.1%. The worst pair loses 5.4%. |
+| N29-T07 | It is quick. | Under 1 second for a photo, in a release build. | Pass: 0.41 s, and 0.45 s at worst, on a 1,000-pixel photo. Reading a large photo from disk comes on top. |
+| N29-T08 | It can be undone and replaced. | One version for each Keep, Undo works, copying again replaces the first. | Pass, for one photo and for a group. |
+
+**Limits.** It works on photos, not on video. It sees skin by colour only, so sand and wood are spared too. It replaces a LUT or style the photo has, and says so.
+
+### N30 · Ready for strangers
+
+**Outcome.** The public page claims only what is proven, and anyone can check it.
+
+1. **Automatic checks.** GitHub builds the app and runs the tests on every push. Its [standard Mac runners are free for public repositories](https://docs.github.com/en/billing/managing-billing-for-github-actions/about-billing-for-github-actions). Tests that need photos from this Mac say "skipped", not "passed".
+2. **Honest wording.** "It never invents detail" becomes "It uses no generative AI". Any sharpening can leave a faint halo, so the promise was too strong. Every result says how many photos it was tested on, that the test edits were made by ThemeGrade's own controls, and how sure the number is.
+3. **A licence.** Today nobody may legally use or change the code. *Needs the owner's decision.*
+4. **A signed app.** Apple's approval removes the security warning. It needs the [Apple Developer Program, $99 a year](https://developer.apple.com/support/enrollment/). *Needs the owner's decision.* The download comes before the Terminal command on the page.
+5. **Less to read.** Of 2 MB of documents, 0.7 MB is one file that repeats the others. Remove it, and move finished records to an archive folder.
+
+| ID | Claim | Pass mark |
+|---|---|---|
+| N30-T01 | A clean Mac can build and test it. | Green on GitHub, with every skipped test listed with its reason. |
+| N30-T02 | Claims match the evidence. | Every number on the front page links to its test, its photo count and its range. |
+| N30-T03 | It installs without a warning. | A second Mac opens the downloaded app by double-click. Waits for the signed app. |
+| N30-T04 | The documents are lighter. | Under 1.3 MB, no broken links, nothing lost. |
+
+### N31 · A better match for different scenes
+
+**What limits it.** The review blamed 57 training photos and asked for 10,000. That was tested on 17 December, on the 31 held-out photos:
+
+| Learned from | Error removed by today's match | Share of the edit today's method can read | Share a curved method can read |
+|---|---|---|---|
+| 10 photos | 14% | 4% | 13% |
+| 20 photos | 18% | 16% | 18% |
+| 38 photos | 16% | 16% | 20% |
+| 57 photos | 17% | 17% | 21% |
+
+Today's method stops improving at about 20 photos, so more photos alone won't fix it. A curved method (kernel regression) reads more, and still improves slowly with more photos. Neither can read **warmth** from one finished photo: 2% and 1%. The light and the edit look the same there. A choice for the person is worth more than a bigger guess. (These are 124 pairs. The published 21% comes from a larger set.)
+
+**Scope, in this order.**
+
+1. **A harder test first.** Edits ThemeGrade didn't make: film curves, other people's LUT files and edits by hand. Four groups: similar light, different warmth, mixed light, and very different subjects. Fixed before any new method is tried.
+2. **Light and Colour as separate strengths** for **Match to Reference** and **Copy the Mood**. Today there is one slider.
+3. **Choices when it isn't sure.** Up to four versions of your photo: careful, stronger, "the warmth was the light" and "the warmth was the edit". One line says why. With a clear answer it shows only one.
+4. **A better reader.** The curved method, plus clues a colourist uses: greys, how deep the blacks are, how highlights fade, and colour in shadows against highlights. It is kept only if it wins the harder test.
+5. **More photos, only with permission.** CC0 photos, or the owner's. The two best-known sets, [MIT-Adobe FiveK](https://huggingface.co/datasets/logasja/mit-adobe-fivek/blob/main/LICENSE.md) and [PPR10K](https://awesome.ecosyste.ms/projects/github.com%2Fcsjliang%2FPPR10K), are for non-commercial research. A list records where each photo came from.
+
+Recent work points the same way: [CanonCGT](https://arxiv.org/abs/2606.01638) (CVPR 2026) first brings a picture to a neutral state, and [a 2025 method for video](https://arxiv.org/abs/2508.00548) produces one LUT for the clip. Both use networks trained on far more pictures. They are worth comparing with, and worth copying only if step 4 isn't enough.
+
+| ID | Claim | Pass mark |
+|---|---|---|
+| N31-T01 | It is closer more often. | 88% of pairs (83% now). |
+| N31-T02 | It goes further. | 30% of the error removed (21% now). |
+| N31-T03 | It seldom harms. | At most 5% of pairs end up more than 10% further away. |
+| N31-T04 | The choices help. | The best of the four removes 45%. |
+| N31-T05 | It works on edits it has never seen. | N31-T01 to T03 on the harder test, shown for each of the four groups. |
+| N31-T06 | It stays quick and repeatable. | Under 1 second, and the same answer each time. |
+
+The review asked for 50% and 95%. Its own research file says one photo can't give a unique answer, and suggests 30% and 88%. Those are used here.
+
+### N32 · Ask real people
+
+Numbers can't say whether a match looks good. The app already has a [blind review tool](match-look-review.md), but nobody outside has used it.
+
+* **Who.** 10 people as a trial, and at least 3 who edit photos for money. Then 30. *Needs the owner to invite them.*
+* **What.** Two results side by side in random order, without names: ThemeGrade against the untouched photo, against an earlier version, and against a match made by hand in another app. They pick one.
+* **Counting.** Each person counts once, however many pairs they see.
+
+| ID | Claim | Pass mark |
+|---|---|---|
+| N32-T01 | People prefer the new match. | 60% of choices, and the lower end of the 95% range is above 50%. |
+| N32-T02 | New users manage alone. | 8 of 10 import, match and export in 5 minutes, without help. |
+| N32-T03 | The answer is published, good or bad. | Results and method on the page. |
+
+### N33 · Finishing
+
+Only after the parts above. In order:
+
+1. **Keep the photo's details on export** (date, camera, copyright), with a switch to leave out the location.
+2. **Scopes:** waveform, parade and vectorscope. The skin line is marked as a rough guide. Real skin covers a curved range, so nothing is pulled onto a line.
+3. **Crop, straighten and 9:16**, and sizes for web, Instagram and YouTube. Sharpening comes after resizing.
+4. **HEVC export.** Only ProRes and H.264 exist today.
+5. **Noise reduction.** A plain filter that can show what it removed. If faces or fabric show up there, it was too strong. Apple's own video filter is offered where the Mac has it (macOS 26).
+6. **Film finish.** Glow, soft highlights and grain, labelled as added effects. No film brand is named unless it was measured.
+
+Each gets its own pass marks before it is built.
+
+## What the outside review changed
+
+The owner brought five documents from ChatGPT: a review of release 0.2.0, and four pieces of research. The review read the code but never ran the app. Its counts were checked here and are right. Its scores out of 10 are opinions.
+
+| It said | Is it right? | What happens |
+|---|---|---|
+| The different-scene match is the weakest part, and the main promise. | **Yes.** | N31 |
+| 57 training photos are too few. Get 10,000. | **Half.** More photos don't help today's method. See the table in N31. | N31, steps 4 and 5 |
+| The tests use edits made by the app's own controls. | **Yes.** They measure its best case. | N31, step 1 |
+| Remove 50% of the error, and win 95% of pairs. | **No.** One photo doesn't hold that information. | 30% and 88% |
+| Ordinary grades must export as a LUT. | **Yes.** 15 of 40 is a fault. | N22, next |
+| Deleting, storage, speed and backup aren't good enough. | **Yes.** All known, none fixed yet. | N22, N23 |
+| "Never invents detail" is too strong. | **Yes.** | N30 |
+| No licence, no automatic checks, not signed. | **Yes.** | N30 |
+| Nobody independent has judged the results. | **Yes.** | N32 |
+| Too much engineering and paperwork for the product. | **Partly.** Crash safety stays. A third of the paperwork is one repeated file. | N30 |
+| Don't try to beat Resolve or Lightroom. | **Yes.** | No tethering, catalogue, cloud, timeline or node graph |
+
+**From the research.** Of its 15 best features, most exist already: learned styles, camera colours, people and sky areas, protected colours, batches and sharpening. Still missing are separate light and colour strength (N31), evening out a set and marking odd ones (N25), a background queue (N26), HEVC and film texture (N33), and a sky area joined with a fading line (added to N26).
+
+**Added to N25:** scene groups you can split or join, one chosen photo for each group, and odd ones judged against their own group, not by one fixed number. Skin is compared with the same person or scene, never with one "right" skin colour, and results are reported for light to dark skin.
+
+**A caution.** The citations in those files are broken markers, not links, so most claims about users can't be checked. One paper turned up only under [another name](https://arxiv.org/abs/2602.17044), and its conference couldn't be confirmed. Nothing here rests on a claim that couldn't be checked.
+
 ## Order
 
-N28 came first, at your request, with the two faults from N22 that lose work. Then the rest of N22: it is small, and it fixes faults you can meet today. N23 next, because an overview of hundreds of photos needs a way to remove them. Then N24, which changes daily use the most. N25 and N26 build on it.
+| Step | What | Why now |
+|---|---|---|
+| 1 | **N30**, the parts that need no decision: checks on GitHub, wording, fewer documents | Small, and everything after it is tested in public |
+| 2 | **N22**: LUT files and fast opening | The worst faults you can meet today |
+| 3 | **N23**: deleting, space and backup | A tool for real work must give space back |
+| 4 | **N31**: harder test, separate strengths, choices, better reader | The main promise |
+| 5 | **N32**: ten people | Shows whether step 4 worked, before more is built |
+| 6 | **N24**, **N25**, **N26**: overview, Even Out, background work | Finishing hundreds of photos is where a small app can win |
+| 7 | **N33**, then **N27** | New features last |
 
-**Needs a decision later.** New downloads: none. Schema 5 in N23 changes the library, so an older copy of the app can't open it afterwards. The backup made first can be.
+**Needs the owner.** A licence. Whether to pay for Apple's signing. People for the blind test. Photos to learn from, or a yes to download CC0 ones. None of these stops steps 1 to 3.
+
+**Also to know.** Schema 5 in N23 changes the library, so an older copy of the app can't open it afterwards. The backup made first can be.
