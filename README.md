@@ -1,8 +1,21 @@
+<div align="center">
+
+<img src="docs/images/logo.png" width="88" alt="ThemeGrade logo">
+
 # ThemeGrade
 
-**Colour grading by example, for photos and video on the Mac.** Pick a reference image with the look you want, and ThemeGrade matches your photo or clip to it. Then fine-tune the result, protect the colours that must not change, and export. Everything runs offline on Apple Silicon.
+### Show it a look you love. It grades your photos and video to match.
 
-![Matching NASA's Apollo 17 Earth photo to the look of a MODIS Blue Marble reference](docs/images/match-reference.jpg)
+Colour grading by example, for the Mac. Pick a reference, match it, fine-tune one part of the picture, and export.
+Your media never has to leave your computer.
+
+![macOS 14 or later](https://img.shields.io/badge/macOS-14_or_later-2b2d31?style=flat-square&logo=apple) ![Apple Silicon](https://img.shields.io/badge/Apple_Silicon-native-2b2d31?style=flat-square) ![Works offline](https://img.shields.io/badge/works-offline-b9e87f?style=flat-square) ![Development build](https://img.shields.io/badge/status-development_build-f2b45f?style=flat-square)
+
+[Install](#install) · [What it does](#what-it-does) · [How well it works](#how-well-it-works) · [User guide](docs/user-guide.md) · [Build it](#build-from-source)
+
+<img src="docs/images/hero.jpg" width="920" alt="ThemeGrade showing a mountain lake before grading on the left and after grading on the right">
+
+</div>
 
 ## Install
 
@@ -12,67 +25,131 @@ On an Apple Silicon Mac with macOS 14 or later, paste this into Terminal:
 curl -fsSL https://raw.githubusercontent.com/TiggieF/ColourGrade2/main/install.sh | bash
 ```
 
-The [installer](install.sh) downloads the latest release, checks its SHA-256 checksum, installs `ThemeGrade.app` into `/Applications` (or `~/Applications` if you can't write there) and opens it. A previous copy goes to the Trash. Read the script first if you prefer; it is short.
+The [installer](install.sh) downloads the latest release, checks its SHA-256 checksum, puts `ThemeGrade.app` in Applications and opens it. It's short, so you can read it first. A previous copy goes to the Trash.
 
-**Manual install.** Download `ThemeGrade-macos-arm64.zip` from the [latest release](https://github.com/TiggieF/ColourGrade2/releases/latest), unzip it and drag **ThemeGrade** into Applications. This is a development build with an ad hoc signature, not a notarized one, so macOS blocks the first launch from a browser download. Open it once, then choose **System Settings → Privacy & Security → Open Anyway**. The one-line installer downloads with `curl`, which macOS does not quarantine, so it skips this step.
+> **About the download.** The current release is 0.1.0, from 13 December 2026. Features marked **New** below came later. To use them now, [build from source](#build-from-source).
+
+<details>
+<summary><b>Install by hand</b></summary>
+<br>
+
+Download `ThemeGrade-macos-arm64.zip` from the [latest release](https://github.com/TiggieF/ColourGrade2/releases/latest), unzip it and drag **ThemeGrade** into Applications.
+
+This is a development build that Apple hasn't notarized, so macOS blocks the first launch after a browser download. Open it once, then choose **System Settings → Privacy & Security → Open Anyway**. The one-line installer downloads with `curl`, which macOS doesn't quarantine, so it skips this step.
+
+</details>
 
 ## What it does
 
-- **Match a reference.** Choose up to three reference photos or video frames. Match the full look, colour only or tone only, at Subtle, Balanced or Strong strength, and compare the result side by side with the reference.
-- **Grade one part.** Pick the sky, the subject, a person or the background, or draw a fading line or an oval, and change only that part of a photo. Areas are found on your Mac.
-- **Learn a style.** Turn a before-and-after picture into a named style, then use it on one photo or many. It adapts to each photo.
-- **Calibrate a look.** Learn a complete look from one reference as a 3D LUT, with separate colour and tone mixes, colour guides and protected hues.
-- **Protect what matters.** Keep skin, logos or any marked area at its saved appearance while the rest of the image changes. On video, masks can be tracked across frames and reviewed.
-- **Grade video.** Work on SDR clips with exact frame indexing, shot detection, per-shot grades and lighting that adapts across a shot. Export ProRes masters or H.264 review files with source-accurate audio.
-- **Adjust by hand.** Exposure, warmth, tint, contrast, saturation, tone curve, split toning and imported `.cube` LUTs, with a full version history.
-- **Remember a theme.** Save approved grades as examples of a named look and reuse them on new material.
-- **Work with your files.** Import iPhone HEIC and Display P3 photos, camera Log files and DNG or CinemaDNG. Export 16-bit PNG, JPEG and `.cube` LUTs, or send grades back to Final Cut Pro as FCPXML.
+### Copy a finished look
 
-![Before and after split view with the derived global grade](docs/images/before-after-adjust.jpg)
+Have one frame that's already perfect? **Full Look Match** works out the whole grade and puts it on the next photo from the same scene. Brighter tones stay brighter than darker ones, so gradients stay clean (New). You can also export the look as a `.cube` file for other editors.
 
-## Quick start
+<img src="docs/images/full-look-match.jpg" width="920" alt="A finished reference frame above, and the matched photo below with the same warm light and contrast">
 
-1. Choose **Import Photo** or **Import Video**, or **Try the sample** to explore.
-2. In **Match**, choose **Photo…** or **Video Frame…** to pick the look you want.
-3. Choose **Match to Reference** and compare in **Side by Side** or **Before / After**.
-4. Fine-tune in **Adjust**, protect areas in **Protect**, and choose **Export**.
+<sub>Real output. The typical colour difference from the reference fell from 16.3 to 0.6 (median ΔE76, measured on pixels the match didn't learn from).</sub>
 
-The step bar above the viewer walks through these steps, and **Help → ThemeGrade Guide** explains each one.
+### Turn any before-and-after into a style · New
 
-The [user guide](docs/user-guide.md) covers calibration, regions, lighting changes and camera media in detail.
+Found a before-and-after picture you like? ThemeGrade finds the two halves, learns the edit between them and saves it as a named style. Then one click puts it on a photo, or on a whole batch. Each style adjusts to how the new photo starts, so dark photos keep their shadow detail.
 
-## Privacy
+<img src="docs/images/styles.jpg" width="920" alt="One photo in its original form and in three learned styles: Golden Hour, Teal Night and Faded Film">
 
-ThemeGrade works fully offline. Your media, grades and project library stay on your Mac. An optional cloud planner can suggest grades through the Anthropic API. It is off by default and needs your own API key, which is stored in the macOS Keychain. Each request is limited to downscaled sRGB previews and the grade context, and the app lists what each request included.
+### Grade one part of the picture · New
 
-## Status
+Darken a sky without touching the mountains. **Add Area** finds the **sky**, **subject**, **people** or **background** for you. You can also drag a **fading line**, the graduated filter photographers use for skies, or place an **oval**. Every area has its own sliders.
 
-This is an early development build (version 0.1.0).
+<img src="docs/images/fading-line.jpg" width="920" alt="A fading line dragged across the sky, with full effect at the top and none below the mountains">
 
-- The automated suites pass: 322 native Swift tests and 56 Python analysis-worker tests.
-- The app is ad hoc signed, not notarized.
-- The optional cloud planner has not been verified against the live API and does not yet work with current Claude models.
-- Live Final Cut Pro round trips, VoiceOver checks and real camera-footage validation are still open. See the [release readiness audit](docs/tg-071-release-readiness.md).
+### And the rest of the job
+
+| | |
+|---|---|
+| **Protect what matters** | Keep skin, a logo or a brand colour exactly as it is while everything else changes. It can also suggest faces and text to protect (New). |
+| **Grade a whole shoot** · New | Match, style and export many photos at once. Each one gets its own version, so undo works photo by photo. |
+| **Grade video** | Finds the shots, gives each its own grade and follows changing light. Exports ProRes masters or H.264 review files with the original audio. |
+| **Fine-tune by hand** | Exposure, warmth, tint, contrast, saturation, tone curve, split toning and `.cube` files. |
+| **Never lose work** | Every grade is a version you can return to. Unsaved changes come back after a crash (New). |
+| **Fit into your workflow** | Opens iPhone HEIC, Display P3, camera Log, DNG and CinemaDNG. Exports 16-bit PNG, JPEG, `.cube` and Final Cut Pro XML. |
+
+ThemeGrade suggests and you decide. It never approves a grade for you, and it learns only from the looks you choose to teach it.
+
+## Your first grade
+
+1. Choose **Import Photo**, **Import Video** or **Try the sample**.
+2. In **Match**, pick a photo or video frame with the look you want.
+3. Choose **Match to Reference**, set the strength and choose **Keep Match**. For two pictures of the same scene, try **Other ways to match → Full Look Match**.
+4. Refine it in **Adjust**, protect areas in **Protect**, then **Export**.
+
+A step bar above the photo always shows what comes next. The [user guide](docs/user-guide.md) covers everything else.
+
+## How well it works
+
+These are our own tests of the current source, on photos kept back from tuning. Speeds are from a MacBook Pro with an M2 Pro chip.
+
+| | Result |
+|---|---|
+| Match from a photo of a **different** scene | 21% closer to the right look than leaving the photo alone, and better in 83% of pairs |
+| A style on a photo that starts out differently | 33% closer than pasting the same edit on |
+| Finding the two halves of a before-and-after | Right in 98% of our test pictures |
+| Sky outline | 98.7% of pixels right on a typical photo, 89.4% on the hardest tenth |
+| Speed of **Match to Reference** | Within 0.6 seconds, 95% of the time |
+| Speed of **Full Look Match** | The main calculation takes under 2 seconds, 95% of the time |
+| Moving a slider on one area of a 12-megapixel photo | Redraws in 24 milliseconds |
+
+**Where it still falls short**
+
+- A match from a different scene is careful, so it can look too subtle. One picture can't show whether its warmth came from the light or the edit, so ThemeGrade mostly leaves warmth to you and says so.
+- The sky finder can mistake bright rock or sea for sky. Check the red tint before you grade.
+- For faded, low-colour looks, it can guess the wrong half as the "before". It tells you when it isn't sure, and one click swaps them.
+- Areas work on photos, not on video yet.
+
+The [stage plans](docs/next-stage-plans.md) record every test, including the ones that missed their mark.
+
+<details>
+<summary><b>Under the bonnet</b></summary>
+<br>
+
+- **Full Look Match is a convex optimisation problem.** It solves for a colour table of 17 × 17 × 17 points at once, under rules that keep tones in order and protected colours in place. The solver is written in Swift on Apple's Accelerate library. It came within 0.005% of an independent solver on ten test problems.
+- **Matching a different scene uses a small regression.** It was trained on photos with known edits, so it can tell a look from its scene. It's a short table of numbers, not a large neural network.
+- **Colour runs on the GPU with Metal.** A matching CPU version takes over when Metal isn't available.
+- **Every grade is a recipe.** The app stores the steps and leaves your original alone, so a saved version can always be drawn again.
+
+</details>
+
+## Private by default
+
+Matching, styles, areas and export all run on your Mac. Your photos, videos and library stay there, and there's no account.
+
+There's one optional extra, off by default: a cloud planner that suggests grades through the Anthropic API with your own key, kept in the macOS Keychain. It sends small previews and the grade details only when you use it, and it lists what each request included.
 
 ## Build from source
 
-You need Xcode on an Apple Silicon Mac and [`uv`](https://docs.astral.sh/uv/). FFmpeg is optional, for test fixtures.
+You need Xcode on an Apple Silicon Mac and [`uv`](https://docs.astral.sh/uv/).
 
 ```bash
 git clone https://github.com/TiggieF/ColourGrade2.git
 cd ColourGrade2
 tools/themegrade bootstrap
-tools/themegrade test-native
 tools/themegrade package
 open dist/ThemeGrade.app
 ```
 
-See [developing ThemeGrade](docs/development.md) for the test suites, benchmarks and release steps. Product decisions live in [the specification](themegrade-spec/00_START_HERE.md), and verified results in [the development evidence](docs/development-evidence.md).
+Run the tests with `tools/themegrade test-native` and `tools/themegrade test-worker`.
 
-## Credits
+| Read next | |
+|---|---|
+| [User guide](docs/user-guide.md) | Every tool, step by step |
+| [Developing ThemeGrade](docs/development.md) | Tests, benchmarks and releases |
+| [Specification](themegrade-spec/00_START_HERE.md) | How it's designed and why |
+| [Development evidence](docs/development-evidence.md) | What has been verified |
 
-The screenshots use NASA's public-domain images [*The Blue Marble* from Apollo 17](https://science.nasa.gov/earth/earth-observatory/the-blue-marble-from-apollo-17-1133/) and [*Blue Marble 2002*](https://science.nasa.gov/resource/blue-marble-2002/).
+## Status
 
-## License
+ThemeGrade is an early development build. More than 400 native tests and 64 analysis tests cover it. These checks are still open: live Final Cut Pro round trips, a VoiceOver review by a person, real camera footage, and the cloud planner against the live service. The [release readiness audit](docs/tg-071-release-readiness.md) has the full list.
 
-No license has been chosen yet, so all rights are reserved by default.
+## Credits and licence
+
+The landscapes on this page were drawn by computer for ThemeGrade. They aren't photographs. The screenshots and grades are real output from the app. The sample project uses NASA's public-domain images [*The Blue Marble* from Apollo 17](https://science.nasa.gov/earth/earth-observatory/the-blue-marble-from-apollo-17-1133/) and [*Blue Marble 2002*](https://science.nasa.gov/resource/blue-marble-2002/).
+
+No licence has been chosen yet, so all rights are reserved by default.
