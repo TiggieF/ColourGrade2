@@ -111,6 +111,9 @@ final class VideoStudio {
                 operation?.cancel()
                 status = "Shot detection stopped due to memory pressure."
             }
+        } else if canUseSource, !looksUngraded {
+            // The check is skipped while memory is short, so a clip opened then still needs it.
+            checkForUngradedFootage()
         }
         if canUseSource, !playing {
             seek(sample)

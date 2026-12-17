@@ -200,6 +200,26 @@ struct VideoColorWorkflowTests {
         video.close()
     }
 
+    @Test func flatFootageOpenedWhileMemoryIsShortIsCheckedLater() async throws {
+        _ = try await NativeCapabilities.current()
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appending(path: "Unnamed.mov")
+        try filmed(file, notes: false)
+        let video = VideoStudio(studio: studio(root))
+        defer { video.close() }
+        video.updatePreviewMemoryPressure(true)
+        video.open(file)
+        await video.settle()
+        await video.footageCheck?.value
+        try #require(video.issue == nil, Comment(rawValue: video.issue ?? ""))
+        #expect(video.footageNotice == nil, "Nothing extra is read while memory is short")
+        video.updatePreviewMemoryPressure(false)
+        await video.settle()
+        await video.footageCheck?.value
+        #expect(video.footageNotice == .unknown)
+    }
+
     @Test func flatFootageOnlyGetsASuggestionAndAChoiceKeepsTheGrade() async throws {
         _ = try await NativeCapabilities.current()
         let root = try makeRoot()
