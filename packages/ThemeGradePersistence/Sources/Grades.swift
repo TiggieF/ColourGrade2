@@ -326,10 +326,11 @@ extension ProjectCoordinator {
             throw PersistenceError.invalid("A proposal needs one to three unique candidate IDs")
         }
         guard referenceFacetsByCandidate.isEmpty ||
-                (["deterministic_reference_fit_v1", "deterministic_reference_fit_v2"].contains(provenance) &&
+                (["deterministic_reference_fit_v1", "deterministic_reference_fit_v2", "deterministic_reference_fit_v3"]
+                    .contains(provenance) &&
                  Set(referenceFacetsByCandidate.keys).isSubset(of: candidateIDs) &&
                  referenceFacetsByCandidate.values.allSatisfy({
-                     !$0.isEmpty && (provenance == "deterministic_reference_fit_v2" || !$0.contains(.shadowColour))
+                     !$0.isEmpty && (provenance != "deterministic_reference_fit_v1" || !$0.contains(.shadowColour))
                  })) else {
             throw PersistenceError.invalid("Reference facets must identify a fitted candidate")
         }

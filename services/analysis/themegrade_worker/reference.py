@@ -10,6 +10,9 @@ from .contracts import (
     operations, rational_time, recipe, require, source_range, uid,
 )
 from .images import LUMINANCE, area_resample, luminance, read_image, srgb_decode, srgb_encode
+from .scene_look import (
+    REFERENCE_DOUBT, SOURCE_DOUBT, certain, colour_distance, estimate, same_framing, same_scene,
+)
 
 LUT_F32 = "application/x-themegrade-lut-rgbf32le"
 IDENTITY_CURVE = [0, 0.25, 0.5, 0.75, 1]
@@ -25,6 +28,7 @@ CONTROLS = (
 )
 FACETS = {control[0] for control in CONTROLS}
 LOOK_FIT_VERSION = "deterministic_reference_fit_v2"
+SCENE_FIT_VERSION = "deterministic_reference_fit_v3"
 SHADOW_COLOUR_CONTROLS = (
     ("shadow_colour", 4, "shadow_rgb", 0, 0.08, (-0.1, 0.1)),
     ("shadow_colour", 4, "shadow_rgb", 1, 0.08, (-0.1, 0.1)),
@@ -33,6 +37,10 @@ SHADOW_COLOUR_CONTROLS = (
 LOOK_MIN_SAMPLES = 1024
 LOOK_MIN_SHADOW_SAMPLES = 128
 LOOK_CLIP_INCREASE_LIMIT = 0.005
+# A scene-aware match may push at most this much more of the photo past what shows as lost detail.
+SCENE_LOSS_INCREASE_LIMIT = 0.02
+SCENE_LOSS_BRIGHT = 1.15
+SCENE_LOSS_DARK = -0.03
 REGION_GRID = 1_000_000
 REGION_MIN_EDGE = 16
 
@@ -117,7 +125,8 @@ def _lut_apply(rgb, size, strength, vertices):
     return (1 - strength) * rgb + strength * srgb_decode(result), clipped_channels
 
 
-def _render(source, ops, lut):
+def _render_open(source, ops, lut):
+    """The graded picture before its final clamp, and how many LUT inputs were out of range."""
     exposure, balance, contrast, curve, split, saturation = (entry["params"] for entry in ops)
     rgb = source * (2 ** exposure["ev"])
     if (warmth := balance["warmth"]) != 0 or balance["tint"] != 0:
@@ -146,6 +155,11 @@ def _render(source, ops, lut):
     lut_clipped = 0
     if lut is not None and lut[1] != 0:
         rgb, lut_clipped = _lut_apply(rgb, *lut)
+    return rgb, lut_clipped
+
+
+def _render(source, ops, lut):
+    rgb, lut_clipped = _render_open(source, ops, lut)
     clipped_pixels = ((rgb < 0) | (rgb > 1)).any(axis=-1)
     diagnostics = {
         "pre_clamp_clipped_pixel_fraction": float(clipped_pixels.mean()) if len(rgb) else 0.0,
@@ -154,6 +168,12 @@ def _render(source, ops, lut):
         "lut_domain_clipped": lut_clipped,
     }
     return rgb.clip(0, 1), diagnostics
+
+
+def _lost_detail(source, ops, lut):
+    """The share of the photo pushed well past white, and well past the strongest colour it can show."""
+    rgb, _ = _render_open(source, ops, lut)
+    return (rgb > SCENE_LOSS_BRIGHT).any(axis=-1).mean(), (rgb < SCENE_LOSS_DARK).any(axis=-1).mean()
 
 
 def _stats(rgb):
@@ -295,16 +315,77 @@ def _bounds(base_ops, controls, supplied):
     return bounds
 
 
+def _scene_candidate(source, reference, base_ops, compared_ops, lut, controls, bounds, check_cancel):
+    """The reference's look for this photo, at full strength.
+
+    Two answers are blended. `compared_ops` makes the photo measure like the reference, which is right when both show
+    one scene. `estimate` reads the look from the reference alone, which is right when they don't.
+    """
+    available = CONTROLS + SHADOW_COLOUR_CONTROLS
+    rendered = _render(source, base_ops, lut)[0]
+    compared = _render(source, compared_ops, lut)[0]
+    trust = same_scene(colour_distance(compared, reference), same_framing(rendered, reference))
+    look = certain(estimate(reference), REFERENCE_DOUBT)
+    alone = look - certain(estimate(rendered), SOURCE_DOUBT)
+    check_cancel()
+    full = deepcopy(base_ops)
+    moves = []
+    for control, share in zip(available, alone):
+        if control not in controls:
+            continue
+        anchor, width = _get(base_ops, control), control[4]
+        move = trust * (_get(compared_ops, control) - anchor) + (1 - trust) * float(share) * width
+        low, high = bounds[_path(control)]
+        moves.append((control, anchor, min(max(anchor + min(max(move, -width), width), low), high) - anchor))
+
+    def scaled(amount):
+        for control, anchor, move in moves:
+            _set(full, control, anchor + amount * move)
+        return full
+
+    before = _lost_detail(source, base_ops, lut)
+
+    def keeps_detail(amount):
+        return all(after <= start + SCENE_LOSS_INCREASE_LIMIT
+                   for after, start in zip(_lost_detail(source, scaled(amount), lut), before))
+
+    amount = 1.0
+    if not keeps_detail(1.0):
+        amount, high = 0.0, 1.0
+        for _ in range(8):
+            check_cancel()
+            middle = (amount + high) / 2
+            if keeps_detail(middle):
+                amount = middle
+            else:
+                high = middle
+    return {"ops": deepcopy(scaled(amount)), "same_scene": trust,
+            "reference_look": float(np.abs(look).max())}
+
+
+def _open_measure(source, lut, target, usable, shadows, facets, controls, initial):
+    """The look distance as a report, without the search's clipping rule."""
+    def measure(candidate):
+        rendered, diagnostics = _render(source, candidate, lut)
+        penalty = sum(((_get(candidate, control) - old) / control[4])**2 for control, old in zip(controls, initial))
+        distance = _look_distance(_look_stats(rendered, usable, shadows, facets), target, facets)
+        return float(distance + 0.01 * penalty + 20 * diagnostics["pre_clamp_clipped_pixel_fraction"]), diagnostics
+    return measure
+
+
 def fit(payload, scope, access, check_cancel):
     fields(payload, {"source_image", "reference_image", "base_recipe", "base_recipe_digest",
                      "reference_id", "options", "fit_bounds", "source_time", "global_lut_vertices"},
            {"fit_version", "paired_regions"})
     look_fit = "fit_version" in payload
     if look_fit:
-        require(payload["fit_version"] == LOOK_FIT_VERSION, "Unknown reference fit version.", "E_VERSION")
+        require(payload["fit_version"] in (LOOK_FIT_VERSION, SCENE_FIT_VERSION), "Unknown reference fit version.",
+                "E_VERSION")
+    scene_fit = payload.get("fit_version") == SCENE_FIT_VERSION
     paired_regions = None
     if "paired_regions" in payload:
-        require(look_fit, "Paired regions require Match Look v2.", "E_VERSION")
+        # Chosen regions already say what corresponds, so they are compared directly.
+        require(look_fit and not scene_fit, "Paired regions require Match Look v2.", "E_VERSION")
         paired_regions = fields(payload["paired_regions"], {"source", "reference"})
     reference_id = uid(payload["reference_id"])
     base = recipe(payload["base_recipe"])
@@ -329,7 +410,11 @@ def fit(payload, scope, access, check_cancel):
     available_controls = CONTROLS + SHADOW_COLOUR_CONTROLS if look_fit else CONTROLS
     controls = [control for control in available_controls if control[0] in selected_facets]
     base_ops = _resolve_keyframes(base, source_time)
-    bounds = _bounds(base_ops, controls, payload["fit_bounds"])
+    allowed_bounds = bounds = _bounds(base_ops, controls, payload["fit_bounds"])
+    if scene_fit:
+        # The whole look is read at once, then only the chosen parts are used.
+        chosen_controls, controls = controls, list(available_controls)
+        bounds = _bounds(base_ops, controls, {})
     lut = _lut_parameters(base["global_lut"], payload["global_lut_vertices"], access)
     check_cancel()
     source_image, reference_image = (payload[name] for name in ("source_image", "reference_image"))
@@ -357,12 +442,15 @@ def fit(payload, scope, access, check_cancel):
         clip_limit = base_clip_diagnostics["pre_clamp_clipped_pixel_fraction"] + LOOK_CLIP_INCREASE_LIMIT
         source_usable, source_shadows = _look_masks(base_render)
         reference_usable, reference_shadows = _look_masks(reference)
+        weak_facets = set()
         if min(np.count_nonzero(source_usable), np.count_nonzero(reference_usable)) < LOOK_MIN_SAMPLES:
-            limited_facets = selected_facets.copy()
-        elif "shadow_colour" in selected_facets and min(np.count_nonzero(source_shadows),
-                np.count_nonzero(reference_shadows)) < LOOK_MIN_SHADOW_SAMPLES:
-            limited_facets.add("shadow_colour")
-        active_facets = selected_facets - limited_facets
+            weak_facets = valid_facets
+        elif min(np.count_nonzero(source_shadows), np.count_nonzero(reference_shadows)) < LOOK_MIN_SHADOW_SAMPLES:
+            weak_facets = {"shadow_colour"}
+        limited_facets = selected_facets & weak_facets
+        active_facets = (valid_facets if scene_fit else selected_facets) - weak_facets
+        if limited_facets == selected_facets:
+            active_facets = set()
         controls = [control for control in controls if control[0] in active_facets]
         target = _look_stats(reference, reference_usable, reference_shadows, active_facets) if active_facets else None
     else:
@@ -417,12 +505,22 @@ def fit(payload, scope, access, check_cancel):
             tied = (value for score, value in measured if score <= minimum + 1e-12)
             _set(candidate, control, min(tied, key=lambda value: (abs(value - anchor), value)))
 
+    scene = None
+    if scene_fit:
+        controls = [control for control in chosen_controls if control[0] in active_facets]
+        initial = [_get(base_ops, control) for control in controls]
+        if strength != 0 and active_facets:
+            scene = _scene_candidate(source, reference, base_ops, candidate, lut, controls, allowed_bounds, check_cancel)
+            candidate = scene["ops"]
+            measure = _open_measure(source, lut, target, source_usable, source_shadows,
+                                    active_facets & selected_facets, controls, initial)
+            base_objective, base_diagnostics = measure(base_ops)
     fitted_objective, _ = measure(candidate)
     for control, anchor in zip(controls, initial):
         _set(candidate, control, anchor + strength * (_get(candidate, control) - anchor))
     operations(candidate)
     final_objective, final_diagnostics = measure(candidate)
-    if base_objective - final_objective < 1e-6:
+    if scene is None and base_objective - final_objective < 1e-6:
         candidate, final_objective, final_diagnostics = base_ops, base_objective, base_diagnostics
 
     changed = [_path(control) for control in controls if _get(candidate, control) != _get(base_ops, control)]
@@ -441,7 +539,7 @@ def fit(payload, scope, access, check_cancel):
         "candidate_ops": candidate, "edits": list(edits.values()), "changed_parameter_paths": changed,
         "base_objective": base_objective, "fitted_objective": fitted_objective, "final_objective": final_objective,
         "diagnostics": {"base": base_diagnostics, "final": final_diagnostics, "objective_evaluations": len(cache)},
-        "options": options, "fit_bounds": {path: list(interval) for path, interval in bounds.items()},
+        "options": options, "fit_bounds": {path: list(interval) for path, interval in allowed_bounds.items()},
         "base_recipe_digest": base_digest, "source_sha256": scope["source_sha256"],
         "source_image_sha256": source_image["artifact"]["sha256"],
         "reference_image_sha256": reference_image["artifact"]["sha256"],
@@ -456,7 +554,9 @@ def fit(payload, scope, access, check_cancel):
             status = "kept_base_no_improvement"
         else:
             status = "matched"
-        result.update(fit_version=LOOK_FIT_VERSION, fit_status=status, fit_limited_facets=sorted(limited_facets))
+        result.update(fit_version=payload["fit_version"], fit_status=status, fit_limited_facets=sorted(limited_facets))
+    if scene is not None:
+        result.update(fit_same_scene=scene["same_scene"], fit_reference_look=scene["reference_look"])
     if paired_regions:
         result["paired_regions_sha256"] = canonical_digest(paired_regions)
     return result

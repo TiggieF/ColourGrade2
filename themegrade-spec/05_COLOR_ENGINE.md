@@ -298,6 +298,19 @@ Apply the two selections independently before area resampling. For an axis of le
 
 The fitter returns operations evaluated against its supplied analysis input. Applying a result as a local layer requires native rendering of the frozen input at that layer position, an identity fitter base for that derivative, an explicit reviewed mask, and normal appearance-lock restoration and export checks. The selected rectangles narrow statistical sampling and do not author a mask, alter timeline state, or authorize a project-wide grade.
 
+### 7.7 Scene-aware fitter
+
+The `fit_version` value `deterministic_reference_fit_v3` is the default of the main Match to Reference. It keeps the identity checks, analysis grid, controls, usable-sample thresholds, weak-evidence return and strength interpolation of section 7.5. It replaces the assumption that the reference should be copied measurement by measurement.
+
+1. Search the section 7.5 objective over every v3 control with the default bounds, ignoring facet selection. Call the result the compared candidate.
+2. Measure the rendered base and the reference in CIELAB (D65): lightness quantiles, colour by lightness quarter, near-neutral colour, chroma, spread and clipping, 44 values in all. A stored linear table maps them to a likely look, with each control expressed as a share of its radius and clamped to [-1, 1]. `tools/evaluation/match_scenes.py train` writes the table as the closed-form answer of one ridge regression.
+3. Hold weak estimates back. With s the importance-weighted length of an estimate, multiply it by s³/(s³ + d³), where d is 0.33 for the reference and 0.7 for the photo. The look to apply is the reference's estimate minus the photo's own.
+4. Trust the comparison by t = 1/(1 + (c/(3(1 + g)))⁴). Here c is the mean quantile distance between the compared candidate and the reference along 13 CIELAB directions, and g, from 0 to 1, says how well light and dark fall in the same places in both pictures.
+5. Move each selected control by t times the compared move plus 1 - t times the estimated look, within the control's radius and the request's bounds. Unselected facets keep the base value exactly.
+6. Scale the whole move down, by eight halvings, until at most 2% more of the photo than in the base goes above 1.15 in any channel, and at most 2% more goes below -0.03, both before the final clamp. This replaces the clipping rule of section 7.5 for v3.
+
+The result adds `fit_same_scene` (t) and `fit_reference_look` (the largest component of the reference's held-back estimate). The objective fields still report the section 7.5 distance for comparison, but do not decide whether a v3 result is kept. A v3 request must not contain `paired_regions`: chosen regions already say what corresponds and use v2. When t is low, the caller must say that the pictures show different scenes and that warmth may come from the light.
+
 ## 8. Exporting an ordinary .cube LUT
 
 A LUT export samples the complete static global transform, including decode and encode, over a selected encoded input profile and the recipe's output profile. The export manifest MUST state both profile IDs and engine version. The file alone cannot reliably communicate those assumptions.

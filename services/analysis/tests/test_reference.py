@@ -4,7 +4,7 @@ import struct
 import unittest
 
 from themegrade_worker.contracts import WorkerError, canonical_digest
-from themegrade_worker.reference import LOOK_FIT_VERSION, fit
+from themegrade_worker.reference import LOOK_FIT_VERSION, SCENE_FIT_VERSION, fit
 from themegrade_worker.retrieval import describe, retrieve
 from test_protocol import suite_scope, uid
 
@@ -145,6 +145,98 @@ class StrengthBlendTests(unittest.TestCase):
             "fit_version": LOOK_FIT_VERSION,
         }
         self.check(payload, scope, access)
+
+    def test_scene_fit_blends_linearly(self):
+        scope = suite_scope()
+        access = InMemoryDerivatives()
+        recipe = make_recipe(scope, exposure=0.25)
+        payload = scene_payload(access, recipe, ["contrast", "exposure", "palette", "saturation", "shadow_colour"])
+        self.check(payload, scope, access)
+
+
+def scene_payload(access, recipe, facets, *, strength=1, source=None, reference=None):
+    """Two gradients that share no colours: the reference is dark, strong and blue, the source light and warm."""
+    source = source or access.rgba("source", [(0.35 + 0.5 * (i % 64) / 63, 0.3 + 0.45 * (i // 64) / 63, 0.3, 1)
+                                              for i in range(4096)], 64, 64)
+    reference = reference or access.rgba("reference", [(0.02 + 0.1 * (i % 64) / 63, 0.05 + 0.2 * (i // 64) / 63,
+                                                        0.1 + 0.35 * (i // 64) / 63, 1) for i in range(4096)], 64, 64)
+    return {
+        "source_image": source, "reference_image": reference, "base_recipe": recipe,
+        "base_recipe_digest": canonical_digest(recipe), "reference_id": uid(900),
+        "options": {"allowed_facets": facets, "strength": strength}, "fit_bounds": {},
+        "source_time": {"ticks": "0", "timescale": 1}, "global_lut_vertices": None, "fit_version": SCENE_FIT_VERSION,
+    }
+
+
+class SceneFitTests(unittest.TestCase):
+    """N14: the look of a photo of something else."""
+
+    ALL = ["contrast", "exposure", "highlight_softness", "palette", "saturation", "shadow_colour", "shadow_depth"]
+
+    def setUp(self):
+        self.scope = suite_scope()
+        self.access = InMemoryDerivatives()
+        self.recipe = make_recipe(self.scope)
+
+    def run_fit(self, payload):
+        return fit(payload, self.scope, self.access, no_cancel)
+
+    def test_a_different_scene_is_not_copied_tone_for_tone(self):
+        payload = scene_payload(self.access, self.recipe, self.ALL)
+        result = self.run_fit(payload)
+        self.assertEqual((result["fit_version"], result["fit_status"]), (SCENE_FIT_VERSION, "matched"))
+        self.assertLess(result["fit_same_scene"], 0.05)
+        self.assertLess(result["candidate_ops"][0]["params"]["ev"], 0)
+        compared = self.run_fit(payload | {"fit_version": LOOK_FIT_VERSION})
+        # A direct comparison turns the light, warm picture as dark and blue as its limits allow.
+        self.assertLess(compared["candidate_ops"][1]["params"]["warmth"], -0.3)
+        self.assertGreater(result["candidate_ops"][1]["params"]["warmth"], -0.15)
+        self.assertEqual(result, self.run_fit(payload))
+
+    def test_the_same_picture_is_still_compared_directly(self):
+        def picture(gain):
+            return [tuple(min(1, gain * channel) for channel in
+                          (0.15 + 0.5 * (i % 64) / 63, 0.2 + 0.4 * (i // 64) / 63, 0.25 + 0.2 * ((i // 8) % 8) / 7)) + (1,)
+                    for i in range(4096)]
+
+        payload = scene_payload(self.access, self.recipe, self.ALL, source=self.access.rgba("source", picture(1), 64, 64),
+                                reference=self.access.rgba("reference", picture(1.2), 64, 64))
+        result = self.run_fit(payload)
+        compared = self.run_fit(payload | {"fit_version": LOOK_FIT_VERSION})
+        self.assertGreater(result["fit_same_scene"], 0.9)
+        self.assertAlmostEqual(result["candidate_ops"][0]["params"]["ev"], compared["candidate_ops"][0]["params"]["ev"], delta=0.05)
+
+    def test_only_chosen_parts_and_bounds_change(self):
+        everything = self.run_fit(scene_payload(self.access, self.recipe, self.ALL))
+        payload = scene_payload(self.access, self.recipe, ["exposure"])
+        result = self.run_fit(payload)
+        self.assertEqual(result["candidate_ops"][1:], self.recipe["global_ops"][1:])
+        self.assertEqual(result["changed_parameter_paths"], ["/global_ops/0/params/ev"])
+        # The look is read whole, so choosing one part gives that part of the whole answer.
+        self.assertAlmostEqual(result["candidate_ops"][0]["params"]["ev"], everything["candidate_ops"][0]["params"]["ev"])
+        payload["fit_bounds"] = {"/global_ops/0/params/ev": [-0.05, 0.05]}
+        self.assertEqual(self.run_fit(payload)["candidate_ops"][0]["params"]["ev"], -0.05)
+
+    def test_zero_strength_weak_evidence_and_regions(self):
+        zero = self.run_fit(scene_payload(self.access, self.recipe, self.ALL, strength=0))
+        self.assertEqual((zero["fit_status"], zero["candidate_ops"]), ("kept_base_zero_strength", self.recipe["global_ops"]))
+        black = self.access.rgba("reference", [(0, 0, 0, 1)] * 4096, 64, 64)
+        weak = self.run_fit(scene_payload(self.access, self.recipe, self.ALL, reference=black))
+        self.assertEqual((weak["fit_status"], weak["candidate_ops"]), ("kept_base_weak_evidence", self.recipe["global_ops"]))
+        self.assertEqual(weak["fit_limited_facets"], self.ALL)
+        payload = scene_payload(self.access, self.recipe, self.ALL)
+        payload["paired_regions"] = {"source": {}, "reference": {}}
+        with self.assertRaises(WorkerError):
+            self.run_fit(payload)
+
+    def test_a_bright_photo_is_not_blown_out(self):
+        bright = self.access.rgba("source", [(0.80 + 0.19 * (i % 64) / 63, 0.8 + 0.19 * (i // 64) / 63, 0.85, 1)
+                                             for i in range(4096)], 64, 64)
+        blown = self.access.rgba("reference", [(1, 1, 1, 1) if i % 64 > 26 else (0.6 + 0.3 * (i % 5) / 4, 0.7, 0.75, 1)
+                                               for i in range(4096)], 64, 64)
+        result = self.run_fit(scene_payload(self.access, self.recipe, self.ALL, source=bright, reference=blown))
+        ev = result["candidate_ops"][0]["params"]["ev"]
+        self.assertLess(ev, 0.3)
 
 
 class LookFitTests(unittest.TestCase):
