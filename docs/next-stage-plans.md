@@ -78,7 +78,8 @@ States follow the project convention: not started → implementing → validatin
 * **N15: validating** (17 December 2026). Full Look Match keeps tones in order and can hold a protected area's colours, with the cost beside each; see [N15](#n15--protection-inside-the-match).
 * **N19: complete** (17 December 2026). The app and its download are less than half their size, every build tracks masks, and each analysis starts sooner; see [N19](#n19--a-smaller-quicker-app).
 * **N20: validating** (17 December 2026). **Match to Reference** copies the whole look when the reference shows the same scene; see [N20](#n20--the-right-match-by-itself). One mark is missed for three drawings taken from night to day (N20-T04).
-* **Full suites, 17 December 2026.** All native tests pass together, and so do the 64 worker tests. One evaluation test still needs a renderer path that isn't set on this Mac; the other 40 pass. The new panels were drawn in real windows by tests. Nobody has clicked through them in the packaged app yet.
+* **N21: validating** (17 December 2026). **Make Clearer** measures a photo's blur and grain, removes that much blur and brings out texture; see [N21](#n21--clearer-photos). One part of a mark is missed as written (N21-T01), and the owner still has to judge it on their own photos.
+* **Full suites, 17 December 2026, with N21.** In the last run of all native tests together, every one passed except the timing of the 24-megapixel protection suggestion. It needs less than one second and misses that when the whole suite shares the Mac; alone it takes 0.2 s. The 70 worker tests, the 17 packaging tests and the four checks of the packaged app pass. Tests drew the new panels in real windows. Nobody has clicked through them in the packaged app yet.
 * **N9: not started.** Its spike loads an extension into Apple Photos and edits photos there, so it waits until the owner can supervise it with a library they choose.
 
 **Also fixed on 14 December.**
@@ -889,3 +890,63 @@ Planned 16 December 2026, to close the weak spots the first version left.
 **A pass mark that moved.** N20-T04 first asked for 95% of small areas within 5 CIEDE2000. That still holds for a detailed look. A gentle look can't meet it by design, so its mark became a check by eye, written down before the held-out photos were run again. The light-and-dark check is also why the earlier mark alone wasn't enough: it passed pictures with visible damage.
 
 **Known limits.** Batch grading always uses the ordinary match. On video the app only suggests Full Look Match. Full Look Match itself has no gentle option yet.
+
+## N21 · Clearer photos
+
+**The request.** "Detail enhancement", so that photos look clearer, realistic and not blurred (17 December 2026).
+
+**Outcome.** **Make Clearer** measures how soft and how grainy the open photo is, removes that much blur, and brings out fine texture. Two sliders, **Sharpness** and **Texture**, change the amounts. It is an ordinary edit: it can be undone, compared, kept in a version and exported.
+
+**What the research says.**
+
+* **Measured, not invented.** Models that generate an image can make sharper-looking pictures by making detail up. [Blau and Michaeli](https://arxiv.org/abs/1711.06077) show that looking real and being faithful pull against each other, and [FideDiff](https://arxiv.org/abs/2510.01641) names fidelity as the weak point of diffusion models for deblurring. For a tool that has to stay realistic, that is the wrong risk. Such models would also add hundreds of megabytes or more.
+* **Mild blur can be reversed.** [Polyblur](https://arxiv.org/abs/2012.09322) measures a photo's blur and undoes it with a small filter, and it handles blur up to about three pixels. This stage uses its idea of measuring first. Its own measurement depended too much on a photo's contrast in our trial, so the app measures how much the strongest edges weaken when blurred again, from [Zhuo and Sim](https://dblp.uni-trier.de/rec/journals/pr/ZhuoS11.html).
+* **The filter is a small optimisation.** Of all linear filters, the Wiener filter has the least average squared error for a given blur and noise level. It is computed in linear light, because a lens blurs light and not stored pixel values. In the trial that was worth about 3 dB.
+* **Texture without outlines.** The [guided filter](https://people.csail.mit.edu/kaiming/eccv10/index.html) separates fine texture from strong edges, so texture can be raised without drawing a line around everything.
+* **Not Apple's scaler.** VideoToolbox's super-resolution needs macOS 26 and may have to download a model. ThemeGrade supports macOS 14 and downloads nothing on its own.
+
+**How it stays realistic.**
+
+* **Grain isn't raised.** Where a small area varies no more than the measured noise, nothing is sharpened. Smooth slopes, such as an out-of-focus background, don't count as variation. Noisier photos also get a milder filter.
+* **No outlines.** A pixel may pass the range of the pixels around it only slightly.
+* **Colour stays.** Only brightness is sharpened. Each pixel keeps its hue.
+* **Faces are treated gently.** When the photo shows a face, **Make Clearer** starts Texture lower. Faces are found on this Mac and nothing about them is saved.
+* **Protected places stay as they were.**
+
+**Limits.** Photos only. Strong blur, shake that leaves double edges, and missed focus can be improved but not repaired. Nothing is enlarged. A .cube file can't carry it.
+
+| ID | Pass mark | How it is checked | Pass mark in numbers |
+|---|---|---|---|
+| N21-T01 | Blurred photos get closer to the real thing. | 16 photos held out from tuning, each blurred by 0.8 to 2.5 pixels, with three noise levels, in three ways: in linear light, under a camera-like curve, and on stored values. | Sharpness alone is at least 1.2 dB closer on average, closer in 95% of cases, and gains at least twice as much as the best fixed ordinary sharpening found in development. |
+| N21-T02 | Sharp photos are left alone. | The same photos without blur, Sharpness alone. | The typical change is under half a level of 255, and under 3 levels for 95% of them. |
+| N21-T03 | No outlines. | Pixels beside strong edges that pass the true photo's own range by more than 3 levels. | At most 0.5% on blurred photos with Sharpness alone. With Texture on sharp photos, at most half of what ordinary sharpening causes for the same amount of detail. |
+| N21-T04 | Grain isn't raised. | The flattest tenth of each noisy photo. | Typically at most 10% more than before. |
+| N21-T05 | It is quick. | A 24-megapixel photo, in the optimised build. | Measuring and applying take at most 2.5 s. At preview size a slider change takes at most 0.15 s. |
+| N21-T06 | Nothing else changes. | Older grades, the analysis worker, protected places, preview against export. | Grades without it keep the same digest and pixels. Protected places keep theirs. The preview is within 1 CIEDE2000 on average of the export shrunk to the same size. |
+| N21-T07 | It behaves like an edit. | Undo, Reset, versions, reopening, matching afterwards, batch export, .cube export. | All pass, and nothing is saved before it is asked for. |
+| N21-T08 | It looks right. | Every held-out photo at 100%, and the owner's own pictures. | No halos, blocks, worms or plastic skin. |
+
+### N21 results
+
+Measured on 17 December 2026 with the app's own code, on an M2 Pro. The 16 held-out photos make 720 cases: 576 blurred and 144 sharp. The photos ship with macOS and its apps and are not in the repository.
+
+| ID | Result | Measured |
+|---|---|---|
+| N21-T01 | Missed in one part | Sharpness alone is 1.53 dB closer on average, 2.3 times the 0.67 dB of the best ordinary sharpening. It is closer in 88.0% of cases, not 95%. It leaves 11.3% as they were, because blur of 0.8 pixels often measures as sharp, and 0.7% end up further away. With Texture at its normal setting, 98.4% are closer, by 1.75 dB on average. |
+| N21-T02 | Pass | The typical change is 0 levels, and under 0.4 for 95%. |
+| N21-T03 | Pass | 0.11% on blurred photos. With Texture on sharp photos 0.44%, where ordinary sharpening with the same detail reaches 6.9%. |
+| N21-T04 | Pass | The grain typically changes by 0.99 times, and by at most 1.11 times for 95%. |
+| N21-T05 | Pass | 24 megapixels: 0.15 s to measure and 0.73 to 0.82 s to apply. At preview size the filter takes 0.04 s. At 100% zoom a large photo follows the slider with that 0.8 s delay. |
+| N21-T06 | Pass | Grades without it keep their digest. Protected places keep every pixel. The preview is 0.25 CIEDE2000 from the shrunk export on average, 0.59 at worst. |
+| N21-T07 | Pass | Undo, Redo, Reset, Remove, reopening, matching, one export, batch export, a copied grade and a refused .cube, in `ClarityWorkflowTests`. |
+| N21-T08 | Pass, owner's view open | Two crops of every held-out photo at 100%, and the owner's beach, shop and skyline pictures at 200%. No halos, blocks or plastic skin. |
+
+**Changed on the way.** Looking closely found three faults that the numbers had missed. Each was fixed using only the 16 development photos, drawn shapes and the owner's beach photo.
+
+* Drawings with perfectly hard edges read as slightly blurred, so anything below 0.5 pixels now counts as sharp.
+* Texture left small flat patches in soft areas. It now uses less gain and a limit that is approached smoothly.
+* Faint noise grew on smooth slopes. The noise check now takes the slope away first.
+
+**The held-out photos were scored twice.** The first run passed and missed the same marks: 1.52 dB, 87.8% closer. The last fault above was seen in the owner's beach photo and in a held-out one, so it was fixed and everything was scored again. Nothing changed after the second run.
+
+Repeat it with [clearer.py](../tools/evaluation/clearer.py) and any folder of sharp photos.

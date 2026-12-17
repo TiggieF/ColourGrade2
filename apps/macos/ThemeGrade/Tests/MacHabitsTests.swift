@@ -304,8 +304,9 @@ struct MacHabitsTests {
     }
 
     private func waitUntil(_ condition: () -> Bool) async throws {
-        // Long enough for a busy main actor when the whole suite runs in parallel.
-        let deadline = Date().addingTimeInterval(90)
+        // The import takes under a second. The rest is the main actor, which the whole suite shares for minutes when it
+        // runs in parallel, so this only catches an import that never ends.
+        let deadline = Date().addingTimeInterval(300)
         while !condition() {
             try #require(Date() < deadline, "Timed out waiting for the import")
             try await Task.sleep(for: .milliseconds(20))

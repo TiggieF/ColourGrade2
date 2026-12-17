@@ -83,7 +83,13 @@ An OpsV1 contains exactly six objects in the order below, with shape {op_id, par
 | 5 | split_tone | shadow_rgb, highlight_rgb | Each is three finite values, each in [-0.1,0.1] | Both [0,0,0] |
 | 6 | saturation | amount, dimensionless | [0,2] | 1 |
 
-Decode → masked lighting → global OpsV1 → optional global LUT and local contrast → remaining local layers → appearance locks → final gamut clamp → output encoding. Keep the relative order of layers within each pass. Identity operations SHOULD bypass computation, but bypasses MUST meet the same numerical gates.
+Decode → photo detail → masked lighting → global OpsV1 → optional global LUT and local contrast → remaining local layers → appearance locks → final gamut clamp → output encoding. Keep the relative order of layers within each pass. Identity operations SHOULD bypass computation, but bypasses MUST meet the same numerical gates.
+
+### 3.0 Photo detail
+
+A still recipe MAY carry an optional `detail` object: `sharpness` and `texture` in [0,1], the measured `blur` (Gaussian sigma in source pixels, [0,3]), `edge` (the source's longest side in pixels), `grain` and eight `noise` levels from dark to bright, all on encoded luma. A recipe without it keeps its original canonical document and digest. The host applies it to the decoded photo before the engine runs, so `tg-color-1` never sees it and its gates are unchanged. An appearance lock's baseline uses the detail saved with that baseline.
+
+It changes encoded Rec. 709 luma only and scales linear RGB by the resulting ratio. First a Wiener filter for the measured blur runs in linear light. Then a guided filter at two sizes raises texture. Both are weighted by how far the variance around the local mean is above the noise, and both are held to the range of the pixels around them with a small allowance. Blur and grain scale with the rendered size. Video and .cube export don't support it. The method and its pass marks are in [N21](../docs/next-stage-plans.md#n21--clearer-photos).
 
 ### 3.1 Exposure
 

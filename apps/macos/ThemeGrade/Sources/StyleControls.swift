@@ -167,7 +167,7 @@ struct StyleNamePrompt {
     var title: String { if case .rename = action { "Rename Style" } else { "Save This Grade as a Style" } }
     var message: String {
         if case .rename = action { return "Photos that use this style don’t change." }
-        return "The style holds this photo’s adjustments and LUT. Protected areas, regions and local contrast stay with the photo."
+        return "The style holds this photo’s adjustments and LUT. Protected areas, regions, Clarity and local contrast stay with the photo."
     }
 }
 

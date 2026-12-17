@@ -327,7 +327,12 @@ struct StillWorkspace: View {
             DeskHint("Each change is saved as a new version when you let go. Click a number to type one; double-click a name to reset it.")
             if let grade = studio.workingVersion { Text("Current: \(grade.label)").font(.caption).foregroundStyle(Desk.muted) }
             sliders.disabled(studio.areaTouchesProtection)
-            if studio.selectedAreaID == nil { lookupTable }
+            if studio.selectedAreaID == nil {
+                Divider()
+                ClaritySection(studio: studio)
+                Divider()
+                lookupTable
+            }
         }.disabled(studio.recipe == nil || studio.photo == nil)
     }
 

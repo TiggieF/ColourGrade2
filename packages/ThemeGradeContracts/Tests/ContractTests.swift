@@ -43,6 +43,26 @@ final class ContractTests: XCTestCase {
         XCTAssertThrowsError(try CanonicalJSON.encode(invalid))
     }
 
+    func testClearerPhotoSettingsAreOptionalAndStrict() throws {
+        var recipe = RecipeV1(sourceAssetID: UUIDv7.make(), clipInstanceID: UUIDv7.make(), inputProfileID: .sRGB)
+        // A grade without them is the same document as before N21, so its digest stays.
+        let plain = try CanonicalJSON.encode(recipe)
+        XCTAssertNil(try CanonicalJSON.decode(JSONValue.self, from: plain)["detail"])
+        recipe.detail = DetailV1(sharpness: 1, texture: 0.5, blur: 1.25, edge: 4000, grain: 0.004, noise: Array(repeating: 0.004, count: 8))
+        let encoded = try CanonicalJSON.encode(recipe)
+        XCTAssertEqual(try CanonicalJSON.decode(RecipeV1.self, from: encoded), recipe)
+        XCTAssertNotEqual(ContentDigest.sha256(encoded), ContentDigest.sha256(plain))
+        for (found, replacement) in [(#""texture":0.5"#, #""texture":1.5"#), (#""blur":1.25"#, #""blur":9"#),
+                                     (#""edge":4000"#, #""edge":4000,"extra":1"#), (#""sharpness":1"#, #""sharpness":null"#)] {
+            let text = String(decoding: encoded, as: UTF8.self)
+            XCTAssertTrue(text.contains(found))
+            let changed = try CanonicalJSON.canonicalize(Data(text.replacingOccurrences(of: found, with: replacement).utf8))
+            XCTAssertThrowsError(try CanonicalJSON.decode(RecipeV1.self, from: changed), replacement)
+        }
+        recipe.detail = DetailV1(sharpness: 1, texture: 0.5, blur: 1, edge: 4000, grain: 0.004, noise: [0.004])
+        XCTAssertThrowsError(try CanonicalJSON.encode(recipe))
+    }
+
     func testTimeUsesCheckedExactOrdering() throws {
         let time = try RationalTime(ticks: 2002, timescale: 60_000)
         XCTAssertEqual(time.ticks, 1001)

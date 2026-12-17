@@ -21,33 +21,63 @@ struct StillGradeFramePlan: Sendable {
         plan: StillGradeFramePlan?, preClampWorkingLinear: Bool = false, liveLayers: [ResolvedLocalColorLayer]? = nil
     ) throws -> RenderedFrame {
         let view: ColorProfile? = preClampWorkingLinear ? nil : .sRGB
+        let pixels = try ClearerPhotos.shared.pixels(of: image, recipe.detail)
         if let liveLayers {
             // Unsaved area edits (N18): the same renderer and order, with the layers given instead of read.
             var base = recipe
             base.localLayers = []
             guard let plan else {
-                return try renderer.render(image.rgba, width: image.width, height: image.height, recipe: base,
+                return try renderer.render(pixels, width: image.width, height: image.height, recipe: base,
                     sourceTime: RationalTime(ticks: 0, timescale: 1), localLayers: liveLayers, lut: lut, viewProfile: view)
             }
             return try AppearanceLockFrameRenderer.render(image.rgba, width: image.width, height: image.height,
                 recipe: base, renderer: renderer, lut: lut, time: plan.time, sampleIndex: 0, plan: plan.grade,
                 viewProfile: view, finalWorkingLinear: false, preClampWorkingLinear: preClampWorkingLinear,
-                liveLayers: liveLayers)
+                liveLayers: liveLayers, detailed: { try ClearerPhotos.shared.pixels(of: image, $0) })
         }
         guard recipe.hasSpatialEdits else {
             if preClampWorkingLinear {
-                return try renderer.render(image.rgba, width: image.width, height: image.height, recipe: recipe,
+                return try renderer.render(pixels, width: image.width, height: image.height, recipe: recipe,
                     sourceTime: RationalTime(ticks: 0, timescale: 1), localLayers: [], appearanceLocks: [], lut: lut,
                     preClampWorkingLinear: true, purpose: .analysis)
             }
-            return try renderer.render(image.rgba, width: image.width, height: image.height, recipe: recipe,
+            return try renderer.render(pixels, width: image.width, height: image.height, recipe: recipe,
                                        lut: lut, viewProfile: view)
         }
         guard let plan else { throw ContractError.invalid("The still grade's saved region bindings are unavailable.") }
         return try AppearanceLockFrameRenderer.render(image.rgba, width: image.width, height: image.height,
             recipe: recipe, renderer: renderer, lut: lut, time: plan.time, sampleIndex: 0, plan: plan.grade,
-            viewProfile: view, finalWorkingLinear: false, preClampWorkingLinear: preClampWorkingLinear)
+            viewProfile: view, finalWorkingLinear: false, preClampWorkingLinear: preClampWorkingLinear,
+            detailed: { try ClearerPhotos.shared.pixels(of: image, $0) })
     }
+}
+
+/// The last few photos made clearer, so that a colour change doesn't repeat the work.
+final class ClearerPhotos: @unchecked Sendable {
+    static let shared = ClearerPhotos()
+    private struct Key: Equatable {
+        let digest: String, width: Int, height: Int, detail: DetailV1
+    }
+    private let lock = NSLock()
+    private var kept: [(key: Key, rgba: [Float])] = []
+    /// Enough for one 24-megapixel photo beside its preview. Larger ones are made again when needed.
+    private let limit = 32_000_000
+
+    func pixels(of image: StillImage, _ detail: DetailV1?) throws -> [Float] {
+        guard let detail else { return image.rgba }
+        let key = Key(digest: image.sourceDigest, width: image.width, height: image.height, detail: detail)
+        if let found = lock.withLock({ kept.first { $0.key == key }?.rgba }) { return found }
+        let rgba = try PhotoDetail.apply(detail, to: image.rgba, width: image.width, height: image.height)
+        guard rgba.count / 4 <= limit else { return rgba }
+        lock.withLock {
+            kept.removeAll { $0.key == key }
+            kept.insert((key, rgba), at: 0)
+            while kept.reduce(0, { $0 + $1.rgba.count / 4 }) > limit || kept.count > 4 { kept.removeLast() }
+        }
+        return rgba
+    }
+
+    func forget() { lock.withLock { kept = [] } }
 }
 
 extension Studio {

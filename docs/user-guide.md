@@ -73,6 +73,18 @@ Choose an area in the list and the sliders below change only that area. **Whole 
 
 Letting go of a slider saves one version, and **Undo** works as usual. A photo holds up to eight areas and regions together. Protected areas still win where they overlap. Areas belong to their own photo, so copying a grade, batch grading and .cube files leave them out.
 
+## Make a photo clearer
+
+In **Adjust**, choose **Make Clearer** under **Clarity**. ThemeGrade measures how soft and how grainy the photo is, removes that much blur and brings out fine texture.
+
+* **Sharpness** is how much of the measured blur is removed. It is greyed out when the photo is already sharp.
+* **Texture** brings out fine detail such as bark, fabric and stone. It starts lower when the photo may show a face, so skin stays natural.
+* **Remove** takes both off.
+
+Zoom to 100% (⌥⌘0) to judge the result. It changes only brightness, so colours keep their hue, and it leaves grain and protected places as they are.
+
+It never invents detail. A photo that is slightly soft comes out clearly sharper. One that is badly out of focus, or shaken so that edges look double, gets better but can't be repaired. It works on photos, not video. It stays with its own photo, so copying a grade, styles and .cube files leave it out.
+
 ## Use a style
 
 A **style** is a look with a name. It belongs to the library, so you can use it on any photo in any project. Styles work on photos, not video.

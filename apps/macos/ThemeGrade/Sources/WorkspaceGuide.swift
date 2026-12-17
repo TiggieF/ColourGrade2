@@ -115,6 +115,8 @@ enum GuideContent {
                   text: "Add Area grades one part by itself. Sky, Subject, Person and Background are found for you on this Mac. Fading Line is a graduated filter: drag from where the effect is full to where it ends. Oval works around a spot. Choose an area to point the sliders at it, or Whole Photo to go back. Invert grades the outside, and Keep To limits a line or an oval to the sky or keeps it off the subject. Protected areas still win where they overlap."),
             .init(heading: "Tone Curve and Split Tone",
                   text: "Drag a point on the tone curve up to brighten that part of the tone range or down to darken it; the points stay in order. Split tone adds a colour to the shadows and another to the highlights: choose its hue, then how much with Amount."),
+            .init(heading: "Make a photo clearer",
+                  text: "Make Clearer measures how soft and how grainy the photo is, removes that much blur and brings out fine texture. Sharpness and Texture change the amounts, and Remove takes both off. Zoom to 100% to judge it. It never invents detail, so a photo with strong blur gets clearer but not perfect, and it leaves grain and protected places alone. Photos with a face start with less Texture. It stays with its own photo: copying a grade, styles and .cube files leave it out."),
             .init(heading: "Copy a grade to another photo",
                   text: "Edit → Copy Grade (⇧⌘C) copies the open photo's adjustments and LUT. Open another photo and choose Paste Grade (⇧⌘V) to save them as its new version. Its protected areas stay as they are, and nothing is approved. Right-click a photo in the library for the same actions."),
             .init(heading: "LUT files",

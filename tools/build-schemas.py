@@ -83,6 +83,11 @@ definitions["Recipe"] = obj(
     global_ops=ref("Ops"), global_keyframes=seq(ref("GradeAnchor"), 10000), global_lut=nullable(ref("LutRef")),
     local_layers=seq(ref("LocalLayer"), 8), appearance_locks=seq(ref("AppearanceLock"), 4),
 )
+# Optional extension. A recipe without it keeps its original document and digest.
+definitions["Recipe"]["properties"]["detail"] = obj(
+    sharpness=num(0, 1), texture=num(0, 1), blur=num(0, 3), edge=integer(1, 100000), grain=num(0, 1),
+    noise=seq(num(0, 1), 8, 8),
+)
 definitions["Artifact"] = obj(
     sha256=digest, relative_path=text(4096), byte_length=revision, media_type=text(128),
     role={"enum": ["source", "preview", "reference", "mask", "descriptor", "manifest", "proposal", "metrics", "model"]},

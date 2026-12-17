@@ -280,7 +280,7 @@ import ThemeGradePersistence
         object.responds(to: NSSelectorFromString(name)) ? object.value(forKey: name) : nil
     }
 
-    private static func controls(in root: NSObject) -> [(role: String, name: String)] {
+    static func controls(in root: NSObject) -> [(role: String, name: String)] {
         let wanted: Set<NSAccessibility.Role> = [.button, .slider, .textField, .checkBox, .popUpButton, .menuButton, .radioButton]
         var found: [(String, String)] = []
         if let role = read(root, "accessibilityRole") as? String, wanted.contains(NSAccessibility.Role(rawValue: role)) {

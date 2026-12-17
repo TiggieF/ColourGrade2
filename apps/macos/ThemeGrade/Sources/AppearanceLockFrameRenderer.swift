@@ -10,7 +10,8 @@ enum AppearanceLockFrameRenderer {
                        plan: FrozenLocalGrade, viewProfile: ColorProfile?, finalWorkingLinear: Bool,
                        preClampWorkingLinear: Bool = false,
                        additionalLayers: [ResolvedLocalColorLayer] = [],
-                       liveLayers: [ResolvedLocalColorLayer]? = nil) throws -> RenderedFrame {
+                       liveLayers: [ResolvedLocalColorLayer]? = nil,
+                       detailed: (DetailV1) throws -> [Float]? = { _ in nil }) throws -> RenderedFrame {
         let frame = try plan.frame(at: time, sampleIndex: sampleIndex)
         var reachable = Set<String>()
         var remainingConsumers: [String: Int] = [:]
@@ -78,7 +79,9 @@ enum AppearanceLockFrameRenderer {
                     sourceRange: sample.lock.sourceRange, maskWidth: sample.width, maskHeight: sample.height,
                     maskUInt16LE: sample.coverage, baselineRGBA: baseline)
             }
-            let rendered = try renderer.render(pixels, width: width, height: height, recipe: current,
+            // Each recipe gets its own pixels, so a protected place keeps the sharpness it was saved with.
+            let source = try current.detail.flatMap(detailed) ?? pixels
+            let rendered = try renderer.render(source, width: width, height: height, recipe: current,
                 sourceTime: time, localLayers: layers, appearanceLocks: locks, lut: cube,
                 viewProfile: root ? viewProfile : nil, finalWorkingLinear: root && finalWorkingLinear,
                 preClampWorkingLinear: !root || preClampWorkingLinear,

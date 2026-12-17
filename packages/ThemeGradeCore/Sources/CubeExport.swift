@@ -51,6 +51,9 @@ extension ColorRenderer {
             global.globalLUT = try plain.reference(strength: reference.strength)
             return try exportCube(recipe: global, lut: plain, inputProfile: inputProfile, globalOnly: globalOnly, accuracy: accuracy)
         }
+        guard recipe.detail == nil || globalOnly else {
+            throw ContractError.unsupported("A .cube can only carry colour. Export a rendered photo, or remove Clarity first.")
+        }
         let hasLocalOrTimeState = !recipe.globalKeyframes.isEmpty || !recipe.localLayers.isEmpty ||
             !recipe.appearanceLocks.isEmpty
         guard !hasLocalOrTimeState || globalOnly else {

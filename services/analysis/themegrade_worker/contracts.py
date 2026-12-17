@@ -207,7 +207,7 @@ def recipe(value):
         "schema_version", "engine_version", "source_asset_id", "clip_instance_id",
         "input_profile_id", "working_space_id", "output_profile_id", "global_ops",
         "global_keyframes", "global_lut", "local_layers", "appearance_locks",
-    })
+    }, {"detail"})
     version(value["schema_version"])
     require(value["engine_version"] == ENGINE, "Recipe engine is incompatible.", "E_VERSION")
     require(value["working_space_id"] == WORKING, "Recipe working space is incompatible.", "E_VERSION")
@@ -231,7 +231,20 @@ def recipe(value):
         last = timestamp
     if value["global_lut"] is not None:
         lut_reference(value["global_lut"])
+    if "detail" in value:
+        detail(value["detail"])
     return value
+
+
+def detail(value):
+    """A photo's own sharpening. The worker only plans colour, so it checks this and leaves it alone."""
+    fields(value, {"sharpness", "texture", "blur", "edge", "grain", "noise"})
+    for key, highest in (("sharpness", 1), ("texture", 1), ("blur", 3), ("grain", 1)):
+        number(value[key], 0, highest)
+    integer(value["edge"], 1, 100_000)
+    require(type(value["noise"]) is list and len(value["noise"]) == 8, "Invalid noise levels.")
+    for level in value["noise"]:
+        number(level, 0, 1)
 
 
 def _canonical_number(value):

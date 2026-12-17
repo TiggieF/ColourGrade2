@@ -126,6 +126,8 @@ struct ThemeGradeCommands: Commands {
                 ui.styleName = .init(action: .saveGrade, name: studio.unusedStyleName(studio.clip.map(studio.clipName) ?? ""))
             }.disabled(!isStill || studio.saveStyleUnavailableReason != nil)
             Divider()
+            Button("Make Clearer") { ui.stillPage = .adjust; studio.makeClearer() }
+                .disabled(!isStill || studio.recipe?.detail != nil || studio.clarityUnavailableReason != nil)
             Button("Reset Adjustments") { studio.reset() }.disabled(!isStill || studio.recipe == nil)
             Divider()
             Button("Approve") { studio.approveWorking() }

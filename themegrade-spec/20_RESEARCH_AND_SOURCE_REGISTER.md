@@ -187,6 +187,9 @@ The following are authoritative specifications or official implementation docume
 | S55 | [jsonschema 4.23.0 package](https://pypi.org/project/jsonschema/4.23.0/) | Draft 2020-12 support and MIT terms. Format checking must be explicitly activated; semantic validation remains necessary. |
 | S56 | [Anthropic Messages API](https://platform.claude.com/docs/en/api/messages/create) | Optional native provider-adapter transport and message structure. Exact model/capabilities belong to the implementation registry, not an assumed permanent API response. |
 | S57 | [Anthropic vision guide](https://platform.claude.com/docs/en/build-with-claude/vision) | Image-input preparation and supported vision workflow for an optional planner. Sending representative frames is distinct from uploading full video. |
+| S58 | [Zhuo and Sim, 2011](https://dblp.uni-trier.de/rec/journals/pr/ZhuoS11.html), [Polyblur](https://arxiv.org/abs/2012.09322) | Measuring blur from how much edges weaken when blurred again, and reversing mild blur with a small filter. Used in N21. No code was copied. |
+| S59 | [Guided image filtering](https://people.csail.mit.edu/kaiming/eccv10/index.html) | Separating fine texture from strong edges. Used in N21. No code was copied. |
+| S60 | [The perception-distortion tradeoff](https://arxiv.org/abs/1711.06077) | Why images that look sharper can be less faithful. The reason N21 uses no generative model. |
 
 ## 5. Claims that remain hypotheses
 

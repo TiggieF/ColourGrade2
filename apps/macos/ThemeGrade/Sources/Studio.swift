@@ -115,6 +115,8 @@ final class Studio {
     var protectionSuggestions: ProtectionSuggestionSet?
     var protectionSuggestionNotice: String?
     var protectionSuggestionRun: ProtectionSuggestionRun?
+    var clarityRun: ClarityRun?
+    var clarityNotice: String?
     /// The area chosen in Adjust, or nil for the whole photo (N18). It is also the ID of the area's layer.
     var selectedAreaID: UUID?
     /// An added area with no adjustment yet. The photo looks the same, so nothing is saved.
@@ -254,6 +256,7 @@ final class Studio {
         closeLookPreviews()
         resetComparison()
         retireStaleProtectionSuggestions()
+        retireClarity()
     }
 
     func selectProject(_ id: UUID) {
@@ -289,6 +292,7 @@ final class Studio {
         if changed {
             afterPhotoLoads = nil
             clearStillPreview()
+            retireClarity()
             clearApprovedExampleReplay()
             viewerMode = .result
             stillPreviewGrade = nil
@@ -619,6 +623,7 @@ final class Studio {
         guard var reset = recipe else { return }
         reset.globalOps = .identity
         reset.globalLUT = nil
+        reset.detail = nil
         commit(reset, label: "Reset adjustments")
     }
 

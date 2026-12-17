@@ -775,6 +775,55 @@
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
           "type": "string"
         },
+        "detail": {
+          "additionalProperties": false,
+          "properties": {
+            "blur": {
+              "maximum": 3,
+              "minimum": 0,
+              "type": "number"
+            },
+            "edge": {
+              "maximum": 100000,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "grain": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "noise": {
+              "items": {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              },
+              "maxItems": 8,
+              "minItems": 8,
+              "type": "array"
+            },
+            "sharpness": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "texture": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "sharpness",
+            "texture",
+            "blur",
+            "edge",
+            "grain",
+            "noise"
+          ],
+          "type": "object"
+        },
         "engine_version": {
           "const": "tg-color-1"
         },

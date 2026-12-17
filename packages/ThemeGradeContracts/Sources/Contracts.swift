@@ -263,6 +263,46 @@ public struct OpsV1: Codable, Equatable, Sendable {
     }
 }
 
+/// How a photo is made clearer (N21). The blur and grain were measured on the photo, so every size of it and every
+/// export use the same values. Photos only, and applied before the colour adjustments.
+public struct DetailV1: Codable, Equatable, Sendable {
+    /// How much of the measured blur is removed, and how much fine texture is raised, from 0 to 1.
+    public var sharpness: Double
+    public var texture: Double
+    /// The sigma of the measured blur in photo pixels, and the photo's longest edge when it was measured.
+    public let blur: Double
+    public let edge: Int
+    /// Noise on encoded brightness: the typical level, and eight levels from dark to bright.
+    public let grain: Double
+    public let noise: [Double]
+
+    public init(sharpness: Double, texture: Double, blur: Double, edge: Int, grain: Double, noise: [Double]) {
+        self.sharpness = sharpness
+        self.texture = texture
+        self.blur = blur
+        self.edge = edge
+        self.grain = grain
+        self.noise = noise
+    }
+
+    public func validated() throws {
+        guard (0...1).contains(sharpness), (0...1).contains(texture), (0...3).contains(blur), (1...100_000).contains(edge),
+              (0...1).contains(grain), noise.count == 8, noise.allSatisfy({ (0...1).contains($0) }) else {
+            throw ContractError.invalid("The clearer-photo settings are outside the supported range.")
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.strictContainer(["sharpness", "texture", "blur", "edge", "grain", "noise"])
+        try self.init(sharpness: fields.decode(Double.self, forKey: Field("sharpness")),
+                      texture: fields.decode(Double.self, forKey: Field("texture")),
+                      blur: fields.decode(Double.self, forKey: Field("blur")), edge: fields.decode(Int.self, forKey: Field("edge")),
+                      grain: fields.decode(Double.self, forKey: Field("grain")),
+                      noise: fields.decode([Double].self, forKey: Field("noise")))
+        try validated()
+    }
+}
+
 public struct RecipeV1: Codable, Equatable, Sendable {
     public let sourceAssetID: UUID
     public let clipInstanceID: UUID
@@ -273,6 +313,7 @@ public struct RecipeV1: Codable, Equatable, Sendable {
     public var globalKeyframes: [GradeKeyframe] = []
     public var localLayers: [LocalLayerV1] = []
     public var appearanceLocks: [AppearanceLockV1] = []
+    public var detail: DetailV1?
 
     public static let schemaVersion = "1.0.0"
     public static let engineVersion = "tg-color-1"
@@ -306,10 +347,14 @@ public struct RecipeV1: Codable, Equatable, Sendable {
         try GradeKeyframe.validate(globalKeyframes)
         try globalOps.validated()
         try globalLUT?.validated()
+        try detail?.validated()
     }
 
     public init(from decoder: Decoder) throws {
-        let fields = try decoder.strictContainer(Set(CodingKeys.allCases.map(\.rawValue)))
+        // Optional extension. A recipe without it keeps its original document and digest.
+        let names = CodingKeys.allCases.map(\.rawValue)
+        let extended = try decoder.container(keyedBy: Field.self).contains(Field(CodingKeys.detail.rawValue))
+        let fields = try decoder.strictContainer(Set(extended ? names : names.filter { $0 != CodingKeys.detail.rawValue }))
         func decode<T: Decodable>(_ type: T.Type, _ key: CodingKeys) throws -> T {
             try fields.decode(type, forKey: Field(key.rawValue))
         }
@@ -329,6 +374,7 @@ public struct RecipeV1: Codable, Equatable, Sendable {
         globalKeyframes = try decode([GradeKeyframe].self, .keyframes)
         localLayers = try decode([LocalLayerV1].self, .layers)
         appearanceLocks = try decode([AppearanceLockV1].self, .locks)
+        if extended { detail = try decode(DetailV1.self, .detail) }
         try validated()
     }
 
@@ -347,6 +393,7 @@ public struct RecipeV1: Codable, Equatable, Sendable {
         try fields.encode(globalKeyframes, forKey: .keyframes)
         try fields.encode(localLayers, forKey: .layers)
         try fields.encode(appearanceLocks, forKey: .locks)
+        try fields.encodeIfPresent(detail, forKey: .detail)
     }
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
@@ -354,7 +401,7 @@ public struct RecipeV1: Codable, Equatable, Sendable {
         case source = "source_asset_id", clip = "clip_instance_id"
         case input = "input_profile_id", output = "output_profile_id", workingSpace = "working_space_id"
         case ops = "global_ops", lut = "global_lut", keyframes = "global_keyframes"
-        case layers = "local_layers", locks = "appearance_locks"
+        case layers = "local_layers", locks = "appearance_locks", detail
     }
 }
 

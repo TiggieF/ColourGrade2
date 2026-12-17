@@ -4,6 +4,7 @@ import struct
 import unittest
 
 from themegrade_worker.contracts import WorkerError, canonical_digest
+from themegrade_worker.contracts import recipe as check_recipe
 from themegrade_worker.reference import LOOK_FIT_VERSION, SCENE_FIT_VERSION, fit
 from themegrade_worker.retrieval import describe, retrieve
 from test_protocol import suite_scope, uid
@@ -82,6 +83,20 @@ class ReferenceTests(unittest.TestCase):
         unchanged = fit(payload, scope, access, no_cancel)
         self.assertEqual(unchanged["candidate_ops"], recipe["global_ops"])
         self.assertEqual(unchanged["edits"], [])
+
+
+class ClearerPhotoTests(unittest.TestCase):
+    """N21: a photo's own sharpening travels in its recipe. The worker checks it and plans colour as before."""
+
+    def test_optional_detail_is_checked(self):
+        detail = {"sharpness": 1, "texture": 0.5, "blur": 1.25, "edge": 4000, "grain": 0.004, "noise": [0.004] * 8}
+        recipe = {**make_recipe(suite_scope()), "detail": detail}
+        self.assertIs(check_recipe(recipe), recipe)
+        for change in ({"blur": 4}, {"edge": 0}, {"edge": 10.5}, {"noise": [0.004]}, {"noise": [2] * 8}, {"texture": None}, {"extra": 1}):
+            with self.assertRaises(Exception, msg=str(change)):
+                check_recipe({**recipe, "detail": {**detail, **change}})
+        with self.assertRaises(Exception):
+            check_recipe({**recipe, "detail": None})
 
 
 class StrengthBlendTests(unittest.TestCase):

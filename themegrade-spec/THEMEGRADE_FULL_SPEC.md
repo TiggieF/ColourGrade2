@@ -880,7 +880,13 @@ An OpsV1 contains exactly six objects in the order below, with shape {op_id, par
 | 5 | split_tone | shadow_rgb, highlight_rgb | Each is three finite values, each in [-0.1,0.1] | Both [0,0,0] |
 | 6 | saturation | amount, dimensionless | [0,2] | 1 |
 
-Decode → masked lighting → global OpsV1 → optional global LUT and local contrast → remaining local layers → appearance locks → final gamut clamp → output encoding. Keep the relative order of layers within each pass. Identity operations SHOULD bypass computation, but bypasses MUST meet the same numerical gates.
+Decode → photo detail → masked lighting → global OpsV1 → optional global LUT and local contrast → remaining local layers → appearance locks → final gamut clamp → output encoding. Keep the relative order of layers within each pass. Identity operations SHOULD bypass computation, but bypasses MUST meet the same numerical gates.
+
+#### 3.0 Photo detail
+
+A still recipe MAY carry an optional `detail` object: `sharpness` and `texture` in [0,1], the measured `blur` (Gaussian sigma in source pixels, [0,3]), `edge` (the source's longest side in pixels), `grain` and eight `noise` levels from dark to bright, all on encoded luma. A recipe without it keeps its original canonical document and digest. The host applies it to the decoded photo before the engine runs, so `tg-color-1` never sees it and its gates are unchanged. An appearance lock's baseline uses the detail saved with that baseline.
+
+It changes encoded Rec. 709 luma only and scales linear RGB by the resulting ratio. First a Wiener filter for the measured blur runs in linear light. Then a guided filter at two sizes raises texture. Both are weighted by how far the variance around the local mean is above the noise, and both are held to the range of the pixels around them with a small allowance. Blur and grain scale with the rendered size. Video and .cube export don't support it. The method and its pass marks are in [N21](../docs/next-stage-plans.md#n21--clearer-photos).
 
 #### 3.1 Exposure
 
@@ -5346,6 +5352,9 @@ The following are authoritative specifications or official implementation docume
 | S55 | [jsonschema 4.23.0 package](https://pypi.org/project/jsonschema/4.23.0/) | Draft 2020-12 support and MIT terms. Format checking must be explicitly activated; semantic validation remains necessary. |
 | S56 | [Anthropic Messages API](https://platform.claude.com/docs/en/api/messages/create) | Optional native provider-adapter transport and message structure. Exact model/capabilities belong to the implementation registry, not an assumed permanent API response. |
 | S57 | [Anthropic vision guide](https://platform.claude.com/docs/en/build-with-claude/vision) | Image-input preparation and supported vision workflow for an optional planner. Sending representative frames is distinct from uploading full video. |
+| S58 | [Zhuo and Sim, 2011](https://dblp.uni-trier.de/rec/journals/pr/ZhuoS11.html), [Polyblur](https://arxiv.org/abs/2012.09322) | Measuring blur from how much edges weaken when blurred again, and reversing mild blur with a small filter. Used in N21. No code was copied. |
+| S59 | [Guided image filtering](https://people.csail.mit.edu/kaiming/eccv10/index.html) | Separating fine texture from strong edges. Used in N21. No code was copied. |
+| S60 | [The perception-distortion tradeoff](https://arxiv.org/abs/1711.06077) | Why images that look sharper can be less faithful. The reason N21 uses no generative model. |
 
 ### 5. Claims that remain hypotheses
 
@@ -6324,6 +6333,7 @@ Owners are [05_COLOR_ENGINE.md](#document-05), [06_VIDEO_AND_MASKS.md](#document
 | Saturation | `1`; finite 0 to 2. | Recipe, P1. Uses the declared luminance definition. |
 | Adjustment draft, reset and bypass | Committed recipe until a gesture starts. Cancel draft, reset parameters to their identities, or compare in bypass. | View/recipe, P1. One commit per completed gesture. Applied reset creates a version. |
 | Global LUT file/table | No LUT in the identity recipe. Accept one verified 3D `.cube` of size 17, 33 or 65, unit domain and declared sRGB-encoded input/output. | Recipe, P1. Pin canonical artifact digest. The engine uses trilinear, red-fastest data. Unsupported camera/shaper/1D LUTs fail admission. |
+| Clarity | Off by default. **Make Clearer** measures blur and grain, then starts Sharpness at 100% and Texture at 50%, or 20% when the photo may show a face. | Recipe, still photos only. Optional `detail`; see [05 section 3.0](#document-05). Not in copied grades, styles or .cube files. |
 | LUT strength | **Proposed** `1` when explicitly attached. Finite [0,1]; `0` bypasses the full LUT stage. | Recipe, P1. Separate from reference fit strength. |
 | Reference source and frame | Initial selection null; explicitly saved empty selection valid. Attach a supported still or choose exact representative video frames. | Project, P1/P2. A selected reference records its own asset/interpretation; video binds index and source PTS. |
 | Reference method | Baseline deterministic fit uses one selected reference against the resolved base; the P2 planner can use up to three selected reference frames. Replay of an approved result is a separate action. | Job/project, P1/P2. Keep the chosen frame and options in frozen context. |

@@ -17,6 +17,9 @@ enum LocalContrastRestriction {
     static let cubeExport = ContractError.unsupported(
         "A .cube file can’t store local contrast. In Match, choose Remove local contrast, then export again."
     )
+    static let clarityCubeExport = ContractError.unsupported(
+        "A .cube file can’t store sharpness or texture. In Adjust, choose Remove beside Clarity, then export again."
+    )
 }
 
 enum ReferenceFitVersion: String, Sendable {
@@ -523,6 +526,7 @@ extension Studio {
         guard let recipe, renderer != nil else { return }
         do {
             if hasLocalContrast && recipe.globalLUT?.strength != 0 { throw LocalContrastRestriction.cubeExport }
+            if recipe.detail != nil { throw LocalContrastRestriction.clarityCubeExport }
             try NativeCapabilities.requireExport(preset: "lut_cube_global")
         } catch {
             self.error = error.localizedDescription
@@ -550,6 +554,7 @@ extension Studio {
                 imageQuality: nil, video: .null, audio: .null, frameRate: .null, platform: .object([:]))
             let lookup = try lut(for: recipe)
             if lookup?.localContrast != nil && recipe.globalLUT?.strength != 0 { throw LocalContrastRestriction.cubeExport }
+            if recipe.detail != nil { throw LocalContrastRestriction.clarityCubeExport }
             let token = UUIDv7.make()
             let snapshot = try NativeExportSnapshot.freeze(state: state, project: project, clip: clip, asset: asset,
                                                            recipe: recipe, output: binding, destinationToken: token)

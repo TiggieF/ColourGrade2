@@ -436,7 +436,10 @@ public final class ColorRenderer: @unchecked Sendable {
     private func compile(_ recipe: RecipeV1, lut: CubeLUT?) throws -> OpaquePointer {
         var error = Self.errorStorage()
         var compiled: OpaquePointer?
-        let bytes = try CanonicalJSON.encode(recipe)
+        // The colour engine works on single pixels. PhotoDetail has already changed the photo it is given.
+        var colour = recipe
+        colour.detail = nil
+        let bytes = try CanonicalJSON.encode(colour)
         let status = bytes.withUnsafeBytes { raw in
             let input = raw.bindMemory(to: UInt8.self)
             return tg_recipe_compile(engine, input.baseAddress, input.count, &compiled, &error)
