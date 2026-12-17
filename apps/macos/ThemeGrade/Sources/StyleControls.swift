@@ -94,7 +94,7 @@ private struct StyleRow: View {
         Button("Save as a LUT (.cube)…") { studio.exportLUT(of: style) }
         Divider()
         Button("Rename…") { ui.styleName = .init(action: .rename(style), name: style.name) }
-        Button("Remove…", role: .destructive) { ui.removingStyle = style }
+        Button("Remove", role: .destructive) { studio.removeStyle(style) }
     }
 }
 
@@ -201,12 +201,6 @@ private struct StyleHost: ViewModifier {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: { Text($0.message) }
-            .confirmationDialog("Remove “\(ui.removingStyle?.name ?? "")”?", isPresented: Binding(
-                get: { ui.removingStyle != nil }, set: { if !$0 { ui.removingStyle = nil } }), titleVisibility: .visible,
-                presenting: ui.removingStyle) { style in
-                Button("Remove Style", role: .destructive) { studio.removeStyle(style) }
-                Button("Cancel", role: .cancel) {}
-            } message: { _ in Text("It leaves the list for every project. Photos that already use it keep their look.") }
     }
 }
 

@@ -31,10 +31,10 @@ final class WorkspaceUI {
     var shownComparisonSerial = 0
     var confirmTeach = false
     var showsCameraDevelopment = false
-    /// The style being learned, named or removed (N17).
+    var showsRecentlyDeleted = false
+    /// The style being learned or named (N17).
     var styleLesson: StyleLesson?
     var styleName: StyleNamePrompt?
-    var removingStyle: StyleRecord?
     var helpTopic: GuideTopic = .start
     var capabilities: CapabilityManifest?
     /// Photos marked with ⌘-click or ⇧-click and the batch sheet being set up.
@@ -72,6 +72,8 @@ enum Preference {
     static let jpegQuality = "jpegExportQuality"
     /// The photo format ⌘E and the batch export start with. Shared with the batch sheet.
     static let photoFormat = "photoBatchExportFormat"
+    /// Make a copy of the library every week. On unless it was turned off (N23).
+    static let weeklyBackups = "makesWeeklyBackups"
 }
 
 enum GuideTopic: String, CaseIterable, Identifiable {
@@ -84,6 +86,7 @@ enum GuideTopic: String, CaseIterable, Identifiable {
     case themes = "Themes"
     case video = "Video"
     case export = "Export"
+    case storage = "Remove things and free space"
     case projects = "Move a project"
     case experimental = "Experimental tools"
     case shortcuts = "Keyboard shortcuts"
@@ -101,6 +104,7 @@ enum GuideTopic: String, CaseIterable, Identifiable {
         case .themes: "swatchpalette"
         case .video: "film"
         case .export: "square.and.arrow.up"
+        case .storage: "trash"
         case .projects: "shippingbox"
         case .experimental: "flask"
         case .shortcuts: "command"

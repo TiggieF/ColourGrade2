@@ -3,16 +3,18 @@ import ThemeGradeContracts
 
 extension ProjectCoordinator {
     func decodeClip(_ row: SQLRow) throws -> ClipRecord {
-        try ClipRecord(id: row.id("id"), projectID: row.id("project_id"), sourceAssetID: row.id("source_asset_id"),
+        let approved = row["accepted_grade_version_id"].id
+        let accepted = try approved.flatMap { try isRemoved(.version, $0) ? nil : $0 }
+        return try ClipRecord(id: row.id("id"), projectID: row.id("project_id"), sourceAssetID: row.id("source_asset_id"),
                        mappingID: row.id("current_mapping_version_id"), workingGradeID: row.id("working_grade_version_id"),
-                       acceptedGradeID: row["accepted_grade_version_id"].id, acceptedFeedbackID: row["accepted_feedback_id"].id)
+                       acceptedGradeID: accepted, acceptedFeedbackID: accepted == nil ? nil : row["accepted_feedback_id"].id)
     }
 
     public func clip(id: UUID) throws -> ClipRecord {
         try locked {
             try decodeClip(required("""
                 SELECT c.* FROM clip_instances c JOIN projects p ON p.id=c.project_id
-                WHERE c.id=? AND p.deleted_at IS NULL
+                WHERE c.id=? AND p.deleted_at IS NULL AND \(Self.notRemoved(.clip, "c.id"))
                 """, [.uuid(id)], label: "Clip occurrence"))
         }
     }
@@ -21,7 +23,7 @@ extension ProjectCoordinator {
         try locked {
             try db.query("""
                 SELECT c.* FROM clip_instances c JOIN projects p ON p.id=c.project_id
-                WHERE p.id=? AND p.deleted_at IS NULL ORDER BY c.created_at,c.id
+                WHERE p.id=? AND p.deleted_at IS NULL AND \(Self.notRemoved(.clip, "c.id")) ORDER BY c.created_at,c.id
                 """, [.uuid(projectID)]).map(decodeClip)
         }
     }
@@ -69,7 +71,10 @@ extension ProjectCoordinator {
 
     public func grades(clipID: UUID) throws -> [GradeRecord] {
         try locked {
-            try db.query("SELECT * FROM grade_versions WHERE clip_instance_id=? ORDER BY created_at DESC,id DESC", [.uuid(clipID)])
+            try db.query("""
+                SELECT * FROM grade_versions WHERE clip_instance_id=? AND \(Self.notRemoved(.version, "grade_versions.id"))
+                ORDER BY created_at DESC,id DESC
+                """, [.uuid(clipID)])
                 .map(decodeGrade)
         }
     }
@@ -262,7 +267,18 @@ extension ProjectCoordinator {
                 history.removeAll()
             }
         }
-        return history
+        return try history.filter(isInHistory)
+    }
+
+    /// Deleted versions are skipped by Undo and Redo.
+    private func isInHistory(_ id: UUID) throws -> Bool {
+        try !db.query("SELECT 1 FROM grade_versions WHERE id=? AND \(Self.notRemoved(.version, "grade_versions.id"))", [.uuid(id)]).isEmpty
+    }
+
+    private func parentInHistory(_ id: UUID) throws -> UUID? {
+        var parent = try grade(id: id).parentID
+        while let next = parent, try !isInHistory(next) { parent = try grade(id: next).parentID }
+        return parent
     }
 
     /// Proposal candidates of a clip that were never its current version: previews that were looked at and
@@ -305,9 +321,9 @@ extension ProjectCoordinator {
             let clip = try requireClip(clipID, projectID: projectID)
             let chosen: UUID?
             switch reason {
-            case "undo": chosen = try grade(id: clip.workingGradeID).parentID
+            case "undo": chosen = try parentInHistory(clip.workingGradeID)
             case "redo": chosen = try redoTrail(clip).last
-            default: chosen = explicit
+            default: chosen = try explicit.flatMap { try isInHistory($0) ? $0 : nil }
             }
             guard let chosen else { throw PersistenceError.missing("There is no \(reason) version") }
             let changed = chosen != clip.workingGradeID

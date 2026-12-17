@@ -27,6 +27,8 @@ public struct StillImage: Sendable {
     public let sourceDigest: String
     public let profileWasDeclared: Bool
     public let rgba: [Float]
+    /// macOS converted this photo to other pixels than when it was imported, usually after an update (N23).
+    public var isConvertedDifferently = false
 
     public var floatData: Data { rgba.withUnsafeBytes { Data($0) } }
 
@@ -168,7 +170,7 @@ public enum StillMedia {
     }
 
     /// Still file types ThemeGrade can import, camera RAW included. PNG, JPEG and LZW or uncompressed TIFF that are
-    /// already sRGB keep their normal route; the others are converted to a verified sRGB PNG16.
+    /// already sRGB keep their normal route; the others are converted to sRGB when they are opened.
     public static let importTypes: [UTType] = {
         var types: [UTType] = [.png, .jpeg, .tiff, .heic, .heif, .webP, .bmp, .gif, .rawImage]
         for identifier in ["public.avif", "public.jpeg-2000", "com.adobe.photoshop-image"] {
@@ -213,7 +215,7 @@ public enum StillMedia {
     /// other colour profiles (Display P3, Adobe RGB, ProPhoto RGB, Rec. 2020, greyscale, CMYK and
     /// custom ICC profiles), containers such as HEIC, AVIF and WebP, and camera RAW.
     /// Returns nil for an sRGB or untagged PNG, JPEG or TIFF, which keep their normal route.
-    /// The caller stores the resulting PNG16, so replay never repeats ImageIO's conversion.
+    /// `convert` adds a checksum of the result, so a later conversion can be compared with this one.
     package static func phoneRendition(_ bytes: Data, declareSRGB: Bool = false,
                                        fileExtension: String? = nil) throws -> (photo: StillImage, input: String, treatment: String)? {
         guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),

@@ -8,7 +8,6 @@ struct ProjectRow<Row: View>: View {
     let rename: () -> Void
     let busy: Bool
     @ViewBuilder let row: () -> Row
-    @State private var confirmation: ProjectRecord?
 
     var body: some View {
         HStack(spacing: 4) {
@@ -20,22 +19,12 @@ struct ProjectRow<Row: View>: View {
             .menuStyle(.borderlessButton)
             .fixedSize()
         }
-        .alert("Remove Project?", isPresented: Binding(
-            get: { confirmation != nil },
-            set: { if !$0 { confirmation = nil } }
-        ), presenting: confirmation) { reviewed in
-            Button("Remove Project", role: .destructive) { studio.removeProject(reviewed) }
-                .disabled(busy)
-            Button("Cancel", role: .cancel) {}
-        } message: { reviewed in
-            Text("“\(reviewed.name)” will be removed from the library. Your original files aren’t touched, themes keep anything taught from this project, and photos copied into the library stay until you delete them in Settings → Storage.")
-        }
     }
 
     @ViewBuilder private var actions: some View {
         Button("Rename…") { rename() }
         Divider()
-        Button("Remove Project…", role: .destructive) { confirmation = project }
+        Button("Remove Project", role: .destructive) { studio.removeProject(project) }
             .disabled(busy)
     }
 }
@@ -68,10 +57,12 @@ struct MediaRowMenu: View {
                 .disabled(studio.copyGradeBlocker(clipID) != nil)
             Button("Paste Grade") { studio.pasteGrade(to: clipID) }
                 .disabled(studio.pasteGradeBlocker(clipID) != nil || studio.copiedGrade?.sourceClipID == clipID)
-            Divider()
-            Button("Link External Original…") { whenReady { studio.linkExternalStillOriginal() } }
-                .disabled(studio.isBusy || studio.linkingExternalOriginal)
         }
+        Divider()
+        let selected = ui.media.ids(in: studio), together = selected.count > 1 && selected.contains(clipID)
+        Button(together ? "Remove \(selected.count) Selected" : "Remove", role: .destructive) {
+            ui.media.remove(together ? selected : [clipID], in: studio)
+        }.disabled(studio.mediaRemovalBlocker(together ? selected : [clipID], video: video) != nil)
     }
 
     private func whenReady(_ action: @escaping @MainActor () -> Void) {
@@ -90,23 +81,4 @@ extension Studio {
         }
     }
 
-    func removeProject(_ reviewed: ProjectRecord) {
-        perform { coordinator in
-            defer { refreshLibrary() }
-            _ = try coordinator.removeProject(projectID: reviewed.id, expectedRevision: reviewed.revision)
-            finalCutAudioBundles[reviewed.id] = nil
-            if project?.id == reviewed.id {
-                cancelAnalysis()
-                project = nil
-                clips = []
-                finalCutTimeline = nil
-                profileRequest = nil
-                pendingRemember = nil
-                clearClip()
-                clearReferenceDisplay()
-                refreshExamples()
-            }
-            status = "Removed “\(reviewed.name)” from the library."
-        }
-    }
 }

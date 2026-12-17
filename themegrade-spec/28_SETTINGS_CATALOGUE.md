@@ -72,6 +72,22 @@ Owners are [05_COLOR_ENGINE.md](05_COLOR_ENGINE.md), [06_VIDEO_AND_MASKS.md](06_
 | Reference fitting policy | Derived 64×64 linear analysis, alpha threshold 0.99 and at least 1024 qualifying samples in each image. Search uses 5/9/17 probes per coordinate pass and at most 260 evaluations. | Build/job, P1. Only native-derived fit bounds may narrow the prescribed intervals while containing the base. Improvement below `1e-6` returns the base. |
 | History and restore | Show working and accepted pointers. Preview, compare, apply, approve, undo and redo available for eligible versions. | Project, P0 save/reopen/P1 history. A historical edit creates a child. Apply uses the existing immutable version. |
 
+## 3a. Storage and removal
+
+Owners are [09_DATA_MODEL_AND_STORAGE.md](09_DATA_MODEL_AND_STORAGE.md) and [03_UX_AND_WORKFLOWS.md](03_UX_AND_WORKFLOWS.md).
+
+| Control or value | Default and alternatives | Scope and constraints |
+|---|---|---|
+| Remove | One click for a photo or video, version, project, style, theme or taught example; ⌘⌫ removes the selected media. No confirmation. | Undo (⌘Z) and Recently Deleted put it back. Not for one clip of a project that follows a Final Cut timeline, and not for a theme a project uses. The current and original version always stay. |
+| Recently Deleted | Kept 30 days, then deleted for good automatically (checked at most once a day). | **Empty Now** and deleting one item ask first, state the space freed and cannot be undone. Original files are never deleted. |
+| Keep Only the Current Version | Keeps the current, original and approved versions. | Per photo, in the Versions menu. |
+| Records of exports | Kept until cleared. | Settings → Storage → Clear. The exported files stay. |
+| Copies of phone photos | Not made any more. | **Use My Originals…** replaces a 0.2 copy only when the original converts to the identical file. |
+| Previews | Thumbnails at most 48 MB in memory, the least recently shown going first. | **Clear Previews** clears thumbnails, version pictures and video previews. |
+| Weekly backup | On; keeps the last three, beside the library. | **Back Up Now**, **Restore…**, **Delete…**, and **File → Back Up Library…** for another disk. A restore takes effect at the next opening and keeps the replaced library. |
+| Find Originals | On demand, one folder and its subfolders. | Matches by size, then whole-content SHA-256; skips packages, hidden files and the library. |
+| Free space | Checked before importing several photos, exporting photos or exporting a video. | Refuses with the size needed and the space left. |
+
 ## 4. Scopes, themes and planning
 
 Owners are [03_UX_AND_WORKFLOWS.md](03_UX_AND_WORKFLOWS.md), [07_THEME_MEMORY_AND_LEARNING.md](07_THEME_MEMORY_AND_LEARNING.md), [08_AGENT_AND_MODEL_CONTRACTS.md](08_AGENT_AND_MODEL_CONTRACTS.md), [13_API_AND_JOB_PROTOCOL.md](13_API_AND_JOB_PROTOCOL.md) and [22_SECURITY_PRIVACY_AND_PACKAGING.md](22_SECURITY_PRIVACY_AND_PACKAGING.md).
@@ -85,7 +101,7 @@ Owners are [03_UX_AND_WORKFLOWS.md](03_UX_AND_WORKFLOWS.md), [07_THEME_MEMORY_AN
 | Recipe diff and explanations | On-demand show what changed, including measured differences and executed parameters. | View/context, P1/P2. Explanatory text has no effect on recipes, evidence or grading scope. |
 | Grade approval and teaching | Ordinary approval is shot-scoped. **Explicit** theme Add action for an example or confirmed rule. | Project/theme, P1. Record actual events and preserve pending macro receipts across conflicts or restart. |
 | Rule settings | Target, preference, applicability and allowed parameter constraint: equal/minimum/maximum. Conditions may include media kind, luminance class, profile and tags. | Theme, P1. Only confirmed rules enter an active version. Validate numeric bounds and surface contradictions by rule ID. |
-| Evidence management | Inspect examples, rules, selection/history and provenance. Revoke future eligibility, choose a prior pin or separately activate a valid theme version. | Theme/project, P1 views/P2 revoke and rollback. Keep historical recipes and versions referentially intact. |
+| Evidence management | Inspect examples, rules, selection/history and provenance. Withdraw an example or rule from future versions (it can be put back from Recently Deleted), choose a prior pin or separately activate a valid theme version. | Theme/project, P1 views/P2 withdraw and rollback. Keep historical recipes and versions referentially intact. |
 | Retrieval | Exact pinned-theme membership; at most three eligible examples. Explicit selected approved outcome gets priority. | Derived planner policy, P1. Descriptor, distance and tie-break rules are fixed in 07. Empty lookup permits manual reference or baseline. |
 | Ranker | Initial state inactive. Activate for new proposals only through a validated successor version. | Theme/capability, P3 **gated**. Require the prescribed 8 source groups, 6 training/2 validation, 24 non-tie comparisons and held-out activation checks. Allow inactive retrieval fallback. |
 | Ranker training policy | Fixed 32-feature float64 model with regularization 0.01, split seed 1729, up to 4096 eligible comparisons. Activation minimum accuracy 0.60 and required log-loss improvement of 0.02 over the constant predictor. | Build/job, P3. The full activation criteria, including incumbent comparison and regression checks, are in 07. These values are versioned policy. |

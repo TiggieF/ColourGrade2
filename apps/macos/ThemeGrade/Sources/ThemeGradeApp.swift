@@ -37,6 +37,14 @@ struct ThemeGradeApp: App {
                 }
                 .background(WindowReader { [quitting = appDelegate.quitting] window in quitting.watch(window) })
                 .task {
+                    // Not while the window is still opening.
+                    try? await Task.sleep(for: .seconds(30))
+                    while !Task.isCancelled {
+                        await studio.tidyLibrary()
+                        try? await Task.sleep(for: .seconds(3 * 3600))
+                    }
+                }
+                .task {
                     do {
                         ui.capabilities = try await NativeCapabilities.current()
                         capabilityStatus = "Availability reflects this Mac’s experimental media checks."
@@ -167,6 +175,8 @@ struct Workspace: View {
         .draftRecovery(studio: studio, video: video)
         .photoBatches(studio: studio)
         .styles(studio: studio)
+        .overlay(alignment: .bottom) { RemovalBar(studio: studio) }
+        .sheet(isPresented: $ui.showsRecentlyDeleted) { RecentlyDeletedSheet(studio: studio) }
         .sheet(isPresented: $ui.showsCameraDevelopment) {
             CameraDevelopmentSheet(studio: studio, video: video)
         }
@@ -277,8 +287,9 @@ struct Workspace: View {
                 .background(Desk.raised, in: RoundedRectangle(cornerRadius: 6))
                 .disabled(video.drawingMask || studio.isImporting)
                 .help("Import a photo, video or Final Cut timeline")
-            Button { studio.history(redo: false) } label: { Image(systemName: "arrow.uturn.backward") }
-                .help("Undo (⌘Z)").accessibilityLabel("Undo").disabled(studio.clip == nil || video.drawingMask || video.activeDraft != nil)
+            Button { studio.undo() } label: { Image(systemName: "arrow.uturn.backward") }
+                .help(studio.recentRemoval == nil ? "Undo (⌘Z)" : "Put back what you removed (⌘Z)").accessibilityLabel("Undo")
+                .disabled((studio.clip == nil && studio.recentRemoval == nil) || video.drawingMask || video.activeDraft != nil)
             Button { studio.history(redo: true) } label: { Image(systemName: "arrow.uturn.forward") }
                 .help("Redo (⇧⌘Z)").accessibilityLabel("Redo").disabled(studio.clip == nil || video.drawingMask || video.activeDraft != nil)
             if showsVideo {
@@ -334,6 +345,14 @@ struct Workspace: View {
                     }
                 }.padding(.horizontal, 11).padding(.vertical, 18)
                     .disabled(video.drawingMask)
+            }
+            if !studio.removedItems.isEmpty {
+                Divider()
+                Button { ui.showsRecentlyDeleted = true } label: {
+                    Label("Recently Deleted  \(studio.removedItems.count)", systemImage: "trash")
+                        .font(.callout).foregroundStyle(Desk.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }.buttonStyle(.plain).padding(.horizontal, 16).padding(.vertical, 9).disabled(video.drawingMask)
             }
             if let theme = studio.currentTheme, library == .projects, studio.showsThemeFooter {
                 Divider()
@@ -412,7 +431,7 @@ struct Workspace: View {
                         ui.media.toggle(item.id, in: studio)
                     }
                     .contextMenu { MediaRowMenu(studio: studio, video: video, ui: ui, clipID: item.id, movie: movie, open: selected) }
-                    .task(id: entry.sha256) {
+                    .task(id: "\(entry.sha256) \(ui.thumbnails.generation)") {
                         await ui.thumbnails.load(entry, from: studio.coordinator.map(Studio.SourceLibrary.init))
                     }
                 }
@@ -438,6 +457,11 @@ struct Workspace: View {
                     Button("Duplicate Confirmed Rules") { studio.duplicateTheme(item) }
                     Divider()
                     Button("Export Theme…") { exportingTheme = item }
+                    Divider()
+                    let users = studio.projects.filter { $0.themeID == item.id }
+                    Button(users.isEmpty ? "Delete Theme" : "Delete Theme (used by \(users.count == 1 ? "“\(users[0].name)”" : "\(users.count) projects"))",
+                           role: .destructive) { studio.removeTheme(item) }
+                        .disabled(!users.isEmpty)
                 } label: { Label("Theme actions for \(item.name)", systemImage: "ellipsis.circle").labelStyle(.iconOnly) }
                     .menuStyle(.borderlessButton).fixedSize()
                     .accessibilityLabel("Theme actions for \(item.name)")
@@ -557,7 +581,14 @@ extension Studio {
                 previewVersion(example.gradeID)
             } else {
                 let replay = try state.recipe(gradeID: example.gradeID)
-                let source = try StillMedia.open(state.sourceData(assetID: grade.sourceAssetID), declareSRGB: true).preview()
+                guard let source = try? Studio.SourceLibrary(state).readStillPreview(state.asset(id: grade.sourceAssetID)) else {
+                    // The photo was deleted or can't be found, but its result was kept for the theme.
+                    let result = try StillMedia.open(state.artifact(digest: example.resultPreviewDigest))
+                    approvedExampleImage = try StillMedia.displayImage(result.rgba, width: result.width, height: result.height)
+                    viewerMode = .approvedExample
+                    status = "The original photo isn’t available, so this is the saved small picture of the example."
+                    return
+                }
                 guard let renderer else { throw WorkerError.unavailable }
                 let plan = try replay.hasSpatialEdits ? StillGradeFramePlan.load(recipe: replay, gradeID: grade.id, state: state) : nil
                 let frame = try StillGradeFramePlan.render(source, recipe: replay, lut: lut(for: replay),

@@ -69,42 +69,29 @@ struct StillIntake: Sendable {
         }
         let preview: StillImage
         let verified: PreparedStillImport
-        let converted: (photo: StillImage, input: String, treatment: String)?
+        let converted: ConvertedPhoto?
         do {
-            converted = development == nil ? try StillMedia.phoneRendition(data, declareSRGB: declareSRGB,
-                                                                                fileExtension: url.pathExtension) : nil
+            converted = development == nil ? try StillMedia.convert(data, declareSRGB: declareSRGB, fileExtension: url.pathExtension) : nil
         } catch StillMediaError.needsProfile {
             return .profile(StillProfileRequest(url: url, reference: asReference, appendReference: appendReference,
                 project: project, clipID: clipID, digest: ContentDigest.sha256(data)))
         }
-        if let phone = converted {
-            guard let manifest = NativeCapabilities.localRecord() else {
-                throw ContractError.unsupported("Wait for the local media capability check before importing.")
-            }
-            try manifest.requireImport(codec: "png16")
-            let bytes = try StillMedia.encode(phone.photo.rgba, width: phone.photo.width,
-                                              height: phone.photo.height, preset: .png)
-            try Task.checkCancellation()
-            let photo = try StillMedia.open(bytes)
-            guard photo.width == phone.photo.width, photo.height == phone.photo.height,
-                  photo.orientation == 1, !photo.profileWasDeclared else {
-                throw ContractError.invalid("The converted SDR photo did not pass verification.")
-            }
+        if let photo = converted {
+            // The library keeps the original, and the checksum of what it was converted to now.
             let transform = CameraDevelopment.Transform(route: .phonePhoto,
                 system: ProcessInfo.processInfo.operatingSystemVersionString,
-                profile: phone.treatment, sourceEncoding: phone.input,
-                outputEncoding: "sRGB · PNG 16-bit", cubeSHA256: nil, sensor: nil, fps: nil,
+                profile: photo.treatment, sourceEncoding: photo.input,
+                outputEncoding: "sRGB · 16-bit", cubeSHA256: nil, sensor: nil, fps: nil,
                 decoderBuildSHA256: nil)
-            let record = CameraDevelopment.Record(version: 1, originalSHA256: phone.photo.sourceDigest,
+            let record = CameraDevelopment.Record(version: 1, originalSHA256: photo.sourceDigest,
                 transformSHA256: ContentDigest.sha256(try CanonicalJSON.encode(transform)), transform: transform,
-                outputSHA256: photo.sourceDigest, width: photo.width, height: photo.height, frames: 1,
+                outputSHA256: photo.pixelsSHA256, width: photo.width, height: photo.height, frames: 1,
                 frameIndexSHA256: nil, audioChannels: nil)
             var input = StillAssetInput(url: url, width: photo.width, height: photo.height, profile: .sRGB,
-                                       managed: true, typeIdentifier: UTType.png.identifier, bitDepth: 16,
-                                       expectedSourceDigest: photo.sourceDigest)
+                                        orientation: photo.orientation, managed: managed, expectedSourceDigest: photo.sourceDigest)
             input.development = try CanonicalJSON.encode(record)
-            verified = try library.prepare(input, rendition: bytes)
-            preview = try photo.preview(checkCancellation: Task.checkCancellation)
+            verified = try library.prepare(input)
+            preview = try photo.preview()
         } else {
             let photo: (preview: StillImage, width: Int, height: Int)
             do {
@@ -164,6 +151,11 @@ extension Studio {
 
     private func runImport(_ files: [(url: URL, digest: String?)], declareSRGB: Bool, note: String?) {
         cancelImport()
+        // Photos stay where they are, so the library needs only a little for each.
+        if let full = DiskSpace.issue(needed: Int64(files.count) * 1_000_000, at: root, free: freeSpace) {
+            error = full
+            return
+        }
         let run = ImportRun(total: files.count)
         importRun = run
         Task { [weak self] in

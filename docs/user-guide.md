@@ -179,7 +179,7 @@ A **style** is a look with a name. It belongs to the library, so you can use it 
 
 **Your own grades.** **Save This Grade as a Style…** keeps the open photo's adjustments and LUT under a name. Protected areas, regions and local contrast stay with the photo.
 
-**Rename and remove.** Use the menu beside a style. Photos that already use a removed style keep their look.
+**Rename and remove.** Use the menu beside a style. Photos that already use a removed style keep their look, and Undo (⌘Z) puts the style back.
 
 **Limits.** A style changes colour and tone across the whole picture. It can't copy a new sky, retouching, sharpening or light added to one area. A split picture only shows the colours beside its line, so a style learned from one is less certain about other colours than one learned from two copies.
 
@@ -187,7 +187,23 @@ A **style** is a look with a name. It belongs to the library, so you can use it 
 
 If ThemeGrade closes before you save a change, for example after a crash or power cut, the next launch offers it back. **Restore** (Return) puts the change back on the photo or clip, still unsaved; save or discard it from the strip at the bottom of the window. **Decide Later** (Esc) keeps it for the next launch, and **Discard** deletes it.
 
-ThemeGrade links to photos and videos where they are, so the library stays small. If a linked file is moved, renamed or edited in another app, the viewer says it can't find the original. Choose **Locate Original…** and pick the same file. The sample is copied into the library, so it always opens.
+ThemeGrade links to photos and videos where they are, so the library stays small. This includes phone photos (HEIC and ProRAW). If a linked file is moved, renamed or edited in another app, the viewer says it can't find the original. Choose **Locate Original…** and pick the same file. If you moved a whole folder, choose **File → Find Originals…** and pick the new folder: ThemeGrade finds every file by its content, also after renaming. The sample is copied into the library, so it always opens.
+
+If macOS ever reads a phone photo slightly differently after an update, a line under the photo says so. Your grades don't change.
+
+## Remove things and free space
+
+Anything you add can be removed. Right-click a photo, video, project, version, style or theme, or use the **⋯** menu beside it. **⌘⌫** removes the open photo and any you selected. Nothing asks first: **Undo** (⌘Z) puts it back, and so does the **Undo** button that appears at the bottom of the window. ThemeGrade never deletes your original files.
+
+What you remove waits in **Recently Deleted** for 30 days: at the foot of the library, or **File → Recently Deleted…**. Put things back from there, delete one for good, or choose **Empty Now** to free the space at once. ThemeGrade says how much it freed.
+
+* **Versions.** The **⋯** menu beside **Versions** keeps only the current version, or deletes the previews you tried and didn't keep. The original and an approved version always stay.
+* **Theme examples.** **Withdraw** an example or a rule and the theme forgets it from then on. A theme that a project uses can't be deleted; choose another theme there first.
+* **Settings → Storage** shows what each project, the records of exports and the previews take up, with a button beside each.
+
+**Backups.** ThemeGrade copies your library once a week and keeps the last three. **Settings → Storage** restores one: your library goes back to how it was, the next time ThemeGrade opens, and the library it replaced is kept in the list. **File → Back Up Library…** saves a copy where you choose, such as another disk. A backup holds your grades, areas, styles and themes, not your original photos and videos.
+
+**Copies from ThemeGrade 0.2.** Version 0.2 kept a large copy of every phone photo. In **Settings → Storage**, choose **Use My Originals…** and the folder with your originals. A copy is replaced only when its original gives exactly the same picture.
 
 ## Move a project to another Mac
 

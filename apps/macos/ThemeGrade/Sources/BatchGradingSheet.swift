@@ -66,6 +66,13 @@ final class MediaSelection {
         marked = []
         anchor = nil
     }
+
+    /// Removes photos and videos from the project, and takes them out of the selection.
+    func remove(_ ids: Set<UUID>, in studio: Studio) {
+        studio.removeMedia(ids)
+        marked.subtract(ids)
+        if let anchor, ids.contains(anchor) { self.anchor = nil }
+    }
 }
 
 extension View {

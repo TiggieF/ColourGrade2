@@ -60,12 +60,14 @@ struct ThemeGradeCommands: Commands {
             }
             ExportSelectedPhotosItem(studio: studio, ui: ui)
             Divider()
-            Button("Link External Original…") { studio.linkExternalStillOriginal() }
-                .disabled(!isStill || studio.isBusy || studio.linkingExternalOriginal)
+            Button("Find Originals…") { studio.chooseFolderForOriginals() }
+                .disabled(studio.coordinator == nil || studio.findingOriginals || video.drawingMask)
+            Button("Recently Deleted…") { ui.showsRecentlyDeleted = true }.disabled(studio.coordinator == nil || video.drawingMask)
+            Button("Back Up Library…") { studio.chooseBackupPlace() }.disabled(studio.coordinator == nil)
         }
         CommandGroup(replacing: .undoRedo) {
-            Button("Undo") { studio.history(redo: false) }.keyboardShortcut("z")
-                .disabled(studio.clip == nil || video.drawingMask || video.activeDraft != nil)
+            Button(studio.recentRemoval == nil ? "Undo" : "Undo Remove") { studio.undo() }.keyboardShortcut("z")
+                .disabled((studio.clip == nil && studio.recentRemoval == nil) || video.drawingMask || video.activeDraft != nil)
             Button("Redo") { studio.history(redo: true) }.keyboardShortcut("z", modifiers: [.command, .shift])
                 .disabled(studio.clip == nil || video.drawingMask || video.activeDraft != nil)
         }
@@ -77,6 +79,13 @@ struct ThemeGradeCommands: Commands {
             Button("Paste Grade") { studio.pasteGrade() }
                 .keyboardShortcut("v", modifiers: [.command, .shift])
                 .disabled(!isStill || studio.pasteGradeBlocker() != nil)
+            Divider()
+            let selected = ui.media.ids(in: studio)
+            Button(selected.count > 1 ? "Remove \(selected.count) Photos and Videos" : isVideo ? "Remove Video" : "Remove Photo") {
+                ui.media.remove(selected, in: studio)
+            }
+                .keyboardShortcut(.delete, modifiers: .command)
+                .disabled(studio.mediaRemovalBlocker(selected, video: video) != nil)
         }
         CommandGroup(before: .toolbar) {
             viewerMode("Original", key: "1", still: .original, video: .original)

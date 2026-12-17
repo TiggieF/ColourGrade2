@@ -154,6 +154,8 @@ public struct AssetRecord: Identifiable, Equatable, Sendable {
     public var recognisedColorFormat = AssetRecord.ordinaryColorFormat
     /// Someone has chosen the format, so nothing needs to be suggested any more.
     public var hasChosenColorFormat = false
+    /// A photo that is converted to sRGB each time it is opened: the checksum its pixels had at import (N23).
+    public var convertedPixels: String?
 
     public static let ordinaryColorFormat = "rec709"
 }

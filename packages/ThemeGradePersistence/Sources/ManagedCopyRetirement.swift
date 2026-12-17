@@ -106,6 +106,7 @@ extension ProjectCoordinator {
     func prepareBlobPublication(_ digest: String) throws {
         try requireNoPendingCopyRetirement(digest)
         try db.execute("UPDATE managed_copy_retirements SET state='reactivated' WHERE sha256=? AND state='retired'", [.text(digest)])
+        try db.execute("DELETE FROM blob_sweeps WHERE sha256=?", [.text(digest)])
     }
 
     private func requireRemovedProject(_ projectID: UUID) throws {

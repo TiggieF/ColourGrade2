@@ -1,6 +1,6 @@
 // Migration 1. The normative DDL comes from specification 09, sections 3–4.
 enum PersistenceSchema {
-    static let version: Int64 = 4
+    static let version: Int64 = 5
     static let migration1 = """
     CREATE TABLE blob_records(
       sha256 TEXT PRIMARY KEY CHECK(length(sha256)=64 AND sha256 NOT GLOB '*[^0-9a-f]*'),
@@ -683,4 +683,66 @@ enum PersistenceSchema {
     ) STRICT;
     PRAGMA user_version=4;
     """
+
+    /// Recently Deleted (N23). Removing something adds a row to `removals`. Emptying deletes the rows behind it for good,
+    /// which the delete guards allow only while `purge_permit` has its row, inside one transaction. Files that nothing
+    /// uses any more wait in `blob_sweeps` until they are gone from the disk, so a crash can't lose track of them.
+    static var migration5: String {
+        let guards = guardedTables.map { table in
+            """
+            DROP TRIGGER \(table)_no_delete;
+            CREATE TRIGGER \(table)_no_delete
+            BEFORE DELETE ON \(table) WHEN NOT EXISTS (SELECT 1 FROM purge_permit)
+            BEGIN SELECT RAISE(ABORT,'IMMUTABLE_ENTITY'); END;
+            """
+        } + ["grade_versions", "planner_contexts"].map { table in
+            """
+            DROP TRIGGER \(table)_no_update;
+            CREATE TRIGGER \(table)_no_update
+            BEFORE UPDATE ON \(table) WHEN NOT EXISTS (SELECT 1 FROM purge_permit)
+            BEGIN SELECT RAISE(ABORT,'IMMUTABLE_ENTITY'); END;
+            """
+        }
+        return """
+        CREATE TABLE removals(
+          kind TEXT NOT NULL CHECK(kind IN ('project','clip','version','style','theme','lesson')),
+          item_id TEXT NOT NULL,
+          removed_at TEXT NOT NULL,
+          emptied_at TEXT,
+          PRIMARY KEY(kind,item_id)
+        ) STRICT;
+        CREATE TABLE purge_permit(id INTEGER PRIMARY KEY CHECK(id=1)) STRICT;
+        CREATE TABLE blob_sweeps(sha256 TEXT PRIMARY KEY, byte_length INTEGER NOT NULL) STRICT;
+        CREATE TABLE converted_originals(
+          source_asset_id TEXT PRIMARY KEY REFERENCES source_assets(id),
+          original_sha256 TEXT NOT NULL CHECK(length(original_sha256)=64),
+          byte_length INTEGER NOT NULL CHECK(byte_length>0),
+          pixels_sha256 TEXT NOT NULL CHECK(length(pixels_sha256)=64),
+          file_extension TEXT NOT NULL,
+          bookmark BLOB NOT NULL
+        ) STRICT;
+        INSERT INTO removals(kind,item_id,removed_at)
+          SELECT 'project',id,strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM projects WHERE deleted_at IS NOT NULL AND deleted_at<>created_at
+          UNION ALL SELECT 'style',id,strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM styles WHERE removed_at IS NOT NULL
+          UNION ALL SELECT 'lesson',target_event_id,strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM feedback_revocations;
+        \(guards.joined(separator: "\n"))
+        DROP TRIGGER job_attempts_terminal_no_delete;
+        CREATE TRIGGER job_attempts_terminal_no_delete
+        BEFORE DELETE ON job_attempts
+        WHEN OLD.state IN ('succeeded','failed','cancelled','interrupted','stale') AND NOT EXISTS (SELECT 1 FROM purge_permit)
+        BEGIN SELECT RAISE(ABORT,'IMMUTABLE_TERMINAL_ATTEMPT'); END;
+        CREATE INDEX events_by_project ON project_events(project_id,project_revision);
+        CREATE INDEX edges_by_child ON blob_edges(child_sha256);
+        PRAGMA user_version=5;
+        """
+    }
+
+    private static let guardedTables = [
+        "theme_versions", "source_assets", "reference_asset_members", "reference_selection_versions",
+        "reference_selection_members", "clip_mapping_versions", "shots", "mask_tracks", "mask_revisions",
+        "grade_versions", "feedback_events", "comparisons", "feedback_revocations", "approved_examples",
+        "theme_example_members", "theme_feedback_members", "theme_rules", "theme_rule_members",
+        "preference_models", "planner_contexts", "grade_proposals", "proposal_candidates", "job_events",
+        "command_results", "project_events", "workflow_macro_steps", "blob_edges"
+    ]
 }

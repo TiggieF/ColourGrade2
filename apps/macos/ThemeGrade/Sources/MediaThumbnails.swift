@@ -14,14 +14,47 @@ final class MediaThumbnails {
     /// Twice the 38-point row picture, for Retina screens.
     static let maxPixelSize = 96
 
+    /// Pictures beyond this go, the ones not shown for longest first (N23).
+    static let byteLimit = 48 * 1024 * 1024
+
     private(set) var images: [String: CGImage] = [:]
+    private(set) var byteCount = 0
+    /// Changes when every picture was cleared, so that the ones on screen are read again.
+    private(set) var generation = 0
+    @ObservationIgnored private var lastShown: [String: Int] = [:]
+    @ObservationIgnored private var clock = 0
     @ObservationIgnored private var loading: Set<String> = []
     /// Sources that could not be read, such as an original that needs relinking. They keep the photo symbol.
     @ObservationIgnored private var unavailable: Set<String> = []
     /// Finding a video's original checks the whole file, so videos are read one at a time.
     @ObservationIgnored private var videoQueue: Task<Void, Never>?
 
-    func image(for asset: AssetRecord) -> CGImage? { images[Self.key(asset)] }
+    func image(for asset: AssetRecord) -> CGImage? {
+        let key = Self.key(asset)
+        clock += 1
+        lastShown[key] = clock
+        return images[key]
+    }
+
+    func clear() {
+        images = [:]
+        lastShown = [:]
+        unavailable = []
+        byteCount = 0
+        generation += 1
+    }
+
+    private func keep(_ image: CGImage, as key: String) {
+        images[key] = image
+        byteCount += image.bytesPerRow * image.height
+        clock += 1
+        lastShown[key] = clock
+        for old in images.keys.sorted(by: { lastShown[$0, default: 0] < lastShown[$1, default: 0] }) {
+            guard byteCount > Self.byteLimit, old != key, let gone = images.removeValue(forKey: old) else { return }
+            byteCount -= gone.bytesPerRow * gone.height
+            lastShown[old] = nil
+        }
+    }
 
     private static func key(_ asset: AssetRecord) -> String { "\(asset.sha256) \(asset.colorFormat)" }
 
@@ -45,7 +78,7 @@ final class MediaThumbnails {
             videoQueue = Task { _ = await read.value }
             image = await read.value
         }
-        if let image { images[key] = image } else { unavailable.insert(key) }
+        if let image { keep(image, as: key) } else { unavailable.insert(key) }
     }
 }
 

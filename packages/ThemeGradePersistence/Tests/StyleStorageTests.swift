@@ -67,7 +67,7 @@ final class StyleStorageTests: XCTestCase {
             let state = try ProjectCoordinator(root: root)
             let theme = try state.createTheme(name: "Saved theme")
             let project = try state.createProject(name: "Saved project", themeID: theme.id)
-            try execute(root, "DROP TABLE styles; PRAGMA user_version=3;")
+            try execute(root, "\(withoutVersionFive) DROP TABLE styles; PRAGMA user_version=3;")
 
             let upgraded = try ProjectCoordinator(root: root)
             XCTAssertEqual(try upgraded.project(id: project.id), project)

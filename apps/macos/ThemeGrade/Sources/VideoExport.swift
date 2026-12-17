@@ -33,19 +33,24 @@ extension VideoStudio {
             let rate = Double(n) / Double(d)
             let duration = CMTimeGetSeconds(CMTimeSubtract(end, start))
             let pixelCount = Double(geometry.width * geometry.height)
-            let estimate: String
+            let estimate: String, needed: Int64
             if preset == .reviewH264 {
                 let videoRate = max(4_000_000, (pixelCount * rate * 0.12).rounded())
                 let audioRate = audioTrack.map { $0.channels == 1 ? 96_000.0 : 192_000.0 } ?? 0
-                estimate = ByteCountFormatter.string(fromByteCount: Int64((videoRate + audioRate) * duration / 8 * 1.1),
-                                                      countStyle: .file)
+                needed = Int64((videoRate + audioRate) * duration / 8 * 1.1)
+                estimate = ByteCountFormatter.string(fromByteCount: needed, countStyle: .file)
             } else {
                 let pcm = audioTrack.map { Double($0.sampleRate * $0.channels * 3) } ?? 0
-                estimate = ByteCountFormatter.string(fromByteCount: Int64(pixelCount * 2.5 * Double(frames) + pcm * duration),
-                                                      countStyle: .file)
+                // ProRes 422 HQ needs about 3.5 bits for each pixel.
+                needed = Int64(pixelCount * 0.45 * Double(frames) + pcm * duration)
+                estimate = ByteCountFormatter.string(fromByteCount: needed, countStyle: .file)
             }
             let publish: @MainActor (URL) -> Void = { [weak self] target in
                 guard let self, self.canExportVideo, self.clip?.id == clip.id else { return }
+                if let full = DiskSpace.issue(needed: needed, at: target, free: self.studio.freeSpace) {
+                    self.issue = full
+                    return
+                }
                 do {
                     let options = VideoEncodeOptions(width: geometry.width, height: geometry.height,
                         range: CMTimeRange(start: start, end: end), preset: preset, preserveAudio: audioTrack != nil,
@@ -107,7 +112,7 @@ extension VideoStudio {
                 panel.message = "\(geometry.contentWidth) × \(geometry.contentHeight) · SDR Rec.709 · " +
                     (conversion ? "24 fps sample hold" : "Preserve source timing") + " · " +
                     audioSummary +
-                    (preset == .reviewH264 ? "\nEstimated output: " : "\nUncompressed planning size: ") + estimate
+                    "\nEstimated size: " + estimate
                 panel.chooseWorkspaceURL(publish)
             }
         } catch { issue = error.localizedDescription }

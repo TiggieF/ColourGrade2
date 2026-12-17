@@ -97,7 +97,9 @@ extension ProjectCoordinator {
         try locked {
             try db.transaction {
                 _ = try style(id: id)
-                try db.execute("UPDATE styles SET removed_at=? WHERE id=?", [.text(Self.timestamp()), .uuid(id)])
+                let now = Self.timestamp()
+                try db.execute("UPDATE styles SET removed_at=? WHERE id=?", [.text(now), .uuid(id)])
+                try markRemoved(.style, id, at: now)
             }
         }
     }

@@ -107,13 +107,28 @@ extension StillMedia {
         guard let data = context.data else { throw StillMediaError.decodeFailed }
         try Task.checkCancellation()
         nonisolated(unsafe) let pixels = data.bindMemory(to: UInt16.self, capacity: width * height * 4)
+        let small = shrink(pixels, width: width, height: height, maxEdge: maxEdge)
+        withExtendedLifetime(context) {}
+        let preview = StillImage(
+            width: turned ? small.height : small.width, height: turned ? small.width : small.height, orientation: found.orientation,
+            sourceDigest: ContentDigest.sha256(bytes), profileWasDeclared: !found.isTagged,
+            rgba: orient(small.rgba, width: small.width, height: small.height, orientation: found.orientation)
+        )
+        return (preview, size.0, size.1)
+    }
+
+    /// Opaque 16-bit pixels at screen size, or as they are when they already fit.
+    static func shrink(_ pixels: UnsafePointer<UInt16>, width: Int, height: Int, maxEdge: Int,
+                       levels: PixelLevels = .read) -> (rgba: [Float], width: Int, height: Int) {
+        nonisolated(unsafe) let pixels = pixels
         let scale = min(1, Double(maxEdge) / Double(max(width, height)))
         let outWidth = max(1, Int((Double(width) * scale).rounded())), outHeight = max(1, Int((Double(height) * scale).rounded()))
-        let small = linearSteps.withUnsafeBufferPointer { steps -> [Float] in
+        if scale == 1 {
+            let values = levels.values
+            return ((0..<(width * height * 4)).map { (i: Int) -> Float in i % 4 == 3 ? 1 : values[Int(pixels[i])] }, width, height)
+        }
+        let small = levels.light.withUnsafeBufferPointer { steps -> [Float] in
             nonisolated(unsafe) let steps = steps.baseAddress!
-            if scale == 1 {
-                return (0..<(width * height * 4)).map { (i: Int) -> Float in i % 4 == 3 ? 1 : Float(pixels[i]) / 65535 }
-            }
             return AreaResize(width: width, height: height, outWidth: outWidth, outHeight: outHeight).run(encode: sRGB) { y, line in
                 let from = pixels + y * width * 4
                 for x in 0..<width {
@@ -122,15 +137,32 @@ extension StillMedia {
                 }
             }
         }
-        withExtendedLifetime(context) {}
-        let preview = StillImage(
-            width: turned ? outHeight : outWidth, height: turned ? outWidth : outHeight, orientation: found.orientation,
-            sourceDigest: ContentDigest.sha256(bytes), profileWasDeclared: !found.isTagged,
-            rgba: orient(small, width: outWidth, height: outHeight, orientation: found.orientation)
-        )
-        return (preview, size.0, size.1)
+        return (small, outWidth, outHeight)
     }
 
-    /// Linear light for every 16-bit value.
-    private static let linearSteps: [Double] = (0...65535).map { linear(Double(Float($0) / 65535)) }
+}
+
+/// The decimal number macOS gives each 16-bit step, and its linear light.
+struct PixelLevels: Sendable {
+    let values: [Float]
+    let light: [Double]
+
+    private init(_ values: [Float]) {
+        self.values = values
+        light = values.map { StillMedia.linear(Double($0)) }
+    }
+
+    /// For a file that is read as it is.
+    static let read = PixelLevels((0...65535).map { Float($0) / 65535 })
+
+    /// For a converted photo. A PNG with an alpha channel comes back with slightly different rounding, and that is how
+    /// converted photos have always been read. Asking macOS keeps every export of them the same to the last bit.
+    static let converted: PixelLevels = {
+        let steps = (0..<65536).flatMap { code -> [Float] in
+            let value = Float(code) / 65535
+            return [value, value, value, 1]
+        }
+        guard let file = try? StillMedia.encode(steps, width: 256, height: 256, preset: .png), let image = try? StillMedia.open(file) else { return read }
+        return PixelLevels((0..<65536).map { image.rgba[$0 * 4] })
+    }()
 }

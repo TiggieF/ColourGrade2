@@ -230,16 +230,6 @@ extension Studio {
         }
     }
 
-    /// Takes a style out of the list. Photos that use it keep it, and an open preview of it closes.
-    func removeStyle(_ style: StyleRecord) {
-        perform { state in
-            try state.removeStyle(id: style.id)
-            if liveStyle?.style.id == style.id { discardStyle() }
-            styles = try state.styles()
-            status = "Removed “\(style.name)”. Photos that use it keep it."
-        }
-    }
-
     /// Why the open photo's grade can't become a style now, or nil.
     var saveStyleUnavailableReason: String? {
         if let reason = styleUnavailableReason { return reason }

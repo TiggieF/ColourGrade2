@@ -174,13 +174,27 @@ enum GuideContent {
             .init(heading: "Before exporting",
                   text: "Export uses the current version. Finish or discard any preview, region match or unsaved change first.")
         ]
+        case .storage: [
+            .init(heading: "Remove anything",
+                  text: "Right-click a photo, video, project, version or style, or use the ⋯ menu beside it. ⌘⌫ removes the open photo and any you selected. Nothing asks first, because Undo (⌘Z) puts it back. ThemeGrade never deletes your original files."),
+            .init(heading: "Recently Deleted",
+                  text: "What you remove stays here for 30 days: at the foot of the library, or File → Recently Deleted. Put things back, delete one for good, or choose Empty Now to free the space at once."),
+            .init(heading: "Versions",
+                  text: "The ⋯ menu beside Versions keeps only the current version, or deletes the previews you tried and didn't keep. The original always stays, and so does an approved version."),
+            .init(heading: "What takes up space",
+                  text: "Settings → Storage shows what each project, the records of exports and the previews take up, with a button beside each."),
+            .init(heading: "Backups",
+                  text: "ThemeGrade copies your library once a week and keeps the last three. Settings → Storage restores one. File → Back Up Library… saves a copy where you choose, such as another disk. A backup holds your grades, not your original photos and videos."),
+            .init(heading: "Moved originals",
+                  text: "If you moved a whole folder of photos or videos, choose File → Find Originals… and pick the new folder. ThemeGrade finds them by their content, also after renaming.")
+        ]
         case .projects: [
             .init(heading: "Save a bundle",
                   text: "File → Save Project Bundle. Linked Originals makes a smaller bundle; the other Mac needs its own copy of the original files. Include Original Sources copies them in."),
             .init(heading: "Open a bundle",
                   text: "File → Open ThemeGrade Bundle opens a bundle as a project on this Mac."),
             .init(heading: "Moved or changed originals",
-                  text: "ThemeGrade links to photos and videos where they are. If one is moved, renamed or edited elsewhere, the viewer says it can't find the original. Choose Locate Original… and pick the same file. The sample is copied into the library, so it always opens.")
+                  text: "ThemeGrade links to photos and videos where they are. If one is moved, renamed or edited elsewhere, the viewer says it can't find the original. Choose Locate Original… and pick the same file, or File → Find Originals… for a whole folder. The sample is copied into the library, so it always opens.")
         ]
         case .experimental: [
             .init(heading: "Turning them on",
@@ -204,6 +218,7 @@ enum ShortcutList {
         ("⌥⌘1 / ⌥⌘2", "Show or hide the library / inspector"), ("⌥⌘3", "Show or hide the colour readout"),
         ("⌘+ / ⌘−", "Zoom the photo in / out (or pinch)"), ("⌘0 / ⌥⌘0", "Fit to window / actual pixels"),
         ("Hold \\", "Show the original while held"), ("⇧⌘C / ⇧⌘V", "Copy / paste a photo's grade"),
+        ("⌘⌫", "Remove the selected photos and videos"),
         ("⌃⌘1 – ⌃⌘4", "Match, Adjust, Protect, History panels"),
         ("⌘] / ⌘[", "Next / previous photo or clip"), ("⌘,", "Settings"), ("⌘?", "ThemeGrade Guide"),
         ("Esc", "Discard an unsaved photo change")

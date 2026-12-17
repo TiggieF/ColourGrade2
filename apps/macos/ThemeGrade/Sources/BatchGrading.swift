@@ -333,6 +333,12 @@ extension Studio {
             return nil
         }
         let count = batch.photoCount
+        let needed = batch.items.compactMap { item in clips.first { $0.id == item.id }.flatMap { mediaLibrary[$0.sourceAssetID] } }
+            .filter { $0.mediaKind == .still }.reduce(0) { $0 + DiskSpace.photo(format.preset, width: $1.width, height: $1.height) }
+        if let full = DiskSpace.issue(needed: needed, at: folder, free: freeSpace) {
+            error = full
+            return nil
+        }
         runPhotoBatch(batch, state: coordinator) { [weak batch] studio, clip, asset in
             guard let batch, let item = batch.items.first(where: { $0.id == clip.id }) else { throw CancellationError() }
             let stem = PhotoBatchNaming.stem(pattern: pattern, photoName: asset.name, number: item.number, count: count)

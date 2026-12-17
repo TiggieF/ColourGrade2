@@ -109,13 +109,18 @@ struct PhoneStillImportTests {
             #expect(record.originalSHA256 == ContentDigest.sha256(bytes))
             #expect(record.transform.sourceEncoding.contains(input))
             #expect(record.transform.profile.contains(treatment))
-            let managed = try state.sourceData(assetID: select.sourceAssetID)
-            let image = try StillMedia.open(managed)
+            // The library holds no copy of it, only the original's place and a checksum of its pixels (N23).
+            #expect(try state.sourceData(assetID: select.sourceAssetID) == bytes)
+            #expect(try state.sourceURL(assetID: select.sourceAssetID).resolvingSymlinksInPath() == url.resolvingSymlinksInPath())
+            let asset = try state.asset(id: select.sourceAssetID)
+            #expect(record.outputSHA256 == asset.convertedPixels)
+            let image = try Studio.SourceLibrary(state).readStill(asset)
+            #expect(!image.isConvertedDifferently)
             let levels = [8, 24, 40, 56].map { image.rgba[(24 * image.width + $0) * 4] }
             #expect(zip(levels, levels.dropFirst()).allSatisfy { $1 - $0 > 0.015 })
             #expect(levels.allSatisfy { (0...1).contains($0) })
             #expect(try Data(contentsOf: url) == bytes)
-            saved[select.sourceAssetID] = managed
+            saved[select.sourceAssetID] = bytes
         }
         #expect(try Data(contentsOf: original) == p3)
         let out = root.appending(path: "Export.png")

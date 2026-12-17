@@ -23,6 +23,7 @@ extension ProjectCoordinator {
         return try ContentStore.readRegular(fd, limit: maximumBytes)
     }
 
+    /// `row` is a source location, or the original of a photo whose stored copy was replaced.
     func sourceLocationURL(row: SQLRow) throws -> URL {
         if row["locator_kind"].string == "managed" {
             guard let path = row["managed_relative_path"].string,
@@ -80,17 +81,20 @@ extension ProjectCoordinator {
             }
             let recognised = manifest["color_format"]?.stringValue ?? AssetRecord.ordinaryColorFormat
             let chosen = mediaKind == .video ? try chosenVideoColorFormat(assetID: id) : nil
+            let development = manifest["camera_development"]?.objectValue
+            let converts = try development?["originalSHA256"]?.stringValue == row.text("source_sha256")
             return try AssetRecord(id: id, sha256: row.text("source_sha256"), byteLength: row.int("byte_length"),
                                    probeDigest: digest, name: filename, profile: profile, width: Int(width),
                                    height: Int(height), orientation: Int(orientation), mediaKind: mediaKind,
                                    frameIndexDigest: index, sourceRange: range,
                                    colorFormat: chosen ?? recognised, recognisedColorFormat: recognised,
-                                   hasChosenColorFormat: chosen != nil)
+                                   hasChosenColorFormat: chosen != nil,
+                                   convertedPixels: converts ? development?["outputSHA256"]?.stringValue : nil)
         }
     }
 
     public func sourceURL(assetID: UUID) throws -> URL {
-        let (original, locations) = try sourceSnapshot(assetID)
+        let (original, locations, converted) = try sourceSnapshot(assetID)
         for location in locations {
             try Task.checkCancellation()
             guard let url = try? sourceLocationURL(row: location) else { continue }
@@ -103,14 +107,16 @@ extension ProjectCoordinator {
             }
             return url
         }
+        if let converted, let url = try? sourceLocationURL(row: converted), let actual = try? fingerprintFile(url),
+           try actual.length == converted.int("byte_length") && actual.digest == converted.text("original_sha256") { return url }
         try Task.checkCancellation()
         throw PersistenceError.missing("Can’t find the original of \(original.name), or it has changed. Use Locate Original… to choose the same file.")
     }
 
     // Only the metadata snapshot needs the library lock. A slow volume must not
     // block another selection. Each candidate still has to match the frozen bytes.
-    private func sourceSnapshot(_ assetID: UUID) throws -> (AssetRecord, [SQLRow]) {
-        try locked { (try asset(id: assetID), try sourceLocations(assetID)) }
+    private func sourceSnapshot(_ assetID: UUID) throws -> (AssetRecord, [SQLRow], converted: SQLRow?) {
+        try locked { (try asset(id: assetID), try sourceLocations(assetID), try convertedOriginal(assetID)) }
     }
 
     func sourceLocations(_ assetID: UUID) throws -> [SQLRow] {
@@ -159,8 +165,11 @@ extension ProjectCoordinator {
         return (hasher.finalize().map { String(format: "%02x", $0) }.joined(), count)
     }
 
-    public func sourceData(assetID: UUID) throws -> Data {
-        let (original, locations) = try sourceSnapshot(assetID)
+    public func sourceData(assetID: UUID) throws -> Data { try stillSource(assetID: assetID).data }
+
+    /// The checked file of a photo, and how to read it.
+    public func stillSource(assetID: UUID) throws -> StillSource {
+        let (original, locations, converted) = try sourceSnapshot(assetID)
         for location in locations {
             try Task.checkCancellation()
             guard let url = try? sourceLocationURL(row: location) else { continue }
@@ -172,16 +181,19 @@ extension ProjectCoordinator {
             }
             try Task.checkCancellation()
             if let bytes, bytes.count == original.byteLength, ContentDigest.sha256(bytes) == original.sha256 {
-                return bytes
+                return StillSource(data: bytes, fileExtension: (original.name as NSString).pathExtension, convertedPixels: original.convertedPixels)
             }
         }
+        if let converted, let url = try? sourceLocationURL(row: converted),
+           let bytes = try? readFile(url, maximumBytes: converted.int("byte_length")),
+           try ContentDigest.sha256(bytes) == converted.text("original_sha256") {
+            return try StillSource(data: bytes, fileExtension: converted.text("file_extension"), convertedPixels: converted.text("pixels_sha256"))
+        }
+        try Task.checkCancellation()
         throw PersistenceError.missing("Can’t find the original of \(original.name), or it has changed. Use Locate Original… to choose the same file.")
     }
 
-    package func prepareStillImport(_ asset: StillAssetInput, rendition: Data? = nil) throws -> PreparedStillImport {
-        guard rendition == nil || (asset.managed && asset.development != nil && asset.expectedSourceDigest != nil) else {
-            throw PersistenceError.invalid("A prepared rendition needs managed storage and a verified development record")
-        }
+    package func prepareStillImport(_ asset: StillAssetInput) throws -> PreparedStillImport {
         try Self.validateID(asset.id)
         let (pixels, overflow) = asset.width.multipliedReportingOverflow(by: asset.height)
         guard (1...32_768).contains(asset.width), (1...32_768).contains(asset.height),
@@ -194,7 +206,7 @@ extension ProjectCoordinator {
         if let digest = asset.iccDigest, !ContentStore.isDigest(digest) {
             throw PersistenceError.invalid("Invalid ICC profile digest")
         }
-        let bytes = try rendition ?? readFile(asset.url)
+        let bytes = try readFile(asset.url)
         guard !bytes.isEmpty, bytes.count <= 1_073_741_824 else { throw PersistenceError.invalid("Empty or oversized still file") }
         let digest = ContentDigest.sha256(bytes)
         guard asset.expectedSourceDigest.map({ $0 == digest }) ?? true else {
@@ -211,8 +223,12 @@ extension ProjectCoordinator {
         guard data.count <= 64 * 1024 else { throw PersistenceError.invalid("Oversized camera record") }
         let value = try CanonicalJSON.decode(WireValue.self, from: data)
         let video = manifest["media_kind"]?.stringValue == "video"
+        // A camera's file was developed into the source. A phone photo is the source, and its record describes the pixels
+        // it is converted to when it is opened.
         guard let record = value.objectValue, record["version"]?.intValue == 1,
-              record["outputSHA256"]?.stringValue == manifest["source_sha256"]?.stringValue,
+              let output = record["outputSHA256"]?.stringValue, ContentStore.isDigest(output),
+              manifest["source_sha256"]?.stringValue == (record["transform"]?.objectValue?["route"]?.stringValue == "phonePhoto"
+                  ? record["originalSHA256"]?.stringValue : output),
               record["width"]?.intValue == manifest["width"]?.intValue,
               record["height"]?.intValue == manifest["height"]?.intValue,
               record["frameIndexSHA256"]?.stringValue == manifest["frame_index_sha256"]?.stringValue,
@@ -375,6 +391,11 @@ extension ProjectCoordinator {
         }
     }
 
+    /// Whether a photo or video, also one in Recently Deleted, came from a file with this content.
+    public func hasSource(digest: String) throws -> Bool {
+        try locked { try !db.query("SELECT 1 FROM source_assets WHERE source_sha256=? LIMIT 1", [.text(digest)]).isEmpty }
+    }
+
     /// Links a byte-identical still original outside the library, including while managed bytes are available.
     public func linkExternalStillOriginal(projectID: UUID, expectedRevision: Int64, assetID: UUID,
                                           url: URL) throws -> CommandReceipt {
@@ -393,10 +414,11 @@ extension ProjectCoordinator {
 
     public func relinkAsset(projectID: UUID, expectedRevision: Int64, assetID: UUID, url: URL,
                             commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
-        let original = try asset(id: assetID)
+        let (original, converted) = try locked { (try asset(id: assetID), try convertedOriginal(assetID)) }
         let checked = try fingerprintFile(url)
         let digest = checked.digest
-        guard checked.length == original.byteLength, digest == original.sha256 else {
+        let isConverted = try converted.map { try checked.length == $0.int("byte_length") && digest == $0.text("original_sha256") } ?? false
+        guard isConverted || (checked.length == original.byteLength && digest == original.sha256) else {
             throw PersistenceError.conflict("That file isn’t the same as the original. Choose the original, unedited file.")
         }
         let bookmark = try bookmarkForSource(url)
@@ -407,7 +429,7 @@ extension ProjectCoordinator {
                 SELECT source_asset_id FROM clip_instances WHERE project_id=? AND source_asset_id=?
                 UNION SELECT source_asset_id FROM reference_asset_members WHERE project_id=? AND source_asset_id=?
                 """, [.uuid(projectID), .uuid(assetID), .uuid(projectID), .uuid(assetID)], label: "Source in this project")
-            try insertLocator(assetID: assetID, digest: digest, bookmark: bookmark, at: now)
+            try link(assetID, toCheckedFile: digest, bookmark: bookmark, isConverted: isConverted, at: now)
             return Mutation(bindings: ["source_asset": assetID])
         }
     }

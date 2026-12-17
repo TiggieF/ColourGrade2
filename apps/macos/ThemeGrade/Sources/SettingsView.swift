@@ -20,7 +20,7 @@ struct SettingsView: View {
         TabView {
             general.tabItem { Label("General", systemImage: "gearshape") }
             ExportSettingsForm().tabItem { Label("Export", systemImage: "square.and.arrow.up") }
-            storage.tabItem { Label("Storage", systemImage: "internaldrive") }
+            StorageSettings(studio: studio, video: video).tabItem { Label("Storage", systemImage: "internaldrive") }
             #if THEMEGRADE_PROVIDER_UI
             Form { CloudSettings(model: cloud) }
                 .formStyle(.grouped)
@@ -53,22 +53,6 @@ struct SettingsView: View {
             Section("Help") {
                 Button("Open ThemeGrade Guide") { ui.helpTopic = .start; openWindow(id: "guide") }
                 Button("Show Keyboard Shortcuts") { openWindow(id: "shortcuts") }
-            }
-        }.formStyle(.grouped)
-    }
-
-    private var storage: some View {
-        Form {
-            Section("Library") {
-                LabeledContent("Projects folder", value: studio.root.path).textSelection(.enabled)
-                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([studio.root]) }
-            }
-            ManagedCopySettings(studio: studio)
-            Section("Preview cache") {
-                LabeledContent("Cached video previews",
-                               value: video.previewCacheBufferBytes.formatted(.byteCount(style: .memory)))
-                Button("Clear Preview Cache") { video.clearPreviewCache() }
-                Text("Previews are kept in memory and rebuilt when needed.").font(.callout).foregroundStyle(Desk.muted)
             }
         }.formStyle(.grouped)
     }

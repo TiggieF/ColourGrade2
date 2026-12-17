@@ -39,6 +39,12 @@ struct StillWorkspace: View {
                     viewerControls
                 }
                 viewer
+                if studio.preview?.isConvertedDifferently == true {
+                    Label("macOS now reads this photo slightly differently than when you added it, so its colours may have moved a little. Your grades are unchanged.",
+                          systemImage: "info.circle")
+                        .font(.callout).foregroundStyle(Desk.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 8)
+                }
                 if let live = studio.liveStyle {
                     StyleTray(studio: studio, live: live)
                 } else if studio.liveLook != nil || (studio.liveMatchGradeID != nil && !studio.candidates.isEmpty) {
@@ -458,6 +464,8 @@ struct StillWorkspace: View {
                 }
                 Button("Adapt") { studio.fitApprovedExample(outcome.example) }
                     .disabled(!resultAvailable || !studio.canFitStillReference)
+                Button("Withdraw") { studio.withdraw(outcome.example) }.disabled(studio.isBusy)
+                    .help("The theme forgets this example. You can put it back.")
             }
         }
     }
@@ -479,8 +487,12 @@ struct StillWorkspace: View {
                 .disabled(studio.isBusy || !studio.canReviewStillGrade)
             DeskHint("Approves this version and adds the photo and its result to \(studio.currentTheme?.name ?? "the current theme") as an example for future matches.")
             Divider()
-            DeskHeader("Versions", "clock.arrow.circlepath")
-            DeskHint("Every change is kept. Click a version to preview it.")
+            HStack {
+                DeskHeader("Versions", "clock.arrow.circlepath")
+                Spacer()
+                VersionHistory.Cleaning(studio: studio)
+            }
+            DeskHint("Every change is kept. Click a version to preview it, or right-click to delete it.")
             VersionHistory(studio: studio)
             Divider()
             if studio.approvedOutcomes.isEmpty {

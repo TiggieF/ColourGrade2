@@ -74,6 +74,19 @@ final class Studio {
     var viewerMode: ViewerMode = .result
     var status = ""
     var linkingExternalOriginal = false
+    /// What is in Recently Deleted, newest first (N23).
+    private(set) var removedItems: [RemovedItem] = []
+    /// The last thing that was removed, for Undo. Any other edit clears it.
+    var recentRemoval: Removal?
+    var isEmptying = false
+    var findingOriginals = false
+    /// Counts searches that found something, so the storage settings look again.
+    var originalsFound = 0
+    /// A backup takes the library's place the next time ThemeGrade opens.
+    var restoreWaits = false
+    var backupIssue: String?
+    /// Reads the free space of a disk. A test can use its own.
+    @ObservationIgnored var freeSpace: (URL) -> Int64? = DiskSpace.free
     private var activeRelinkTarget: RelinkTarget?
     var error: String?
     // Persistence admits one analysis job and one export concurrently.
@@ -174,7 +187,12 @@ final class Studio {
         self.synchronousVerification = synchronousVerification ?? (root != nil)
         renderer = (try? acquireMetalRenderer()) ?? (try? ColorRenderer(backend: .cpu))
         worker = WorkerClient(root: base.appendingPathComponent("AnalysisStaging", isDirectory: true), appBundle: .main)
-        do { coordinator = try ProjectCoordinator(root: base, faultInjector: persistenceFault) }
+        do {
+            let restored = try Self.finishRestoring(base)
+            coordinator = try ProjectCoordinator(root: base, faultInjector: persistenceFault)
+            coordinator?.rebuildConversion = SourceLibrary.rebuildConversion
+            if let restored { status = restored }
+        }
         catch { coordinator = nil; self.error = error.localizedDescription }
         refreshLibrary()
         if let active = projects.first { selectProject(active.id) }
@@ -210,6 +228,7 @@ final class Studio {
             projects = try state.projects()
             themes = try state.themes(includeArchived: true)
             styles = try state.styles()
+            removedItems = try state.removedItems()
         }
     }
 
@@ -308,6 +327,8 @@ final class Studio {
     private func loadClip(_ item: ClipRecord, prepared: StillImage? = nil) throws {
         guard let coordinator else { return }
         let changed = item.id != clip?.id
+        // ⌘Z takes back the last thing done, which is now this version and not a removal before it.
+        if !changed, item.workingGradeID != clip?.workingGradeID { recentRemoval = nil }
         if changed {
             afterPhotoLoads = nil
             clearStillPreview()
@@ -488,14 +509,14 @@ final class Studio {
 
     // The original coordinator serializes source lookup and relink publication under its library maintenance lock.
     struct SourceLibrary: @unchecked Sendable {
-        private let coordinator: ProjectCoordinator
+        let coordinator: ProjectCoordinator
 
         init(_ coordinator: ProjectCoordinator) { self.coordinator = coordinator }
 
         func artifact(digest: String) throws -> Data { try coordinator.artifact(digest: digest) }
 
-        func prepare(_ input: StillAssetInput, rendition: Data? = nil) throws -> PreparedStillImport {
-            try coordinator.prepareStillImport(input, rendition: rendition)
+        func prepare(_ input: StillAssetInput) throws -> PreparedStillImport {
+            try coordinator.prepareStillImport(input)
         }
 
         func prepare(_ input: VideoAssetInput) throws -> PreparedVideoImport {
@@ -512,9 +533,9 @@ final class Studio {
 
         func readStill(_ asset: AssetRecord) throws -> StillImage {
             try Task.checkCancellation()
-            let data = try coordinator.sourceData(assetID: asset.id)
+            let file = try coordinator.stillSource(assetID: asset.id)
             try Task.checkCancellation()
-            let source = try StillMedia.open(data, declareSRGB: true)
+            let source = try convert(file) { try $0.image(named: asset.sha256) } ?? StillMedia.open(file.data, declareSRGB: true)
             guard source.sourceDigest == asset.sha256, source.width == asset.width, source.height == asset.height else {
                 throw ContractError.invalid("The source file has changed.")
             }
@@ -524,13 +545,24 @@ final class Studio {
         /// The same colours at screen size, read straight from the file.
         func readStillPreview(_ asset: AssetRecord) throws -> StillImage {
             try Task.checkCancellation()
-            let data = try coordinator.sourceData(assetID: asset.id)
+            let file = try coordinator.stillSource(assetID: asset.id)
             try Task.checkCancellation()
-            let preview = try StillMedia.openPreview(data, declareSRGB: true)
+            let preview = try convert(file) { try $0.preview(named: asset.sha256) } ?? StillMedia.openPreview(file.data, declareSRGB: true)
             guard preview.sourceDigest == asset.sha256, (preview.width < preview.height) == (asset.width < asset.height) else {
                 throw ContractError.invalid("The source file has changed.")
             }
             return preview
+        }
+
+        /// Nil for a photo that can be read as it is. The converted pixels are compared with the ones at import.
+        private func convert(_ file: StillSource, read: (ConvertedPhoto) throws -> StillImage) throws -> StillImage? {
+            guard let expected = file.convertedPixels else { return nil }
+            guard let photo = try StillMedia.convert(file.data, declareSRGB: true, fileExtension: file.fileExtension) else {
+                throw ContractError.invalid("The source file has changed.")
+            }
+            var image = try read(photo)
+            image.isConvertedDifferently = photo.pixelsSHA256 != expected
+            return image
         }
 
         /// A small picture of a photo for the media list, read from the library's checked source.
@@ -568,9 +600,7 @@ final class Studio {
             _ = try coordinator.relinkAsset(projectID: target.projectID, expectedRevision: target.revision,
                                             assetID: target.assetID, url: url)
             guard target.mediaKind == .still else { return .success(nil) }
-            return Result {
-                try StillMedia.openPreview(coordinator.sourceData(assetID: target.assetID), declareSRGB: true)
-            }
+            return Result { try readStillPreview(coordinator.asset(id: target.assetID)) }
         }
     }
 
