@@ -45,7 +45,7 @@ Most serious first.
 | [N29](#n29--copy-the-mood) | A bold look, such as gold or teal, carries over to photos of other places. | – |
 | [N30](#n30--ready-for-strangers) | Someone who has never met us can check, trust and install the app. | – |
 | [N31](#n31--a-better-match-for-different-scenes) | A match from another scene is stronger, and offers choices when the reference can be read in more than one way. | N30 |
-| [N32](#n32--ask-real-people) | People who didn't build the app judge its results, blind. | N31 |
+| [N32](#n32--ask-real-people) | Dropped. People who didn't build the app judge its results, blind. | N31 |
 | [N33](#n33--finishing) | Scopes, crop, sizes for posting, noise and film finish. | N22, N24 |
 
 ### N22 · Fix what is broken
@@ -301,24 +301,24 @@ The marks were set before the final check. It used 31 held-out photos that came 
 
 1. **Automatic checks.** GitHub builds the app and runs the tests on every push. Its [standard Mac runners are free for public repositories](https://docs.github.com/en/billing/managing-billing-for-github-actions/about-billing-for-github-actions). Tests that need photos from this Mac say "skipped", not "passed".
 2. **Honest wording.** "It never invents detail" becomes "It uses no generative AI". Any sharpening can leave a faint halo, so the promise was too strong. Every result says how many photos it was tested on, that the test edits were made by ThemeGrade's own controls, and how sure the number is.
-3. **A licence.** Today nobody may legally use or change the code. *Needs the owner's decision.*
-4. **A signed app.** Apple's approval removes the security warning. It needs the [Apple Developer Program, $99 a year](https://developer.apple.com/support/enrollment/). *Needs the owner's decision.* The download comes before the Terminal command on the page.
+3. **A licence.** Before this, nobody could legally use or change the code. The owner chose the [MIT licence](../LICENSE).
+4. **A signed app.** Apple's approval removes the security warning. It needs the [Apple Developer Program, $99 a year](https://developer.apple.com/support/enrollment/). **Dropped by the owner.** The download comes before the Terminal command on the page.
 5. **Less to read.** Of 2 MB of documents, 0.7 MB is one file that repeats the others. Remove it, and move finished records to an archive folder.
 
 | ID | Claim | Pass mark |
 |---|---|---|
 | N30-T01 | A clean Mac can build and test it. | Green on GitHub, with every skipped test listed with its reason. |
 | N30-T02 | Claims match the evidence. | Every number on the front page links to its test, its photo count and its range. |
-| N30-T03 | It installs without a warning. | A second Mac opens the downloaded app by double-click. Waits for the signed app. |
+| N30-T03 | It installs without a warning. | A second Mac opens the downloaded app by double-click. Dropped with the signed app. |
 | N30-T04 | The documents are lighter. | Under 1.3 MB, no broken links, nothing lost. |
 
-**Results, 17 December 2026.** Points 1, 2 and 5 are built. Points 3 and 4 wait for the owner.
+**Results, 17 December 2026.** Points 1, 2, 3 and 5 are built. Point 4 is dropped.
 
 | ID | Result |
 |---|---|
-| N30-T01 | **Passed on a clean copy on this Mac. GitHub hasn't run it yet.** `tools/themegrade check` runs everything in 21 minutes: 503 Swift tests passed, none failed and 18 were skipped. Each skipped test is listed with its reason. |
+| N30-T01 | Pass. [GitHub's first run](https://github.com/TiggieF/ColourGrade2/actions/runs/50132883680) was green on every step, in 35 minutes. On a clean copy on this Mac, `tools/themegrade check` runs everything in 21 minutes: 503 Swift tests passed, none failed and 18 were skipped. Each skipped test is listed with its reason. |
 | N30-T02 | Pass. Every number on the front page links to its test, with the number of photos and a 95% range. [How it works](how-it-works.md#test-results) does the same for the rest. |
-| N30-T03 | Waits for signing. |
+| N30-T03 | Dropped. macOS still shows its security warning, and the page explains how to open the app. |
 | N30-T04 | **Size missed:** 1.37 MB in all, from 2.04 MB. What's left outside the [archive](archive/README.md) is 0.97 MB. No broken links, and the check now covers every link. |
 
 **What it turned up.**
@@ -364,6 +364,8 @@ The review asked for 50% and 95%. Its own research file says one photo can't giv
 
 ### N32 · Ask real people
 
+**Dropped by the owner on 17 December 2026.** So no page may say that people prefer ThemeGrade's results. The plan is kept here in case that changes.
+
 Numbers can't say whether a match looks good. The app already has a [blind review tool](match-look-review.md), but nobody outside has used it.
 
 * **Who.** 10 people as a trial, and at least 3 who edit photos for money. Then 30. *Needs the owner to invite them.*
@@ -402,8 +404,8 @@ The owner brought five documents from ChatGPT: a review of release 0.2.0, and fo
 | Ordinary grades must export as a LUT. | **Yes.** 15 of 40 is a fault. | N22, next |
 | Deleting, storage, speed and backup aren't good enough. | **Yes.** All known, none fixed yet. | N22, N23 |
 | "Never invents detail" is too strong. | **Yes.** | N30 |
-| No licence, no automatic checks, not signed. | **Yes.** | N30 |
-| Nobody independent has judged the results. | **Yes.** | N32 |
+| No licence, no automatic checks, not signed. | **Yes.** | N30: the first two are done. Signing is dropped. |
+| Nobody independent has judged the results. | **Yes.** | Still true: N32 is dropped. |
 | Too much engineering and paperwork for the product. | **Partly.** Crash safety stays. A third of the paperwork is one repeated file. | N30 |
 | Don't try to beat Resolve or Lightroom. | **Yes.** | No tethering, catalogue, cloud, timeline or node graph |
 
@@ -421,10 +423,9 @@ The owner brought five documents from ChatGPT: a review of release 0.2.0, and fo
 | 2 | **N22**: LUT files and fast opening | The worst faults you can meet today |
 | 3 | **N23**: deleting, space and backup | A tool for real work must give space back |
 | 4 | **N31**: harder test, separate strengths, choices, better reader | The main promise |
-| 5 | **N32**: ten people | Shows whether step 4 worked, before more is built |
-| 6 | **N24**, **N25**, **N26**: overview, Even Out, background work | Finishing hundreds of photos is where a small app can win |
-| 7 | **N33**, then **N27** | New features last |
+| 5 | **N24**, **N25**, **N26**: overview, Even Out, background work | Finishing hundreds of photos is where a small app can win |
+| 6 | **N33**, then **N27** | New features last |
 
-**Needs the owner.** A licence. Whether to pay for Apple's signing. People for the blind test. Photos to learn from, or a yes to download CC0 ones. None of these stops steps 1 to 3.
+**Decided by the owner.** The MIT licence. No Apple signing. No testers. Free photos may be downloaded to learn from and to test with.
 
 **Also to know.** Schema 5 in N23 changes the library, so an older copy of the app can't open it afterwards. The backup made first can be.

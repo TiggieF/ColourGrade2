@@ -270,6 +270,6 @@ Need more? The [full user guide](docs/user-guide.md) covers every tool in detail
 
 <sub>The photographs are by [Ganapathy Kumar](https://commons.wikimedia.org/wiki/File:Shoreline_at_sunset_(Unsplash).jpg), [Breanna Galley](https://commons.wikimedia.org/wiki/File:Desert_Dunes_in_New_Mexico_(Unsplash).jpg), [s w](https://commons.wikimedia.org/wiki/File:Misty_mountains_along_the_lake_(Unsplash).jpg), [Thomas Griesbeck](https://commons.wikimedia.org/wiki/File:Heavy_fog_above_a_forest_(Unsplash).jpg), [Zoltan Kovacs](https://commons.wikimedia.org/wiki/File:City_from_docks_at_night_(Unsplash).jpg), [Nicolai Berntsen](https://commons.wikimedia.org/wiki/File:New_York_city_center_street_at_night-time_(Unsplash).jpg) and [Logan Troxell](https://commons.wikimedia.org/wiki/File:Moraine_Lake_by_surrounded_by_trees_and_mountains_(Unsplash).jpg), all CC0. We made the finished beach picture, the before-and-after pairs, the soft mountain photo and the flat clip from them, to show what the app does. Every result is real output from ThemeGrade. The landscape at the top was drawn by computer. The sample project uses NASA's public-domain images [*The Blue Marble*](https://science.nasa.gov/earth/earth-observatory/the-blue-marble-from-apollo-17-1133/) and [*Blue Marble 2002*](https://science.nasa.gov/resource/blue-marble-2002/).</sub>
 
-<sub>No licence has been chosen yet, so all rights are reserved by default.</sub>
+<sub>ThemeGrade is free to use, change and share under the [MIT licence](LICENSE). The photographs keep their own terms, given above.</sub>
 
 </div>

@@ -154,6 +154,7 @@ case "${1:-}" in
     xcrun strip -x "$helper/Contents/MacOS/AnalysisHost"
     install -m 644 apps/macos/AnalysisHost/Info.plist "$helper/Contents/Info.plist"
     install -m 644 tools/package-notices/SQLite.txt "$app/Contents/Resources/Notices/SQLite.txt"
+    install -m 644 LICENSE "$app/Contents/Resources/Notices/ThemeGrade.txt"
     "$python" "$provenance" stage-cpython "$root" "$package_staging/runtime"
     runtime="$package_staging/runtime/python"
     ditto --norsrc --noextattr "$runtime" "$analysis/Python"

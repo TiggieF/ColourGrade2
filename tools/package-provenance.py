@@ -381,7 +381,8 @@ def component(category, role, owner, upstream, version, paths, license_id, notic
             "version": version, "bundlePaths": paths, "licence": license_id, "licencePaths": notices,
             "architecture": "arm64" if category in {"application", "worker", "native", "python"} else "not-applicable",
             "patches": list(patches), "verification": "tools/themegrade verify-package",
-            "redistribution": {"status": "pending", "reason": pending}, "provenance": provenance}
+            "redistribution": {"status": "pending", "reason": pending} if pending else
+            {"status": "approved", "reason": f"{license_id} licence"}, "provenance": provenance}
 
 
 def embedded_manifest(app, root, runtime, configuration, identity=None):
@@ -436,21 +437,21 @@ def embedded_manifest(app, root, runtime, configuration, identity=None):
     seal_analysis_host(app, root, identity)
     files = inventory(app, MANIFEST_EXCLUSIONS)
 
-    project_notice = "Project owner release terms are pending."
+    project_licence = f"{resources}/Notices/ThemeGrade.txt"
     first_party = {"sourceCommit": build["commit"], "sourceTreeDirty": build["sourceTreeDirty"]}
     parts = {
         "themegrade": component("application", "Native application and renderer", "ThemeGrade",
                                 "repository:apps/macos/ThemeGrade", build["commit"],
                                 [MAIN_EXECUTABLE, "Contents/Info.plist", f"{resources}/BuildInfo.json",
-                                 capabilities_file], "pending", [], first_party, project_notice),
+                                 capabilities_file], "MIT", [project_licence], first_party, None),
         "analysis-host": component("worker", "Sandboxed XPC bridge for Python analysis", "ThemeGrade",
                                    "repository:apps/macos/AnalysisHost", build["commit"],
                                    [ANALYSIS_EXECUTABLE, f"{ANALYSIS_HOST}/Contents/Info.plist"],
-                                   "pending", [], first_party, project_notice),
+                                   "MIT", [project_licence], first_party, None),
         "themegrade-worker": component("worker", "Bundled analysis worker source", "ThemeGrade",
                                        "repository:services/analysis/themegrade_worker", build["workerVersion"],
-                                       [WORKER_PACKAGE_PATH], "pending", [],
-                                       first_party, project_notice),
+                                       [WORKER_PACKAGE_PATH], "MIT", [project_licence],
+                                       first_party, None),
         "sqlite": component("native", "SQLite statically linked into the native coordinator", "SQLite project",
                             "https://sqlite.org/", pins["sqlite"]["version"], [MAIN_EXECUTABLE],
                             "SQLite public domain dedication", [f"{resources}/Notices/SQLite.txt"],
@@ -460,11 +461,11 @@ def embedded_manifest(app, root, runtime, configuration, identity=None):
                             "Release verification of the pinned SQLite build is pending."),
         "tagged-srgb-sample": component("sample-media", "Synthetic sRGB onboarding image", "ThemeGrade",
                                        "repository:fixtures/generate_fixture_inputs.py", "tg-fixture-generator-1",
-                                       [sample], "pending", [],
+                                       [sample], "MIT", [project_licence],
                                        {**first_party, "acquisition": "Generated locally from literal RGB pixels",
                                         "generatorSHA256": sha256(root / "fixtures/generate_fixture_inputs.py"),
                                         "namedInput": "source_b", "sha256": files[sample]["sha256"]},
-                                       "Owner permission for redistributing the generated sample is pending."),
+                                       None),
         "nasa-sample": component("sample-media", "Sample photo and reference for first use", "NASA",
                                  "https://science.nasa.gov/earth/earth-observatory/the-blue-marble-from-apollo-17-1133/",
                                  "2026-12-13", [f"{resources}/Sample/sample-photo.jpg", f"{resources}/Sample/sample-reference.jpg"],
