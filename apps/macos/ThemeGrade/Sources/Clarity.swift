@@ -28,11 +28,14 @@ extension Studio {
     @discardableResult
     func makeClearer(hasFace: @escaping @Sendable (CGImage) throws -> Bool = Studio.showsFace) -> Task<Void, Never>? {
         if let reason = clarityUnavailableReason { error = reason; return nil }
-        guard let photo, let preview, let clip, recipe?.detail == nil else { return nil }
+        guard let preview, let asset, let coordinator, let clip, recipe?.detail == nil else { return nil }
+        let library = SourceLibrary(coordinator), held = fullPixels
         commitDraft()
         clarityNotice = nil
         let id = UUID()
         let work = Task.detached(priority: .userInitiated) { () throws -> (detail: DetailV1, face: Bool) in
+            let photo = try held ?? library.readStill(asset)
+            try Task.checkCancellation()
             let reading = try PhotoDetail.measure(photo.rgba, width: photo.width, height: photo.height)
             try Task.checkCancellation()
             // Without an answer about faces, the gentler setting is the safe one.
@@ -46,7 +49,7 @@ extension Studio {
             guard let self, self.clarityRun?.id == id else { return }
             self.clarityRun = nil
             // A slider may have moved meanwhile. The measurement is of the photo, so it still fits.
-            guard self.clip?.id == clip.id, self.photo?.sourceDigest == photo.sourceDigest else { return }
+            guard self.clip?.id == clip.id, self.preview?.sourceDigest == preview.sourceDigest else { return }
             switch result {
             case .success(let found):
                 if let reason = self.areaUnavailableReason { self.clarityNotice = reason; return }

@@ -136,14 +136,10 @@ enum NativeCapabilities {
         return localRecord(for: environment)
     }
 
-    static func openStillForImport(_ url: URL, declareSRGB: Bool, manifest: CapabilityManifest? = localRecord()) throws -> StillImage {
-        let accessed = url.startAccessingSecurityScopedResource()
-        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-        return try openStillForImport(Data(contentsOf: url, options: .mappedIfSafe), declareSRGB: declareSRGB, manifest: manifest)
-    }
-
-    static func openStillForImport(_ data: Data, declareSRGB: Bool, manifest: CapabilityManifest? = localRecord()) throws -> StillImage {
-        try StillMedia.open(data, declareSRGB: declareSRGB) { codec in
+    /// A photo at screen size with its full size, for a file type this Mac was checked to read.
+    static func readStillForImport(_ data: Data, declareSRGB: Bool, manifest: CapabilityManifest? = localRecord()) throws
+        -> (preview: StillImage, width: Int, height: Int) {
+        try StillMedia.readPreview(data, declareSRGB: declareSRGB) { codec in
             guard let manifest else {
                 throw ContractError.unsupported("Wait for the local media capability check before importing.")
             }
@@ -506,13 +502,13 @@ enum NativeCapabilities {
         let renderer = try ColorRenderer(backend: .cpu)
         let recipe = RecipeV1(sourceAssetID: UUIDv7.make(), clipInstanceID: UUIDv7.make(), inputProfileID: .sRGB)
         let cube = try renderer.exportCube(recipe: recipe)
-        try cube.validateWrittenCube(cube.cube)
+        _ = try CubeLUT.parse(cube.cube, inputProfile: .sRGB, outputProfile: .sRGB)
         return CapabilityProbe(id: "lut_cube_global", status: .validatedExperimental, encoder: "tg-color-1",
             decoder: "ThemeGrade 3D LUT", hardwarePath: "CPU reference", testedBitDepth: nil,
             preservesAlpha: nil, colorProfile: ColorProfile.sRGB.rawValue, evidence: [
                 "output_sha256": ContentDigest.sha256(cube.cube), "size": String(cube.size),
-                "maximum_channel_error": String(cube.maximumError), "p99_channel_error": String(cube.p99Error)
-            ], explanation: "The emitted cube reparsed and passed the direct-render approximation gate.")
+                "channel_error_9999": String(cube.error)
+            ], explanation: "The written table was read back and its distance from the grade was measured.")
     }
 
     private static func rendererProbe(_ reference: ColorRenderer, target: ColorRenderer) throws -> CapabilityProbe {

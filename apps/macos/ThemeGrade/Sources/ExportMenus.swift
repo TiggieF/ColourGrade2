@@ -4,7 +4,7 @@ import ThemeGradeMedia
 extension Studio {
     /// Export uses the saved grade, so previews, drafts and busy states block it.
     var canExportStill: Bool {
-        recipe != nil && photo != nil && nativeExport == nil && !isBusy && !bypass
+        recipe != nil && preview != nil && nativeExport == nil && !isBusy && !bypass
             && !isPreviewing && draft == nil && pendingStillRegionFit == nil
     }
 }
@@ -24,8 +24,8 @@ struct StillExportItems: View {
             Button("On White…") { studio.exportStill(.jpeg, background: [1, 1, 1]) }
         }.disabled(!supports(StillExportPreset.jpeg.rawValue))
         Divider()
-        Button("Look as 3D LUT (.cube)…") { studio.exportLUT() }
-            .disabled(!supports("lut_cube_global") || studio.recipe?.hasSpatialEdits == true)
+        Button("Colours as a LUT (.cube)…") { studio.exportLUT() }
+            .disabled(!supports("lut_cube_global"))
     }
 
     private func supports(_ preset: String) -> Bool { capabilities?.supports(preset: preset) == true }
@@ -40,8 +40,10 @@ struct VideoExportItems: View {
             .disabled(!supports(VideoEncodePreset.masterProRes422HQ.rawValue))
         Button("H.264 Review Copy…") { video.exportVideo(.reviewH264) }
             .disabled(!supports(VideoEncodePreset.reviewH264.rawValue))
+        Divider()
+        Button("Colours as a LUT (.cube)…") { video.exportLUT() }
+            .disabled(!supports("lut_cube_global"))
         if video.studio.finalCutTimeline != nil {
-            Divider()
             Button("Return Graded Timeline to Final Cut…") { video.exportFinalCutTimeline() }
                 .disabled(video.projectHasDraft)
         }

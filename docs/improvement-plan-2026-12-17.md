@@ -73,7 +73,7 @@ Most serious first.
 
 The single worst colour is still 5 to 15 levels off, so the old rule would refuse these files too. The rule has to change as well: judge by what can be seen, and say how close it is. On 16 real photos, even today's refused tables are within about 4 levels for 99.9% of pixels.
 
-**A risk.** Some apps may cut off table values below 0 or above 1. The better table must be opened in DaVinci Resolve or Final Cut Pro before it becomes the normal one, with today's kind of table as the safe choice. ThemeGrade's own LUT reader refuses such values today and has to accept them.
+**A risk, checked.** Some apps may cut off table values below 0 or above 1. Cutting them off in this table gives about what today's kind of table gives, so the worst case is today's result. ThemeGrade's own LUT reader used to refuse such values and now reads them.
 
 | ID | Claim | Pass mark |
 |---|---|---|
@@ -83,6 +83,21 @@ The single worst colour is still 5 to 15 levels off, so the old rule would refus
 | N22-T04 | LUTs come from all four places. | Each is read back by the app and gives the grade it came from, within the stated closeness. |
 | N22-T05 | Photos open quickly. | 12 megapixels in under 0.15 s, the next photo in under 0.05 s. Exports don't change by a single bit. |
 | N22-T06 | Less memory is held. | With one 12-megapixel photo open at Fit after importing 40: at most 300 MB (496 MB now). |
+
+**Results, 17 December 2026.** Built. Measured on an M2 Pro with macOS 27.
+
+| ID | Result |
+|---|---|
+| N22-T01 | Pass. 20 of 20 rounds: all 50 photos arrived while others were opened, undone and redone. Opening another project still stops an import, and the app now names every photo that wasn't added. |
+| N22-T02 | Pass. All 100 test grades are saved. It was 38. |
+| N22-T03 | Pass on 31 held-out photos. "Looks the same" was given to 69 grades, and the worst photo was 1.82 levels off. "Very close" was given to 27, the worst 3.87. "Strong colours differ a little" was given to 4, the worst 5.21. |
+| N22-T04 | Pass. A photo, a video, a style and a before-and-after picture each give a file that reads back as its own colours. |
+| N22-T05 | Pass. A 12-megapixel JPEG opens in 0.09 s, and the next photo in 0.03 s. Exports still read every pixel the old way. |
+| N22-T06 | Pass. 137 MB with 40 photos imported and one open. Importing them took 2.9 s. |
+
+**What the first wording got wrong.** It looked at evenly spread colours and called every file "the same", while real photos were up to 6 levels off. The errors were in the darkest greys, which even colours hardly reach and photos are full of. The rule now checks those as well. It was chosen on 57 other photos, then run once on the held-out ones. Repeat it with `tools/evaluation/lut_files.py --held-out`.
+
+**Not checked:** the file inside DaVinci Resolve or Final Cut Pro.
 
 ### N23 · Everything deletable
 
@@ -401,8 +416,8 @@ The owner brought five documents from ChatGPT: a review of release 0.2.0, and fo
 | 57 training photos are too few. Get 10,000. | **Half.** More photos don't help today's method. See the table in N31. | N31, steps 4 and 5 |
 | The tests use edits made by the app's own controls. | **Yes.** They measure its best case. | N31, step 1 |
 | Remove 50% of the error, and win 95% of pairs. | **No.** One photo doesn't hold that information. | 30% and 88% |
-| Ordinary grades must export as a LUT. | **Yes.** 15 of 40 is a fault. | N22, next |
-| Deleting, storage, speed and backup aren't good enough. | **Yes.** All known, none fixed yet. | N22, N23 |
+| Ordinary grades must export as a LUT. | **Yes.** 15 of 40 was a fault. All 40 now do. | N22, built |
+| Deleting, storage, speed and backup aren't good enough. | **Yes.** All known. Speed is fixed; the rest is next. | N22, N23 |
 | "Never invents detail" is too strong. | **Yes.** | N30 |
 | No licence, no automatic checks, not signed. | **Yes.** | N30: the first two are done. Signing is dropped. |
 | Nobody independent has judged the results. | **Yes.** | Still true: N32 is dropped. |

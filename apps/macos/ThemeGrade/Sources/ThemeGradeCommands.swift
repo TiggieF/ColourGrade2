@@ -98,7 +98,7 @@ struct ThemeGradeCommands: Commands {
             }.keyboardShortcut("3", modifiers: [.command, .option]).disabled(studio.asset == nil)
             Divider()
             Button("Zoom In") { ui.zoom(in: true, studio: studio) }
-                .keyboardShortcut("+").disabled(!isStill || studio.photo == nil)
+                .keyboardShortcut("+").disabled(!isStill || studio.preview == nil)
             Button("Zoom Out") { ui.zoom(in: false, studio: studio) }
                 .keyboardShortcut("-").disabled(!isStill || !studio.fullResolution)
             Button("Fit to Window") {

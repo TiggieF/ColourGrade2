@@ -48,37 +48,21 @@ public struct StillImage: Sendable {
     func resizedPreview(width outputWidth: Int, height outputHeight: Int, profile: ColorProfile,
                         checkCancellation: () throws -> Void) rethrows -> StillImage {
         guard width != outputWidth || height != outputHeight else { return self }
-        let stepX = Double(width) / Double(outputWidth)
-        let stepY = Double(height) / Double(outputHeight)
-        func decode(_ value: Double) -> Double { profile == .sRGB ? StillMedia.linear(value) : pow(max(0, min(value, 1)), 2.4) }
-        func encode(_ value: Double) -> Double { profile == .sRGB ? StillMedia.sRGB(value) : pow(value, 1 / 2.4) }
-        var pixels = [Float](repeating: 0, count: outputWidth * outputHeight * 4)
-        for y in 0..<outputHeight {
-            try checkCancellation()
-            let top = Double(y) * stepY
-            let bottom = Double(y + 1) * stepY
-            for x in 0..<outputWidth {
-                let left = Double(x) * stepX
-                let right = Double(x + 1) * stepX
-                var red = 0.0, green = 0.0, blue = 0.0, alpha = 0.0
-                for sy in Int(top)..<min(height, Int(ceil(bottom))) {
-                    for sx in Int(left)..<min(width, Int(ceil(right))) {
-                        let weight = (min(bottom, Double(sy + 1)) - max(top, Double(sy)))
-                            * (min(right, Double(sx + 1)) - max(left, Double(sx)))
-                        let i = (sy * width + sx) * 4
-                        let covered = Double(rgba[i + 3]) * weight
-                        red += decode(Double(rgba[i])) * covered
-                        green += decode(Double(rgba[i + 1])) * covered
-                        blue += decode(Double(rgba[i + 2])) * covered
-                        alpha += covered
+        try checkCancellation()
+        let width = width
+        let resize = AreaResize(width: width, height: height, outWidth: outputWidth, outHeight: outputHeight)
+        let pixels = rgba.withUnsafeBufferPointer { buffer -> [Float] in
+            nonisolated(unsafe) let source = buffer.baseAddress!
+            let isSRGB = profile == .sRGB
+            return resize.run(encode: { isSRGB ? StillMedia.sRGB($0) : pow($0, 1 / 2.4) }) { y, line in
+                let from = source + y * width * 4
+                for x in 0..<width {
+                    let alpha = Double(from[4 * x + 3])
+                    func light(_ c: Int) -> Double {
+                        let value = Double(from[4 * x + c])
+                        return alpha * (isSRGB ? StillMedia.linear(value) : pow(max(0, min(value, 1)), 2.4))
                     }
-                }
-                let index = (y * outputWidth + x) * 4
-                pixels[index + 3] = Float(alpha / (stepX * stepY))
-                if alpha > 1e-8 {
-                    pixels[index] = Float(encode(red / alpha))
-                    pixels[index + 1] = Float(encode(green / alpha))
-                    pixels[index + 2] = Float(encode(blue / alpha))
+                    line[x] = SIMD4(light(0), light(1), light(2), alpha)
                 }
             }
         }
@@ -120,6 +104,19 @@ public enum StillMedia {
 
     public static func open(_ bytes: Data, declareSRGB: Bool = false,
                             checkingCodec: ((String) throws -> Void)? = nil) throws -> StillImage {
+        let found = try checked(bytes, declareSRGB: declareSRGB, checkingCodec: checkingCodec)
+        let width = found.image.width, height = found.image.height, orientation = found.orientation
+        let original = try decodedRGBA(found.image)
+        return StillImage(
+            width: orientation >= 5 ? height : width, height: orientation >= 5 ? width : height,
+            orientation: orientation, sourceDigest: ContentDigest.sha256(bytes), profileWasDeclared: !found.isTagged,
+            rgba: orient(original, width: width, height: height, orientation: orientation)
+        )
+    }
+
+    /// Checks that a file is an sRGB still that ThemeGrade reads as it is, before any pixel is decoded.
+    static func checked(_ bytes: Data, declareSRGB: Bool, checkingCodec: ((String) throws -> Void)? = nil) throws
+        -> (image: CGImage, orientation: Int, isTagged: Bool) {
         guard let source = CGImageSourceCreateWithData(bytes as CFData, nil), CGImageSourceGetCount(source) == 1,
               let identifier = CGImageSourceGetType(source) as String?,
               [UTType.png.identifier, UTType.jpeg.identifier, UTType.tiff.identifier].contains(identifier),
@@ -166,13 +163,8 @@ public enum StillMedia {
         }
         let orientation = props[kCGImagePropertyOrientation as String] as? Int ?? 1
         guard (1...8).contains(orientation) else { throw StillMediaError.decodeFailed }
-        let original = try decodedRGBA(image)
-        let oriented = orient(original, width: width, height: height, orientation: orientation)
-        return StillImage(
-            width: orientation >= 5 ? height : width, height: orientation >= 5 ? width : height,
-            orientation: orientation, sourceDigest: ContentDigest.sha256(bytes),
-            profileWasDeclared: !isTagged, rgba: oriented
-        )
+        guard image.width == width, image.height == height else { throw StillMediaError.decodeFailed }
+        return (image, orientation, isTagged)
     }
 
     /// Still file types ThemeGrade can import, camera RAW included. PNG, JPEG and LZW or uncompressed TIFF that are
@@ -395,6 +387,8 @@ public enum StillMedia {
                 context.draw(image, in: bounds)
             }
         }
+        // Whole numbers without transparency are already what the loop below would leave.
+        if !toneMap, [.none, .noneSkipLast, .noneSkipFirst].contains(image.alphaInfo), !image.bitmapInfo.contains(.floatComponents) { return pixels }
         for index in stride(from: 0, to: pixels.count, by: 4) {
             let alpha = pixels[index + 3]
             guard (0...1).contains(alpha) else { throw StillMediaError.decodeFailed }
@@ -407,29 +401,28 @@ public enum StillMedia {
         return pixels
     }
 
-    private static func orient(_ input: [Float], width: Int, height: Int, orientation: Int) -> [Float] {
+    static func orient(_ input: [Float], width: Int, height: Int, orientation: Int) -> [Float] {
         guard orientation != 1 else { return input }
         let outputWidth = orientation >= 5 ? height : width
         let outputHeight = orientation >= 5 ? width : height
-        var output = input
-        for y in 0..<outputHeight {
-            for x in 0..<outputWidth {
-                let point: (Int, Int)
-                switch orientation {
-                case 2: point = (width - 1 - x, y)
-                case 3: point = (width - 1 - x, height - 1 - y)
-                case 4: point = (x, height - 1 - y)
-                case 5: point = (y, x)
-                case 6: point = (y, height - 1 - x)
-                case 7: point = (width - 1 - y, height - 1 - x)
-                default: point = (width - 1 - y, x)
+        return [Float](unsafeUninitializedCapacity: input.count) { output, count in
+            for y in 0..<outputHeight {
+                for x in 0..<outputWidth {
+                    let point = switch orientation {
+                    case 2: (width - 1 - x, y)
+                    case 3: (width - 1 - x, height - 1 - y)
+                    case 4: (x, height - 1 - y)
+                    case 5: (y, x)
+                    case 6: (y, height - 1 - x)
+                    case 7: (width - 1 - y, height - 1 - x)
+                    default: (width - 1 - y, x)
+                    }
+                    let start = (point.1 * width + point.0) * 4, dest = (y * outputWidth + x) * 4
+                    for c in 0..<4 { output[dest + c] = input[start + c] }
                 }
-                let start = (point.1 * width + point.0) * 4
-                let dest = (y * outputWidth + x) * 4
-                output.replaceSubrange(dest..<(dest + 4), with: input[start..<(start + 4)])
             }
+            count = input.count
         }
-        return output
     }
 
     public static func displayImage(_ rgba: [Float], width: Int, height: Int) throws -> CGImage {
@@ -516,28 +509,6 @@ public enum StillMedia {
         try handle.synchronize()
         guard Darwin.link(temporary.path, final.path) == 0 else {
             throw StillMediaError.exportFailed("Export could not publish a new file at this destination. Choose an unused name.")
-        }
-    }
-
-    public static func publishBundle(_ files: [String: Data], to destination: URL) throws {
-        let parent = destination.deletingLastPathComponent().resolvingSymlinksInPath()
-        let final = parent.appendingPathComponent(destination.lastPathComponent)
-        let temporary = parent.appendingPathComponent(".themegrade-" + UUID().uuidString)
-        let manager = FileManager.default
-        try manager.createDirectory(at: temporary, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        defer { try? manager.removeItem(at: temporary) }
-        for (name, data) in files {
-            guard !name.isEmpty, ![".", ".."].contains(name), !name.contains("/") else {
-                throw StillMediaError.exportFailed("Invalid bundle member name.")
-            }
-            let file = temporary.appendingPathComponent(name)
-            try publish(data, to: file)
-            guard try Data(contentsOf: file) == data else {
-                throw StillMediaError.exportFailed("The written bundle member could not be verified.")
-            }
-        }
-        guard Darwin.renamex_np(temporary.path, final.path, UInt32(RENAME_EXCL)) == 0 else {
-            throw StillMediaError.exportFailed("Choose a new folder name for the LUT and manifest.")
         }
     }
 

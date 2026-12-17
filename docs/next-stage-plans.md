@@ -47,7 +47,7 @@ Colour profiles, Log, RAW and HDR stay on the existing [lighting and camera road
 
 States follow the project convention: not started → implementing → validating → complete.
 
-**Next.** Stages N22 to N28 are in the [improvement plan of 17 December 2026](improvement-plan-2026-12-17.md). N28, original colours first, is built and in validation, together with two of the N22 fixes. The others haven't started.
+**Next.** Stages N22 to N28 are in the [improvement plan of 17 December 2026](improvement-plan-2026-12-17.md). N22 and N28 to N30 are built, and N23 is next. The plan has the results.
 
 **Current state, 14 December 2026.**
 

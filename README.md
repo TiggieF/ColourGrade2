@@ -166,7 +166,7 @@ A reference of the *same* scene copies the whole look. A reference of something 
 3. Pick **PNG, 16-bit** for the best quality, or **JPEG** to share.
 4. Name the files. `{name}` is the photo's own name. Nothing is ever replaced.
 
-The **Export** menu can also save the look as a `.cube` file for other apps. For video it offers a **ProRes 422 HQ Master** and an **H.264 Review Copy**.
+The **Export** menu can also save the colours as a LUT (a `.cube` file) for other apps, and tells you how close the file is. For video it offers a **ProRes 422 HQ Master** and an **H.264 Review Copy**.
 
 ### 6 · Grade one area
 

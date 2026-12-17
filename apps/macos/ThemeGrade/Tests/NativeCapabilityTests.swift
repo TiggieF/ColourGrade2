@@ -15,21 +15,17 @@ struct NativeCapabilityTests {
     }
 
     @Test func stillImportChecksTheDetectedPNGDepth() throws {
-        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: temporary) }
-        let source = temporary.appendingPathComponent("still.png")
-        try StillMedia.encode([0.25, 0.5, 0.75, 1], width: 1, height: 1, preset: .png).write(to: source)
+        let source = try StillMedia.encode([0.25, 0.5, 0.75, 1], width: 1, height: 1, preset: .png)
 
         let png8Only = capabilityManifest(probes: [
             passed("png8_still_import"), .disabled("still_png16_srgb", "PNG16 failed its local check.")
         ])
         #expect(throws: ContractError.unsupported("PNG16 failed its local check.")) {
-            try NativeCapabilities.openStillForImport(source, declareSRGB: false, manifest: png8Only)
+            try NativeCapabilities.readStillForImport(source, declareSRGB: false, manifest: png8Only)
         }
         let png16 = capabilityManifest(probes: [passed("still_png16_srgb")])
-        let imported = try NativeCapabilities.openStillForImport(source, declareSRGB: false, manifest: png16)
-        #expect(imported.width == 1 && imported.height == 1 && !imported.profileWasDeclared)
+        let imported = try NativeCapabilities.readStillForImport(source, declareSRGB: false, manifest: png16)
+        #expect(imported.width == 1 && imported.height == 1 && !imported.preview.profileWasDeclared)
     }
 
     @Test func videoImportChecksTheDetectedCodec() async throws {

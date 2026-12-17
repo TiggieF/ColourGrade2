@@ -98,6 +98,56 @@ struct ImportReliabilityTests {
                 Comment(rawValue: "\(studio.status) · \(home) · \(studio.clips.count)"))
     }
 
+    /// 50 photos arrive while someone opens others, undoes and redoes. Opening another project stops them, and the
+    /// message names every photo that isn't there. `THEMEGRADE_TEST_IMPORT_ROUNDS` repeats it.
+    @Test func fiftyPhotosArriveDuringOtherWorkOrAreNamed() async throws {
+        _ = try await NativeCapabilities.current()
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = try (0..<50).map { try photo("Photo \($0)", red: 0.018 * Float($0 + 1), in: root) }
+        for round in 0..<(Int(ProcessInfo.processInfo.environment["THEMEGRADE_TEST_IMPORT_ROUNDS"] ?? "") ?? 1) {
+            for leaves in [false, true] {
+                let studio = Studio(root: root.appending(path: "Library \(round) \(leaves)"),
+                                    acquireMetalRenderer: { try ColorRenderer(backend: .cpu) })
+                let stop = 5 + round * 2
+                studio.importStills(files)
+                var seen = 0
+                while studio.isImporting {
+                    try await Task.sleep(for: .milliseconds(2))
+                    guard studio.clips.count > seen else { continue }
+                    seen = studio.clips.count
+                    if leaves, seen >= stop { break }
+                    switch seen % 4 {
+                    case 1:
+                        studio.edit { $0.exposureEV = Double(seen) / 100 }
+                        studio.commitDraft()
+                    case 2: studio.selectClip(studio.clips[seen / 2].id)
+                    case 3: studio.history(redo: false)
+                    default: studio.history(redo: true)
+                    }
+                    // A photo may have nothing to undo, and says so.
+                    studio.error = nil
+                }
+                guard leaves else {
+                    #expect(studio.clips.count == 50 && studio.status == "Imported 50 of 50 photos" && studio.error == nil,
+                            Comment(rawValue: "round \(round): \(studio.clips.count), \(studio.status), \(studio.error ?? "")"))
+                    #expect(Set(studio.mediaLibrary.values.map(\.name)) == Set(files.map(\.lastPathComponent)))
+                    continue
+                }
+                let home = try #require(studio.project)
+                studio.createProject("Elsewhere")
+                try await waitUntil("the message") { studio.status.hasPrefix("Import stopped.") }
+                let said = try #require(studio.error)
+                studio.selectProject(home.id)
+                let arrived = Set(studio.mediaLibrary.values.map(\.name))
+                for name in files.map(\.lastPathComponent) {
+                    #expect(arrived.contains(name) != (said.contains(name + ",") || said.contains(name + ".")), Comment(rawValue: "\(name) · \(said)"))
+                }
+                #expect(arrived.count < 50 && studio.clips.count == arrived.count)
+            }
+        }
+    }
+
     @Test func photosWithoutAProfileAreAskedAboutTogether() async throws {
         _ = try await NativeCapabilities.current()
         let root = try makeRoot()

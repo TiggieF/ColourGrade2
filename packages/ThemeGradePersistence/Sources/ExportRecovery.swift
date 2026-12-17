@@ -78,12 +78,11 @@ public final class VerifiedExportFile: Sendable {
 }
 
 private enum NativeFileExportKind {
-    case video, still, lut
+    case video, still
 
     init?(preset: String) {
         switch preset {
         case "master_prores422hq_709", "review_h264_709": self = .video
-        case "lut_cube_global": self = .lut
         default:
             guard StillExportPreset(rawValue: preset) != nil else { return nil }
             self = .still
@@ -96,8 +95,6 @@ private enum NativeFileExportKind {
             suffix == (preset == "master_prores422hq_709" ? "mov" : "mp4")
         case .still:
             suffix == StillExportPreset(rawValue: preset)?.fileExtension || (preset == StillExportPreset.jpeg.rawValue && suffix == "jpeg")
-        case .lut:
-            true
         }
     }
 
@@ -106,7 +103,6 @@ private enum NativeFileExportKind {
         switch self {
         case .video: prefix = ".themegrade-video-stage-"
         case .still: prefix = ".themegrade-still-stage-"
-        case .lut: prefix = ".themegrade-lut-stage-"
         }
         return prefix + ticket.attemptID.uuidString.lowercased()
     }
@@ -149,12 +145,6 @@ extension ProjectCoordinator {
                                  destination: URL, destinationToken: UUID) throws -> JobTicket {
         try beginNativeFileExport(projectID: projectID, expectedRevision: expectedRevision, snapshot: snapshot,
                                   destination: destination, destinationToken: destinationToken, kind: .still)
-    }
-
-    public func beginLUTExport(projectID: UUID, expectedRevision: Int64, snapshot: Data,
-                               destination: URL, destinationToken: UUID) throws -> JobTicket {
-        try beginNativeFileExport(projectID: projectID, expectedRevision: expectedRevision, snapshot: snapshot,
-                                  destination: destination, destinationToken: destinationToken, kind: .lut)
     }
 
     private func beginNativeFileExport(projectID: UUID, expectedRevision: Int64, snapshot: Data, destination: URL,
@@ -238,10 +228,6 @@ extension ProjectCoordinator {
         try reserveExportStage(ticket, kind: .still).output
     }
 
-    public func reserveLUTStage(_ ticket: JobTicket) throws -> URL {
-        try reserveExportStage(ticket, kind: .lut).output
-    }
-
     private func reserveExportStage(_ ticket: JobTicket, kind: NativeFileExportKind) throws
         -> (parent: URL, output: URL, filename: String) {
         try locked {
@@ -261,7 +247,7 @@ extension ProjectCoordinator {
                         INSERT INTO native_export_stages(attempt_id,stage_device,stage_inode) VALUES(?,?,?)
                         """, [.uuid(ticket.attemptID), .int(identity.device), .text(identity.inode)])
                     let stage = parent.appendingPathComponent(localName, isDirectory: true)
-                    let output = kind == .lut ? stage : stage.appendingPathComponent(name)
+                    let output = stage.appendingPathComponent(name)
                     return (parent, output, name)
                 } catch {
                     _ = unlinkat(parentFD, localName, AT_REMOVEDIR)
@@ -306,52 +292,6 @@ extension ProjectCoordinator {
             }
         }
         return try VerifiedExportFile(owning: fd, expectedSHA256: expectedSHA256)
-    }
-
-    public func completeLUTExport(_ ticket: JobTicket, cube: Data, manifest: Data) throws {
-        try locked {
-            try requireJobAuthority(ticket)
-            guard try jobState(ticket) == .running, !Task.isCancelled else { throw CancellationError() }
-            guard let cubeDigest = try Self.lutCubeDigest(manifest), !cube.isEmpty,
-                  ContentDigest.sha256(cube) == cubeDigest else {
-                throw PersistenceError.invalid("The LUT manifest does not bind the encoded cube")
-            }
-            let manifestDigest = ContentDigest.sha256(manifest)
-            try withReservedExportParent(ticket, kind: .lut) { _, parentFD, name in
-                try Self.requireUnusedExportName(name, parentFD: parentFD, kind: .lut)
-                let stageName = NativeFileExportKind.lut.stageName(ticket)
-                let row = try exportStage(ticket)
-                let stageFD = try verifiedExportStage(ticket, kind: .lut, parentFD: parentFD, row: row)
-                defer { close(stageFD) }
-                let identity = try Self.fileIdentity(stageFD)
-                try Self.writeLUTMember(cube, name: "grade.cube", directoryFD: stageFD)
-                try Self.writeLUTMember(manifest, name: "manifest.json", directoryFD: stageFD)
-                guard fsync(stageFD) == 0 else { throw Self.exportFileError("Could not flush the staged LUT folder") }
-                try db.execute("""
-                    UPDATE native_export_stages SET output_device=?,output_inode=?,output_sha256=?,receipt=?
-                    WHERE attempt_id=?
-                    """, [.int(identity.device), .text(identity.inode), .text(manifestDigest), .blob(manifest),
-                          .uuid(ticket.attemptID)])
-
-                try faultInjector?(.beforeLUTPublication)
-                guard try jobState(ticket) == .running, !Task.isCancelled else { throw CancellationError() }
-                guard try matchesLUTBundle(stageFD, manifestDigest: manifestDigest, cubeDigest: cubeDigest),
-                      Self.hasDirectoryIdentity(parentFD: parentFD, name: stageName,
-                                                device: identity.device, inode: identity.inode) else {
-                    throw PersistenceError.conflict("The staged LUT folder changed before publication")
-                }
-                guard renameatx_np(parentFD, stageName, parentFD, name, UInt32(RENAME_EXCL)) == 0 else {
-                    if errno == EEXIST {
-                        throw PersistenceError.conflict("Choose an unused folder name for the LUT and manifest.")
-                    }
-                    throw Self.exportFileError("The reserved LUT folder could not be published")
-                }
-                guard fsync(parentFD) == 0 else { throw Self.exportFileError("Could not flush the published LUT folder") }
-                try faultInjector?(.afterLUTPublication)
-                try recordVerifiedPublication(ticket, receipt: manifest)
-            }
-            try? discardExportStage(ticket, kind: .lut)
-        }
     }
 
     private func completeNativeFileExport(_ ticket: JobTicket, kind: NativeFileExportKind,
@@ -422,15 +362,6 @@ extension ProjectCoordinator {
         }
     }
 
-    public func failLUTExport(_ ticket: JobTicket, reason: String) throws -> JobState {
-        try locked {
-            let state = try reconcilePublishedExport(ticket, kind: .lut)
-                ? .succeeded : finishJob(ticket, error: reason)
-            try? discardExportStage(ticket, kind: .lut)
-            return state
-        }
-    }
-
     public func discardVideoStage(_ ticket: JobTicket) throws {
         try discardExportStage(ticket, kind: .video)
     }
@@ -454,7 +385,6 @@ extension ProjectCoordinator {
                     switch kind {
                     case .video: entries = try FileManager.default.contentsOfDirectory(atPath: workspace.path)
                     case .still: entries = [name]
-                    case .lut: entries = ["grade.cube", "manifest.json"]
                     }
                     for entry in entries {
                         guard kind != .video || entry == name ||
@@ -466,10 +396,6 @@ extension ProjectCoordinator {
                            item.st_mode & S_IFMT == S_IFREG {
                             _ = unlinkat(stageFD, entry, 0)
                         }
-                    }
-                    if kind == .lut, let device = row["stage_device"].integer, let inode = row["stage_inode"].string,
-                       !Self.hasDirectoryIdentity(parentFD: parentFD, name: stageName, device: device, inode: inode) {
-                        throw PersistenceError.conflict("The LUT staging folder changed before cleanup")
                     }
                     guard unlinkat(parentFD, stageName, AT_REMOVEDIR) == 0 else {
                         throw Self.exportFileError("The export staging workspace could not be cleaned")
@@ -493,14 +419,6 @@ extension ProjectCoordinator {
               let outputDevice = row["output_device"].integer, let outputInode = row["output_inode"].string,
               let expected = row["output_sha256"].string, let receipt = row["receipt"].data else { return false }
         return try withReservedExportParent(ticket, kind: kind) { _, parentFD, name in
-            if kind == .lut {
-                guard try reconcilePublishedLUT(ticket, parentFD: parentFD, name: name, device: outputDevice,
-                                                inode: outputInode, manifestDigest: expected, receipt: receipt) else {
-                    return false
-                }
-                try recordVerifiedPublication(ticket, receipt: receipt)
-                return true
-            }
             let fd = openat(parentFD, name, O_NOFOLLOW | O_CLOEXEC | O_RDONLY | O_NONBLOCK)
             guard fd >= 0 else {
                 if errno == ENOENT || errno == ELOOP { return false }
@@ -546,101 +464,6 @@ extension ProjectCoordinator {
         }
     }
 
-    private func reconcilePublishedLUT(_ ticket: JobTicket, parentFD: Int32, name: String, device: Int64,
-                                       inode: String, manifestDigest: String, receipt: Data) throws -> Bool {
-        var entry = stat()
-        let stageName = NativeFileExportKind.lut.stageName(ticket)
-        if fstatat(parentFD, stageName, &entry, AT_SYMLINK_NOFOLLOW) == 0 { return false }
-        guard errno == ENOENT else { throw Self.exportFileError("The staged LUT folder could not be inspected") }
-        if fstatat(parentFD, name, &entry, AT_SYMLINK_NOFOLLOW) != 0 {
-            if errno == ENOENT { return false }
-            throw Self.exportFileError("The published LUT folder could not be inspected")
-        }
-        guard entry.st_mode & S_IFMT == S_IFDIR, Int64(entry.st_dev) == device, String(entry.st_ino) == inode,
-              ContentDigest.sha256(receipt) == manifestDigest, let cubeDigest = try Self.lutCubeDigest(receipt) else {
-            return false
-        }
-        let outputFD = try Self.openExportStage(parentFD, name: name)
-        defer { close(outputFD) }
-        let actual = try Self.fileIdentity(outputFD)
-        guard actual.device == device, actual.inode == inode,
-              try matchesLUTBundle(outputFD, manifestDigest: manifestDigest, cubeDigest: cubeDigest),
-              Self.hasDirectoryIdentity(parentFD: parentFD, name: name, device: device, inode: inode) else {
-            return false
-        }
-        guard fsync(parentFD) == 0 else { throw Self.exportFileError("Could not flush the recovered LUT folder") }
-        return true
-    }
-
-    private func matchesLUTBundle(_ directoryFD: Int32, manifestDigest: String, cubeDigest: String) throws -> Bool {
-        let members = ["grade.cube": cubeDigest, "manifest.json": manifestDigest]
-        guard try Self.lutDirectoryEntries(directoryFD) == Set(members.keys) else { return false }
-        for (name, digest) in members {
-            let fd = openat(directoryFD, name, O_NOFOLLOW | O_CLOEXEC | O_RDONLY | O_NONBLOCK)
-            guard fd >= 0 else {
-                if errno == ENOENT || errno == ELOOP { return false }
-                throw Self.exportFileError("A LUT member could not be inspected")
-            }
-            defer { close(fd) }
-            var before = stat()
-            var current = stat()
-            guard fstat(fd, &before) == 0, before.st_mode & S_IFMT == S_IFREG, before.st_nlink == 1,
-                  try Self.fingerprintOpenFile(fd).digest == digest,
-                  fstatat(directoryFD, name, &current, AT_SYMLINK_NOFOLLOW) == 0,
-                  current.st_dev == before.st_dev, current.st_ino == before.st_ino, current.st_nlink == 1 else {
-                return false
-            }
-        }
-        return true
-    }
-
-    private static func lutDirectoryEntries(_ directoryFD: Int32) throws -> Set<String> {
-        let fd = openat(directoryFD, ".", O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_RDONLY)
-        guard fd >= 0 else { throw exportFileError("The LUT folder could not be read") }
-        guard let entries = fdopendir(fd) else {
-            let error = exportFileError("The LUT folder could not be listed")
-            close(fd)
-            throw error
-        }
-        defer { closedir(entries) }
-        var names = Set<String>()
-        while true {
-            errno = 0
-            guard let entry = readdir(entries) else {
-                if errno != 0 { throw exportFileError("The LUT folder could not be listed") }
-                return names
-            }
-            let name = withUnsafeBytes(of: &entry.pointee.d_name) {
-                String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
-            }
-            if name != "." && name != ".." { names.insert(name) }
-        }
-    }
-
-    private static func lutCubeDigest(_ manifest: Data) throws -> String? {
-        guard !manifest.isEmpty, manifest.count <= 1024 * 1024 else { return nil }
-        let wire = try CanonicalJSON.decode([String: JSONValue].self, from: manifest)
-        guard wire["schema_version"]?.stringValue == "1.0.0",
-              let digest = wire["cube_sha256"]?.stringValue, ContentStore.isDigest(digest) else { return nil }
-        return digest
-    }
-
-    private static func writeLUTMember(_ data: Data, name: String, directoryFD: Int32) throws {
-        let fd = openat(directoryFD, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { throw exportFileError("Could not create a staged LUT member") }
-        defer { close(fd) }
-        try data.withUnsafeBytes { bytes in
-            var offset = 0
-            while offset < bytes.count {
-                try Task.checkCancellation()
-                let written = Darwin.write(fd, bytes.baseAddress?.advanced(by: offset), bytes.count - offset)
-                if written < 0 && errno == EINTR { continue }
-                guard written > 0 else { throw exportFileError("Could not write a staged LUT member") }
-                offset += written
-            }
-        }
-        guard fsync(fd) == 0 else { throw exportFileError("Could not flush a staged LUT member") }
-    }
 
     private static func hasDirectoryIdentity(parentFD: Int32, name: String, device: Int64, inode: String) -> Bool {
         var entry = stat()
@@ -763,7 +586,6 @@ extension ProjectCoordinator {
         var file = stat()
         if fstatat(parentFD, name, &file, AT_SYMLINK_NOFOLLOW) == 0 {
             if kind == .still { throw StillMediaError.exportFailed("Choose an unused export filename.") }
-            if kind == .lut { throw PersistenceError.conflict("Choose an unused folder name for the LUT and manifest.") }
             throw PersistenceError.conflict("The reserved export destination already exists. Choose an unused filename.")
         }
         guard errno == ENOENT else { throw exportFileError("The reserved export destination cannot be checked") }

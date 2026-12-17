@@ -207,7 +207,7 @@ extension Studio {
         guard let updated = projects.first(where: { $0.id == projectID }) else {
             throw PersistenceError.missing("Project")
         }
-        if updated != project || (asset?.id == assetID && photo == nil) {
+        if updated != project || (asset?.id == assetID && preview == nil) {
             try refreshProject(choose: clip?.id)
         }
     }

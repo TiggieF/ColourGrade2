@@ -79,7 +79,7 @@ extension Studio {
     }
 
     var canProtectStill: Bool {
-        photo != nil && resultImage != nil && !preparingStillPreview && !isBusy && !bypass &&
+        preview != nil && resultImage != nil && !preparingStillPreview && !isBusy && !bypass &&
         draft == nil && !isPreviewing && pendingStillRegionFit == nil &&
         (recipe?.appearanceLocks.count ?? 4) < 4
     }

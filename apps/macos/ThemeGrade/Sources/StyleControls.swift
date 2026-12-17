@@ -78,7 +78,7 @@ private struct StyleRow: View {
             Menu { actions } label: {
                 Image(systemName: "ellipsis.circle").accessibilityLabel("Actions for style \(style.name)")
             }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Use on many photos, rename or remove")
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Use on many photos, save as a LUT, rename or remove")
         }
         .contextMenu { actions }
         .task(id: style.thumbnailSHA256) {
@@ -91,6 +91,7 @@ private struct StyleRow: View {
             ui.media.batchStyle = style.id
             ui.media.sheet = .apply
         }.disabled(!ui.media.allowsBatch(in: studio))
+        Button("Save as a LUT (.cube)…") { studio.exportLUT(of: style) }
         Divider()
         Button("Rename…") { ui.styleName = .init(action: .rename(style), name: style.name) }
         Button("Remove…", role: .destructive) { ui.removingStyle = style }

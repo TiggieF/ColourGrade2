@@ -14,12 +14,6 @@ enum LocalContrastRestriction {
     static let selectiveMatch = ContractError.unsupported(
         "Selective matching can’t evaluate local contrast. In Match, choose Remove local contrast, then try again."
     )
-    static let cubeExport = ContractError.unsupported(
-        "A .cube file can’t store local contrast. In Match, choose Remove local contrast, then export again."
-    )
-    static let clarityCubeExport = ContractError.unsupported(
-        "A .cube file can’t store sharpness or texture. In Adjust, choose Remove beside Clarity, then export again."
-    )
 }
 
 enum ReferenceFitVersion: String, Sendable {
@@ -128,7 +122,7 @@ extension Studio {
         }
     }
 
-    var canFitStillReference: Bool { photo != nil && draft == nil && pendingStillRegionFit == nil && liveStyle == nil && !isBusy }
+    var canFitStillReference: Bool { preview != nil && draft == nil && pendingStillRegionFit == nil && liveStyle == nil && !isBusy }
 
     /// Copies the whole look when the reference shows the same scene, and fits the sliders otherwise. `adjustable` always
     /// fits the sliders (N20).
@@ -523,50 +517,6 @@ extension Studio {
         }
     }
 
-    func exportLUT() {
-        guard let recipe, renderer != nil else { return }
-        do {
-            if hasLocalContrast && recipe.globalLUT?.strength != 0 { throw LocalContrastRestriction.cubeExport }
-            if recipe.detail != nil { throw LocalContrastRestriction.clarityCubeExport }
-            try NativeCapabilities.requireExport(preset: "lut_cube_global")
-        } catch {
-            self.error = error.localizedDescription
-            return
-        }
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = "ThemeGrade LUT"
-        panel.message = "Export a 3D .cube and colour profile manifest in a new folder."
-        panel.chooseWorkspaceURL { [weak self] url in
-            guard let self, self.clip?.id == recipe.clipInstanceID else { return }
-            guard self.recipe == recipe else {
-                self.error = ContractError.invalid("Export grade and source bindings disagree.").localizedDescription
-                return
-            }
-            self.exportLUT(to: url)
-        }
-    }
-
-    func exportLUT(to target: URL) {
-        guard let recipe, let renderer, let project, let clip, let asset else { return }
-        perform { state in
-            let binding = OutputBinding(preset: "lut_cube_global", outputProfile: recipe.outputProfileID,
-                mediaKind: "lut", container: "cube_bundle", contentWidth: nil, contentHeight: nil,
-                encodedWidth: nil, encodedHeight: nil, alphaPolicy: "opaque", background: nil,
-                imageQuality: nil, video: .null, audio: .null, frameRate: .null, platform: .object([:]))
-            let lookup = try lut(for: recipe)
-            if lookup?.localContrast != nil && recipe.globalLUT?.strength != 0 { throw LocalContrastRestriction.cubeExport }
-            if recipe.detail != nil { throw LocalContrastRestriction.clarityCubeExport }
-            let token = UUIDv7.make()
-            let snapshot = try NativeExportSnapshot.freeze(state: state, project: project, clip: clip, asset: asset,
-                                                           recipe: recipe, output: binding, destinationToken: token)
-            let job = try state.beginLUTExport(projectID: project.id, expectedRevision: project.revision, snapshot: snapshot,
-                                                destination: target, destinationToken: token)
-            try launchNativeLUTExport(state: state, ticket: job, target: target) {
-                try renderer.exportCube(recipe: recipe, lut: lookup)
-            }
-        }
-    }
-
     private static func requireUnusedExportDestination(_ target: URL) throws {
         guard target.isFileURL else { throw StillMediaError.exportFailed("Choose a local export destination.") }
         var entry = stat()
@@ -576,24 +526,6 @@ extension Studio {
         guard errno == ENOENT else {
             throw StillMediaError.exportFailed("The export destination could not be inspected.")
         }
-    }
-
-    private func launchNativeLUTExport(
-        state: ProjectCoordinator, ticket: JobTicket, target: URL,
-        prepare: @escaping @Sendable () throws -> CubeExport
-    ) throws {
-        let staged: URL
-        do {
-            staged = try state.reserveLUTStage(ticket)
-        } catch {
-            _ = try? state.failLUTExport(ticket, reason: error.localizedDescription)
-            throw error
-        }
-        runNativeExport(ticket: ticket, target: target, staged: staged, prepare: { _ in try prepare() }, publish: { output in
-            try state.completeLUTExport(ticket, cube: output.cube, manifest: output.manifest)
-        }, fail: { issue in
-            try state.failLUTExport(ticket, reason: issue.localizedDescription)
-        })
     }
 
     private func runNativeExport<Prepared: Sendable>(

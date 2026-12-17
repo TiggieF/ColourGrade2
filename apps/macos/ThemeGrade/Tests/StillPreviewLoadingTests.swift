@@ -125,6 +125,43 @@ struct StillPreviewLoadingTests {
         #expect(output.rgba == studio.photo?.rgba)
     }
 
+    @Test func everyPixelIsReadOnlyForFullSizeAndTheNextPhotoIsReadBeforeItIsOpened() async throws {
+        _ = try await NativeCapabilities.current()
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let studio = Studio(root: folder.appending(path: "Library"), persistenceFault: nil,
+                            synchronousVerification: false, acquireMetalRenderer: { try ColorRenderer(backend: .cpu) })
+        for (index, width) in [1500, 1510, 1520].enumerated() {
+            let file = folder.appending(path: "\(index).png")
+            try writeImage(file, width: width, height: 900)
+            studio.importStill(file)
+        }
+        studio.selectClip(studio.clips[0].id)
+        await studio.previewTask?.value
+        await studio.previewTask?.value
+        #expect(studio.fullPixels == nil && studio.preview?.width == 1280 && studio.resultImage?.width == 1280)
+
+        studio.showPixels(true)
+        #expect(studio.resultImage?.width == 1280 && studio.preparingStillPreview)
+        await studio.previewTask?.value
+        #expect(studio.fullPixels?.width == 1500 && studio.resultImage?.width == 1500 && !studio.preparingStillPreview)
+        studio.edit { $0.exposureEV = 0.5 }
+        await studio.previewTask?.value
+        #expect(studio.resultImage?.width == 1500 && studio.error == nil)
+        studio.cancelDraft()
+        studio.showPixels(false)
+        await studio.previewTask?.value
+        #expect(studio.fullPixels == nil && studio.resultImage?.width == 1280)
+
+        // The next photo is ready, and a file that has changed since is still refused.
+        await studio.neighbourTask?.value
+        let next = try #require(studio.mediaLibrary[studio.clips[1].sourceAssetID])
+        try Data("changed".utf8).write(to: folder.appending(path: next.name))
+        studio.selectClip(studio.clips[1].id)
+        await studio.previewTask?.value
+        #expect(studio.error != nil && studio.preview == nil && studio.resultImage == nil)
+    }
+
     @Test func firstImportReusesVerifiedPreviewAndRejectsCancelledOrStaleWork() async throws {
         _ = try await NativeCapabilities.current()
         let folder = try temporaryFolder()
@@ -233,6 +270,60 @@ struct StillPreviewLoadingTests {
         times.sort()
         print("Warm 100 image-ready ms median/p95/p99/max (nearest rank)", studio.renderBackendLabel,
               [times[49], times[94], times[98], times[99]])
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["THEMEGRADE_TEST_LARGE_STILL"] == "1",
+                   "Speed test. Set THEMEGRADE_TEST_LARGE_STILL to 1."))
+    func measureOpeningAndMemoryWithFortyPhotos() async throws {
+        _ = try await NativeCapabilities.current()
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let sample = try StillMedia.open(URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appending(path: "../Sample/sample-photo.jpg").standardizedFileURL)
+        // 4,000 × 3,000, with the sample's own detail.
+        var rgba = [Float](repeating: 1, count: 4000 * 3000 * 4)
+        for i in 0..<(4000 * 3000) {
+            let x = i % 4000 % sample.width, y = i / 4000 % sample.height
+            for c in 0..<3 { rgba[4 * i + c] = sample.rgba[4 * (y * sample.width + x) + c] }
+        }
+        var files = [URL]()
+        for index in 0..<40 {
+            rgba[0] = Float(index) / 40
+            files.append(folder.appending(path: "Photo \(index).jpg"))
+            let quality = 0.95 - Double(index) / 400
+            try StillMedia.encode(rgba, width: 4000, height: 3000, preset: .jpeg, quality: quality).write(to: files[index])
+        }
+        rgba = []
+        let studio = Studio(root: folder.appending(path: "Library"), persistenceFault: nil,
+                            synchronousVerification: false, acquireMetalRenderer: { try ColorRenderer(backend: .metal) })
+        let clock = ContinuousClock()
+        func seconds(_ work: () async -> Void) async -> Double { let start = clock.now; await work(); return (clock.now - start) / .seconds(1) }
+        func opened() async { while studio.preparingStillPreview { await studio.previewTask?.value } }
+        print("Before the import, memory MB", Self.footprint())
+        let importing = await seconds {
+            studio.importStills(files)
+            while studio.isImporting { try? await Task.sleep(for: .milliseconds(10)) }
+        }
+        #expect(studio.clips.count == 40 && studio.error == nil)
+        print("Import of 40 photos, s", importing, "memory MB", Self.footprint())
+        var cold = [Double](), next = [Double]()
+        for index in stride(from: 20, to: 2, by: -4) {
+            cold.append(await seconds { studio.selectClip(studio.clips[index].id); await opened() })
+            await studio.neighbourTask?.value
+            next.append(await seconds { studio.selectClip(studio.clips[index - 1].id); await opened() })
+            await studio.neighbourTask?.value
+        }
+        #expect(studio.resultImage?.width == 1280 && studio.error == nil)
+        print("Open, s", cold.sorted(), "next, s", next.sorted(), "memory MB", Self.footprint())
+    }
+
+    /// What Activity Monitor calls Memory.
+    private static func footprint() -> Int {
+        var info = task_vm_info_data_t(), count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        _ = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+            task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+        } }
+        return Int(info.phys_footprint / 1_000_000)
     }
 
     private func temporaryFolder() throws -> URL {

@@ -244,7 +244,7 @@ struct StillWorkspace: View {
                     }
                 } else if studio.preparingStillPreview {
                     ProgressView("Preparing preview…")
-                } else if studio.photo != nil {
+                } else if studio.preview != nil {
                     Button("Retry preview") { studio.perform { _ in try studio.renderViewer() } }
                 } else {
                     VStack(spacing: 14) {
@@ -255,10 +255,10 @@ struct StillWorkspace: View {
                 }
             }
             .onChange(of: canvas.size, initial: true) { measureFit(canvas.size) }
-            .onChange(of: studio.photo?.width) { measureFit(canvas.size) }
+            .onChange(of: studio.asset?.id) { measureFit(canvas.size) }
             .simultaneousGesture(MagnifyGesture()
                 .onChanged { pinch in
-                    guard studio.photo != nil, studio.asset?.mediaKind == .still else { return }
+                    guard studio.preview != nil, studio.asset?.mediaKind == .still else { return }
                     let start = pinchStart ?? (studio.fullResolution ? ui.zoom : ui.fitScale)
                     pinchStart = start
                     ui.setZoom(ViewerZoom.pinch(start * pinch.magnification, fit: ui.fitScale), studio: studio)
@@ -269,7 +269,7 @@ struct StillWorkspace: View {
 
     /// The zoom at which the full photo fits, which sets where Zoom Out returns to Fit.
     private func measureFit(_ size: CGSize) {
-        guard let photo = studio.photo else { return }
+        guard studio.preview != nil, let photo = studio.asset else { return }
         ui.fitScale = ViewerZoom.fitScale(width: photo.width, height: photo.height, in: size, displayScale: displayScale)
     }
 
@@ -333,7 +333,7 @@ struct StillWorkspace: View {
                 Divider()
                 lookupTable
             }
-        }.disabled(studio.recipe == nil || studio.photo == nil)
+        }.disabled(studio.recipe == nil || studio.preview == nil)
     }
 
     private var sliders: some View {
@@ -395,7 +395,7 @@ struct StillWorkspace: View {
                 } isTargeted: { referenceDrop = $0 }
                 .modifier(DropHighlight(active: referenceDrop, label: "Drop to use as the reference"))
             ReferenceOptions(studio: studio) {
-                if studio.photo != nil {
+                if studio.preview != nil {
                     Divider()
                     StillReferenceRegionControls(studio: studio)
                 }
@@ -490,7 +490,7 @@ struct StillWorkspace: View {
                 HStack {
                     DeskHeader("Theme examples", "bookmark")
                     Spacer()
-                    Button("Find Similar") { studio.suggestExamples() }.disabled(studio.photo == nil || studio.isBusy)
+                    Button("Find Similar") { studio.suggestExamples() }.disabled(studio.preview == nil || studio.isBusy)
                         .help("Show the examples closest to this photo first")
                 }
                 DeskHint("Photos you taught \(studio.currentTheme?.name ?? "this theme"). Adapt one to give this photo the same look.")

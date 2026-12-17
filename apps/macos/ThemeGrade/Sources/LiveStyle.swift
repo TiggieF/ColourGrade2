@@ -99,7 +99,7 @@ extension Studio {
 
     /// Why a style can't be previewed now, or nil. A style preview never blocks trying another style.
     var styleUnavailableReason: String? {
-        if photo == nil || preview == nil || recipe == nil { return "Open a photo first." }
+        if preview == nil || recipe == nil { return "Open a photo first." }
         if pendingStillRegionFit != nil { return "Keep or discard the area match first." }
         if liveLook != nil { return "Keep or discard the match you’re previewing first." }
         if activeCandidate != nil { return "Keep or discard the version you’re previewing first." }
@@ -261,7 +261,7 @@ extension Studio {
             let work = Task { [weak self] in
                 do {
                     let made = try await Task.detached(priority: .userInitiated) {
-                        let table = try ColorRenderer(backend: .cpu).exportCube(recipe: recipe, lut: lookup, globalOnly: true, accuracy: .style)
+                        let table = try ColorRenderer(backend: .cpu).exportCube(recipe: recipe, lut: lookup, globalOnly: true)
                         let cube = try CubeLUT.parse(table.cube, inputProfile: .sRGB, outputProfile: .sRGB)
                         let picture = StylePicture(sample)
                         return (cube, try picture.thumbnail(with: cube), try picture.measure())

@@ -300,7 +300,7 @@ struct WorkspaceMediaCapabilities: View {
         let titles: [(id: String, title: String)] = [
             (StillExportPreset.png.rawValue, "16-bit sRGB PNG"), (StillExportPreset.jpeg.rawValue, "sRGB JPEG"),
             (VideoEncodePreset.masterProRes422HQ.rawValue, "ProRes 422 HQ Master"),
-            (VideoEncodePreset.reviewH264.rawValue, "H.264 Review Copy"), ("lut_cube_global", "3D LUT and Manifest")
+            (VideoEncodePreset.reviewH264.rawValue, "H.264 Review Copy"), ("lut_cube_global", "Colours as a LUT")
         ]
         let available = titles.filter { manifest.supports(preset: $0.id) }.map(\.title)
         return available.isEmpty ? "Unavailable" : available.joined(separator: ", ")

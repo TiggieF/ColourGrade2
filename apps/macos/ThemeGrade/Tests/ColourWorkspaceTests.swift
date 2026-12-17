@@ -167,33 +167,6 @@ struct ColourWorkspaceTests {
         #expect(FileManager.default.fileExists(atPath: target.path))
     }
 
-    @MainActor @Test func cancellingLUTExportLeavesAnalysisRunning() async throws {
-        _ = try await NativeCapabilities.current()
-        let folder = try makeRoot()
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let studio = Studio(root: folder.appendingPathComponent("Library"),
-                            acquireMetalRenderer: { try ColorRenderer(backend: .cpu) })
-        let state = try #require(studio.coordinator)
-        studio.importStill(try fixture("Original", in: folder))
-        var delivered = false
-        studio.launchWorker(method: "analysis.probe", scope: try studio.refreshScope(), payload: .object([:]),
-                            inputs: [], status: "Analysing", run: { _, _, _ in .object([:]) }) { _, _, _ in
-            delivered = true
-        }
-        let work = try #require(studio.analysis)
-        let target = folder.appendingPathComponent("Cancelled LUT")
-        studio.exportLUT(to: target)
-        let export = try #require(studio.nativeExport)
-        studio.cancelExport()
-        await export.task.value
-        await work.task.value
-        #expect(delivered)
-        #expect(try state.jobState(work.ticket) == .succeeded)
-        #expect(try state.jobState(export.ticket) == .cancelled)
-        #expect(!FileManager.default.fileExists(atPath: target.path))
-        #expect(studio.nativeExport == nil && studio.analysis == nil)
-    }
-
     @MainActor @Test func videoTransportRetainsExposureAndSaturationUntilExplicitDiscard() async throws {
         let folder = try makeRoot()
         defer { try? FileManager.default.removeItem(at: folder) }

@@ -28,9 +28,9 @@ struct LocalContrastRemovalTests {
         studio.suggestExamples(previewClosest: true)
         #expect(studio.analysis == nil && studio.error == LocalContrastRestriction.selectiveMatch.localizedDescription)
         studio.error = nil
-        studio.exportLUT(to: root.appending(path: "Blocked"))
-        #expect(studio.nativeExport == nil && studio.error == LocalContrastRestriction.cubeExport.localizedDescription)
-        studio.error = nil
+        // A LUT has the colours, and says what it leaves out.
+        let file = try studio.lutFile()()
+        #expect(file.leavesOut == ["the protected places", "local contrast"] && file.name == "Source look")
         studio.setLUTStrength(0.25)
         studio.removeLocalContrast()
         #expect(studio.project?.revision == revision && studio.recipe == initial && studio.draft != nil)

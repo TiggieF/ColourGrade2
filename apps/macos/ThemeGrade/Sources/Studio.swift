@@ -46,9 +46,13 @@ final class Studio {
     var draft: RecipeV1? { didSet { drafts?.changed() } }
     /// Mirrors unsaved drafts into the library journal once the workspace starts it.
     @ObservationIgnored var drafts: DraftRecovery?
-    var photo: StillImage?
+    /// The open photo at screen size.
     var preview: StillImage?
+    /// Every pixel of the open photo, held only while it is shown at 100% or more.
+    private(set) var fullPixels: StillImage?
     private let previewRenderer = PreviewRenderer()
+    private let neighbours = NeighbourPhotos()
+    @ObservationIgnored private(set) var neighbourTask: Task<Void, Never>?
     private(set) var previewTask: Task<Void, Never>?
     private var previewGeneration = UUID()
     private let synchronousVerification: Bool
@@ -101,6 +105,7 @@ final class Studio {
     /// The whole look of a same-scene reference, previewed on the open photo at `strength` (N20).
     var liveLook: LiveLook?
     @ObservationIgnored var styleTask: Task<Void, Never>?
+    @ObservationIgnored var lutTask: Task<Void, Never>?
     /// Counts prepared comparisons, so the viewer can switch to a comparison once for each new one (N10).
     var comparisonSerial = 0
     var comparisonSelection: ComparisonSelection?
@@ -208,7 +213,7 @@ final class Studio {
         }
     }
 
-    func refreshProject(choose clipID: UUID? = nil, prepared: ImportedPixels? = nil) throws {
+    func refreshProject(choose clipID: UUID? = nil, prepared: StillImage? = nil) throws {
         guard let state = coordinator, let projectID = project?.id else { return }
         let previousPin = project?.themeVersionID
         project = try state.project(id: projectID)
@@ -244,7 +249,7 @@ final class Studio {
         previewGeneration = UUID()
         preparingStillPreview = false
         displayedGradeID = nil
-        photo = nil
+        fullPixels = nil
         preview = nil
         originalImage = nil
         resultImage = nil
@@ -300,7 +305,7 @@ final class Studio {
         perform { _ in try loadClip(item) }
     }
 
-    private func loadClip(_ item: ClipRecord, prepared: ImportedPixels? = nil) throws {
+    private func loadClip(_ item: ClipRecord, prepared: StillImage? = nil) throws {
         guard let coordinator else { return }
         let changed = item.id != clip?.id
         if changed {
@@ -345,19 +350,16 @@ final class Studio {
             if !changed { clearStillPreview() }
             return
         }
-        if let prepared, prepared.photo.sourceDigest == record.sha256 {
-            photo = prepared.photo
-            preview = prepared.preview
-        } else if photo?.sourceDigest != record.sha256 {
+        if let prepared, prepared.sourceDigest == record.sha256 {
+            preview = prepared
+        } else if preview?.sourceDigest != record.sha256 {
             if !changed { clearStillPreview() }
             let library = SourceLibrary(coordinator)
             if !synchronousVerification {
                 loadStillPreview(record, clipID: item.id, library: library)
                 return
             }
-            let source = try library.readStill(record)
-            photo = source
-            preview = source.preview()
+            preview = try library.readStillPreview(record)
         }
         try renderViewer()
     }
@@ -365,24 +367,41 @@ final class Studio {
     private func loadStillPreview(_ record: AssetRecord, clipID: UUID, library: SourceLibrary) {
         let generation = previewGeneration
         preparingStillPreview = true
-        previewTask = Task { [weak self, previewRenderer] in
+        previewTask = Task { [weak self, previewRenderer, neighbours] in
             do {
-                let loaded = try await previewRenderer.load(record, library: library)
+                let loaded: StillImage
+                if let ready = await neighbours.photo(record) {
+                    // The file may have changed or gone since it was read.
+                    try await Task.detached(priority: .userInitiated) { try library.verifyOriginal(record) }.value
+                    loaded = ready
+                } else {
+                    loaded = try await previewRenderer.load(record, library: library)
+                }
                 guard let self, !Task.isCancelled, self.previewGeneration == generation,
                       self.clip?.id == clipID, self.asset == record else { return }
-                self.photo = loaded.photo
-                self.preview = loaded.preview
+                self.preview = loaded
                 try self.renderViewer()
                 if let pending = self.afterPhotoLoads, pending.clipID == clipID {
                     self.afterPhotoLoads = nil
                     pending.action()
                 }
+                self.prepareNeighbours()
             } catch {
                 guard let self, !Task.isCancelled, self.previewGeneration == generation else { return }
                 self.preparingStillPreview = false
                 self.error = error.localizedDescription
             }
         }
+    }
+
+    private func prepareNeighbours() {
+        guard let coordinator, let clip else { return }
+        let photos = clips.filter { mediaLibrary[$0.sourceAssetID]?.mediaKind == .still }
+        guard let index = photos.firstIndex(where: { $0.id == clip.id }) else { return }
+        let assets = [index + 1, index - 1].filter(photos.indices.contains).compactMap { mediaLibrary[photos[$0].sourceAssetID] }
+        let library = SourceLibrary(coordinator)
+        neighbourTask?.cancel()
+        neighbourTask = Task(priority: .utility) { [neighbours] in await neighbours.prepare(assets, library: library) }
     }
 
     func createProject(_ name: String, themeID: UUID? = nil) {
@@ -502,6 +521,18 @@ final class Studio {
             return source
         }
 
+        /// The same colours at screen size, read straight from the file.
+        func readStillPreview(_ asset: AssetRecord) throws -> StillImage {
+            try Task.checkCancellation()
+            let data = try coordinator.sourceData(assetID: asset.id)
+            try Task.checkCancellation()
+            let preview = try StillMedia.openPreview(data, declareSRGB: true)
+            guard preview.sourceDigest == asset.sha256, (preview.width < preview.height) == (asset.width < asset.height) else {
+                throw ContractError.invalid("The source file has changed.")
+            }
+            return preview
+        }
+
         /// A small picture of a photo for the media list, read from the library's checked source.
         /// The source's own orientation is applied; nothing is written.
         func thumbnail(_ asset: AssetRecord, maxPixelSize: Int) throws -> CGImage? {
@@ -533,13 +564,12 @@ final class Studio {
             return max(preview.width, preview.height)
         }
 
-        fileprivate func relink(to url: URL, target: RelinkTarget) throws -> Result<(photo: StillImage, preview: StillImage)?, Error> {
+        fileprivate func relink(to url: URL, target: RelinkTarget) throws -> Result<StillImage?, Error> {
             _ = try coordinator.relinkAsset(projectID: target.projectID, expectedRevision: target.revision,
                                             assetID: target.assetID, url: url)
             guard target.mediaKind == .still else { return .success(nil) }
             return Result {
-                let still = try StillMedia.open(coordinator.sourceData(assetID: target.assetID), declareSRGB: true)
-                return (still, still.preview())
+                try StillMedia.openPreview(coordinator.sourceData(assetID: target.assetID), declareSRGB: true)
             }
         }
     }
@@ -563,8 +593,8 @@ final class Studio {
                 guard let self, self.relinkTarget == target, !Task.isCancelled else { return }
                 do {
                     if let still = try reopened.get() {
-                        self.photo = still.photo
-                        self.preview = still.preview
+                        self.fullPixels = nil
+                        self.preview = still
                     }
                     try self.refreshProject(choose: target.clipID)
                     self.status = "Source relinked"
@@ -644,6 +674,7 @@ final class Studio {
 
     func showPixels(_ enabled: Bool) {
         fullResolution = enabled
+        if !enabled { fullPixels = nil }
         perform { _ in try renderViewer() }
     }
 
@@ -716,8 +747,8 @@ final class Studio {
         guard let recipe else { return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [UTType(filenameExtension: "cube") ?? .data]
-        panel.message = "Only 3D LUTs with sRGB-encoded input and output are supported."
-        panel.prompt = "Use as sRGB LUT"
+        panel.message = "Choose a 3D LUT (.cube) made for normal sRGB pictures. Camera LUTs for Log footage don’t fit a photo."
+        panel.prompt = "Apply LUT"
         panel.chooseWorkspaceURL { [weak self] url in
             guard let self, self.clip?.id == recipe.clipInstanceID else { return }
             var next = recipe
@@ -786,7 +817,10 @@ final class Studio {
         }
         let regionCandidate = override == nil && draft == nil && activeCandidate == nil ? pendingStillRegionFit : nil
         let regionRecipe = try regionCandidate.flatMap { try coordinator?.recipe(gradeID: $0.gradeID) }
-        guard let sample = fullResolution ? photo : preview,
+        if fullResolution, fullPixels == nil, preview != nil {
+            return try loadFullPixels { try self.renderViewer(override: override, savedGradeID: savedGradeID) }
+        }
+        guard let sample = fullResolution ? fullPixels : preview,
               let chosen = override ?? draft ?? comparisonRecipe ?? regionRecipe ?? liveStyle?.recipe ?? liveLook?.recipe ?? recipe else { return }
         guard let renderer else { throw ContractError.unsupported("The renderer could not start.") }
         let needOriginal = originalImage?.width != sample.width || originalImage?.height != sample.height
@@ -823,6 +857,34 @@ final class Studio {
             } catch {
                 guard let self, self.previewGeneration == generation, !Task.isCancelled else { return }
                 self.resultImage = nil
+                self.preparingStillPreview = false
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    /// Reads every pixel for 100%. The screen-size picture stays on screen until they are ready.
+    private func loadFullPixels(then show: @escaping () throws -> Void) throws {
+        guard let coordinator, let asset else { return }
+        let library = SourceLibrary(coordinator)
+        if synchronousVerification {
+            fullPixels = try library.readStill(asset)
+            return try show()
+        }
+        let generation = UUID()
+        previewGeneration = generation
+        previewTask?.cancel()
+        preparingStillPreview = true
+        previewTask = Task { [weak self] in
+            let read = Task.detached(priority: .userInitiated) { try library.readStill(asset) }
+            do {
+                let full = try await withTaskCancellationHandler { try await read.value } onCancel: { read.cancel() }
+                guard let self, self.previewGeneration == generation, !Task.isCancelled else { return }
+                self.fullPixels = full
+                try show()
+                await self.previewTask?.value
+            } catch {
+                guard let self, self.previewGeneration == generation, !Task.isCancelled else { return }
                 self.preparingStillPreview = false
                 self.error = error.localizedDescription
             }
@@ -896,12 +958,26 @@ final class Studio {
     }
 }
 
+/// The photos on either side of the open one, read before anyone asks, so the next photo opens at once.
+private actor NeighbourPhotos {
+    private var ready: [StillImage] = []
+
+    func photo(_ asset: AssetRecord) -> StillImage? { ready.first { $0.sourceDigest == asset.sha256 } }
+
+    func prepare(_ neighbours: [AssetRecord], library: Studio.SourceLibrary) async {
+        ready.removeAll { image in !neighbours.contains { $0.sha256 == image.sourceDigest } }
+        for asset in neighbours where !Task.isCancelled && photo(asset) == nil {
+            if let image = try? library.readStillPreview(asset) { ready.append(image) }
+            // Someone may be waiting for the photo that was just read.
+            await Task.yield()
+        }
+    }
+}
+
 private actor PreviewRenderer {
-    // Serialise decode, resize and display work. Stale selections skip the next
-    // expensive step, including the remaining rows of a full-resolution resize.
-    func load(_ asset: AssetRecord, library: Studio.SourceLibrary) throws -> (photo: StillImage, preview: StillImage) {
-        let source = try library.readStill(asset)
-        return (source, try source.preview(checkCancellation: Task.checkCancellation))
+    // Serialise decode, resize and display work. Stale selections skip the next expensive step.
+    func load(_ asset: AssetRecord, library: Studio.SourceLibrary) throws -> StillImage {
+        try library.readStillPreview(asset)
     }
 
     struct Result: Sendable {

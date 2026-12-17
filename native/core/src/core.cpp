@@ -722,8 +722,9 @@ extern "C" int tg_recipe_bind_lut_detail_v1(const TGCompiledRecipe *recipe, cons
                 TG_E_SCHEMA, "LUT artifact does not match its recipe reference");
         for (size_t i = 0; i < value_count; ++i) {
             float value = rgb_vertices[i];
-            require(std::isfinite(value) && value >= 0 && value <= 1,
-                    TG_E_SCHEMA, "LUT vertices must be finite in [0,1]");
+            // Past black and white, so that a table can bend where a colour clips. The final clamp comes later.
+            require(std::isfinite(value) && value >= -0.5f && value <= 1.5f,
+                    TG_E_SCHEMA, "LUT vertices must be finite in [-0.5,1.5]");
         }
         auto bound = std::make_unique<TGCompiledRecipe>(*recipe);
         bound->lut.assign(rgb_vertices, rgb_vertices + value_count);

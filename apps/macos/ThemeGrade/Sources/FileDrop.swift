@@ -244,7 +244,7 @@ extension Studio {
     func whenPhotoReady(_ clipID: UUID, _ action: @escaping @MainActor () -> Void) {
         if clip?.id != clipID { selectClip(clipID) }
         guard clip?.id == clipID, asset?.mediaKind == .still else { return }
-        if let photo, photo.sourceDigest == asset?.sha256 {
+        if let preview, preview.sourceDigest == asset?.sha256 {
             action()
         } else {
             afterPhotoLoads = (clipID, action)

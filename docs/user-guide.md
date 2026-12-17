@@ -46,6 +46,16 @@ Every photo gets a new version, so **Undo** works photo by photo. Regions and pr
 
 **One photo.** **File → Export** (⌘E) saves the open photo in the format set in **Settings → Export**, where you can also set the JPEG quality (95% to start; each export records the quality it used). **File → Export Again** (⇧⌘E) saves the open photo in the format and folder you last chose this session, under a new name such as `Beach-graded 2.jpg`, and never replaces a file. Exports keep the photo's full size.
 
+**The colours as a LUT.** A LUT is a small `.cube` file that puts the same colours on pictures in other apps, such as DaVinci Resolve and Final Cut Pro. You can make one from four places:
+
+* a photo or a video: **Export → Colours as a LUT (.cube)…**
+* a style: its menu, then **Save as a LUT (.cube)…**
+* a before-and-after picture: **Save as a LUT…** in **Learn a Style**
+
+Before you save, the app says how close the file is: *looks the same*, *very close*, or *strong colours differ a little*. It also says what is left out. A LUT carries only colour, so areas, protected places, Clarity and local contrast stay behind. In the other app, use a photo's LUT on ordinary (sRGB) pictures, and a video's LUT on ordinary (Rec. 709) video.
+
+To use a LUT from somewhere else, open a photo and choose **Apply a LUT File…** under **Adjust**. ThemeGrade reads 3D `.cube` files of any usual size.
+
 ## Match a reference
 
 1. Import a photo or clip. In **Match**, choose **Photo…** or **Video Frame…**. You can keep up to three references; click one to make it the active reference. **Side by Side** (⌘5) shows the reference next to the result. **Before / After** (⌘2) compares the original with the result.
