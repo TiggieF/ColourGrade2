@@ -27,7 +27,7 @@ curl -fsSL https://raw.githubusercontent.com/TiggieF/ColourGrade2/main/install.s
 
 The [installer](install.sh) downloads the latest release, checks its SHA-256 checksum, puts `ThemeGrade.app` in Applications and opens it. It's short, so you can read it first. A previous copy goes to the Trash.
 
-> **About the download.** The current release is 0.1.0, from 13 December 2026. Features marked **New** below came later. To use them now, [build from source](docs/development.md).
+> **About the download.** The current release is 0.2.0, from 17 December 2026. It has everything on this page. If you have 0.1.0, the same command updates it and keeps your projects.
 
 <details>
 <summary><b>Install by hand</b></summary>
@@ -41,7 +41,7 @@ This is a development build that Apple hasn't notarized, so macOS blocks the fir
 
 ## What it does
 
-### Copy a finished look · New
+### Copy a finished look
 
 Have a finished picture of the same scene? **Match to Reference** notices, works out the whole grade and puts it on your photo. It still works if the finished picture was cropped, made smaller or saved as a JPEG.
 
@@ -49,31 +49,31 @@ Have a finished picture of the same scene? **Match to Reference** notices, works
 
 <sub>Real output. The typical colour difference from the finished picture fell from 18.9 to 0.7 (median ΔE76 over the whole photo).</sub>
 
-### Turn any before-and-after into a style · New
+### Turn any before-and-after into a style
 
 Found a before-and-after picture you like? ThemeGrade learns the edit between the two halves and saves it as a named style. One click then puts it on any photo, and it adjusts to how that photo starts.
 
 <img src="docs/images/styles.jpg" width="920" alt="A misty lake, a foggy forest and a city street at night, each in its original form and in three learned styles: Golden Hour, Teal and Orange, and Quiet Fog">
 
-### Give a whole shoot one look · New
+### Give a whole shoot one look
 
 Select your photos, pick a style or a reference, and grade them all at once. Every photo gets its own version, so undo works photo by photo.
 
 <img src="docs/images/whole-shoot.jpg" width="920" alt="Six photos, each split down the middle with the original on the left and the Golden Hour style on the right">
 
-### Grade one part of the picture · New
+### Grade one part of the picture
 
 Deepen a pale sky and leave the ground as it is. **Add Area** finds the **sky**, **subject**, **people** or **background** for you. You can also drag a **fading line**, the graduated filter photographers use for skies, or place an **oval**.
 
 <img src="docs/images/fading-line.jpg" width="920" alt="Sand dunes under a pale sky, a fading line dragged down from the top of the sky, and the result with a deeper sky">
 
-### Start from the original colours · New
+### Start from the original colours
 
 Phones and cameras often film in a flat, grey format. ThemeGrade recognises labelled clips and restores their colours before you grade. If a flat clip doesn't say how it was filmed, you compare the likely formats on your own footage and pick one. It covers 20 camera formats.
 
 <img src="docs/images/restore-colours.jpg" width="920" alt="The same video frame twice: flat and grey on the left, with its colours restored on the right">
 
-### Make a photo clearer · New
+### Make a photo clearer
 
 **Make Clearer** measures how soft and grainy a photo is, removes that much blur and brings out fine texture. It never invents detail, and it goes easy on faces.
 
@@ -85,10 +85,10 @@ All of this is built too:
 
 | | |
 |---|---|
-| **Protect what matters** | Keep skin, a logo or a brand colour as it is while everything else changes. It can also suggest faces and text to protect (New). |
+| **Protect what matters** | Keep skin, a logo or a brand colour as it is while everything else changes. It can also suggest faces and text to protect. |
 | **Grade video** | Finds the shots, gives each its own grade and follows changing light. Exports ProRes masters or H.264 review files with the original audio. |
 | **Fine-tune by hand** | Exposure, warmth, tint, contrast, saturation, tone curve, split toning and `.cube` files. |
-| **Never lose work** | Every grade is a version you can return to. Unsaved changes come back after a crash (New). |
+| **Never lose work** | Every grade is a version you can return to. Unsaved changes come back after a crash. |
 | **Fit into your workflow** | Opens camera RAW, iPhone HEIC and Display P3 photos, and H.264, HEVC and ProRes video up to 4K. Exports 16-bit PNG, JPEG, `.cube` and Final Cut Pro XML. |
 | **Stay private** | Everything runs on your Mac, with no account. An optional cloud planner is off by default. It uses your own Anthropic key, sends small previews only when you use it, and lists what it sent. |
 
@@ -109,10 +109,10 @@ It isn't perfect. A match from a different scene can look too subtle, the sky fi
 
 ## Picture manual
 
-The numbers in each picture match the numbers below it. The pictures show the current source, so the 0.1.0 download looks a little different and doesn't have the steps marked **New**.
+The numbers in each picture match the numbers below it.
 
 **Start here:** [1 Open](#1--open-your-photos-or-video) · [2 Pick a look](#2--pick-the-look-you-want) · [3 Match](#3--match-and-keep-it) · [4 Fine-tune](#4--fine-tune) · [5 Export](#5--export)
-<br>**Go further:** [6 One area](#6--grade-one-area--new) · [7 Protect](#7--protect-colours) · [8 Learn a style](#8--learn-a-style--new) · [9 Use a style](#9--use-a-style--new) · [10 Many photos](#10--grade-many-photos-at-once--new) · [11 Clearer](#11--make-a-photo-clearer--new) · [12 Flat video](#12--restore-flat-video--new) · [13 Shots](#13--grade-video-shot-by-shot) · [14 Go back](#14--go-back-to-any-version)
+<br>**Go further:** [6 One area](#6--grade-one-area) · [7 Protect](#7--protect-colours) · [8 Learn a style](#8--learn-a-style) · [9 Use a style](#9--use-a-style) · [10 Many photos](#10--grade-many-photos-at-once) · [11 Clearer](#11--make-a-photo-clearer) · [12 Flat video](#12--restore-flat-video) · [13 Shots](#13--grade-video-shot-by-shot) · [14 Go back](#14--go-back-to-any-version)
 
 ### 1 · Open your photos or video
 
@@ -159,7 +159,7 @@ A reference of the *same* scene copies the whole look. A reference of something 
 
 The **Export** menu can also save the look as a `.cube` file for other apps. For video it offers a **ProRes 422 HQ Master** and an **H.264 Review Copy**.
 
-### 6 · Grade one area · New
+### 6 · Grade one area
 
 <img src="docs/images/manual/06-area.jpg" width="920" alt="A fading line over the sky above sand dunes, with Add Area, the two ends of the line and the Exposure slider numbered 1 to 4">
 
@@ -176,7 +176,7 @@ The **Export** menu can also save the look as a `.cube` file for other apps. For
 2. Or start from **Skin tones**, **Brand colour** or **Custom region**.
 3. **Suggest areas** looks for faces and text. You decide which ones to use.
 
-### 8 · Learn a style · New
+### 8 · Learn a style
 
 <img src="docs/images/manual/08-learn.jpg" width="920" alt="The Learn a Style sheet, with the line between before and after, Swap, the check picture and Save Style numbered 1 to 4">
 
@@ -187,7 +187,7 @@ Choose **Learn from a Before and After…** in **Match**, and open the picture.
 3. Look at the check picture. If both halves look the same, the style is right.
 4. Give it a name and choose **Save Style**.
 
-### 9 · Use a style · New
+### 9 · Use a style
 
 <img src="docs/images/manual/09-style.jpg" width="920" alt="A style previewed on sand dunes, with the style, the Strength slider and Keep Style numbered 1 to 3">
 
@@ -195,7 +195,7 @@ Choose **Learn from a Before and After…** in **Match**, and open the picture.
 2. Set the **Strength**.
 3. Choose **Keep Style**, or **Discard**.
 
-### 10 · Grade many photos at once · New
+### 10 · Grade many photos at once
 
 <img src="docs/images/manual/10-many.jpg" width="920" alt="Six selected photos and the Apply sheet, with the selection, Apply, Use a style and the Apply to 6 Photos button numbered 1 to 4">
 
@@ -204,7 +204,7 @@ Choose **Learn from a Before and After…** in **Match**, and open the picture.
 3. Copy the open photo's grade, match each photo to the reference, or use a style.
 4. Choose **Apply**. Protected areas are never copied between photos.
 
-### 11 · Make a photo clearer · New
+### 11 · Make a photo clearer
 
 <img src="docs/images/manual/11-clearer.jpg" width="920" alt="A mountain photo after Make Clearer, with Sharpness, Texture and Remove numbered 1 to 3">
 
@@ -216,7 +216,7 @@ In **Adjust**, choose **Make Clearer** under **Clarity**.
 
 Zoom to 100% to judge it. It helps a photo that is slightly soft. It can't rescue one that is badly out of focus.
 
-### 12 · Restore flat video · New
+### 12 · Restore flat video
 
 <img src="docs/images/manual/12-formats.jpg" width="920" alt="A flat clip shown in six camera formats, with Compare Formats, the chosen format and Use This Format numbered 1 to 3">
 

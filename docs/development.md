@@ -56,6 +56,7 @@ Public builds set `THEMEGRADE_PUBLIC_BUILD=1`, so `Package.swift` omits the cond
 
 ## Publishing a release
 
-1. Package with `tools/themegrade package-public` and confirm the bundle in `dist/public/ThemeGrade.app`.
-2. Archive it with `ditto -c -k --keepParent dist/public/ThemeGrade.app ThemeGrade-macos-arm64.zip` and write the checksum with `shasum -a 256 ThemeGrade-macos-arm64.zip > ThemeGrade-macos-arm64.zip.sha256`.
-3. Attach both files to a GitHub release. `install.sh` always downloads the assets of the latest release under these exact names.
+1. Set the version and build number in both `Info.plist` files, and commit. Run the tests. If the Mac runs low on memory, some video tests fail because the app drops work on purpose; `xcrun swift test --no-parallel` avoids that.
+2. Package with `tools/themegrade package-public` and confirm the bundle in `dist/public/ThemeGrade.app`.
+3. Archive it with `ditto -c -k --keepParent dist/public/ThemeGrade.app ThemeGrade-macos-arm64.zip` and write the checksum with `shasum -a 256 ThemeGrade-macos-arm64.zip > ThemeGrade-macos-arm64.zip.sha256`.
+4. Attach both files to a GitHub release. `install.sh` always downloads the assets of the latest release under these exact names.
