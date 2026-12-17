@@ -12,6 +12,7 @@ Planning date: 13 December 2026. These stages follow the [release readiness audi
 | 13 Dec 2026 | Make the interface easier to learn and navigate. | Stages N3–N5 below. |
 | 15 Dec 2026 | Fix what the [15 December UI review](ui-review-2026-12-15.md) found, in four stages. | Stages N10–N13 below. |
 | 15 Dec 2026 | Plan better matching and steadier video light from [recent papers and three checks](match-research-2026-12-15.md). | Stages N14–N16 below. |
+| 16 Dec 2026 | Learn a named style from a before-and-after picture, then fix every known weak spot and grade single areas of a photo. | Stages N17 and N18 below, the N17 follow-up, and N14 and N15 brought forward. |
 
 Colour profiles, Log, RAW and HDR stay on the existing [lighting and camera roadmap](../themegrade-spec/27_STAGE_PLANS.md#lighting-and-camera-roadmap) and are not repeated here.
 
@@ -40,6 +41,7 @@ Colour profiles, Log, RAW and HDR stay on the existing [lighting and camera road
 | [N15](#n15--protection-inside-the-match) | Calibrated tables hold protected colours and show what that costs. | N13 | N16 |
 | [N16](#n16--steady-light-as-one-problem) | Video light correction follows real changes without wobble. | — | N14, N15 |
 | [N17](#n17--styles-from-a-before-and-after) | One before-and-after picture becomes a named style for any number of photos. | N11, N12 | — |
+| [N18](#n18--grade-part-of-a-photo) | The sky, a person or one side of a line can be graded on its own. | N12, N13 | N14, N15 |
 
 States follow the project convention: not started → implementing → validating → complete.
 
@@ -68,8 +70,11 @@ States follow the project convention: not started → implementing → validatin
 * **N12: validating** (15 December 2026). Drag and drop, Open With, right-click menus, signed slider values, a draggable tone curve, split-tone hue and amount, zoom, hold to compare and Copy and Paste Grade; see [N12](#n12--mac-habits). One check is still open: right-clicking in the running app (N12-T03), because the screen was locked when the packaged app was ready.
 * **N13: validating** (15 December 2026). Video timecode, video warmth, tint and contrast, Side by Side in the video picker, protected areas drawn and outlined on the photo, export settings with Export Again, and video pictures in the library; see [N13](#n13--video-parity-protection-on-the-photo-and-export-settings). One check is still open: dragging on the photo in the running app (N13-T04).
 * **N16: validating** (16 December 2026). Each uninterrupted stretch of video light is solved as one curve and saved as a few ramps and holds, with a **Responsive ↔ Steady** slider; see [N16](#n16--steady-light-as-one-problem). Two checks need footage: the archived Ingenuity clip is gone (N16-T05), and the owner's own sun-to-interior shot (N16-T07).
-* **N17: validating** (16 December 2026). A before-and-after picture becomes a named style that previews on one photo or grades many, and adapts to each; see [N17](#n17--styles-from-a-before-and-after). Two marks are missed and stay open: finding the halves without help on some split shots (N17-T01), and how far adapting helps (N17-T04).
-* **N14 and N15: not started** (planned 15 December 2026). N14 comes next, once its photos are chosen. N15 comes last and begins with its speed gate.
+* **N17: validating** (16 December 2026). A before-and-after picture becomes a named style that previews on one photo or grades many, and adapts to each; see [N17](#n17--styles-from-a-before-and-after). The [follow-up](#n17-follow-up-dark-photos-and-horizons) closed the two marks it first missed: finding the halves and how far adapting helps. One new mark is narrowly missed: photos like the style's own before change by 0.61 against 0.5 (N17-T09).
+* **N18: validating** (16 December 2026). Grading the sky, the subject, a person, the background or one side of a fading line; see [N18](#n18--grade-part-of-a-photo). Its checks pass on this Mac's system photos. The very first sky search after starting the app takes 1.00 s, which is right at the limit.
+* **N14: validating** (16 December 2026). A match from a different scene is now 21% closer to the right answer than no edit, where it used to be further away; see [N14](#n14--match-the-look-not-the-scene). One mark is narrowly missed (N14-T02), and the owner's own photos and blind comparison still have to confirm it.
+* **N15: validating** (17 December 2026). Full Look Match keeps tones in order and can hold a protected area's colours, with the cost beside each; see [N15](#n15--protection-inside-the-match).
+* **Full suites, 17 December 2026.** All native tests pass together, and so do the 64 worker tests. One evaluation test still needs a renderer path that isn't set on this Mac; the other 40 pass. The new panels were drawn in real windows by tests. Nobody has clicked through them in the packaged app yet.
 * **N9: not started.** Its spike loads an extension into Apple Photos and edits photos there, so it waits until the owner can supervise it with a library they choose.
 
 **Also fixed on 14 December.**
@@ -513,6 +518,8 @@ These changes must keep the product rules in [02_SCOPE_AND_DECISIONS.md](../them
 
 **Needs from the owner.** At least 60 ungraded photos you own or may use, from at least 6 kinds of scene (people, interiors, landscapes, city, night, food or objects). They stay on this Mac and out of Git. Numbers learned from them ship only if you agree.
 
+**Amended 16 December 2026.** The owner asked for every weak spot to be fixed now. The test starts with about 85 photos that macOS and Xcode already install: people, landscapes, city and interiors, plants, animals, objects and food, and parks. They are read in place and never copied into Git. These are finished pictures, not ungraded ones, so they can settle N14-T01 to T06 but the owner's photos still confirm the result. The held-out third is fixed here, before any tuning: all animals, all city and interior photos, the Catalina set and half of the people. The pass marks don't move.
+
 **Decisions.**
 
 * **Test first.** `tools/evaluation/match_scenes.py` applies known random looks, within the fit's own limits, to one photo as the reference. The right answer is the same look on a different photo. **No edit** is always scored as a competitor. Photos are split by scene, and the held-out third is fixed before any tuning.
@@ -538,6 +545,28 @@ These changes must keep the product rules in [02_SCOPE_AND_DECISIONS.md](../them
 
 **Exit.** N14-T01–T07 pass and the native and worker suites pass, or the stop rule is recorded with its results.
 
+**State.** Candidate 2, scene correction, won and is `deterministic_reference_fit_v3` ([spec 05, section 7.7](../themegrade-spec/05_COLOR_ENGINE.md#77-scene-aware-fitter)). Candidates 3 to 5 were not needed. **Match to Reference** uses it for photos, batches and video. The older **Look Match (Experimental)** still offers v2.
+
+**How it works.**
+
+* **Two answers, blended.** The old comparison makes the photo measure like the reference, which is right when both show one scene. A ridge regression on 44 measurements reads the look from the reference alone, which is right when they don't. The app weighs them by how alike the two pictures are.
+* **Weak evidence is held back,** so an ordinary reference moves the photo little.
+* **Lost detail is limited.** A match may push at most 2% more of the photo past what shows as lost detail.
+* **It says what it can't tell.** For a different scene the app says that the warmth could be the light that day, and leaves warmth mostly to the person.
+* **Matching again replaces the earlier match** instead of adding to it. Later changes by hand stay.
+
+| Check | Result | Evidence |
+|---|---|---|
+| N14-T01 | Pass | 88 photos that come with macOS and Xcode, 31 held out before tuning. Two runs give identical answers. No edit scores zero when no look was applied. |
+| N14-T02 | Narrowly missed | Median change 2.2 CIEDE2000 against a mark of 2.0. It is under a fifth of v2's 11.8. |
+| N14-T03 | Pass | Held-out photos, different scene: 7.05 against 8.96 for no edit, 12.07 for the old main match and 13.02 for v2. That is 21.3% better than no edit (95% interval 17.6–24.7%) and better in 82.9% of pairs. |
+| N14-T04 | Pass | Same scene: 5.16 against 5.86 for the old main match and 6.04 for v2. |
+| N14-T05 | Pass | 95% finish within 0.56 s. Repeats are identical. |
+| N14-T06 | Pass | v1 and v2 gave identical answers in 120 of 120 comparisons between the old and new code. New matches record v3. |
+| N14-T07 | Open | Needs the owner's photos and 20 blind comparisons. |
+
+**Known limit.** One picture can't show whether its warmth comes from the light or from the edit, so a match from a different scene hardly copies warmth. These photos are finished pictures rather than ungraded ones, so the owner's 60 photos are still the better test.
+
 ## N15 — Protection inside the match
 
 **Outcome.** A Calibrate Look table keeps protected colours in place and never turns a brighter input darker, and the app shows what protecting each area costs.
@@ -549,6 +578,10 @@ These changes must keep the product rules in [02_SCOPE_AND_DECISIONS.md](../them
 * **One constrained problem.** Solve a 17³ table for the least robust data error plus smoothness plus a pull towards no change, where: each output channel keeps order along its own axis; every value stays between 0 and 1; and protected colours stay within a set distance of where they are. No change meets every limit, so there's always an answer. The table is then written at 33³, which represents it exactly.
 * **Order holds everywhere, not only at the grid points.** [Gupta et al.](https://jmlr.org/papers/v17/15-243.html) prove that order between neighbouring grid points is necessary and enough for interpolation like ours.
 * **Colour, not place.** A table acts on colours, so a protected colour also holds wherever else it appears in the photo. Appearance locks still restore protected areas exactly, by place, and stay in charge. The panel says this plainly.
+* **Amended 17 December 2026.** Three choices changed while building it.
+  * An area offers **This area only**, **Keep its colours close** and **Keep its colours exact**, and starts at **This area only**. An area often shares its colours with the rest of the photo. Holding them everywhere by default would then stop the match without being asked to.
+  * A photo has at most four areas, so every price is a real second solve, run side by side. The multipliers aren't used or shown, and N15-T06 checks only the two solves.
+  * The slow reference solver is our own interior-point method in NumPy, so OSQP was never downloaded.
 * **The price of protection.** Beside each protected area: "Keeping this exact costs 1.2 of match quality." The number is the difference between two real solves, with and without that area. The solver's multipliers (shadow prices) only decide which areas to check first. Each area can be set to **Exact** or **Close**.
 * **Solver.** Our own ADMM solver on Apple's Accelerate sparse factorisation, so the app gains no dependency. OSQP (Apache 2.0) checks it in the development environment only, and needs approval to download.
 * **Scope.** Calibrate Look on photos first. The main Match follows only if N14 passes.
@@ -565,6 +598,20 @@ These changes must keep the product rules in [02_SCOPE_AND_DECISIONS.md](../them
 | N15-T07 | The panel is clear. | Render it with none, one and three areas; check VoiceOver labels. | Plain wording, no solver terms, and a price per area. |
 
 **Exit.** N15-T01–T07 pass and the native suites pass.
+
+**State.** In the app for photos whose reference shows the same scene. The solver is `ConstrainedLUT.swift`, `CalibratedLUT.fitInOrder` writes the table, `LookCalibration.swift` plans around the areas and `LookCalibrationSheet.swift` shows the choices. **Palette only**, video and style learning keep their earlier solvers.
+
+| Check | Result | Evidence |
+|---|---|---|
+| N15-T01 | Pass | Optimised build, 45,000 samples and two protected areas, five photos, 20 runs each: 95% within 1.96 s, 250 MB. Cancel takes 0.01 s. The whole match on a 12-megapixel photo, with two exact areas, both prices and fine detail, takes 2.9 s in the median and 3.0 s at 95%. It solves three tables side by side from more samples. |
+| N15-T02 | Pass | Ten 9³ problems against the independent interior-point solver: the objective is within 0.005% and limits are met to 0.00004. At 17³, 20 problems from 1,000 to 69,000 samples are within 0.05% of a very long run, and limits are met to 0.0003. |
+| N15-T03 | Pass | No reversal on 16 mild and strong looks. The earlier solver made 448 to 3,593 reversals out of 104,544 on the same looks. |
+| N15-T04 | Pass | Exact: 95% of protected pixels move less than 0.72 CIEDE2000 in the worst of eight photos. `keepingAnAreasColoursHoldsThemAndShowsTheRealPrice` measures it before the area is put back. If an earlier look already moved the area a long way, that look and the tone order can conflict. The table then gets as close as it can (1.09 in the worst of eight), and the protected area itself is still exact. |
+| N15-T05 | Pass, with a cost on some looks | 15 looks that keep tone order: the mean held-out error is 0.016 CIEDE2000 and 0.011 ΔE76 lower than before. One look is 0.098 and 0.383 higher, so its ΔE76 is over the mark. On 9 made-up looks that reverse tones themselves, the error rises by 0.108 and 0.171 on average, because the table refuses to copy a reversal. |
+| N15-T06 | Pass as amended | The same test checks that each price equals the difference between two separate matches. |
+| N15-T07 | Pass | The panel is drawn with one, two and three areas and while working. With none, it isn't shown. Every picker names its area. A VoiceOver pass by a person belongs with N5-T04. |
+
+**Known limit.** The price is measured over the whole picture outside protected areas. It can be small while one object that shares the protected colour changes less than expected, so the preview is still worth a look.
 
 ## N16 — Steady light as one problem
 
@@ -667,13 +714,89 @@ The specifications for these items stay in [11_EDITOR_INTEGRATIONS.md](../themeg
 
 | Check | Result | Evidence |
 |---|---|---|
-| N17-T01 | Missed in part | All four owner pictures: layout, line and before side are right with no help; Park and Lake say "best guess". 400 made-up pairs from kept-back photos: two copies 100%, split line right 84.9%, best guess right 92.2% overall against a mark of 95%. 18.5% of 400 ordinary photos are taken for a pair against a mark of 5%, mostly because a straight horizon looks like a join. The weak-result warning catches 60% of ordinary photos. The sheet therefore always shows the line, says when it is a guess and lets the person move it. |
+| N17-T01 | Missed at first; see N17-T10 | All four owner pictures: layout, line and before side are right with no help; Park and Lake say "best guess". 400 made-up pairs from kept-back photos: two copies 100%, split line right 84.9%, best guess right 92.2% overall against a mark of 95%. 18.5% of 400 ordinary photos are taken for a pair against a mark of 5%, mostly because a straight horizon looks like a join. The weak-result warning catches 60% of ordinary photos. The sheet therefore always shows the line, says when it is a guess and lets the person move it. |
 | N17-T02 | Pass | Portrait 12.5 to 1.35, field 16.7 to 1.37, over the whole picture. |
 | N17-T03 | Pass | Held-out rows, Match to Reference against the style: park 10.2 and 4.3, desert 7.4 and 4.3, lake 4.3 and 2.7. That is 58%, 42% and 36% lower. |
-| N17-T04 | Missed in part | Different start: 22.9% lower error than pasting against a mark of 30%, and clearly worse than pasting in 8.5% of cases. Same start: 0.40, within the mark of 1.0. Contrast and saturation transfer to new places; exposure hardly does. More varied photos are the likely fix, and N14 needs the same ones. |
+| N17-T04 | Missed at first; see N17-T11 | Different start: 22.9% lower error than pasting against a mark of 30%, and clearly worse than pasting in 8.5% of cases. Same start: 0.40, within the mark of 1.0. Contrast and saturation transfer to new places; exposure hardly does. More varied photos are the likely fix, and N14 needs the same ones. |
 | N17-T05 | Pass | `StyleStorageTests` covers save, rename, remove, backup and reopening. `aPhotoKeepsItsLookAfterItsStyleIsRemovedAndTheAppIsReopened` gets identical pixels before removal, after removal and after a relaunch. |
 | N17-T06 | Pass | `aStyleIsPreviewedThenKeptOnceOrDiscarded` and `movingASliderOrPressingEscapeClosesThePreviewAndZeroStrengthSavesNothing`. |
 | N17-T07 | Pass | `oneStyleAdaptsToEachPhotoInABatch`: four photos, three different starts, one protected area, one missing original. Three get their own adjustment and one new version, and the fourth fails alone. |
 | N17-T08 | Pass | `everySheetStateDraws` draws the empty, learned and weak states, the list, the preview bar and the batch sheet in real windows and checks that every control has a name. `aSplitPictureIsLearnedCheckedNamedAndUsed` moves the line in keyboard steps. `aWeakResultNeedsAnExtraStepAndBadFilesExplainThemselves` can't save a weak result until the box is ticked. A VoiceOver pass by a person belongs with N5-T04. |
 
-**Known limits.** A strong style learned from a washed-out before, such as the desert picture, turns dark photos too dark at full strength, and adapting only softens that a little. The whole-Earth sample photo is close to the worst case for a split: fine cloud detail along the whole line leaves 38–52% of a known change unlearned, and the tests record that limit.
+**Known limits.** The first version turned dark photos too dark with a strong style learned from a washed-out before, such as the desert picture; the follow-up below fixes that. The whole-Earth sample photo is close to the worst case for a split: fine cloud detail along the whole line leaves 38–52% of a known change unlearned, and the tests record that limit.
+
+### N17 follow-up: dark photos and horizons
+
+Planned 16 December 2026, to close the weak spots the first version left.
+
+* **Dark photos.** A style learned from a washed-out before carries a steep drop in its shadows. On a photo that is already dark, that drop turns dark areas black. The fix holds the shadows where the style would push detail to black that the photo still shows, and leaves photos like the style's own before alone. It stays inside the ordinary recipe, so saved styles and export don't change.
+* **Adapting.** Train the same small regression again on the wider photo set from N14. Test it on kinds of scene it never saw.
+* **Horizons.** A real join runs edge to edge, is exactly one line thick and changes the colour in the same way along its whole length. A horizon doesn't. Add measurements for those differences and train the line finder again on the wider set.
+
+| ID | Claim | Validation | Pass criterion |
+|---|---|---|---|
+| N17-T09 | Dark photos keep their detail. | Full-strength styles with steep shadows on dark photos, and on photos like their own before. | Share of visible detail pushed to black falls by at least 70%. On photos like the before, the median change is at most 0.5 CIEDE2000. |
+| N17-T10 | Horizons don't fool it. | The N17-T01 marks on the wider photo set, kept-back photos only. | Best guess right in at least 95%; at most 5% of ordinary photos taken for a pair. |
+| N17-T11 | Adapting helps more. | The N17-T04 marks on kinds of scene not used for training. | At least 30% lower error than pasting; same start 1.0 or less. |
+
+**State.** Implemented and tested (16 December 2026), all with photos kept out of training.
+
+| Check | Result | Evidence |
+|---|---|---|
+| N17-T09 | Pass, with one part narrowly missed | Visible detail lost to black falls from 14.1% to 1.4% of the photo, which is 90% less. On dark photos it falls from 26.7% to 1.5%, which is 94% less. On the owner's styles it falls from 26.4% to 4.1% (desert), 10.4% to 1.6% (park) and 5.7% to 1.6% (field). The error against the right answer falls from 9.92 to 5.19. Photos like the style's own before change by 0.61 in the median, against a mark of 0.5. On the owner's own befores it is 0.3 or less. |
+| N17-T10 | Pass | Best guess right in 97.7%: two copies 99.8%, split photos 95.4%. 4.2% of ordinary photos are taken for a pair (95% interval 1.1–8.0%). The first version scored 92.9% and 16.5% on the same pictures. All four owner pictures are right; Park and Lake still say "best guess". |
+| N17-T11 | Pass | Animals and city photos, kinds never used for training: 33.2% lower error than pasting (95% interval 28.7–36.6%), clearly worse than pasting in 4.4%, and 0.17 from the same start. Kept-back landscapes and people: 33.0% lower, clearly worse in 12.5%, and 0.51 from the same start. |
+
+**How dark photos keep their detail.** Adapting can now also move the blacks. The app then finds the smallest lift of the shadows that keeps lost dark detail to 2% of the photo. **Adjust** shows both as ordinary curve points.
+
+**Scored twice.** The kept-back photos were scored once before the shadow rule was changed, when adapting gave 29.0% and 30.1%. The change was made for the owner's desert picture and chosen on the training photos, but a third, untouched set would be stronger proof.
+
+## N18 — Grade part of a photo
+
+**Outcome.** On a photo you can pick the sky, the subject, a person or the background, or draw a fading line or an oval, and grade only that.
+
+**Why.** Owner request, 16 December 2026: grade different objects separately, and the "line" that takes effect progressively. That line is a graduated filter, also called a linear gradient. [darktable's manual](https://docs.darktable.org/usermanual/4.8/en/darkroom/masking-and-blending/masks/drawn/) describes it as a line with half the effect, between one line with all of it and one with none. Photographers use it to hold back a bright sky. Lightroom and DaVinci Resolve offer the same two families: shapes you draw and areas the app finds.
+
+**What exists.** Recipes already hold up to eight masked layers, and the renderer, protection, history, backup and export already handle them on photos. Photos only lack shapes that fade, masks that find things, and controls. No recipe format change is needed.
+
+**What the research says.**
+
+* Apple's Vision framework finds subjects and separate people on macOS 14, on this Mac, in about 0.03 seconds. On the owner's four pictures the edges are clean, hair included. It also called mist and a plant a person, so **Person** needs a second sign: a detected face or body, or the scene label "people".
+* Apple offers no sky finder. Older methods without a trained network got 20–26% of pixels wrong on a hard outdoor set, against 6% for a network ([La Place et al., Table 1](https://arxiv.org/pdf/1712.09161)). We can't ship a network without a download, so the sky is found with simpler measurements, offered only when Vision's scene label also says there is sky, and always shown before use.
+
+**Decisions.**
+
+* **Areas, in Adjust.** A list of areas sits above the sliders. **Add Area** offers Sky, Subject, Person, Background, Fading Line and Oval. Choosing an area points the sliders at it; **Whole Photo** points them back.
+* **Fading line.** Drag on the photo from where the effect is full to where it ends. Two handles move the ends and the middle moves the whole line. The fade eases in and out so its ends don't show as bands.
+* **Oval.** Drag it out, move it, resize it and set how soft its edge is. **Invert** grades the outside.
+* **Combine.** A fading line can be limited to the sky or kept off the subject, which is what stops a darkened sky from darkening a head or a roof.
+* **Same explicit saving.** Moving a slider previews. Letting go saves one version, as in Adjust today. Undo works on areas.
+* **Limits.** Photos only in this stage. Masks keep the app's 512-pixel limit, and found areas are matched to the photo's edges at that size. Areas belong to one photo's pixels, so they aren't copied to other photos.
+
+| ID | Claim | Validation | Pass criterion |
+|---|---|---|---|
+| N18-T01 | The line fades as drawn. | Unit tests at several angles and sizes. | Full, half and no effect within 0.5% at the three lines; never reverses; no visible step in a 16-bit export. |
+| N18-T02 | Only the area changes. | Render each kind of area. | Pixels outside the mask are identical; full-mask pixels match the same grade on the whole photo. |
+| N18-T03 | Subject and person masks are usable. | The owner's four pictures and 20 system photos with people or animals, by eye and against a hand check. | Right thing picked in at least 90%. No person offered in photos without one. |
+| N18-T04 | The sky is usable. | At least 30 outdoor photos marked by hand, and photos with no sky. | At least 92% of pixels right in the median and 85% in the worst tenth. No sky offered in at least 95% of photos without one. |
+| N18-T05 | It saves like every other edit. | Save, undo, redo, reopen, back up, export and protect. | Preview and export match. Each survives a relaunch. Protection still wins where it overlaps. |
+| N18-T06 | It's quick. | A 12-megapixel photo on this Mac. | Finding an area takes under 1 s. Moving a slider redraws within 100 ms at preview size. |
+| N18-T07 | It's clear. | Render each state; check names and keyboard access. | Every control is named. A line and an oval can be placed without a mouse. |
+
+**Exit.** N18-T01–T07 pass and the native suites pass.
+
+**State.** Implemented and tested (16 December 2026). Shapes and the sky finder are in `PhotoArea.swift` and `SkyFinder.swift`, finding people and subjects is in `AreaFinder.swift`, saving is in `PhotoAreas.swift`, and the list, sliders and handles are in `AreaControls.swift`. Everything is found on this Mac, with nothing downloaded or sent.
+
+**How the sky is found.** Vision's scene labels on 25 overlapping squares give a first hint. A small logistic model of 15 measurements judges each point. It was fitted to 39 skies marked by hand on macOS pictures. A smoothing step then follows the photo's edges.
+
+| Check | Result | Evidence |
+|---|---|---|
+| N18-T01 | Pass | `PhotoAreaTests`: several angles and sizes, no reversal and no visible step at 16 bits. |
+| N18-T02 | Pass | `PhotoAreaTests` and `PhotoAreaWorkflowTests`: pixels outside are identical, and full-mask pixels match the same grade on the whole photo. |
+| N18-T03 | Pass | All 16 people photos found a person and none of the other 72 did. One group photo found three of four people. Subject outlines were checked by eye only. |
+| N18-T04 | Pass | Photo groups never used for fitting: 98.7% of pixels right in the median and 89.4% in the worst tenth, with 38 of 39 skies offered. 1 of 44 photos without a marked sky was offered one. The app's final version was fitted to every marked photo, and wrongly offers a sky on two pictures of rocks and sea. |
+| N18-T05 | Pass | `PhotoAreaWorkflowTests`: save, undo, redo, reopen, back up, export and protect. |
+| N18-T06 | Pass | 4000 × 3000 photo, release build: an area's slider 24 ms, dragging a line 32 ms, finding the sky 0.34 s. The very first search takes 1.00 s while macOS loads its model. |
+| N18-T07 | Pass | Each state is drawn and every control has a name. A line and an oval can be placed with sliders. A VoiceOver pass by a person belongs with N5-T04. |
+
+**Known limits.** Areas work on photos, not video. A .cube file can't hold an area, so that export stays off for a photo with one. Copy and Paste Grade and batch grading leave areas behind.

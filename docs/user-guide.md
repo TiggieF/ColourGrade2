@@ -22,11 +22,15 @@ Every photo gets a new version, so **Undo** works photo by photo. Regions and pr
 
 1. Import a photo or clip. In **Match**, choose **Photo…** or **Video Frame…**. You can keep up to three references; click one to make it the active reference. **Side by Side** (⌘5) shows the reference next to the result. **Before / After** (⌘2) compares the original with the result.
 2. If skin, a logo or a brand colour must stay as it is, open **Protect** first. On a photo, a protected box keeps every colour inside it. Drag a box on the photo, or choose **Skin tones**, **Brand colour** or **Custom region**, and adjust the box before saving it; saved areas are outlined and numbered on the photo while **Protect** is open. **Suggest areas** looks for faces and text on your Mac and lists them as draft boxes: **Use** opens a box so you can adjust it before protecting it, and **Dismiss** removes it. Nothing is protected until you save a box, and the suggestions clear if the photo or its grade changes. On video, draw a mask, save and approve it, then pin it. Review any tracking before you rely on it.
-3. Set the strength with the slider or **Subtle**, **Balanced** and **Strong**, then choose **Match to Reference** (⇧⌘M). On a photo, the match opens as a preview beside the reference. Move **Strength** under the photo to see more or less of it, then choose **Keep Match** (⌘Return) to save it as a new version, or **Discard**. Keeping never approves. A new reference starts at **Balanced** (70%). On video, choose **Review Match…** and apply it.
+3. Set the strength with the slider or **Subtle**, **Balanced** and **Strong**, then choose **Match to Reference** (⇧⌘M). On a photo, the match opens as a preview beside the reference. Move **Strength** under the photo to see more or less of it, then choose **Keep Match** (⌘Return) to save it as a new version, or **Discard**. Keeping never approves. Matching again replaces the earlier match and keeps your own changes. A new reference starts at **Balanced** (70%). On video, choose **Review Match…** and apply it.
 4. To change what is borrowed from the reference, open **More options** and choose **Full look**, **Colour** or **Tone**, or untick individual items. Under **More options** you can also mark matching areas in both pictures so only that part of the photo changes.
 5. **Other ways to match** has more tools. **Full Look Match…** opens a review sheet that fits the whole look into a colour table. When both pictures show the same scene it uses matching colours; otherwise it uses **Palette only**. There you can set colour and tone separately, keep warm skin tones, protect one colour or add up to four colour pairs. **Compare Treatments** puts the current version next to other looks.
 6. Turn on the **Colour readout** (⌥⌘3) for a histogram and the colour swatches. **Close to reference** scores the preview against the reference and can change with framing, so always look at the result yourself. On a photo you can enter a target hex value to compare an area with a brand colour.
 7. **Approve** marks the current version as final. **Teach This Theme…** approves the current version and adds the photo and its result to the current theme as an example for later matches. ThemeGrade does neither of these for you, and saving or exporting never does them.
+
+**A reference of something else.** The reference doesn't have to show the same scene. When it shows something else, ThemeGrade works out the look from the reference itself and copies its brightness, contrast and colour strength. One picture can't show whether its warmth came from the light that day or from the edit, so warmth is mostly left to you. A line under the match says so, and you can set **Warmth** in **Adjust**.
+
+**Protected areas in Full Look Match.** Protected areas always stay as they are. When the reference shows the same scene, each area also has a choice. **This area only** changes the same colours elsewhere in the photo. **Keep its colours close** or **exact** holds them everywhere, which avoids a visible edge around the area. The number beside it says how much further the match then ends up from the reference. A high number means the area shares its colours with much of the photo.
 
 **Choosing a method.** Full Look Match ignores the ticks under More options. It uses one photo or paused video frame and one reference. For different scenes, choose **Add colour guide**, sample the same material in both pictures and choose **Add pair**. Pairs that conflict need separate regions. If a logo and the sky share a colour, protect the logo. The colour table changes every similar colour in the picture. The ΔE76 reading measures matched samples before any mix or local adjustments; lower is closer. No grade can bring back clipped highlights.
 
@@ -53,6 +57,18 @@ The [offline Mac reviewer](match-look-review.md) supports blinded photo and vide
 
 The [workspace plan](../themegrade-spec/27_STAGE_PLANS.md#reference-workspace) tracks the remaining [colour acceptance checks](match-look-stage-plans.md#reference-first-acceptance-sequence) and [architecture upgrades](../themegrade-spec/27_STAGE_PLANS.md#architecture-upgrades).
 
+## Grade part of a photo
+
+In **Adjust**, choose **Add Area** to grade one part by itself. Areas work on photos, not video.
+
+* **Sky, Subject, Person and Background** are found for you, on your Mac. If the photo doesn't seem to have one, the panel says so. Check the tinted outline before you use one, because a smooth wall or water can look like sky. With several people, **Who** picks one.
+* **Fading Line** is a graduated filter. Drag on the photo from where the effect is full to where it ends; it fades in between. Use it to darken a bright sky or warm a foreground. Hold Shift to keep it straight.
+* **Oval** works the same way around a spot. **Edge Softness** sets how gradually it ends.
+
+Choose an area in the list and the sliders below change only that area. **Whole Photo** points them back at the whole picture. **Amount** fades the area's grade. **Invert** grades everything outside it. **Keep To** limits a line or an oval to the sky, or keeps it off the subject, so a darkened sky doesn't darken a head or a roof. **Exact Position** places a shape with sliders instead of the mouse.
+
+Letting go of a slider saves one version, and **Undo** works as usual. A photo holds up to eight areas and regions together. Protected areas still win where they overlap. Areas belong to their own photo, so copying a grade, batch grading and .cube files leave them out.
+
 ## Use a style
 
 A **style** is a look with a name. It belongs to the library, so you can use it on any photo in any project. Styles work on photos, not video.
@@ -63,7 +79,7 @@ A **style** is a look with a name. It belongs to the library, so you can use it 
 4. **Use it.** Click the style to preview it on the open photo. Move **Strength**, then choose **Keep Style** (⌘Return) or **Discard**. Keeping saves one new version and never approves. The style replaces any LUT on the photo.
 5. **Use it on many photos.** Select them in the library and choose **Grade → Apply to Selected Photos… → Use a style**.
 
-**Adapting.** Pasting the same numbers onto every photo goes too far on some and not far enough on others. **Adapt to this photo** first moves exposure, contrast and saturation part of the way towards the picture the style was learned from, and the line under **Strength** says by how much. These are the ordinary **Adjust** sliders, so you can change them after keeping the style. Untick it to use the style exactly as learned. A strong style can still turn dark photos too dark; lower **Strength** or raise **Exposure**.
+**Adapting.** Pasting the same numbers onto every photo goes too far on some and not far enough on others. **Adapt to this photo** first moves exposure, contrast and saturation part of the way towards the picture the style was learned from, and the line under **Strength** says by how much. These are the ordinary **Adjust** sliders, so you can change them after keeping the style. On a dark photo it also lifts the shadows just enough to keep their detail, and the line then shows **blacks**. Untick it to use the style exactly as learned.
 
 **Your own grades.** **Save This Grade as a Style…** keeps the open photo's adjustments and LUT under a name. Protected areas, regions and local contrast stay with the photo.
 

@@ -19,6 +19,8 @@ The [installer](install.sh) downloads the latest release, checks its SHA-256 che
 ## What it does
 
 - **Match a reference.** Choose up to three reference photos or video frames. Match the full look, colour only or tone only, at Subtle, Balanced or Strong strength, and compare the result side by side with the reference.
+- **Grade one part.** Pick the sky, the subject, a person or the background, or draw a fading line or an oval, and change only that part of a photo. Areas are found on your Mac.
+- **Learn a style.** Turn a before-and-after picture into a named style, then use it on one photo or many. It adapts to each photo.
 - **Calibrate a look.** Learn a complete look from one reference as a 3D LUT, with separate colour and tone mixes, colour guides and protected hues.
 - **Protect what matters.** Keep skin, logos or any marked area at its saved appearance while the rest of the image changes. On video, masks can be tracked across frames and reviewed.
 - **Grade video.** Work on SDR clips with exact frame indexing, shot detection, per-shot grades and lighting that adapts across a shot. Export ProRes masters or H.264 review files with source-accurate audio.
