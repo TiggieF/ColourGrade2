@@ -304,7 +304,7 @@ public struct WorkerClient: Sendable {
         }
         try observe(.launched(workerPID: workerPID))
         let hello = try transport.call("worker.hello", params: .object([
-            "protocol_version": .string("1.0.0"), "app_build": .string("0.1.0-dev"),
+            "protocol_version": .string("1.0.0"), "app_build": .string("0.2.0-dev"),
             "supported_schema_versions": .array([.string("1.0.0")]),
             "operation_version": .string("tg-color-1"), "capability_limit": .number(8_388_608)
         ]), timeout: 5)
