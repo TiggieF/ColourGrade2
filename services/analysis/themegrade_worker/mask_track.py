@@ -1,77 +1,40 @@
 """The authorized staged worker adapter for classical source-mask tracking."""
 
 from hashlib import sha256
-from importlib.metadata import PackageNotFoundError, version as distribution_version
-from importlib.util import find_spec
 from pathlib import Path
 import platform
 
 import numpy as np
 
 from .contracts import (
-    SCHEMA, WorkerError, canonical_digest, canonical_json, digest, fields, integer, number, rational_time, require, uid,
+    SCHEMA, canonical_digest, canonical_json, digest, fields, integer, number, rational_time, require, uid,
 )
 from .images import luminance, read_image, srgb_encode
+from .optical_flow import OpticalFlow
 from .tracking import (
     Anchor, Invisible, MAX_AREA_RATIO, MAX_CENTROID_FRACTION, MAX_FRAMES, MAX_RASTER_EDGE, MAX_SECONDS, MAX_SOURCE_SAMPLES,
     MIN_CONFIDENCE, MIN_DIRECTION_IOU, REVIEW_STRIDE, SourceFrame, TrackedMask, track_sequence,
 )
 
 ADAPTER = "farneback_v1"
-CREATION_VERSION = "tg-farneback-2"
-DISTRIBUTION = "opencv-python-headless"
-DIST_VERSION = "4.10.0.84"
-OPEN_CV_VERSION = "4.10.0"
+CREATION_VERSION = "tg-farneback-3"
 FARNEBACK_CONFIG = {
-    "pyr_scale": 0.5, "levels": 3, "winsize": 21, "iterations": 3, "poly_n": 5, "poly_sigma": 1.2, "flags": 0,
+    "pyr_scale": 0.5, "levels": 3, "winsize": 21, "iterations": 3, "poly_n": 5, "poly_sigma": 1.2,
 }
 MASK_U16 = "application/x-themegrade-mask-u16le"
 
 
-def tracking_available():
-    try:
-        return distribution_version(DISTRIBUTION) == DIST_VERSION and find_spec("cv2") is not None
-    except PackageNotFoundError:
-        return False
-
-
 def _farneback():
-    require(tracking_available(), "The pinned headless OpenCV profile is unavailable.", "E_MODEL_UNAVAILABLE")
-    try:
-        import cv2
-    except (ImportError, OSError) as error:
-        raise WorkerError("E_MODEL_UNAVAILABLE", "The pinned headless OpenCV profile could not be loaded.") from error
-    require(cv2.__version__ == OPEN_CV_VERSION, "The loaded OpenCV version does not match the tracking profile.", "E_VERSION")
-    cv2.ocl.setUseOpenCL(False)
-    # The macOS wheel uses GCD, where zero disables parallel dispatch and reports one thread.
-    cv2.setNumThreads(0)
-    build_info = cv2.getBuildInformation()
-    parallel_framework = next((line.split(":", 1)[1].strip() for line in build_info.splitlines()
-                               if line.strip().startswith("Parallel framework:")), "none")
-    record = {
+    """A fresh estimator for one job, and the settings that are saved with its masks."""
+    return OpticalFlow(**FARNEBACK_CONFIG).both, {
         "adapter_id": ADAPTER, "adapter_version": CREATION_VERSION,
-        "opencv_version": cv2.__version__, "opencv_distribution_version": distribution_version(DISTRIBUTION),
-        "cpu_backend": {"architecture": platform.machine(), "features": cv2.getCPUFeaturesLine(),
-                        "parallel_framework": parallel_framework},
-        "opencv_build_digest": sha256(build_info.encode()).hexdigest(),
-        "threads": cv2.getNumThreads(), "opencl": cv2.ocl.useOpenCL(),
-        "parameters": FARNEBACK_CONFIG,
+        "numpy_version": np.__version__, "architecture": platform.machine(), "parameters": FARNEBACK_CONFIG,
         "review": {
             "min_confidence": MIN_CONFIDENCE, "max_area_ratio": MAX_AREA_RATIO,
             "max_centroid_diagonal_fraction": MAX_CENTROID_FRACTION, "checkpoint_frames": REVIEW_STRIDE,
             "min_direction_iou": MIN_DIRECTION_IOU,
         },
     }
-    require(record["threads"] == 1 and not record["opencl"], "OpenCV CPU tracking profile could not be enabled.",
-            "E_MODEL_UNAVAILABLE")
-
-    def estimate(previous, current):
-        try:
-            return cv2.calcOpticalFlowFarneback(previous, current, None, **FARNEBACK_CONFIG)
-        except cv2.error as error:
-            raise WorkerError("E_UNSUPPORTED_MEDIA", "The tracking raster could not be processed by OpenCV.") from error
-
-    return estimate, record
 
 
 def _worker_build_digest():
@@ -245,7 +208,7 @@ def track_masks(payload, scope, access, check_cancel):
     shape = (height, width)
     anchors = _anchors(payload["anchors"], positions, shape, access)
     invisible = _explicit_invisibility(payload["invisible_spans"], positions, anchors)
-    estimate, tracker = _farneback()
+    estimate_both, tracker = _farneback()
     samples, diagnostics = [], []
     manifest = {
         "schema_version": SCHEMA, "source_asset_id": scope["source_asset_id"], "source_media_digest": scope["source_sha256"],
@@ -273,7 +236,7 @@ def track_masks(payload, scope, access, check_cancel):
     reverse_frames = max(right - left - 1 for left, right in zip([-1, *anchor_positions], anchor_positions))
     with access.output_directory("mask-track") as output:
         with output.scratch(reverse_frames * 4 * width * height) as scratch:
-            chosen = track_sequence(frames, anchors, invisible, read_gray, estimate, scratch, check_cancel)
+            chosen = track_sequence(frames, anchors, invisible, read_gray, estimate_both, scratch, check_cancel)
             for frame, mask in zip(frames, chosen, strict=True):
                 check_cancel()
                 coverage = write_plane(mask.coverage, output)

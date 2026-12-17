@@ -148,12 +148,33 @@ class PackageProvenanceTests(unittest.TestCase):
                 with self.subTest(dependency=dependency), self.assertRaisesRegex(ValueError, reason):
                     PROVENANCE.bundled_native_loads(app, {loader: [dependency]}, {})
 
+    def test_slimming_reports_a_pattern_that_no_longer_matches(self):
+        payload = PROVENANCE.package_payload
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "core/tests").mkdir(parents=True)
+            (root / "core/tests/test_a.py").write_text("12345")
+            (root / "core/kept.py").write_text("kept")
+            record = payload._remove(root, {"tests": ("*/tests",)})
+            self.assertEqual(record, {"tests": {"paths": ["*/tests"], "bytes": 5}})
+            self.assertEqual([path.name for path in (root / "core").iterdir()], ["kept.py"])
+            with self.assertRaisesRegex(ValueError, "Nothing matches"):
+                payload._remove(root, {"tests": ("*/tests",)})
+
+    def test_maths_names_map_to_the_64_bit_system_routines(self):
+        names = PROVENANCE.package_payload.accelerate_names({"_cblas_dgemm64_", "_dgesv_64_", "_cblas_zdotc_sub64_"})
+        self.assertEqual(names, {"_cblas_dgemm64_": "_cblas_dgemm$NEWLAPACK$ILP64",
+                                 "_cblas_zdotc_sub64_": "_cblas_zdotc_sub$NEWLAPACK$ILP64",
+                                 "_dgesv_64_": "_dgesv$NEWLAPACK$ILP64"})
+        with self.assertRaisesRegex(ValueError, "unexpected"):
+            PROVENANCE.package_payload.accelerate_names({"_openblas_get_config"})
+
     @unittest.skipUnless(sys.platform == "darwin", "macOS codesign is required")
     def test_leaf_signing_preserves_verified_bytes_and_seals_a_missing_universal_signature(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             app = root / "ThemeGrade.app"
-            wheel = app / PROVENANCE.ANALYSIS_DEPENDENCIES / "cv2"
+            wheel = app / PROVENANCE.ANALYSIS_DEPENDENCIES / "numpy"
             wheel.mkdir(parents=True)
             source = root / "fixture.c"
             source.write_text("int fixture(void) { return 7; }\n")
@@ -176,7 +197,7 @@ class PackageProvenanceTests(unittest.TestCase):
                 PROVENANCE.sign_missing_leaf_signatures(app, files, ())
             self.assertFalse(PROVENANCE.strict_native_signature(unsigned))
 
-            signing = PROVENANCE.sign_missing_leaf_signatures(app, files, ("cv2",))
+            signing = PROVENANCE.sign_missing_leaf_signatures(app, files, ("numpy",))
             self.assertEqual(signing, {
                 path: {"inputSHA256": files[path]["sha256"], "packagedSHA256": PROVENANCE.sha256(unsigned)},
             })
@@ -364,7 +385,7 @@ class PackageProvenanceTests(unittest.TestCase):
                            "redistribution": {"status": "pending", "reason": "Development review"},
                            "version": "1.0", "role": name, "upstreamURL": "repository:Source", "provenance": {}}
                     for name in ("themegrade", "analysis-host", "sqlite", "cpython", "themegrade-worker", "numpy")}
-        manifest = {"components": packages, "profile": "development-core", "signing": {"type": "ad-hoc-development"},
+        manifest = {"components": packages, "profile": "development", "signing": {"type": "ad-hoc-development"},
                     "target": {"architecture": "arm64"}, "build": {"sourceTreeDirty": False}}
         audit = {"signatures": {name: {"adHoc": True} for name in ("app", "helper", "python")},
                  "catalogueSHA256": digest, "declaredMinimumMacOS": "14.0",
@@ -384,7 +405,6 @@ class PackageProvenanceTests(unittest.TestCase):
                 self.assertEqual(document["bomFormat"], "CycloneDX")
                 self.assertEqual(document["compositions"][0]["aggregate"], "incomplete")
                 self.assertNotIn("local-host-canary", data)
-                self.assertNotIn("package:opencv-python-headless", data)
                 components = {c["bom-ref"]: c for c in document["components"]}
                 self.assertEqual(components["package:numpy"]["purl"], "pkg:pypi/numpy@1.0")
                 self.assertIn({"name": "themegrade:license-notice-sha256", "value": f"{digest}  {notice}"},
@@ -397,7 +417,7 @@ class PackageProvenanceTests(unittest.TestCase):
                 for target in (app / "Contents/Resources/package.cdx.json", catalogue):
                     with self.assertRaisesRegex(ValueError, "Write the SBOM outside"):
                         PROVENANCE.write_sbom(app, catalogue, target)
-                signed_manifest = {**manifest, "profile": "release-core",
+                signed_manifest = {**manifest, "profile": "release",
                                    "signing": {"type": PROVENANCE.DEVELOPER_ID_PROFILE}}
                 stapled_audit = {**audit, "strictEveryNativeSignatureVerified": True,
                                  "developerIDSigning": {"teamID": "THEME12345"},

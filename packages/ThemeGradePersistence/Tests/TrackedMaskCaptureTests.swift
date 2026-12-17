@@ -9,7 +9,7 @@ import XCTest
 final class TrackedMaskCaptureTests: XCTestCase {
     func testNativeWorkerReturnsVerifiedMaskAndNoLiveStagingPath() throws {
         guard let path = ProcessInfo.processInfo.environment["THEMEGRADE_TEST_TRACKING_RESOURCES"] else {
-            throw XCTSkip("Set THEMEGRADE_TEST_TRACKING_RESOURCES to the pinned OpenCV worker resources")
+            throw XCTSkip("Set THEMEGRADE_TEST_TRACKING_RESOURCES to the worker resources")
         }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -704,7 +704,7 @@ extension TrackedMaskCaptureTests {
                                  fault: ((PersistenceCheckpoint) throws -> Void)? = nil) throws
         -> (URL, ProjectCoordinator, WorkerClient, UUID, UUID, UUID, String, RationalRange, [Data]) {
         guard let path = ProcessInfo.processInfo.environment["THEMEGRADE_TEST_TRACKING_RESOURCES"] else {
-            throw XCTSkip("Set THEMEGRADE_TEST_TRACKING_RESOURCES to the pinned OpenCV worker resources")
+            throw XCTSkip("Set THEMEGRADE_TEST_TRACKING_RESOURCES to the worker resources")
         }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         var ready = false

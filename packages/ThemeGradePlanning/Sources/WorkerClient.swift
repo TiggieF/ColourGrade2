@@ -145,14 +145,12 @@ public struct WorkerClient: Sendable {
         dependenciesDirectory = resources.appendingPathComponent("AnalysisDependencies")
     }
 
-    /// A packaging preflight. The worker handshake and adapter load confirm the runtime can run tracking.
+    /// A packaging preflight. The worker handshake confirms the runtime can run tracking.
     public var hasMaskTrackingRuntime: Bool {
         let files = FileManager.default
         return runtimePresent
             && files.isReadableFile(atPath: moduleDirectory.appending(path: "themegrade_worker/__main__.py").path)
-            && files.isReadableFile(atPath: dependenciesDirectory.appending(path: "cv2/__init__.py").path)
-            && files.isReadableFile(atPath: dependenciesDirectory
-                .appending(path: "opencv_python_headless-4.10.0.84.dist-info/METADATA").path)
+            && files.isReadableFile(atPath: dependenciesDirectory.appending(path: "numpy/core").path)
     }
 
     package func sourceImplementationDigest() throws -> String {
@@ -315,9 +313,7 @@ public struct WorkerClient: Sendable {
               hello["supported_schema_versions"]?.arrayValue?.contains(.string("1.0.0")) == true,
               hello["operation_version"] == .string("tg-color-1") else { throw WorkerError.incompatibleVersion }
         guard hello["adapter_capabilities"]?["methods"]?.arrayValue?.contains(.string(method)) == true else {
-            let message = method == "mask.track" ? "The pinned OpenCV tracking worker is unavailable."
-                : "The analysis worker does not support this request."
-            throw WorkerError.rejection(message)
+            throw WorkerError.rejection("The analysis worker does not support this request.")
         }
         let timeout: TimeInterval
         switch method {

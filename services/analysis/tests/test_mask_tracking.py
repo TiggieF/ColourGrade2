@@ -55,6 +55,10 @@ class PropagationFixtures(unittest.TestCase):
         self.assertEqual(result.review_reasons, ("low_confidence",))
 
 
+def both(flow):
+    return lambda previous, current: (flow(previous, current), flow(current, previous))
+
+
 class SequenceFixtures(unittest.TestCase):
     def test_inverse_fractional_motion_limits_exterior_spill_and_core_loss(self):
         coverage = np.zeros((20, 28), dtype="<u2")
@@ -72,7 +76,7 @@ class SequenceFixtures(unittest.TestCase):
             return vectors
 
         with TemporaryFile() as scratch:
-            result = list(track_sequence(frames, {0: Anchor(coverage)}, {}, read_gray, flow, scratch, lambda: None))
+            result = list(track_sequence(frames, {0: Anchor(coverage)}, {}, read_gray, both(flow), scratch, lambda: None))
         self.assertTrue(all(mask.visibility == "visible" for mask in result))
         for mask in result[::2]:
             plane = np.frombuffer(mask.coverage, dtype="<u2").reshape(coverage.shape) / 65535
@@ -95,7 +99,7 @@ class SequenceFixtures(unittest.TestCase):
             return vectors
 
         with TemporaryFile() as scratch:
-            result = list(track_sequence(frames, {0: Anchor(coverage)}, {}, read_gray, flow, scratch, lambda: None))
+            result = list(track_sequence(frames, {0: Anchor(coverage)}, {}, read_gray, both(flow), scratch, lambda: None))
         expected = coverage.copy()
         expected[:, :2] = 0
         self.assertEqual(result[-1].coverage, expected.tobytes())
@@ -115,7 +119,7 @@ class SequenceFixtures(unittest.TestCase):
             return vectors
 
         with TemporaryFile() as scratch:
-            result = list(track_sequence(frames, {0: Anchor(coverage)}, {}, read_gray, flow, scratch, lambda: None))
+            result = list(track_sequence(frames, {0: Anchor(coverage)}, {}, read_gray, both(flow), scratch, lambda: None))
         plane = np.frombuffer(result[-1].coverage, dtype="<u2").reshape(coverage.shape) / 65535
         self.assertEqual(plane[:, :3].max(), 0)
         self.assertLessEqual(plane[:, 3].max(), 0.2)
@@ -136,7 +140,7 @@ class SequenceFixtures(unittest.TestCase):
         zero_flow = np.zeros((8, 8, 2))
         with TemporaryFile() as scratch:
             result = list(track_sequence(
-                frames, {249: seed}, {}, lambda frame: gray, lambda a, b: zero_flow, scratch, lambda: None,
+                frames, {249: seed}, {}, lambda frame: gray, lambda a, b: (zero_flow, zero_flow), scratch, lambda: None,
             ))
         self.assertEqual(result[0], cached)
         self.assertEqual(result[1].anchor_indices, (249,))
@@ -152,7 +156,7 @@ class SequenceFixtures(unittest.TestCase):
         with TemporaryFile() as scratch:
             result = list(track_sequence(
                 frames, {0: Anchor(mask), 3: Anchor(mask)}, {}, lambda frame: gray[frame.sample_index],
-                lambda a, b: zero_flow, scratch, lambda: None,
+                lambda a, b: (zero_flow, zero_flow), scratch, lambda: None,
             ))
         for index in (1, 2):
             self.assertEqual(result[index].visibility, "unknown")
@@ -174,7 +178,7 @@ class SequenceFixtures(unittest.TestCase):
         with TemporaryFile() as scratch:
             result = list(track_sequence(
                 frames, {20: Anchor(left_mask), 24: Anchor(right_mask)}, {}, lambda frame: gray,
-                lambda a, b: zero_flow, scratch, lambda: None,
+                lambda a, b: (zero_flow, zero_flow), scratch, lambda: None,
             ))
         self.assertEqual([entry.direction for entry in result], ["none", "forward", "forward", "backward", "none"])
         self.assertEqual(result[2].anchor_indices, (20,))
@@ -192,7 +196,7 @@ class SequenceFixtures(unittest.TestCase):
         with TemporaryFile() as scratch:
             result = list(track_sequence(
                 frames, {0: Anchor(mask)}, {151: Invisible((151,), event)}, lambda frame: gray,
-                lambda a, b: zero_flow, scratch, lambda: None,
+                lambda a, b: (zero_flow, zero_flow), scratch, lambda: None,
             ))
         self.assertEqual(result[149].review_reasons, ())
         self.assertEqual(result[150].visibility, "visible")
@@ -277,11 +281,8 @@ class WorkerTrackingFixtures(unittest.TestCase):
             self.assertNotIn("error", reply, reply)
             result = reply["result"]
             tracker = result["tracker"]
-            self.assertEqual(tracker["opencv_version"], "4.10.0")
-            self.assertEqual(tracker["opencv_distribution_version"], "4.10.0.84")
-            self.assertEqual(tracker["threads"], 1)
-            self.assertFalse(tracker["opencl"])
-            self.assertEqual(len(tracker["opencv_build_digest"]), 64)
+            self.assertEqual(tracker["adapter_version"], "tg-farneback-3")
+            self.assertEqual(tracker["numpy_version"], np.__version__)
             ref = result["manifest"]
             manifest_bytes = (attempt / ref["relative_path"]).read_bytes()
             bundle = json.loads(manifest_bytes)

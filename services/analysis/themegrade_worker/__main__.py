@@ -14,7 +14,7 @@ from .artifacts import ArtifactAccess
 from .contracts import (
     ENGINE, SCHEMA, WorkerError, fields, integer, require, scope, text, uid, version,
 )
-from .mask_track import track_masks, tracking_available
+from .mask_track import track_masks
 from .planner import ADAPTER_ID, LABEL, propose
 from .preference_job import train_preference
 from .protocol import FrameDecoder, FramingError, JSONError, MAX_BODY, pack
@@ -103,7 +103,7 @@ class Worker:
             "worker_build": WORKER_BUILD, "python_runtime": platform.python_version(),
             "supported_schema_versions": [SCHEMA], "operation_version": ENGINE,
             "adapter_capabilities": {
-                "methods": sorted(method for method in HANDLERS if method != "mask.track" or tracking_available()),
+                "methods": sorted(HANDLERS),
                 "recorded_planner": {"adapter_id": ADAPTER_ID, "is_mock": True, "label": LABEL},
             },
             "maximum_message_bytes": limit,

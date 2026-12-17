@@ -23,6 +23,9 @@ from urllib.parse import quote
 from uuid import NAMESPACE_URL, uuid5
 import zipfile
 
+sys.path.insert(0, str(Path(__file__).parent))
+import package_payload
+
 
 MANIFEST_PATH = "Contents/Resources/third_party_manifest.json"
 MAIN_EXECUTABLE = "Contents/MacOS/ThemeGrade"
@@ -381,7 +384,7 @@ def component(category, role, owner, upstream, version, paths, license_id, notic
             "redistribution": {"status": "pending", "reason": pending}, "provenance": provenance}
 
 
-def embedded_manifest(app, root, runtime, configuration, tracking, identity=None):
+def embedded_manifest(app, root, runtime, configuration, identity=None):
     pins = json.loads((root / "tools/package-dependencies.json").read_bytes())
     resources = "Contents/Resources"
     python = PYTHON_RUNTIME
@@ -405,14 +408,10 @@ def embedded_manifest(app, root, runtime, configuration, tracking, identity=None
     if pins["sqlite"]["sourceID"].encode() not in (app / MAIN_EXECUTABLE).read_bytes():
         raise ValueError("The staged app lacks the pinned coordinator SQLite source ID")
 
-    if not tracking and ((app / ANALYSIS_DEPENDENCIES / "cv2").exists()
-                         or any((app / ANALYSIS_DEPENDENCIES).glob("opencv_python*.dist-info"))):
-        raise ValueError("OpenCV was staged for the core packaging profile")
     lock = locked_distributions(root / "tools/dev-requirements.lock")
-    installed_wheels = ("numpy", "cv2") if tracking else ("numpy",)
     wheel_inputs = {
         name: wheel_evidence(app / ANALYSIS_DEPENDENCIES, name, pins["wheels"][name], lock, downloads)
-        for name in installed_wheels
+        for name in ("numpy",)
     }
     python_pin = pins["cpython"]
     runtime_bin = runtime / "bin/python3.11"
@@ -426,7 +425,10 @@ def embedded_manifest(app, root, runtime, configuration, tracking, identity=None
             or archive_library != python_pin["archiveLibrarySHA256"]
             or unpacked[f"{python}/{runtime_library}"]["sha256"] != archive_library):
         raise ValueError("Staged or bundled CPython code differs from the pinned archive members")
-    # Verify pristine wheel bytes before sealing the nested helper and inventorying the signed package.
+    # Every pinned file has been checked by now. Slim the worker before sealing the nested helper and
+    # inventorying the signed package.
+    slimming = package_payload.slim(app / ANALYSIS_RESOURCES, runtime_bin)
+    unpacked = inventory(app, MANIFEST_EXCLUSIONS)
     if identity is None:
         leaf_signing = sign_missing_leaf_signatures(app, unpacked, wheel_inputs)
     else:
@@ -491,41 +493,21 @@ def embedded_manifest(app, root, runtime, configuration, tracking, identity=None
                      "status": "verified-retained-archive"},
          "archiveExecutableSHA256": archive_executable, "archiveLibrarySHA256": archive_library,
          "packagedExecutableSHA256": files[ANALYSIS_PYTHON]["sha256"],
-         "packagedLibrarySHA256": files[f"{python}/{runtime_library}"]["sha256"], "localRuntime": observed,
+         "localRuntime": observed,
          "sourceURL": f"https://github.com/python/cpython/tree/v{python_pin['version']}"},
         "Full runtime component terms are pending.",
-        ["bytecode cache removal",
+        ["unused parts removed, see workerSlimming", "modules compiled, sources left out",
          ("ad-hoc" if identity is None else "Developer ID Application")
          + " signing of python3.11 with inherited sandbox entitlements"])
-    std_site = app / python / "lib/python3.11/site-packages"
-    for dist in sorted(std_site.glob("*.dist-info")):
-        metadata = email.message_from_bytes((dist / "METADATA").read_bytes())
-        name = metadata["Name"]
-        paths = [f"{python}/lib/python3.11/site-packages/{dist.name}",
-                 f"{python}/lib/python3.11/site-packages/{name}"]
-        parts[f"cpython-{name}"] = component(
-            "python", "Installer tooling present in the copied CPython runtime", "Python Packaging Authority",
-            f"https://pypi.org/project/{name}/", metadata["Version"], paths,
-            metadata.get("License-Expression", "pending"), license_paths(files, paths[0]),
-            {"parentComponent": "cpython"}, "Review of bundled installer and vendored components is pending.")
-
     for name, (evidence, dist_info) in wheel_inputs.items():
         pin = pins["wheels"][name]
         paths = [f"{ANALYSIS_DEPENDENCIES}/{name}", f"{ANALYSIS_DEPENDENCIES}/{dist_info}"]
         notices = [notice for path in paths for notice in license_paths(files, path)]
-        if name == "numpy":
-            upstream = "https://github.com/numpy/numpy"
-            owner, role = "NumPy developers", "Core numerical routines"
-            license_id = "BSD-3-Clause with embedded library terms"
-            pending = "Review of the bundled OpenBLAS and compiler runtime terms is pending."
-        else:
-            upstream = "https://github.com/opencv/opencv-python"
-            owner, role = "opencv-python maintainers / OpenCV team", "Optional Farneback tracking profile"
-            license_id = "MIT packaging and Apache-2.0 OpenCV with third-party terms"
-            pending = "Review of the bundled FFmpeg build, codec libraries and other wheel components is pending."
         parts[pin["distribution"]] = component(
-            "python", role, owner, upstream, pin["version"], paths, license_id, notices,
-            {"archive": evidence}, pending)
+            "python", "Core numerical routines", "NumPy developers", "https://github.com/numpy/numpy", pin["version"],
+            paths, "BSD-3-Clause", notices, {"archive": evidence}, "Review of the numpy terms is pending.",
+            ["unused parts removed, see workerSlimming", "modules compiled, sources left out",
+             "bundled OpenBLAS and compiler runtimes replaced by a forwarder to Apple Accelerate"])
 
     for part in parts.values():
         for path in part["bundlePaths"] + part["licencePaths"]:
@@ -542,7 +524,7 @@ def embedded_manifest(app, root, runtime, configuration, tracking, identity=None
         signing.update(type=DEVELOPER_ID_PROFILE, certificateSHA1=identity.certificate_sha1, teamID=identity.team_id)
     return {
         "format": f"themegrade-{stage}-package-1",
-        "profile": f"{stage}-{'tracking' if tracking else 'core'}",
+        "profile": stage,
         "generatedUTC": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "target": {"architecture": "arm64", "minimumMacOS": os.environ["MACOSX_DEPLOYMENT_TARGET"]},
         "toolchain": {"configuration": configuration, "Xcode": tool_output("xcodebuild", "-version"),
@@ -557,11 +539,12 @@ def embedded_manifest(app, root, runtime, configuration, tracking, identity=None
         "capabilities": {"path": capabilities_file, "schemaVersions": capabilities["schemaVersions"],
                          "databaseSchemaVersion": capabilities["databaseSchemaVersion"],
                          "engineVersions": capabilities["engineVersions"],
-                         "trackingPayloadStaged": tracking, "workerRuntimeProbe": "pending in this package check"},
+                         "workerRuntimeProbe": "pending in this package check"},
         "releaseChecks": dict.fromkeys(
             ["distributionSigning", "notarization", "cleanMachineInstall", "migrationRollback",
              "minimumTargetRuntime", "redistributionReview"], "pending"),
         "components": parts,
+        "workerSlimming": slimming,
         "linkedNativeLibraries": native_loads,
         "platformLibraries": {"upstreamOwner": "Apple", "role": "macOS system frameworks and libraries",
                               "disposition": "System-provided under Apple platform terms",
@@ -987,10 +970,8 @@ def cyclonedx_sbom(manifest, files, audit):
     elif not all(record["adHoc"] for record in audit["signatures"].values()):
         raise ValueError("Expected an ad-hoc signed development app, helper and interpreter")
     packages = manifest["components"]
-    tracking = "opencv-python-headless" in packages
-    profile = f"{'release' if release else 'development'}-{'tracking' if tracking else 'core'}"
-    if manifest["profile"] != profile:
-        raise ValueError("Package profile differs from the staged OpenCV component")
+    if manifest["profile"] != ("release" if release else "development"):
+        raise ValueError("Package profile differs from its signing")
     package_refs = {name: f"package:{name}" for name in packages}
     package_components = {}
     component_types = {"themegrade": "application", "analysis-host": "application", "tagged-srgb-sample": "data"}
@@ -1012,9 +993,8 @@ def cyclonedx_sbom(manifest, files, audit):
         if archive := package["provenance"].get("archive"):
             record.setdefault("externalReferences", []).append({"type": "distribution", "url": archive["url"],
                                                                  "hashes": [sbom_sha256(archive["sha256"])]})
-        if package["upstreamURL"].startswith("https://pypi.org/project/") or name in {"numpy", "opencv-python-headless"}:
-            pypi = name.removeprefix("cpython-")
-            record["purl"] = f"pkg:pypi/{quote(pypi, safe='-')}@{quote(package['version'], safe='')}"
+        if package["upstreamURL"].startswith("https://pypi.org/project/") or name == "numpy":
+            record["purl"] = f"pkg:pypi/{quote(name, safe='-')}@{quote(package['version'], safe='')}"
         package_components[name] = record
 
     root = package_components.pop("themegrade")
@@ -1035,7 +1015,7 @@ def cyclonedx_sbom(manifest, files, audit):
     for name, uses in {
         "themegrade": ["analysis-host", "sqlite"],
         "analysis-host": ["cpython", "themegrade-worker"],
-        "themegrade-worker": ["numpy"] + (["opencv-python-headless"] if tracking else []),
+        "themegrade-worker": ["numpy"],
     }.items():
         dependencies.append({"ref": package_refs[name], "dependsOn": sorted(package_refs[used] for used in uses)})
 
@@ -1080,21 +1060,21 @@ def verify_sbom(app, catalog, document):
         raise ValueError("SBOM differs from the document derived from the verified signed bundle")
 
 
-def development_inventory(root, site, tracking):
+def development_inventory(root, site):
     packages = locked_distributions(root / "tools/dev-requirements.lock")
     installed = {dist.metadata["Name"].lower().replace("_", "-"): dist.version
                  for dist in importlib.metadata.distributions(path=[str(site)])}
     for name, record in packages.items():
         record["installedVersion"] = installed.get(name)
         record["matchesPin"] = record["installedVersion"] == record["version"]
-        record["bundledFromEnvironment"] = name == "numpy" or (name == "opencv-python-headless" and tracking)
+        record["bundledFromEnvironment"] = name == "numpy"
     return {"format": "themegrade-development-environment-1",
             "lockSHA256": sha256(root / "tools/dev-requirements.lock"), "packages": packages,
             "unlockedInstalledPackages": {name: version for name, version in installed.items()
                                           if name not in packages}}
 
 
-def archive_evidence(app, evidence, root, site, tracking):
+def archive_evidence(app, evidence, root, site):
     document = json_bytes({"format": "themegrade-package-checksums-1", "files": inventory(app)})
     digest = hashlib.sha256(document).hexdigest()
     output = evidence / f"package-checksums-{digest}.json"
@@ -1113,7 +1093,7 @@ def archive_evidence(app, evidence, root, site, tracking):
         print(f"Signed package SBOM: {sbom_path}", file=sys.stderr)
     write_bytes(output, document)
     development = evidence / f"package-development-{digest}.json"
-    write_bytes(development, json_bytes(development_inventory(root, site, tracking)))
+    write_bytes(development, json_bytes(development_inventory(root, site)))
     write_bytes(evidence / "native-capabilities.json", (app / CAPABILITY_PATH).read_bytes())
     print(f"Package checksums: {output}", file=sys.stderr)
     print(f"Development environment: {development}", file=sys.stderr)
@@ -1156,7 +1136,6 @@ def main():
     manifest.add_argument("root", type=Path)
     manifest.add_argument("runtime", type=Path)
     manifest.add_argument("configuration")
-    manifest.add_argument("tracking", choices=("0", "1"))
     manifest.add_argument("--developer-id", nargs=2, metavar=("CERTIFICATE_SHA1", "TEAM_ID"))
     preflight = commands.add_parser("release-preflight")
     preflight.add_argument("root", type=Path)
@@ -1176,7 +1155,6 @@ def main():
     evidence.add_argument("destination", type=Path)
     evidence.add_argument("root", type=Path)
     evidence.add_argument("site", type=Path)
-    evidence.add_argument("tracking", choices=("0", "1"))
     args = parser.parse_args()
     if args.command == "checksums":
         write_checksums(args.app, args.catalog)
@@ -1207,7 +1185,7 @@ def main():
                 pinned.extractall(args.destination, filter="data")
     elif args.command == "manifest":
         identity = developer_id(*args.developer_id) if args.developer_id is not None else None
-        manifest = embedded_manifest(args.app, args.root, args.runtime, args.configuration, args.tracking == "1", identity)
+        manifest = embedded_manifest(args.app, args.root, args.runtime, args.configuration, identity)
         write_bytes(args.app / MANIFEST_PATH, json_bytes(manifest))
     elif args.command == "release-preflight":
         print(release_preflight(args.root, args.configuration, developer_id(args.certificate_sha1, args.team_id)))
@@ -1216,7 +1194,7 @@ def main():
     elif args.command == "sign-release-app":
         sign_release_app(args.app, developer_id(args.certificate_sha1, args.team_id))
     elif args.command == "archive-evidence":
-        archive_evidence(args.app, args.destination, args.root, args.site, args.tracking == "1")
+        archive_evidence(args.app, args.destination, args.root, args.site)
 
 
 if __name__ == "__main__":

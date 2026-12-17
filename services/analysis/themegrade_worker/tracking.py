@@ -166,7 +166,7 @@ def _quantize(plane):
     return np.floor(np.clip(plane, 0, 1) * 65535 + 0.5).astype("<u2").tobytes()
 
 
-def _walk(frames, anchor, positions, anchors, invisible, shape, read_gray, estimate_flow, check_cancel):
+def _walk(frames, anchor, positions, anchors, invisible, shape, read_gray, estimate_both, check_cancel):
     if not positions:
         return
     check_cancel()
@@ -182,9 +182,7 @@ def _walk(frames, anchor, positions, anchors, invisible, shape, read_gray, estim
         check_cancel()
         frame = frames[position]
         gray = read_gray(frame)
-        forward = estimate_flow(previous_gray, gray)
-        check_cancel()
-        backward = estimate_flow(gray, previous_gray)
+        forward, backward = estimate_both(previous_gray, gray)
         pair = propagate_pair(previous_coverage, previous_gray, gray, forward, backward)
         reasons = list(pair.review_reasons)
         if lost_anchor:
@@ -209,8 +207,11 @@ def _support_iou(first, second):
     return np.count_nonzero(first & second) / union if union else 1
 
 
-def track_sequence(frames, anchors, invisible, read_gray, estimate_flow, scratch, check_cancel):
-    """Yield masks in presentation order. Reverse candidates are spooled one span at a time."""
+def track_sequence(frames, anchors, invisible, read_gray, estimate_both, scratch, check_cancel):
+    """Yield masks in presentation order. Reverse candidates are spooled one span at a time.
+
+    `estimate_both(previous, current)` returns the movement from the first picture to the second, and back.
+    """
     require(0 < len(frames) <= MAX_FRAMES, "Tracking frame count exceeds its limit.", "E_RESOURCE_LIMIT")
     require(frames[-1].end - frames[0].pts <= MAX_SECONDS,
             "Tracking duration exceeds 120 source seconds.", "E_RESOURCE_LIMIT")
@@ -229,7 +230,7 @@ def track_sequence(frames, anchors, invisible, read_gray, estimate_flow, scratch
     anchor_positions = sorted(positions[index] for index in anchors)
 
     def walk(anchor, section):
-        return _walk(frames, anchor, section, anchors, invisible, shape, read_gray, estimate_flow, check_cancel)
+        return _walk(frames, anchor, section, anchors, invisible, shape, read_gray, estimate_both, check_cancel)
 
     for left, right in zip([-1, *anchor_positions], [*anchor_positions, len(frames)]):
         check_cancel()

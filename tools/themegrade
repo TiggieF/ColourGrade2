@@ -61,8 +61,6 @@ case "${1:-}" in
       THEMEGRADE_PUBLIC_BUILD=1
       bundle="${THEMEGRADE_APP_BUNDLE:-$root/dist/release/ThemeGrade.app}"
     fi
-    tracking=0
-    if [[ "${THEMEGRADE_PACKAGE_TRACKING:-0}" == 1 ]]; then tracking=1; fi
     "$python" "$provenance" verify-inputs "$root"
     fixtures
     xcrun swift build -c "$configuration" --jobs 2 --product ThemeGrade
@@ -96,8 +94,11 @@ case "${1:-}" in
       "$app/Contents/Resources/Notices" "$helper/Contents/MacOS" \
       "$analysis/Analysis" "$analysis/AnalysisDependencies"
     install -m 755 "$binary" "$app/Contents/MacOS/ThemeGrade"
+    # Symbols for debugging stay with the build in .build and double the size of the app.
+    xcrun strip -x "$app/Contents/MacOS/ThemeGrade"
     install -m 644 apps/macos/ThemeGrade/Info.plist "$app/Contents/Info.plist"
     install -m 755 "$binaries/AnalysisHost" "$helper/Contents/MacOS/AnalysisHost"
+    xcrun strip -x "$helper/Contents/MacOS/AnalysisHost"
     install -m 644 apps/macos/AnalysisHost/Info.plist "$helper/Contents/Info.plist"
     install -m 644 tools/package-notices/SQLite.txt "$app/Contents/Resources/Notices/SQLite.txt"
     "$python" "$provenance" stage-cpython "$root" "$package_staging/runtime"
@@ -106,9 +107,6 @@ case "${1:-}" in
     ditto --norsrc --noextattr services/analysis/themegrade_worker "$analysis/Analysis/themegrade_worker"
     site="$root/.build/venv/lib/python3.11/site-packages"
     packages=(numpy numpy-1.26.4.dist-info)
-    if [[ "$tracking" == 1 ]]; then
-      packages+=(cv2 opencv_python_headless-4.10.0.84.dist-info)
-    fi
     for name in "${packages[@]}"; do
       if [[ ! -d "$site/$name" ]]; then
         printf '%s\n' "Pinned dependency $name is missing from the local bootstrap environment." >&2
@@ -123,7 +121,7 @@ case "${1:-}" in
     install -m 644 apps/macos/ThemeGrade/Sample/sample-photo.jpg apps/macos/ThemeGrade/Sample/sample-reference.jpg \
       "$app/Contents/Resources/Sample/"
     install -m 644 apps/macos/ThemeGrade/Sample/NOTICE.txt "$app/Contents/Resources/Notices/Sample images.txt"
-    "$python" - "$binary" "${source_commit:-$(git rev-parse HEAD)}" "$modes" > "$app/Contents/Resources/BuildInfo.json" <<'PY'
+    "$python" - "$app/Contents/MacOS/ThemeGrade" "${source_commit:-$(git rev-parse HEAD)}" "$modes" > "$app/Contents/Resources/BuildInfo.json" <<'PY'
 import hashlib
 import json
 from pathlib import Path
@@ -142,7 +140,7 @@ PY
     "$app/Contents/MacOS/ThemeGrade" --probe-capabilities "$package_staging/NativeCapabilities.json"
     install -m 644 "$package_staging/NativeCapabilities.json" "$app/Contents/Resources/NativeCapabilities.json"
     # Verify upstream inputs and seal native leaves, interpreter and helper before signing the app.
-    "$python" "$provenance" manifest "$app" "$root" "$runtime" "$configuration" "$tracking" ${release_identity[@]+"${release_identity[@]}"}
+    "$python" "$provenance" manifest "$app" "$root" "$runtime" "$configuration" ${release_identity[@]+"${release_identity[@]}"}
     if [[ "$1" == package-release ]]; then
       "$python" "$provenance" sign-release-app "$app" "$2" "$3"
     else
@@ -150,7 +148,7 @@ PY
     fi
     codesign --verify --deep --strict "$app"
     "$python" "$provenance" verify-manifest "$app"
-    "$python" "$provenance" archive-evidence "$app" "$root/.build/evidence" "$root" "$site" "$tracking"
+    "$python" "$provenance" archive-evidence "$app" "$root/.build/evidence" "$root" "$site"
     if [[ "$1" == package-release ]]; then
       "$python" "$provenance" check-release-source "$root" "$configuration" "$source_commit"
     fi

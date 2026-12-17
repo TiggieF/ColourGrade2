@@ -18,7 +18,7 @@ package final class WorkerProcess {
         worker.arguments = ["-s", "-B", "-P", "-m", "themegrade_worker", "--staging-root", root.path]
         worker.environment = [
             "PYTHONPATH": resources.appending(path: "Analysis").path + ":" + resources.appending(path: "AnalysisDependencies").path,
-            "PYTHONNOUSERSITE": "1", "OPENBLAS_NUM_THREADS": "1", "LC_ALL": "C"
+            "PYTHONNOUSERSITE": "1", "OPENBLAS_NUM_THREADS": "1", "VECLIB_MAXIMUM_THREADS": "1", "LC_ALL": "C"
         ]
         worker.currentDirectoryURL = attempt
         worker.standardInput = requests

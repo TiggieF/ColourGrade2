@@ -83,7 +83,6 @@ extension ProjectCoordinator {
               bundle.reviewState == (reviewSpans.isEmpty ? .proposed : .needsReview),
               tracker["adapter_id"] == .string(bundle.creationMethod.rawValue),
               tracker["adapter_version"] == .string(bundle.creationVersion),
-              tracker["threads"] == .number(1), tracker["opencl"] == .bool(false),
               ContentDigest.sha256(configuration) == bundle.adapterConfigDigest,
               try bundle.canonicalBytes() == manifest else {
             throw PersistenceError.corrupt("Tracking output does not match the frozen source, frames or tracker.")

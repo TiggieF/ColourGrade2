@@ -479,7 +479,7 @@ struct VideoMaskControls: View {
             Text("Tracking requires an approved mask with zero feather.")
                 .font(.caption).foregroundStyle(Desk.muted)
         } else if video.studio.worker?.hasMaskTrackingRuntime != true {
-            Text("OpenCV tracking is unavailable in this build.")
+            Text("Tracking needs the analysis tools, which are missing from this copy of ThemeGrade.")
                 .font(.caption).foregroundStyle(Desk.muted)
         } else if mask.correction != nil {
             Button("Retrack Around Approved Anchor") { editor.track(in: video, tracked: tracked) }

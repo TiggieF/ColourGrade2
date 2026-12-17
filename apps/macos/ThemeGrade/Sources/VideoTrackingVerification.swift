@@ -109,7 +109,7 @@ enum VideoTrackingVerification {
         defer { try? sourceHandle.close() }
         let originalLength = try sourceHandle.seekToEnd()
         try sourceHandle.write(contentsOf: Data([0]))
-        try await verifyRejected(request(range), state: state, worker: worker, reason: "original SHA-256")
+        try await verifyRejected(request(range), state: state, worker: worker, reason: "or it has changed")
         try sourceHandle.truncate(atOffset: originalLength)
         try sourceHandle.synchronize()
 
