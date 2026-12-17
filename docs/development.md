@@ -1,5 +1,19 @@
 # Developing ThemeGrade
 
+## Build from source
+
+You need Xcode on an Apple Silicon Mac and [`uv`](https://docs.astral.sh/uv/).
+
+```bash
+git clone https://github.com/TiggieF/ColourGrade2.git
+cd ColourGrade2
+tools/themegrade bootstrap
+tools/themegrade package
+open dist/ThemeGrade.app
+```
+
+## Tests and checks
+
 Use the Apple Silicon Xcode toolchain and `uv`. Optional video fixture generation and independent file checks use FFmpeg and FFprobe.
 
 ```sh

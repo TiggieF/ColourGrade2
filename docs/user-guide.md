@@ -2,6 +2,12 @@
 
 Open ThemeGrade and choose **Try the sample**. It opens a project with a photo and a reference, ready to match. To grade your own media, choose **File → Import Photo** (⌘O) or **Import Video** (⇧⌘O), or drop photos or a video on the window. In Finder, **Open With → ThemeGrade** imports a photo or video too; ThemeGrade never makes itself the default app for them. The step bar above the viewer shows where you are: Import, Reference, Match, Fine-tune, Export. Its button offers the next step. **Help → ThemeGrade Guide** (⌘?) explains each part of the window, and **Settings** (⌘,) holds storage, the cloud planner and technical details. The project library saves every grade as a version that never changes, and it learns only from looks you choose to teach.
 
+In a hurry? The [picture manual](../README.md#picture-manual) shows the main steps. This guide has every detail.
+
+<img src="images/manual/01-start.jpg" width="920" alt="The start screen, with three ways to begin numbered">
+
+<sub>1 Import a photo or video. 2 Or drop files on the window. 3 Try the sample.</sub>
+
 **Photo formats and colour profiles.** ThemeGrade opens JPEG, PNG, TIFF, HEIC, HEIF, AVIF, WebP, GIF, BMP, JPEG 2000 and Photoshop files, and camera RAW photos from any camera your version of macOS can read. A RAW photo opens with the camera's own white balance. Photos in Display P3, Adobe RGB (1998), ProPhoto RGB, Rec. 2020, greyscale, CMYK or another embedded profile are converted to sRGB for grading. Colours outside sRGB are clipped, and the original file is kept. HDR photos and iPhone gain maps use their SDR rendition; standalone PQ and HLG need macOS 15 or later. When a photo has no colour profile, ThemeGrade asks whether to treat it as sRGB. Choose **Always Treat as sRGB**, or turn it on in **Settings → General**, to stop the question. **Match → More options → Check Reference Details** shows how each picture was converted. Camera RAW files use **Develop Camera Media**, an experimental tool.
 
 **Video formats and original colours.** ThemeGrade opens H.264, HEVC and ProRes video in MOV, MP4 and M4V files, up to 4096 × 2160 and 240 frames a second. Cameras and phones store colours in many ways, and some look flat and grey until they are converted. ThemeGrade undoes that first, so you grade from the colours that were filmed:
@@ -9,6 +15,10 @@ Open ThemeGrade and choose **Try the sample**. It opens a project with a photo a
 * **The clip says how it was filmed.** Examples are iPhone HDR, Apple Log and Sony clips that still have their camera notes. Its colours are restored by themselves, and the format is shown under **Colour format** in **Adjust**.
 * **The clip doesn't say, and looks flat.** Nothing changes by itself. A notice offers **Compare Formats…**, which shows your own clip in each likely format. Pick the one that looks natural, or choose **Keep as It Is**.
 * **The clip doesn't say, and looks normal.** It is read as ordinary video.
+
+<img src="images/manual/12-formats.jpg" width="920" alt="The Compare Colour Formats sheet, showing one frame in several camera formats">
+
+<sub>1 Compare Formats… opens this sheet. 2 Pick the one that looks natural. 3 Use This Format.</sub>
 
 You can change **Colour format** at any time and keep your grade. The format belongs to the clip, so copied grades, styles and themes never carry it. Your file isn't changed. The formats are Apple Log and Log 2, HLG, HDR10 (PQ), Sony S-Log2 and S-Log3, Canon Log, Log 2 and Log 3, Panasonic V-Log, Fujifilm F-Log and F-Log2, Nikon N-Log, DJI D-Log, ARRI LogC3 and LogC4, Blackmagic Film, RED Log3G10, DaVinci Intermediate, Leica L-Log and GoPro Protune.
 
@@ -21,6 +31,14 @@ HDR clips become normal video, because ThemeGrade doesn't export HDR. DJI D-Log 
 1. In the library, ⌘-click photos to add or remove them, or ⇧-click to select a run of photos. A plain click opens one photo and clears the rest. The open photo always counts as selected.
 2. Choose **Grade → Apply to Selected Photos…** (or **Apply…** above the media list). **Apply the same grade** copies the open photo's saved adjustments — exposure, white balance, contrast, curve, colour and any LUT — to every other selected photo. **Match each to the reference** runs **Match to Reference** on each photo separately at the strength you set, using the current match settings and theme rules. **Use a style** adapts one saved [style](#use-a-style) to each photo at the strength you set.
 3. Choose **File → Export Selected Photos…** (or **Export…** above the media list). Pick a folder, a format (**PNG, 16-bit**, **JPEG**, or JPEG on black or white) and a name pattern. `{name}` is the photo's name and `{number}` its place in the list, so `{name}-graded` turns `Beach.jpg` into `Beach-graded.png`. Each file uses that photo's current version and is published with its own export receipt, exactly as a single export. Existing files are never replaced; a number is added instead.
+
+<img src="images/manual/10-many.jpg" width="920" alt="Six selected photos and the Apply sheet">
+
+<sub>1 Select photos. 2 Apply…. 3 Choose what to apply. 4 Apply to all of them.</sub>
+
+<img src="images/manual/05-export.jpg" width="920" alt="The export sheet for several photos">
+
+<sub>1 Export…. 2 The folder. 3 The format. 4 The name pattern.</sub>
 
 A progress sheet shows what is done, what failed and why, and what remains. A photo that fails, for example because its original is missing, doesn't stop the others. **Cancel** stops after the photo in progress: finished photos keep their new versions or files, and no partial file is left behind.
 
@@ -38,17 +56,33 @@ Every photo gets a new version, so **Undo** works photo by photo. Regions and pr
 6. Turn on the **Colour readout** (⌥⌘3) for a histogram and the colour swatches. **Close to reference** scores the preview against the reference and can change with framing, so always look at the result yourself. On a photo you can enter a target hex value to compare an area with a brand colour.
 7. **Approve** marks the current version as final. **Teach This Theme…** approves the current version and adds the photo and its result to the current theme as an example for later matches. ThemeGrade does neither of these for you, and saving or exporting never does them.
 
+<img src="images/manual/02-reference.jpg" width="920" alt="The Match panel beside the reference and the photo">
+
+<sub>1 Change the reference. 2 Match to Reference. 3 Side by Side.</sub>
+
+<img src="images/manual/03-match.jpg" width="920" alt="A match preview below its reference">
+
+<sub>1 Strength. 2 Keep Match. 3 Discard.</sub>
+
 **A reference of the same scene.** When the reference is your photo with a finished look, **Match to Reference** notices and copies the whole look. It works even if the finished picture was cropped, made smaller or saved as a JPEG, or if people, boats or lights moved between the two. A screenshot also works, but crop away captions and buttons first if you can. The preview starts at 100%, and **Strength**, **Keep Match** and **Discard** work as usual. If the finished picture also changes by place, with fog, glow or darker edges, only its overall look is copied and a note under the preview says so. You can add the rest with **Add Area**. The look is saved as a colour table, so the sliders in **Adjust** stay where they were. If you want a match you can change with the sliders, choose **Adjustable Match** beside the preview or under **Other ways to match**.
 
 ThemeGrade uses the ordinary match when you untick items under **More options**, when the photo already has a LUT or a style, and when copying the look would damage your photo, for example by turning light clouds dark. On video, choose **Full Look Match…** yourself, because it changes the whole clip and not only the shot. **Apply to Selected Photos…** always uses the ordinary match.
 
 **A reference of something else.** The reference doesn't have to show the same scene. When it shows something else, ThemeGrade works out the look from the reference itself and copies its brightness, contrast and colour strength. One picture can't show whether its warmth came from the light that day or from the edit, so warmth is mostly left to you. A line under the match says so, and you can set **Warmth** in **Adjust**.
 
+<img src="images/manual/07-protect.jpg" width="920" alt="A protected box on a photo of a city at night">
+
+<sub>1 A protected box. 2 Ways to start one. 3 Suggest areas.</sub>
+
 **Protected areas in Full Look Match.** Protected areas always stay as they are. When the reference shows the same scene, each area also has a choice. **This area only** changes the same colours elsewhere in the photo. **Keep its colours close** or **exact** holds them everywhere, which avoids a visible edge around the area. The number beside it says how much further the match then ends up from the reference. A high number means the area shares its colours with much of the photo.
 
 **Choosing a method.** Full Look Match ignores the ticks under More options. It uses one photo or paused video frame and one reference. For different scenes, choose **Add colour guide**, sample the same material in both pictures and choose **Add pair**. Pairs that conflict need separate regions. If a logo and the sky share a colour, protect the logo. The colour table changes every similar colour in the picture. The ΔE76 reading measures matched samples before any mix or local adjustments; lower is closer. No grade can bring back clipped highlights.
 
 **Matching texture.** Local contrast starts off. **Match** estimates the remaining fine detail from matching areas after the colour fit. **Manual** sets shadows, midtones and highlights separately. Check it at **Actual Pixels (100%)** (⌥⌘0), especially on skin, noise and sharp edges. **Remove local contrast** keeps the colour table, strength and pins, so the grade can still be saved as a .cube.
+
+<img src="images/manual/14-history.jpg" width="920" alt="The History panel">
+
+<sub>1 Versions in History. 2 Approve, which is always your choice.</sub>
 
 ### Keep the look as the light changes
 
@@ -62,6 +96,14 @@ Pause and set the range of one shot in **Shots**. Choose the route that fits you
 [Lighting and camera tests](development-evidence.md#lighting-and-camera-stages-16-to-22) include a controlled lighting change on moving footage. Changes in light direction, clipped detail and moving shadows can still require manual corrections.
 
 Use **Adjust** for manual edits, **History** for versions, approval and theme examples, and **Shots** for video cuts, ranges and output options. In **Adjust**, warmth, tint, contrast and saturation read from −100 to +100 with 0 as no change, and exposure reads in stops. Click a number to type a value; double-click a slider's name to reset it. Drag the points of the **Tone Curve**, and give **Split Tone** a hue and an amount for the shadows and the highlights. On a photo, hold **\\** to see the original, zoom with **⌘+** and **⌘−** or by pinching, and use **Edit → Copy Grade** (⇧⌘C) and **Paste Grade** (⇧⌘V) to give another photo the same adjustments and LUT as a new version; its protected areas stay. Right-click a photo, video or project in the library for **Reveal in Finder**, **Export**, **Rename** and the other actions, and right-click a version in **History** to preview or use it. **Use This Clip Again** in Shots adds the same clip to the project a second time, so another part of it can have its own grade; the file isn't copied. While paused, choose **Fit → Actual Pixels (100%)**. On video, **Adjust** has the same exposure, warmth, tint, contrast and saturation controls. A video change covers a range of frames, so it waits for **Save Adjustment** (⌘S) instead of saving when you let go; unsaved changes stay with each clip while you play or switch projects, and return after a crash. The time under a video reads hours, minutes, seconds and frames from the start of the clip, and **Side by Side** in the viewer picker shows the reference beside the result. Videos in the library show their first frame. Show or hide the library and inspector with **⌥⌘1** and **⌥⌘2**. **Help → Keyboard Shortcuts** lists the rest.
+
+<img src="images/manual/04-adjust.jpg" width="920" alt="The Adjust panel with a before and after view">
+
+<sub>1 The Before / After slider. 2 The sliders. 3 Tone Curve and Split Tone.</sub>
+
+<img src="images/manual/13-shots.jpg" width="920" alt="The Shots panel and the cuts on the timeline">
+
+<sub>1 Detect Shots. 2 The cuts it found. 3 Set In and Set Out.</sub>
 
 **Camera originals.** RAW photos and most Log clips now open with **Import Photo** and **Import Video**. For finer control, turn on experimental tools, then use **Import → Develop Camera Media** for the source or reference. Log requires a confirmed curve and gamut, a matching technical 3D cube and a compatible file. RAW development covers compatible mosaiced DNG photos and silent numbered CinemaDNG sequences at a fixed frame rate. Try **Highlight roll-off** and **Shadow lift** on camera media or ordinary SDR inputs. Both start at zero. Check bright detail and shadow noise in the SDR rendition before accepting it. Clipped information cannot be recreated. For Log video confirm the file’s range. A developed video reference uses one chosen frame. Leave **Keep existing references** on to add it to your set. **Match → More options → Check Reference Details** shows how the active pair was prepared and the exact reference frame. Keep the camera originals and technical cubes separately for redevelopment.
 
@@ -79,6 +121,10 @@ In **Adjust**, choose **Add Area** to grade one part by itself. Areas work on ph
 * **Fading Line** is a graduated filter. Drag on the photo from where the effect is full to where it ends; it fades in between. Use it to darken a bright sky or warm a foreground. Hold Shift to keep it straight.
 * **Oval** works the same way around a spot. **Edge Softness** sets how gradually it ends.
 
+<img src="images/manual/06-area.jpg" width="920" alt="A fading line over a desert sky">
+
+<sub>1 Add Area. 2 Full effect starts here. 3 It ends here. 4 The sliders for this area.</sub>
+
 Choose an area in the list and the sliders below change only that area. **Whole Photo** points them back at the whole picture. **Amount** fades the area's grade. **Invert** grades everything outside it. **Keep To** limits a line or an oval to the sky, or keeps it off the subject, so a darkened sky doesn't darken a head or a roof. **Exact Position** places a shape with sliders instead of the mouse.
 
 Letting go of a slider saves one version, and **Undo** works as usual. A photo holds up to eight areas and regions together. Protected areas still win where they overlap. Areas belong to their own photo, so copying a grade, batch grading and .cube files leave them out.
@@ -90,6 +136,10 @@ In **Adjust**, choose **Make Clearer** under **Clarity**. ThemeGrade measures ho
 * **Sharpness** is how much of the measured blur is removed. It is greyed out when the photo is already sharp.
 * **Texture** brings out fine detail such as bark, fabric and stone. It starts lower when the photo may show a face, so skin stays natural.
 * **Remove** takes both off.
+
+<img src="images/manual/11-clearer.jpg" width="920" alt="A mountain photo after Make Clearer">
+
+<sub>1 Sharpness. 2 Texture. 3 Remove.</sub>
 
 Zoom to 100% (⌥⌘0) to judge the result. It changes only brightness, so colours keep their hue, and it leaves grain and protected places as they are.
 
@@ -104,6 +154,14 @@ A **style** is a look with a name. It belongs to the library, so you can use it 
 3. **Save it.** Give it a name and choose **Save Style**, or **Save and Preview on This Photo**.
 4. **Use it.** Click the style to preview it on the open photo. Move **Strength**, then choose **Keep Style** (⌘Return) or **Discard**. Keeping saves one new version and never approves. The style replaces any LUT on the photo.
 5. **Use it on many photos.** Select them in the library and choose **Grade → Apply to Selected Photos… → Use a style**.
+
+<img src="images/manual/08-learn.jpg" width="920" alt="The Learn a Style sheet">
+
+<sub>1 The line between the halves. 2 Swap Before and After. 3 The check picture. 4 Save Style.</sub>
+
+<img src="images/manual/09-style.jpg" width="920" alt="A style previewed on a photo of sand dunes">
+
+<sub>1 Click a style. 2 Strength. 3 Keep Style.</sub>
 
 **Adapting.** Pasting the same numbers onto every photo goes too far on some and not far enough on others. **Adapt to this photo** first moves exposure, contrast and saturation part of the way towards the picture the style was learned from, and the line under **Strength** says by how much. These are the ordinary **Adjust** sliders, so you can change them after keeping the style. On a dark photo it also lifts the shadows just enough to keep their detail, and the line then shows **blacks**. Untick it to use the style exactly as learned.
 

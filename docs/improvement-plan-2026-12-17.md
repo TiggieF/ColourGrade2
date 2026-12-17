@@ -4,6 +4,8 @@
 
 **Status.** [N28](#n28--original-colour-first) is built and in validation, with findings 1 and 8 below fixed. Nothing else here is built yet.
 
+**More ideas.** [What professionals would want next](pro-ideas-2026-12-17.md) looks at the app as a colourist, producer, photographer and vlogger, and has research prompts to paste.
+
 **How it was checked.** Every screen's code was read. A temporary test then ran the real app code, built for release, on an M2 Pro with a throwaway library. It was deleted afterwards. The photos came with macOS and aren't in the repository. Nobody clicked through the app for this check.
 
 ## What is good already

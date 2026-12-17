@@ -11,7 +11,7 @@ Your media never has to leave your computer.
 
 ![macOS 14 or later](https://img.shields.io/badge/macOS-14_or_later-2b2d31?style=flat-square&logo=apple) ![Apple Silicon](https://img.shields.io/badge/Apple_Silicon-native-2b2d31?style=flat-square) ![Works offline](https://img.shields.io/badge/works-offline-b9e87f?style=flat-square) ![Development build](https://img.shields.io/badge/status-development_build-f2b45f?style=flat-square)
 
-[Install](#install) · [What it does](#what-it-does) · [How well it works](#how-well-it-works) · [User guide](docs/user-guide.md) · [Build it](#build-from-source)
+[Install](#install) · [What it does](#what-it-does) · [How well it works](#how-well-it-works) · [Picture manual](#picture-manual) · [Build it](docs/development.md)
 
 <img src="docs/images/hero.jpg" width="920" alt="ThemeGrade showing a mountain lake before grading on the left and after grading on the right">
 
@@ -27,7 +27,7 @@ curl -fsSL https://raw.githubusercontent.com/TiggieF/ColourGrade2/main/install.s
 
 The [installer](install.sh) downloads the latest release, checks its SHA-256 checksum, puts `ThemeGrade.app` in Applications and opens it. It's short, so you can read it first. A previous copy goes to the Trash.
 
-> **About the download.** The current release is 0.1.0, from 13 December 2026. Features marked **New** below came later. To use them now, [build from source](#build-from-source).
+> **About the download.** The current release is 0.1.0, from 13 December 2026. Features marked **New** below came later. To use them now, [build from source](docs/development.md).
 
 <details>
 <summary><b>Install by hand</b></summary>
@@ -41,126 +41,226 @@ This is a development build that Apple hasn't notarized, so macOS blocks the fir
 
 ## What it does
 
-### Copy a finished look
+### Copy a finished look · New
 
-Have a finished picture of the same scene? **Match to Reference** notices, works out the whole grade and puts it on your photo (New). It still works if the finished picture was cropped, made smaller or saved as a JPEG, or if people and lights moved in between. Brighter tones stay brighter than darker ones, so gradients stay clean (New). For more control, **Full Look Match** lets you compare first, hold chosen colours and export the look as a `.cube` file.
+Have a finished picture of the same scene? **Match to Reference** notices, works out the whole grade and puts it on your photo. It still works if the finished picture was cropped, made smaller or saved as a JPEG.
 
-<img src="docs/images/full-look-match.jpg" width="920" alt="A finished reference frame above, and the matched photo below with the same warm light and contrast">
+<img src="docs/images/copy-a-look.jpg" width="920" alt="A plain photo of a beach at dusk, a small finished picture of the same beach with a warm pink and gold sky, and ThemeGrade's large result with the same colours">
 
-<sub>Real output. The typical colour difference from the reference fell from 16.3 to 0.6 (median ΔE76, measured on pixels the match didn't learn from).</sub>
+<sub>Real output. The typical colour difference from the finished picture fell from 18.9 to 0.7 (median ΔE76 over the whole photo).</sub>
 
 ### Turn any before-and-after into a style · New
 
-Found a before-and-after picture you like? ThemeGrade finds the two halves, learns the edit between them and saves it as a named style. Then one click puts it on a photo, or on a whole batch. Each style adjusts to how the new photo starts, so dark photos keep their shadow detail.
+Found a before-and-after picture you like? ThemeGrade learns the edit between the two halves and saves it as a named style. One click then puts it on any photo, and it adjusts to how that photo starts.
 
-<img src="docs/images/styles.jpg" width="920" alt="One photo in its original form and in three learned styles: Golden Hour, Teal Night and Faded Film">
+<img src="docs/images/styles.jpg" width="920" alt="A misty lake, a foggy forest and a city street at night, each in its original form and in three learned styles: Golden Hour, Teal and Orange, and Quiet Fog">
+
+### Give a whole shoot one look · New
+
+Select your photos, pick a style or a reference, and grade them all at once. Every photo gets its own version, so undo works photo by photo.
+
+<img src="docs/images/whole-shoot.jpg" width="920" alt="Six photos, each split down the middle with the original on the left and the Golden Hour style on the right">
 
 ### Grade one part of the picture · New
 
-Darken a sky without touching the mountains. **Add Area** finds the **sky**, **subject**, **people** or **background** for you. You can also drag a **fading line**, the graduated filter photographers use for skies, or place an **oval**. Every area has its own sliders.
+Deepen a pale sky and leave the ground as it is. **Add Area** finds the **sky**, **subject**, **people** or **background** for you. You can also drag a **fading line**, the graduated filter photographers use for skies, or place an **oval**.
 
-<img src="docs/images/fading-line.jpg" width="920" alt="A fading line dragged across the sky, with full effect at the top and none below the mountains">
+<img src="docs/images/fading-line.jpg" width="920" alt="Sand dunes under a pale sky, a fading line dragged down from the top of the sky, and the result with a deeper sky">
 
-### And the rest of the job
+### Start from the original colours · New
+
+Phones and cameras often film in a flat, grey format. ThemeGrade recognises labelled clips and restores their colours before you grade. If a flat clip doesn't say how it was filmed, you compare the likely formats on your own footage and pick one. It covers 20 camera formats.
+
+<img src="docs/images/restore-colours.jpg" width="920" alt="The same video frame twice: flat and grey on the left, with its colours restored on the right">
+
+### Make a photo clearer · New
+
+**Make Clearer** measures how soft and grainy a photo is, removes that much blur and brings out fine texture. It never invents detail, and it goes easy on faces.
+
+<img src="docs/images/make-clearer.jpg" width="920" alt="A close crop of a snowy mountain, soft on the left and clearly sharper on the right">
+
+### Everything else in the app
+
+All of this is built too:
 
 | | |
 |---|---|
-| **Make a photo clearer** · New | Measures how soft and grainy a photo is, removes that much blur and brings out fine texture. It never invents detail, and it goes easy on faces. |
-| **Protect what matters** | Keep skin, a logo or a brand colour exactly as it is while everything else changes. It can also suggest faces and text to protect (New). |
-| **Grade a whole shoot** · New | Match, style and export many photos at once. Each one gets its own version, so undo works photo by photo. |
+| **Protect what matters** | Keep skin, a logo or a brand colour as it is while everything else changes. It can also suggest faces and text to protect (New). |
 | **Grade video** | Finds the shots, gives each its own grade and follows changing light. Exports ProRes masters or H.264 review files with the original audio. |
 | **Fine-tune by hand** | Exposure, warmth, tint, contrast, saturation, tone curve, split toning and `.cube` files. |
 | **Never lose work** | Every grade is a version you can return to. Unsaved changes come back after a crash (New). |
-| **Start from the original colours** | Recognises iPhone HDR, Apple Log and other labelled video, and restores its colours before you grade. If a flat clip doesn't say how it was filmed, you compare the likely formats on your own footage and pick one. Covers 20 camera formats (New). |
 | **Fit into your workflow** | Opens camera RAW, iPhone HEIC and Display P3 photos, and H.264, HEVC and ProRes video up to 4K. Exports 16-bit PNG, JPEG, `.cube` and Final Cut Pro XML. |
+| **Stay private** | Everything runs on your Mac, with no account. An optional cloud planner is off by default. It uses your own Anthropic key, sends small previews only when you use it, and lists what it sent. |
 
 ThemeGrade suggests and you decide. It never approves a grade for you, and it learns only from the looks you choose to teach it.
-
-## Your first grade
-
-1. Choose **Import Photo**, **Import Video** or **Try the sample**.
-2. In **Match**, pick a photo or video frame with the look you want.
-3. Choose **Match to Reference**, set the strength and choose **Keep Match**.
-4. Refine it in **Adjust**, protect areas in **Protect**, then **Export**.
-
-A step bar above the photo always shows what comes next. The [user guide](docs/user-guide.md) covers everything else.
 
 ## How well it works
 
 These are our own tests of the current source, on photos kept back from tuning. Speeds are from a MacBook Pro with an M2 Pro chip.
 
-| | Result |
+| | |
 |---|---|
-| Match from a finished picture of the **same** scene | Noticed in 98% of pairs. The result is typically 0.45 from the right look, where the sliders alone get to 4.4 (average CIEDE2000; about 1 is just visible) |
-| Match from a photo of a **different** scene | 21% closer to the right look than leaving the photo alone, and better in 83% of pairs |
-| A style on a photo that starts out differently | 33% closer than pasting the same edit on |
-| Following a mask through video | Agrees with OpenCV, the standard library for it, to a thousandth of a pixel |
-| Finding the two halves of a before-and-after | Right in 98% of our test pictures |
-| **Make Clearer** on a softened photo | Closer to the sharp original in 98% of 576 tests, with 2.6 times the gain of ordinary sharpening |
-| Sky outline | 98.7% of pixels right on a typical photo, 89.4% on the hardest tenth |
-| Speed of **Match to Reference** | Within 0.8 seconds for a different scene and 2 seconds when it copies a whole look, 95% of the time |
-| Speed of **Full Look Match** | The main calculation takes under 2 seconds, 95% of the time |
-| Speed of **Make Clearer** | Under a second for 24 megapixels |
-| Moving a slider on one area of a 12-megapixel photo | Redraws in 24 milliseconds |
+| **98%** | of finished pictures of the same scene are noticed, and the copied look is then typically too close to tell apart |
+| **83%** | of matches from a *different* scene end up closer to the right look than the untouched photo. Overall they are 21% closer |
+| **98%** | of softened photos end up closer to the sharp original with **Make Clearer** |
+| **2 seconds** | to copy a whole look, and 0.8 for a match from a different scene, 95% of the time |
 
-**Where it still falls short**
+It isn't perfect. A match from a different scene can look too subtle, the sky finder can mistake bright rock for sky, and areas, styles and **Make Clearer** work on photos but not on video yet. [How it works, and how well](docs/how-it-works.md) has every result, the limits and the maths.
 
-- A match from a different scene is careful, so it can look too subtle. One picture can't show whether its warmth came from the light or the edit, so ThemeGrade mostly leaves warmth to you and says so.
-- A copied look changes colours, not places. If the finished picture has added fog, glow or darker edges, ThemeGrade copies its overall look and says so.
-- The sky finder can mistake bright rock or sea for sky. Check the red tint before you grade.
-- For faded, low-colour looks, it can guess the wrong half as the "before". It tells you when it isn't sure, and one click swaps them.
-- Areas and **Make Clearer** work on photos, not on video yet.
-- HDR video becomes normal video, because ThemeGrade doesn't export HDR. The camera formulas are checked against the makers' published numbers, but no clip straight from a Log camera has been tried yet.
-- **Make Clearer** helps a photo that is slightly soft. It can't repair one that is badly out of focus or shaken, because that detail was never recorded.
+## Picture manual
 
-The [stage plans](docs/next-stage-plans.md) record every test, including the ones that missed their mark.
+The numbers in each picture match the numbers below it. The pictures show the current source, so the 0.1.0 download looks a little different and doesn't have the steps marked **New**.
 
-<details>
-<summary><b>Under the bonnet</b></summary>
-<br>
+**Start here:** [1 Open](#1--open-your-photos-or-video) · [2 Pick a look](#2--pick-the-look-you-want) · [3 Match](#3--match-and-keep-it) · [4 Fine-tune](#4--fine-tune) · [5 Export](#5--export)
+<br>**Go further:** [6 One area](#6--grade-one-area--new) · [7 Protect](#7--protect-colours) · [8 Learn a style](#8--learn-a-style--new) · [9 Use a style](#9--use-a-style--new) · [10 Many photos](#10--grade-many-photos-at-once--new) · [11 Clearer](#11--make-a-photo-clearer--new) · [12 Flat video](#12--restore-flat-video--new) · [13 Shots](#13--grade-video-shot-by-shot) · [14 Go back](#14--go-back-to-any-version)
 
-- **Full Look Match is a convex optimisation problem.** It solves for a colour table of 17 × 17 × 17 points at once, under rules that keep tones in order and protected colours in place. The solver is written in Swift on Apple's Accelerate library. It came within 0.005% of an independent solver on ten test problems.
-- **Noticing the same scene is geometry.** It finds matching corners in the two pictures and works out how one was cropped, scaled or tilted. Then it checks that the detail really lines up, and that the copied look doesn't turn the photo's own light and dark around.
-- **Matching a different scene uses a small regression.** It was trained on photos with known edits, so it can tell a look from its scene. It's a short table of numbers, not a large neural network.
-- **Sharpening is measured, then solved.** Blurring a photo again weakens its sharp edges much more than its soft ones, and that shows how soft it was to begin with. A Wiener filter, the linear filter with the least average error for that much blur and grain, then undoes it.
-- **Colour runs on the GPU with Metal.** A matching CPU version takes over when Metal isn't available.
-- **Every grade is a recipe.** The app stores the steps and leaves your original alone, so a saved version can always be drawn again.
+### 1 · Open your photos or video
 
-</details>
+<img src="docs/images/manual/01-start.jpg" width="920" alt="The start screen, with Import Photo, the drop area and Try the sample numbered 1 to 3">
 
-## Private by default
+1. Choose **Import Photo** or **Import Video**.
+2. Or drop your files anywhere on the window.
+3. Just looking? **Try the sample** opens a photo and a reference, ready to match.
 
-Matching, styles, areas and export all run on your Mac. Your photos, videos and library stay there, and there's no account.
+### 2 · Pick the look you want
 
-There's one optional extra, off by default: a cloud planner that suggests grades through the Anthropic API with your own key, kept in the macOS Keychain. It sends small previews and the grade details only when you use it, and it lists what each request included.
+<img src="docs/images/manual/02-reference.jpg" width="920" alt="The Match panel beside a reference picture and the photo, with Change, Match to Reference and Side by Side numbered 1 to 3">
 
-## Build from source
+1. Choose a **reference**: a photo or a video frame with colours you like. Use **Change** to swap it.
+2. Choose **Match to Reference**.
+3. **Side by Side** shows the reference above your photo.
 
-You need Xcode on an Apple Silicon Mac and [`uv`](https://docs.astral.sh/uv/).
+### 3 · Match, and keep it
 
-```bash
-git clone https://github.com/TiggieF/ColourGrade2.git
-cd ColourGrade2
-tools/themegrade bootstrap
-tools/themegrade package
-open dist/ThemeGrade.app
-```
+<img src="docs/images/manual/03-match.jpg" width="920" alt="A match preview, with the Strength slider, Keep Match and Discard numbered 1 to 3">
 
-Run the tests with `tools/themegrade test-native` and `tools/themegrade test-worker`.
+1. You see a preview first. Move **Strength** for more or less of the look.
+2. **Keep Match** saves it as a new version.
+3. **Discard** puts everything back.
 
-| Read next | |
-|---|---|
-| [User guide](docs/user-guide.md) | Every tool, step by step |
-| [Developing ThemeGrade](docs/development.md) | Tests, benchmarks and releases |
-| [Specification](themegrade-spec/00_START_HERE.md) | How it's designed and why |
-| [Development evidence](docs/development-evidence.md) | What has been verified |
+A reference of the *same* scene copies the whole look. A reference of something else gives a gentler match, and you can set the warmth yourself.
 
-## Status
+### 4 · Fine-tune
 
-ThemeGrade is an early development build. More than 400 native tests and 70 analysis tests cover it. These checks are still open: live Final Cut Pro round trips, a VoiceOver review by a person, real camera footage, and the cloud planner against the live service. The [release readiness audit](docs/tg-071-release-readiness.md) has the full list.
+<img src="docs/images/manual/04-adjust.jpg" width="920" alt="The Adjust panel with a before and after view, the sliders and the tone curve numbered 1 to 3">
 
-## Credits and licence
+1. Choose **Before / After** and move this slider to compare.
+2. Drag a slider to change the photo. Click a number to type it, or double-click a name to reset it.
+3. Open **Tone Curve** and **Split Tone** for finer control.
 
-The landscapes on this page were drawn by computer for ThemeGrade. They aren't photographs. The screenshots and grades are real output from the app. The sample project uses NASA's public-domain images [*The Blue Marble* from Apollo 17](https://science.nasa.gov/earth/earth-observatory/the-blue-marble-from-apollo-17-1133/) and [*Blue Marble 2002*](https://science.nasa.gov/resource/blue-marble-2002/).
+### 5 · Export
 
-No licence has been chosen yet, so all rights are reserved by default.
+<img src="docs/images/manual/05-export.jpg" width="920" alt="The export sheet for six photos, with Export, the folder, the format and the name numbered 1 to 4">
+
+1. For one photo, use **Export** at the top right. For several, select them and choose **Export…** here.
+2. Choose a folder.
+3. Pick **PNG, 16-bit** for the best quality, or **JPEG** to share.
+4. Name the files. `{name}` is the photo's own name. Nothing is ever replaced.
+
+The **Export** menu can also save the look as a `.cube` file for other apps. For video it offers a **ProRes 422 HQ Master** and an **H.264 Review Copy**.
+
+### 6 · Grade one area · New
+
+<img src="docs/images/manual/06-area.jpg" width="920" alt="A fading line over the sky above sand dunes, with Add Area, the two ends of the line and the Exposure slider numbered 1 to 4">
+
+1. In **Adjust**, choose **Add Area**, then **Sky**, **Subject**, **Person**, **Background**, **Fading Line** or **Oval**.
+2. For a fading line, start the drag where the effect should be full.
+3. Let go where it should end. The red tint shows what will change.
+4. The sliders now change only that area. Choose **Whole Photo** to go back.
+
+### 7 · Protect colours
+
+<img src="docs/images/manual/07-protect.jpg" width="920" alt="A city at night with a small protected box on a lit arch, and the Protect panel numbered 1 to 3">
+
+1. In **Protect**, drag a box on the photo. Everything inside keeps its colours as you grade.
+2. Or start from **Skin tones**, **Brand colour** or **Custom region**.
+3. **Suggest areas** looks for faces and text. You decide which ones to use.
+
+### 8 · Learn a style · New
+
+<img src="docs/images/manual/08-learn.jpg" width="920" alt="The Learn a Style sheet, with the line between before and after, Swap, the check picture and Save Style numbered 1 to 4">
+
+Choose **Learn from a Before and After…** in **Match**, and open the picture.
+
+1. Check that the line sits on the join. Drag it if it doesn't.
+2. If the sides are the wrong way round, choose **Swap Before and After**.
+3. Look at the check picture. If both halves look the same, the style is right.
+4. Give it a name and choose **Save Style**.
+
+### 9 · Use a style · New
+
+<img src="docs/images/manual/09-style.jpg" width="920" alt="A style previewed on sand dunes, with the style, the Strength slider and Keep Style numbered 1 to 3">
+
+1. Click a style to preview it.
+2. Set the **Strength**.
+3. Choose **Keep Style**, or **Discard**.
+
+### 10 · Grade many photos at once · New
+
+<img src="docs/images/manual/10-many.jpg" width="920" alt="Six selected photos and the Apply sheet, with the selection, Apply, Use a style and the Apply to 6 Photos button numbered 1 to 4">
+
+1. ⌘-click the photos you want, or ⇧-click for a whole run.
+2. Choose **Apply…**.
+3. Copy the open photo's grade, match each photo to the reference, or use a style.
+4. Choose **Apply**. Protected areas are never copied between photos.
+
+### 11 · Make a photo clearer · New
+
+<img src="docs/images/manual/11-clearer.jpg" width="920" alt="A mountain photo after Make Clearer, with Sharpness, Texture and Remove numbered 1 to 3">
+
+In **Adjust**, choose **Make Clearer** under **Clarity**.
+
+1. **Sharpness** sets how much of the blur is removed.
+2. **Texture** brings out bark, fabric and stone.
+3. **Remove** takes both off.
+
+Zoom to 100% to judge it. It helps a photo that is slightly soft. It can't rescue one that is badly out of focus.
+
+### 12 · Restore flat video · New
+
+<img src="docs/images/manual/12-formats.jpg" width="920" alt="A flat clip shown in six camera formats, with Compare Formats, the chosen format and Use This Format numbered 1 to 3">
+
+Labelled clips, such as iPhone HDR and Apple Log, are restored by themselves. For a flat clip with no label:
+
+1. Choose **Compare Formats…** in the notice.
+2. Pick the one where skin, sky and greys look natural. If you know the camera, pick its name.
+3. Choose **Use This Format**. You can change it later and keep your grade.
+
+### 13 · Grade video shot by shot
+
+<img src="docs/images/manual/13-shots.jpg" width="920" alt="The Shots panel, with Detect Shots, the cuts on the timeline and Set In numbered 1 to 3">
+
+1. In **Shots**, choose **Detect Shots**.
+2. Check the cuts it found. Choose **Add Cut Here** for any it missed.
+3. Use **Set In** and **Set Out** to choose which frames a change covers. Then grade in **Match** and **Adjust** as usual.
+
+### 14 · Go back to any version
+
+<img src="docs/images/manual/14-history.jpg" width="920" alt="The History panel, with a version and Approve numbered 1 and 2">
+
+1. Every change is kept in **History**. Click a version to preview it, then use it.
+2. **Approve** marks a version as final. ThemeGrade never does that for you.
+
+### Handy keys
+
+| | | | |
+|---|---|---|---|
+| ⌘O | Import a photo | ⌘2 | Before / After |
+| ⇧⌘O | Import a video | ⌘5 | Side by Side |
+| ⇧⌘M | Match to Reference | hold \\ | See the original |
+| ⌘Return | Keep the preview | ⌥⌘0 | Zoom to 100% |
+| ⇧⌘C, ⇧⌘V | Copy and paste a grade | ⌘E | Export |
+
+Need more? The [full user guide](docs/user-guide.md) covers every tool in detail.
+
+---
+
+<div align="center">
+
+**ThemeGrade** · an early development build · [User guide](docs/user-guide.md) · [How it works](docs/how-it-works.md) · [Build it yourself](docs/development.md)
+
+<sub>The photographs are by [Ganapathy Kumar](https://commons.wikimedia.org/wiki/File:Shoreline_at_sunset_(Unsplash).jpg), [Breanna Galley](https://commons.wikimedia.org/wiki/File:Desert_Dunes_in_New_Mexico_(Unsplash).jpg), [s w](https://commons.wikimedia.org/wiki/File:Misty_mountains_along_the_lake_(Unsplash).jpg), [Thomas Griesbeck](https://commons.wikimedia.org/wiki/File:Heavy_fog_above_a_forest_(Unsplash).jpg), [Zoltan Kovacs](https://commons.wikimedia.org/wiki/File:City_from_docks_at_night_(Unsplash).jpg), [Nicolai Berntsen](https://commons.wikimedia.org/wiki/File:New_York_city_center_street_at_night-time_(Unsplash).jpg) and [Logan Troxell](https://commons.wikimedia.org/wiki/File:Moraine_Lake_by_surrounded_by_trees_and_mountains_(Unsplash).jpg), all CC0. We made the finished beach picture, the before-and-after pairs, the soft mountain photo and the flat clip from them, to show what the app does. Every result is real output from ThemeGrade. The landscape at the top was drawn by computer. The sample project uses NASA's public-domain images [*The Blue Marble*](https://science.nasa.gov/earth/earth-observatory/the-blue-marble-from-apollo-17-1133/) and [*Blue Marble 2002*](https://science.nasa.gov/resource/blue-marble-2002/).</sub>
+
+<sub>No licence has been chosen yet, so all rights are reserved by default.</sub>
+
+</div>
