@@ -2,21 +2,65 @@
 
 ## Test results
 
-These are our own tests of the current source, on photos kept back from tuning. Speeds are from a MacBook Pro with an M2 Pro chip.
+How to read these:
+
+- **They are our own tests** of the current source. Nobody outside has repeated them yet. Each one names the script or test that repeats it.
+- **The photos were kept back from tuning.** They ship with macOS, its apps and Xcode, and they are finished pictures, not ungraded ones. The same 31 serve all the match tests.
+- **The edits were made by scripts.** Many use ThemeGrade's own controls, so it could in principle undo them exactly. A photographer's edit in another app can be harder.
+- **The likely range** is a 95% interval. It comes from drawing the photos again 2,000 times, because tests on one photo rise and fall together. With 16 or 31 photos, it can't promise much about kinds of photo that weren't there.
+- **Distance** is the average CIEDE2000. About 1 is just visible.
+
+### Same scene
+
+**Match to Reference**, from a finished picture of the same scene. 31 photos, each with a known edit and saved four ways: whole, smaller, cropped and as a JPEG. Repeat with [same_scene.py](../tools/evaluation/same_scene.py), [N20](next-stage-plans.md#n20--the-right-match-by-itself).
+
+| | Result | Likely range |
+|---|---|---|
+| Noticed | 98% of pairs | 95 to 100% |
+| Distance from the right look | 0.45 typically, 1.8 at worst | 0.44 to 0.49 |
+| The same with the sliders alone | 4.4 typically | 3.9 to 4.9 |
+
+### Different scene
+
+**Match to Reference** and **Copy the Mood**, from a photo of something else. 31 photos, each with ten references. Repeat with [match_scenes.py](../tools/evaluation/match_scenes.py), [N14](next-stage-plans.md#n14--match-the-look-not-the-scene), and [copy_mood.py](../tools/evaluation/copy_mood.py), [N29](improvement-plan-2026-12-17.md#n29--copy-the-mood).
+
+| | Result | Likely range |
+|---|---|---|
+| A match ends up closer to the right look than the untouched photo | 83% of pairs | 77 to 88% |
+| How much closer, overall | 21% | 18 to 25% |
+| **Copy the Mood** brings the colours closer to the reference's | by 28% | 27 to 30% |
+| It gets closer than **Match to Reference** | 88% of pairs | 83 to 93% |
+| How far skin moves, compared with the rest of the photo | 37% as far, on only 7 photos of people | 31 to 43% |
+
+### Make Clearer
+
+16 sharp photos, softened by known amounts in 36 ways. Repeat with [clearer.py](../tools/evaluation/clearer.py), [N21](next-stage-plans.md#n21-results).
+
+| | Result | Likely range |
+|---|---|---|
+| Closer to the sharp original | 98% of tests | 95 to 100% |
+| The same with **Sharpness** alone, without **Texture** | 88% of tests | 82 to 94% |
+| The same with ordinary sharpening | 83% of tests | 74 to 92% |
+| Gain over ordinary sharpening | 2.6 times as much | |
+
+### Other tools
+
+| | Result | Tested on |
+|---|---|---|
+| A style on a photo that starts out differently | 33% closer than pasting the same edit on, likely 29 to 37% | [Animals and cities](next-stage-plans.md#n17-follow-up-dark-photos-and-horizons), kinds of photo it wasn't trained on |
+| Finding the two halves of a before-and-after | Right in 98% | [400 made-up pairs](next-stage-plans.md#n17-follow-up-dark-photos-and-horizons) |
+| Sky outline | 98.7% of pixels right on a typical photo, 89.4% on the hardest tenth | [38 skies](next-stage-plans.md#n18--grade-part-of-a-photo) |
+| Following a mask through video | Agrees with OpenCV, the standard library for it, to a thousandth of a pixel | [Shifts, turns, zooms and a cut](next-stage-plans.md#n19--a-smaller-quicker-app) |
+
+### Speed
+
+On one MacBook Pro with an M2 Pro chip and 16 GB of memory, in a release build.
 
 | | Result |
 |---|---|
-| Match from a finished picture of the **same** scene | Noticed in 98% of pairs. The result is typically 0.45 from the right look, where the sliders alone get to 4.4 (average CIEDE2000; about 1 is just visible) |
-| Match from a photo of a **different** scene | 21% closer to the right look than leaving the photo alone, and better in 83% of pairs |
-| **Copy the Mood** from a photo of a different scene | Colours end up 28% closer to the reference's, and closer than **Match to Reference** gets in 88% of pairs. Skin moves just over a third as much as the rest of a photo |
-| A style on a photo that starts out differently | 33% closer than pasting the same edit on |
-| Following a mask through video | Agrees with OpenCV, the standard library for it, to a thousandth of a pixel |
-| Finding the two halves of a before-and-after | Right in 98% of our test pictures |
-| **Make Clearer** on a softened photo | Closer to the sharp original in 98% of 576 tests, with 2.6 times the gain of ordinary sharpening |
-| Sky outline | 98.7% of pixels right on a typical photo, 89.4% on the hardest tenth |
-| Speed of **Match to Reference** | Within 0.8 seconds for a different scene and 2 seconds when it copies a whole look, 95% of the time |
-| Speed of **Full Look Match** | The main calculation takes under 2 seconds, 95% of the time |
-| Speed of **Make Clearer** | Under a second for 24 megapixels |
+| **Match to Reference** | Within 0.8 seconds for a different scene and 2 seconds when it copies a whole look, 95% of the time |
+| **Full Look Match** | The main calculation takes under 2 seconds, 95% of the time |
+| **Make Clearer** | Under a second for 24 megapixels |
 | Moving a slider on one area of a 12-megapixel photo | Redraws in 24 milliseconds |
 
 ## Where it still falls short
@@ -44,4 +88,4 @@ The [stage plans](next-stage-plans.md) record every test, including the ones tha
 
 ## Status
 
-ThemeGrade is an early development build. More than 400 native tests and 70 analysis tests cover it. These checks are still open: live Final Cut Pro round trips, a VoiceOver review by a person, real camera footage, and the cloud planner against the live service. The [release readiness audit](tg-071-release-readiness.md) has the full list.
+ThemeGrade is an early development build. More than 400 native tests and 70 analysis tests cover it, and [GitHub runs them](development.md#tests-and-checks) on a clean Mac after every push. These checks are still open: live Final Cut Pro round trips, a VoiceOver review by a person, real camera footage, and the cloud planner against the live service. The [release readiness audit](tg-071-release-readiness.md) has the full list.

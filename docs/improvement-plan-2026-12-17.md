@@ -2,9 +2,9 @@
 
 **The request.** Check how the whole app can improve: flow, navigation, memory, reliability and consistency. Work on many photos and videos at once and see them all zoomed out. Get a LUT out. Add new ideas. Make everything deletable, and make the app lighter without losing detail.
 
-**Status.** [N28](#n28--original-colour-first) is built and in validation, with findings 1 and 8 below fixed. [N29](#n29--copy-the-mood) was added and built the same day. Nothing else here is built yet. An [outside review](#what-the-outside-review-changed) then changed the order, and added N30 to N33.
+**Status.** [N28](#n28--original-colour-first) is built and in validation, with findings 1 and 8 below fixed. [N29](#n29--copy-the-mood) was added and built the same day. The parts of [N30](#n30--ready-for-strangers) that need no decision are built too. Nothing else here is built yet. An [outside review](#what-the-outside-review-changed) then changed the order, and added N30 to N33.
 
-**More ideas.** [What professionals would want next](pro-ideas-2026-12-17.md) looks at the app as a colourist, producer, photographer and vlogger, and has research prompts to paste.
+**More ideas.** [What professionals would want next](archive/pro-ideas-2026-12-17.md) looks at the app as a colourist, producer, photographer and vlogger, and has research prompts to paste.
 
 **How it was checked.** Every screen's code was read. A temporary test then ran the real app code, built for release, on an M2 Pro with a throwaway library. It was deleted afterwards. The photos came with macOS and aren't in the repository. Nobody clicked through the app for this check.
 
@@ -311,6 +311,22 @@ The marks were set before the final check. It used 31 held-out photos that came 
 | N30-T02 | Claims match the evidence. | Every number on the front page links to its test, its photo count and its range. |
 | N30-T03 | It installs without a warning. | A second Mac opens the downloaded app by double-click. Waits for the signed app. |
 | N30-T04 | The documents are lighter. | Under 1.3 MB, no broken links, nothing lost. |
+
+**Results, 17 December 2026.** Points 1, 2 and 5 are built. Points 3 and 4 wait for the owner.
+
+| ID | Result |
+|---|---|
+| N30-T01 | **Passed on a clean copy on this Mac. GitHub hasn't run it yet.** `tools/themegrade check` runs everything in 21 minutes: 503 Swift tests passed, none failed and 18 were skipped. Each skipped test is listed with its reason. |
+| N30-T02 | Pass. Every number on the front page links to its test, with the number of photos and a 95% range. [How it works](how-it-works.md#test-results) does the same for the rest. |
+| N30-T03 | Waits for signing. |
+| N30-T04 | **Size missed:** 1.37 MB in all, from 2.04 MB. What's left outside the [archive](archive/README.md) is 0.97 MB. No broken links, and the check now covers every link. |
+
+**What it turned up.**
+
+- **17 tests had been skipped in every ordinary run.** They cover mask tracking and the style learner with the app's own Python, and every common kind of clip. They run now, and pass.
+- **Three claims rest on few photos.** **Make Clearer** was tested on 16, skin in **Copy the Mood** on 7, and the match tests on 31. The pages now say so. N31 should add more people.
+- **Copy the Mood had no test that others could repeat.** [copy_mood.py](../tools/evaluation/copy_mood.py) does it, and gives the same figures as before.
+- **The single-file specification was an older copy,** not an exact one. Only its contents list and three outdated status notes were unique to it.
 
 ### N31 · A better match for different scenes
 

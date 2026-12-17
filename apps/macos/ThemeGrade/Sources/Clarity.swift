@@ -134,7 +134,7 @@ struct ClaritySection: View {
                 } else if let notice = studio.clarityNotice {
                     DeskHint(notice)
                 } else {
-                    DeskHint("Measures how soft and grainy this photo is, then sharpens by that much. It never invents detail.")
+                    DeskHint("Measures how soft and grainy this photo is, then sharpens by that much. It uses no generative AI.")
                 }
             }
         }

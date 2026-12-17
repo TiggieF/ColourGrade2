@@ -1,6 +1,6 @@
 # Matching and steadying colour: research notes
 
-15 December 2026. Background for stages [N14–N16](next-stage-plans.md#n14--match-the-look-not-the-scene). It covers what recent papers show, what the app does today, and what three quick checks on this Mac found.
+15 December 2026. Background for stages [N14–N16](../next-stage-plans.md#n14--match-the-look-not-the-scene). It covers what recent papers show, what the app does today, and what three quick checks on this Mac found.
 
 ## What changed our minds
 
@@ -15,10 +15,10 @@ The first suggestion in chat was transport plus a constrained table, as the bigg
 
 | Part | Method | Where |
 |---|---|---|
-| Match | Moves up to ten slider values one at a time on grids of 5, 9 and 17 points to bring tone, palette and saturation statistics closer. The result is ordinary slider values. | `services/analysis/themegrade_worker/reference.py`, [spec 05 §7](../themegrade-spec/05_COLOR_ENGINE.md) |
+| Match | Moves up to ten slider values one at a time on grids of 5, 9 and 17 points to bring tone, palette and saturation statistics closer. The result is ordinary slider values. | `services/analysis/themegrade_worker/reference.py`, [spec 05 §7](../../themegrade-spec/05_COLOR_ENGINE.md) |
 | Calibrate Look, same scene | Fits a 33³ table to matching pixels: robust least squares, smoothness and a pull towards no change, in 16 passes. | `packages/ThemeGradeCore/Sources/CalibratedLUT.swift` |
 | Calibrate Look, other scenes | Matches tone ranks and the typical colour of each tone band, with limits on slope and shift. | `packages/ThemeGradeCore/Sources/TonalPaletteLUT.swift` |
-| Protected areas | Restored after the match by area. The match itself doesn't know about them. | [spec 06 §7](../themegrade-spec/06_VIDEO_AND_MASKS.md) |
+| Protected areas | Restored after the match by area. The match itself doesn't know about them. | [spec 06 §7](../../themegrade-spec/06_VIDEO_AND_MASKS.md) |
 | Video light | A 125 ms weighted average of a metered patch, with limits on size and speed, saved as a held key on each frame that changes. | `apps/macos/ThemeGrade/Sources/AdaptiveLighting.swift` |
 
 ## Checks on this Mac

@@ -2,7 +2,7 @@
 
 Version: 1.0.0-spec. Normative for P2–P5; timing structures begin in P0.
 
-The development app can compile reviewed lighting corrections into existing operations. [Adaptive lighting](../docs/match-look-stage-plans.md#stage-7--keep-a-look-through-lighting-changes) explains which shot, mask and grade combinations can be represented. A pin retains that frame’s saved appearance, including any pre-existing lighting changes. Stabilising a subject against one anchor is a separate, explicit operation.
+The development app can compile reviewed lighting corrections into existing operations. [Adaptive lighting](../docs/archive/match-look-stage-plans.md#stage-7--keep-a-look-through-lighting-changes) explains which shot, mask and grade combinations can be represented. A pin retains that frame’s saved appearance, including any pre-existing lighting changes. Stabilising a subject against one anchor is a separate, explicit operation.
 
 ## 1. Required invariants
 
@@ -91,7 +91,7 @@ Per-shot looks are persisted inside the occurrence's RecipeV1, not in an unrecor
 
 If a scoped edit intersects an existing linear keyframe interval, preserve the pre-edit function on all unaffected source samples. Insert an anchor at the last sample before the new discontinuity, with the old function evaluated at that PTS and outgoing hold, then insert the changed anchor at the scope start. Restore the old function at the first sample outside the scope and retain subsequent original anchors. This construction is exact on the selected source-sample grid and avoids altering earlier samples by interpolating toward a changed endpoint. The compiler compares evaluated control states at every unaffected covered source sample before committing; identical states plus unchanged dependencies establish that outside-scope pixels remain unchanged without rerendering an entire long clip. Cuts always terminate interpolation. No additional shot-to-grade binding is required in ExportSnapshotV1.
 
-Within a shot, automatic per-frame regrading is disabled in v1.0. User-approved parameter keyframes are permitted. A future exposure-adaptation algorithm must be separately versioned, precomputed and tested against deliberate lighting changes. [Match Look Stage 7](../docs/match-look-stage-plans.md#stage-7--keep-a-look-through-lighting-changes) proposes separate exposure and white-balance controls with reviewed anchors and exclusions.
+Within a shot, automatic per-frame regrading is disabled in v1.0. User-approved parameter keyframes are permitted. A future exposure-adaptation algorithm must be separately versioned, precomputed and tested against deliberate lighting changes. [Match Look Stage 7](../docs/archive/match-look-stage-plans.md#stage-7--keep-a-look-through-lighting-changes) proposes separate exposure and white-balance controls with reviewed anchors and exclusions.
 
 ## 4. Masks and coordinate systems
 

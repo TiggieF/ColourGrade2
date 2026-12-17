@@ -166,7 +166,7 @@ Owners are [09_DATA_MODEL_AND_STORAGE.md](09_DATA_MODEL_AND_STORAGE.md), [10_MED
 
 ## 8. Deferred settings by capability
 
-The first three families have [opt-in development controls](../docs/match-look-stage-plans.md#adaptive-lighting-and-camera-inputs). Their defaults for release remain deferred until each capability has versioned settings, bounds, tests and replay semantics. See [25_ADVANCED_EXTENSIONS.md](25_ADVANCED_EXTENSIONS.md).
+The first three families have [opt-in development controls](../docs/archive/match-look-stage-plans.md#adaptive-lighting-and-camera-inputs). Their defaults for release remain deferred until each capability has versioned settings, bounds, tests and replay semantics. See [25_ADVANCED_EXTENSIONS.md](25_ADVANCED_EXTENSIONS.md).
 
 | Area | Settings to specify at its gate |
 |---|---|

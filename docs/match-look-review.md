@@ -22,7 +22,7 @@ The archived study and its underlying media are local build artefacts. On anothe
 
 ## Prepare an independent review
 
-1. Follow the [study protocol](spec/15_EVALUATION_AND_BENCHMARKS.md#51-preparing-paired-match-look-exports) and [single-case export instructions](match-look-stage-plans.md#prepare-a-single-customer-case). Check permissions for the source, reference and embedded metadata. Use a brief and pseudonyms that reveal no method or personal details. The viewer preserves original bytes, including any location metadata in those files.
+1. Follow the [study protocol](spec/15_EVALUATION_AND_BENCHMARKS.md#51-preparing-paired-match-look-exports) and [single-case export instructions](archive/match-look-stage-plans.md#prepare-a-single-customer-case). Check permissions for the source, reference and embedded metadata. Use a brief and pseudonyms that reveal no method or personal details. The viewer preserves original bytes, including any location metadata in those files.
 2. Freeze creator and session assignments, case and participant targets, allowed exclusions, useful preference share, uncertainty plan and display conditions. Use the same clean package, starting grade, candidate allowance and edit budget for both methods. Check near-duplicates yourself. The packer detects identical source bytes reused across partitions, including reuse as reference media or as an exact sampled frame. Separate reference-only anchors may repeat.
 3. To assess each source and reference direction prospectively, put `"preference_scope": "per_route"` alongside `preference_analysis` in each applicable medium's conditions **before packing**. All targets, cluster thresholds and technical exclusion limits then apply separately to each direction within that medium. Plan sample sizes and any multiple-comparison correction accordingly. The pooled medium stays descriptive. Existing packs and the default `"medium"` scope retain the medium-level analysis and descriptive directional results.
 4. Freeze a roster with a seed and unique pseudonyms. The example below assumes `reviewer-01` is enrolled. Keep all private files outside the participant directory.
@@ -43,7 +43,7 @@ Read what to match and preserve. Inspect the source and exact reference frame al
 
 Confirm the viewing conditions, choose the export closer to the brief, and mark usability separately for both sides. Use **Tie** for an equal match and **Neither** if both miss the brief. **Skip** records a reason without counting a preference. Use it for playback or display problems. The viewer checks each file's digest and requires all three end-of-playback events for a video rating. These events cannot verify every displayed frame, monitor calibration or the participant's attention.
 
-**Save and continue** finalises the current comparison. To resume, open the same `assignment.json`. Completed comparisons persist in `progress.json`. The current unsaved trial starts over. When finished, return only `response.json`. Keep this original before any [editable follow-up](match-look-stage-plans.md#prepare-an-editable-follow-up).
+**Save and continue** finalises the current comparison. To resume, open the same `assignment.json`. Completed comparisons persist in `progress.json`. The current unsaved trial starts over. When finished, return only `response.json`. Keep this original before any [editable follow-up](archive/match-look-stage-plans.md#prepare-an-editable-follow-up).
 
 ## Score and review
 

@@ -1,6 +1,6 @@
 # ThemeGrade next stage plans
 
-Planning date: 13 December 2026. These stages follow the [release readiness audit](tg-071-release-readiness.md) and sit alongside the [P0–P4 stage plans](../themegrade-spec/27_STAGE_PLANS.md) and the [Match Look stages](match-look-stage-plans.md). They make the existing app easier to use and add workflows people asked about. They do not reopen the colour engine, recipe format, exact frame index or release gates.
+Planning date: 13 December 2026. These stages follow the [release readiness audit](tg-071-release-readiness.md) and sit alongside the [P0–P4 stage plans](../themegrade-spec/27_STAGE_PLANS.md) and the [Match Look stages](archive/match-look-stage-plans.md). They make the existing app easier to use and add workflows people asked about. They do not reopen the colour engine, recipe format, exact frame index or release gates.
 
 ## Decisions
 
@@ -10,8 +10,8 @@ Planning date: 13 December 2026. These stages follow the [release readiness audi
 | 13 Dec 2026 | Windows (TG-080) is deferred to a future release. | Keep the C++ core and recipes portable, but plan no Windows shell, packaging or tests. |
 | 13 Dec 2026 | Adopt the cleanup, crash-safe edits, batch grading, suggested protection, theme sharing and Apple Photos extension proposals. | Stages N1, N2 and N6–N9 below. |
 | 13 Dec 2026 | Make the interface easier to learn and navigate. | Stages N3–N5 below. |
-| 15 Dec 2026 | Fix what the [15 December UI review](ui-review-2026-12-15.md) found, in four stages. | Stages N10–N13 below. |
-| 15 Dec 2026 | Plan better matching and steadier video light from [recent papers and three checks](match-research-2026-12-15.md). | Stages N14–N16 below. |
+| 15 Dec 2026 | Fix what the [15 December UI review](archive/ui-review-2026-12-15.md) found, in four stages. | Stages N10–N13 below. |
+| 15 Dec 2026 | Plan better matching and steadier video light from [recent papers and three checks](archive/match-research-2026-12-15.md). | Stages N14–N16 below. |
 | 16 Dec 2026 | Learn a named style from a before-and-after picture, then fix every known weak spot and grade single areas of a photo. | Stages N17 and N18 below, the N17 follow-up, and N14 and N15 brought forward. |
 
 Colour profiles, Log, RAW and HDR stay on the existing [lighting and camera roadmap](../themegrade-spec/27_STAGE_PLANS.md#lighting-and-camera-roadmap) and are not repeated here.
@@ -69,7 +69,7 @@ States follow the project convention: not started → implementing → validatin
   * The progress list showed only two rows.
 * **N7: validating** (14 December 2026). Export Theme…, Look only and Import Theme… are in place and N7-T01–T04 pass in native tests. N7-T05 stays open: there are no rights-cleared images to build starter looks from. The 14 December on-screen check covered the export sheet, export and Import Theme… (a duplicate is refused with a clear message). The import panel now says a theme appears as a folder.
 * **N8: validating** (14 December 2026). **Suggest areas** in the still Protect panel proposes face and text boxes as drafts, and N8-T01–T05 pass in native tests. On screen on 14 December, a photo with two text signs got two numbered outlines that match the list. **Use** opened the box for adjustment and saved one protected area, and **Dismiss** cleared the other. Real face detection on a portrait still needs a licensed portrait.
-* **N10: complete** (15 December 2026). Quick fixes from the [UI review](ui-review-2026-12-15.md); see [N10](#n10--quick-fixes-from-the-ui-review).
+* **N10: complete** (15 December 2026). Quick fixes from the [UI review](archive/ui-review-2026-12-15.md); see [N10](#n10--quick-fixes-from-the-ui-review).
 * **N11: complete** (15 December 2026). Live strength, one Keep Match or Discard per match, and a History of what was used; see [N11](#n11--one-decision-per-match).
 * **N12: validating** (15 December 2026). Drag and drop, Open With, right-click menus, signed slider values, a draggable tone curve, split-tone hue and amount, zoom, hold to compare and Copy and Paste Grade; see [N12](#n12--mac-habits). One check is still open: right-clicking in the running app (N12-T03), because the screen was locked when the packaged app was ready.
 * **N13: validating** (15 December 2026). Video timecode, video warmth, tint and contrast, Side by Side in the video picker, protected areas drawn and outlined on the photo, export settings with Export Again, and video pictures in the library; see [N13](#n13--video-parity-protection-on-the-photo-and-export-settings). One check is still open: dragging on the photo in the running app (N13-T04).
@@ -521,7 +521,7 @@ These changes must keep the product rules in [02_SCOPE_AND_DECISIONS.md](../them
 
 **Outcome.** A match from a photo of something else lands closer to the intended look than leaving the photo alone, and the app says so when it can't tell.
 
-**Why.** Today's match reads the reference's scene as part of its look. In a [check on 15 December](match-research-2026-12-15.md#checks-on-this-mac) with the two sample photos, a match across different photos was no closer to the true look than no edit, and it moved sliders a long way even when no look had been applied. RefGrade reports the same weakness for a similar method. Two photos are too few to settle it, so this stage starts with a proper test.
+**Why.** Today's match reads the reference's scene as part of its look. In a [check on 15 December](archive/match-research-2026-12-15.md#checks-on-this-mac) with the two sample photos, a match across different photos was no closer to the true look than no edit, and it moved sliders a long way even when no look had been applied. RefGrade reports the same weakness for a similar method. Two photos are too few to settle it, so this stage starts with a proper test.
 
 **Needs from the owner.** At least 60 ungraded photos you own or may use, from at least 6 kinds of scene (people, interiors, landscapes, city, night, food or objects). They stay on this Mac and out of Git. Numbers learned from them ship only if you agree.
 

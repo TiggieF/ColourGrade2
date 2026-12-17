@@ -115,9 +115,9 @@ Document 10's M11 cancellation and M13 disk exhaustion are covered by T-MEDIA-06
 
 Keep T-COLOR-01 and T-VIDEO-01 through T-VIDEO-06 as regression checks for the current engine. Repeat them with future extensions disabled. A saved v1 project must produce the same grade after an upgrade. Test unsupported formats on both the source and reference import paths.
 
-Under TG-077, compare fixed, adapted and unmodified playback using the same creative settings for the first two. Record measured exposure bias, temporal variation, coverage and false corrections for the [controlled ramp and moving scenes](../docs/match-look-stage-plans.md#stage-7--keep-a-look-through-lighting-changes). Compare intentional lighting changes and pinned areas directly with the fixed grade. Include a dropped track and a return after an occlusion.
+Under TG-077, compare fixed, adapted and unmodified playback using the same creative settings for the first two. Record measured exposure bias, temporal variation, coverage and false corrections for the [controlled ramp and moving scenes](../docs/archive/match-look-stage-plans.md#stage-7--keep-a-look-through-lighting-changes). Compare intentional lighting changes and pinned areas directly with the fixed grade. Include a dropped track and a return after an occlusion.
 
-For each [camera pairing](../docs/match-look-stage-plans.md#stage-11--qualify-mixed-sources-and-references), record the camera/profile, input role, conversion and decoder versions, chosen reference rendering, independent chart results, rejected cases and decoded export. Verify that replacing a decoder or changing development settings invalidates dependent proposals and caches. Run timing and audio checks whenever the source is a video. Keep unsupported combinations unavailable.
+For each [camera pairing](../docs/archive/match-look-stage-plans.md#stage-11--qualify-mixed-sources-and-references), record the camera/profile, input role, conversion and decoder versions, chosen reference rendering, independent chart results, rejected cases and decoded export. Verify that replacing a decoder or changing development settings invalidates dependent proposals and caches. Run timing and audio checks whenever the source is a video. Keep unsupported combinations unavailable.
 
 ## 7. UX, performance and packaging tests
 

@@ -62,7 +62,7 @@ The language model does not generate a replacement scene or execute arbitrary co
 | [27_STAGE_PLANS.md](27_STAGE_PLANS.md) | User stories, end-to-end slices, task dependencies, evidence and stage exits through P5 and research |
 | [28_SETTINGS_CATALOGUE.md](28_SETTINGS_CATALOGUE.md) | Viewer, grading, theme, video, export, privacy and build settings with scope, defaults, bounds and capability rules |
 
-The consolidated `THEMEGRADE_FULL_SPEC.md` contains the numbered documents in order for a single-file handoff. Open the individual documents for focused work on a subsystem.
+The numbered documents are the only copy. Records of finished work are in the [archive](../docs/archive/README.md).
 
 ## 4. How to begin coding
 

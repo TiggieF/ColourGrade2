@@ -14,17 +14,22 @@ open dist/ThemeGrade.app
 
 ## Tests and checks
 
-Use the Apple Silicon Xcode toolchain and `uv`. Optional video fixture generation and independent file checks use FFmpeg and FFprobe.
+One command runs every check. It takes about 20 minutes on an M2 Pro.
 
 ```sh
 tools/themegrade bootstrap
-tools/themegrade contracts
-tools/themegrade test-core
-tools/themegrade test-worker
-tools/themegrade test-native
-tools/themegrade package
-open dist/ThemeGrade.app
+tools/themegrade check
 ```
+
+| Part | What it checks |
+|---|---|
+| `tools/themegrade check code` | Links in the documents, the data formats, the C++ engine, the analysis service and the evaluation tools |
+| `tools/themegrade package`, `tools/themegrade smoke` | The app builds, and can import, grade, export and reopen a photo |
+| `tools/themegrade check app` | Every Swift test, one at a time. It ends with a list of the skipped ones and why |
+
+**GitHub runs the same checks** on a clean Mac after every push. See [the latest runs](https://github.com/TiggieF/ColourGrade2/actions/workflows/check.yml) and [the steps](../.github/workflows/check.yml).
+
+**Some tests are skipped there.** A few need a photo, clip or Apple file that can't be shared here, and the speed tests need a known Mac. They say "skipped" with the reason, never "passed". FFmpeg makes the test clips. Without it, the tests that need them are skipped too.
 
 Bootstrap creates a local Python environment, resolves the locked dependencies and verifies the SQLite amalgamation. The development bundle places its Python and NumPy runtime inside the sandboxed `AnalysisHost.xpc` service. The app passes read-only handles for staged derivatives. The service owns Python's process and pipes. The bundle is locally ad-hoc signed. Production signing, notarization, and shipped-entitlement checks are separate release gates.
 
@@ -38,7 +43,7 @@ tools/themegrade smoke-video "$PWD"/.build/video-fixtures/{cfr-h264.mp4,prores-h
 
 Run `tools/themegrade benchmark-video /path/to/tagged-sdr-clip.mp4` for three ProRes master exports. It retains the verified masters and timing, memory and thermal-state logs under `.build/benchmark-video.*`. Run `tools/themegrade benchmark-video-preview /path/to/tagged-sdr-clip.mp4` to measure warm draft updates and uncached seeks through the native viewer model.
 
-Product stage and acceptance decisions live in [the specification](../themegrade-spec/00_START_HERE.md). Use [the handoff](../themegrade-spec/17_CODEX_HANDOFF.md) for the active checkpoint and [development evidence](development-evidence.md) for verified results.
+Product stage and acceptance decisions live in [the specification](../themegrade-spec/00_START_HERE.md). The [improvement plan](improvement-plan-2026-12-17.md) says what comes next. Records of finished work are in the [archive](archive/README.md).
 
 ## Toolchain notes
 
@@ -46,7 +51,7 @@ The full Xcode app is required to build ThemeGrade. The Command Line Tools alone
 
 ## Branches and local checkouts
 
-`main` is the published branch. Current development is on `next-stages` in the primary checkout. Fast-forward `main` from it before pushing. Earlier lines of work are kept as `archive/*` tags. The `p0-p4` branch is kept, but its `.worktrees/colourGrade-p0-p4` worktree was removed on 13 December 2026. [Development evidence](development-evidence.md) says where its records went.
+`main` is the published branch. Current development is on `next-stages` in the primary checkout. Fast-forward `main` from it before pushing. Earlier lines of work are kept as `archive/*` tags. The `p0-p4` branch is kept, but its `.worktrees/colourGrade-p0-p4` worktree was removed on 13 December 2026. [Development evidence](archive/development-evidence.md) says where its records went.
 
 ## Development and public builds
 

@@ -41,7 +41,7 @@ The macOS app uses one workspace window. Selecting a still or video switches the
 | Timeline | Clip occurrences, cuts, time selection, mask-review markers and playhead. Repeated uses of one source remain separate selectable occurrences. |
 | Candidate tray | Up to three proposals, each labelled with a short differentiating description, preview state and actions. Choosing a candidate is separate from approving it. |
 
-For [experimental camera development](../docs/match-look-stage-plans.md#adaptive-lighting-and-camera-inputs), show the profile and SDR preview for approval before adding the rendition. The editor’s Original view then refers to that rendition. The technical conversion is separate from the creative grade. A video reference uses the selected frame. Saving a set of up to three references keeps their individual options, with one selected item driving the match.
+For [experimental camera development](../docs/archive/match-look-stage-plans.md#adaptive-lighting-and-camera-inputs), show the profile and SDR preview for approval before adding the rendition. The editor’s Original view then refers to that rendition. The technical conversion is separate from the creative grade. A video reference uses the selected frame. Saving a set of up to three references keeps their individual options, with one selected item driving the match.
 
 The Original view means the source under its declared input/display interpretation, without creative adjustments. It is not an untagged screenshot or a deliberately flattened Log preview. The Reference view preserves that asset's own declared colour interpretation. Comparisons use the same display pipeline and zoom wherever meaningful.
 

@@ -83,7 +83,7 @@ Phones and cameras often film in a flat, grey format. ThemeGrade recognises labe
 
 ### Make a photo clearer
 
-**Make Clearer** measures how soft and grainy a photo is, removes that much blur and brings out fine texture. It never invents detail, and it goes easy on faces.
+**Make Clearer** measures how soft and grainy a photo is, removes that much blur and brings out fine texture. It uses no generative AI, and it goes easy on faces.
 
 <img src="docs/images/make-clearer.jpg" width="920" alt="A close crop of a snowy mountain, soft on the left and clearly sharper on the right">
 
@@ -104,14 +104,15 @@ ThemeGrade suggests and you decide. It never approves a grade for you, and it le
 
 ## How well it works
 
-These are our own tests of the current source, on photos kept back from tuning. Speeds are from a MacBook Pro with an M2 Pro chip.
+We tested the current source ourselves, on photos kept back from tuning. The edits to copy were made by scripts, many with ThemeGrade's own controls, so a real photographer's edit can be harder. Nobody outside has repeated these tests yet.
 
-| | |
-|---|---|
-| **98%** | of finished pictures of the same scene are noticed, and the copied look is then typically too close to tell apart |
-| **83%** | of matches from a *different* scene end up closer to the right look than the untouched photo. Overall they are 21% closer |
-| **98%** | of softened photos end up closer to the sharp original with **Make Clearer** |
-| **2 seconds** | to copy a whole look, and 0.8 for a match from a different scene, 95% of the time |
+| | | Tested on | Likely range |
+|---|---|---|---|
+| **98%** | of finished pictures of the same scene are noticed. The copied look is then typically too close to tell apart | [31 photos, 124 tests](docs/how-it-works.md#same-scene) | 95 to 100% |
+| **83%** | of matches from a *different* scene end up closer to the right look than the untouched photo | [31 photos, 310 tests](docs/how-it-works.md#different-scene) | 77 to 88% |
+| **21%** | closer to the right look, averaged over all of those matches | [the same tests](docs/how-it-works.md#different-scene) | 18 to 25% |
+| **98%** | of softened photos end up closer to the sharp original with **Make Clearer** | [16 photos, 576 tests](docs/how-it-works.md#make-clearer) | 95 to 100% |
+| **2 seconds** | to copy a whole look, and 0.8 for a match from a different scene, 95% of the time | [one Mac, with an M2 Pro](docs/how-it-works.md#speed) | Slower on older Macs |
 
 It isn't perfect. A match from a different scene can look too subtle, the sky finder can mistake bright rock for sky, and areas, styles and **Make Clearer** work on photos but not on video yet. [How it works, and how well](docs/how-it-works.md) has every result, the limits and the maths.
 

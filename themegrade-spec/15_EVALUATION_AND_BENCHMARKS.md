@@ -77,7 +77,7 @@ An export record includes the requested and actual codec, profile tags, audio ro
 
 ### 5.1 Preparing paired Match Look exports
 
-Use the packaged `tools/themegrade smoke-reference` workflow with the same four media files for both runs, adding `--enhanced` only for the enhanced run. For an individually specified source and reference, use the [single-case exporter](../docs/match-look-stage-plans.md#prepare-a-single-customer-case). Each run writes a directory for every pairing, with `evidence.json`, `recipe.json` and `matched.png` or `matched.mov`. A study manifest links these directories and the original source and reference files. Declare the protocol before preparing held-out cases.
+Use the packaged `tools/themegrade smoke-reference` workflow with the same four media files for both runs, adding `--enhanced` only for the enhanced run. For an individually specified source and reference, use the [single-case exporter](../docs/archive/match-look-stage-plans.md#prepare-a-single-customer-case). Each run writes a directory for every pairing, with `evidence.json`, `recipe.json` and `matched.png` or `matched.mov`. A study manifest links these directories and the original source and reference files. Declare the protocol before preparing held-out cases.
 
 ```json
 {
@@ -159,7 +159,7 @@ Keep each candidate's `Library` next to its `evidence.json` so the packer can re
 
 For a manual study without a roster, share only `review/`. It contains the signed-off brief, original source, exact reference frame, both anonymous full exports and a response template. The presentation order in `review.json` is the starting order. Counterbalance it across participants and record the candidate ID each participant actually sees on each side. Use a pseudonym per participant. Record the preference, active comparison time and usability of both outputs. Leave the choice and associated fields blank for an unrated pair. Optional `follow_up` records the chosen `candidate_id`, `status` (`approved`, `abandoned`, `timeout` or `crash`), `elapsed_seconds` and `revisions` within the declared edit budget.
 
-For a case with editable follow-up enabled, use the [assigned native starter](../docs/match-look-stage-plans.md#prepare-an-editable-follow-up) only after the first-pass response. Its receipt binds the first-pass judgment, candidate, project checksum and edit budget. The starter remains outside the first-pass review folder.
+For a case with editable follow-up enabled, use the [assigned native starter](../docs/archive/match-look-stage-plans.md#prepare-an-editable-follow-up) only after the first-pass response. Its receipt binds the first-pass judgment, candidate, project checksum and edit budget. The starter remains outside the first-pass review folder.
 
 For the [native Mac reviewer](../docs/match-look-review.md), pack with a roster and run `prepare-reviewer` to produce the individual assignment folder. Share only that participant's folder. The viewer requires playback of the source and both candidates for every rated video, or a recorded skip. Keep synthetic rehearsals separate. Use `preference_scope: per_route` in each applicable medium's conditions before packing to evaluate directions independently. Counts, coverage and uncertainty must pass within each declared direction. A pooled improvement cannot qualify a direction or a specific camera profile. Keep the private signing key and candidate mapping outside the assignment.
 
