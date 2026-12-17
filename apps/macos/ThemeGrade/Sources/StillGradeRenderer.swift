@@ -18,9 +18,22 @@ struct StillGradeFramePlan: Sendable {
 
     static func render(
         _ image: StillImage, recipe: RecipeV1, lut: CubeLUT?, renderer: ColorRenderer,
-        plan: StillGradeFramePlan?, preClampWorkingLinear: Bool = false
+        plan: StillGradeFramePlan?, preClampWorkingLinear: Bool = false, liveLayers: [ResolvedLocalColorLayer]? = nil
     ) throws -> RenderedFrame {
         let view: ColorProfile? = preClampWorkingLinear ? nil : .sRGB
+        if let liveLayers {
+            // Unsaved area edits (N18): the same renderer and order, with the layers given instead of read.
+            var base = recipe
+            base.localLayers = []
+            guard let plan else {
+                return try renderer.render(image.rgba, width: image.width, height: image.height, recipe: base,
+                    sourceTime: RationalTime(ticks: 0, timescale: 1), localLayers: liveLayers, lut: lut, viewProfile: view)
+            }
+            return try AppearanceLockFrameRenderer.render(image.rgba, width: image.width, height: image.height,
+                recipe: base, renderer: renderer, lut: lut, time: plan.time, sampleIndex: 0, plan: plan.grade,
+                viewProfile: view, finalWorkingLinear: false, preClampWorkingLinear: preClampWorkingLinear,
+                liveLayers: liveLayers)
+        }
         guard recipe.hasSpatialEdits else {
             if preClampWorkingLinear {
                 return try renderer.render(image.rgba, width: image.width, height: image.height, recipe: recipe,

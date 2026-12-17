@@ -4,6 +4,7 @@ import ImageIO
 import Observation
 import ThemeGradeContracts
 import ThemeGradeCore
+import ThemeGradeMasks
 import ThemeGradeMedia
 import ThemeGradePersistence
 import ThemeGradePlanning
@@ -112,6 +113,24 @@ final class Studio {
     var protectionSuggestions: ProtectionSuggestionSet?
     var protectionSuggestionNotice: String?
     var protectionSuggestionRun: ProtectionSuggestionRun?
+    /// The area chosen in Adjust, or nil for the whole photo (N18). It is also the ID of the area's layer.
+    var selectedAreaID: UUID?
+    /// An added area with no adjustment yet. The photo looks the same, so nothing is saved.
+    var pendingArea: PendingArea?
+    /// A saved area while one of its handles or shape controls moves.
+    var movingArea: MovingArea?
+    /// Tints the chosen area on the photo.
+    var showsAreaTint = true
+    /// Saved areas by mask digest, read once each.
+    @ObservationIgnored var savedAreas: [String: SavedPhotoArea] = [:]
+    /// Whether a saved area and a protected one meet, by their two digests.
+    @ObservationIgnored var protectionOverlaps: [String: Bool] = [:]
+    /// What the app found in the open photo, so a second area is immediate.
+    @ObservationIgnored var foundAreas: (sourceDigest: String, areas: FoundAreas)?
+    var areaSearch: AreaSearch?
+    var areaNotice: String?
+    /// Finds the sky, subject and people. A test can use its own.
+    @ObservationIgnored var findAreas: @Sendable (CGImage, MaskRasterSize) throws -> FoundAreas = AreaFinder.find
     var compareReason = ""
     var compareForTheme = false
     var diagnosticCounts = ""
@@ -158,7 +177,12 @@ final class Studio {
         }
     }
 
-    var visibleOps: OpsV1 { (draft ?? recipe)?.globalOps ?? .identity }
+    /// The adjustments of the chosen area, or of the whole photo.
+    var visibleOps: OpsV1 {
+        guard let shown = draft ?? recipe else { return .identity }
+        guard let selectedAreaID else { return shown.globalOps }
+        return shown.localLayers.first { $0.id == selectedAreaID }?.ops ?? .identity
+    }
     var isBusy: Bool { analysis != nil || photoBatch?.isRunning == true }
     var currentTheme: ThemeRecord? { themes.first { $0.id == project?.themeID } }
     var workingVersion: GradeRecord? { versions.first { $0.id == clip?.workingGradeID } }
@@ -218,6 +242,7 @@ final class Studio {
         recipe = nil
         hasLocalContrast = false
         draft = nil
+        settleAreas(photoChanged: true)
         versions = []
         triedVersionIDs = []
         versionThumbnails = [:]
@@ -269,6 +294,7 @@ final class Studio {
         }
         clip = item
         draft = nil
+        movingArea = nil
         activeCandidate = nil
         liveStyle = nil
         versions = try coordinator.grades(clipID: item.id)
@@ -285,6 +311,7 @@ final class Studio {
         for lock in recipe?.appearanceLocks ?? [] {
             protectionLabels[lock.id] = try? coordinator.regionLabel(clipID: item.id, lock: lock)
         }
+        settleAreas(photoChanged: changed)
         let record = try coordinator.asset(id: item.sourceAssetID)
         asset = record
         protectionBoxes = record.mediaKind == .still
@@ -531,13 +558,23 @@ final class Studio {
         }
     }
 
+    /// Changes the adjustments of the chosen area, or of the whole photo. The change stays unsaved until `commitDraft`.
     func edit(_ update: (inout OpsV1) -> Void) {
-        guard var next = draft ?? recipe else { return }
-        update(&next.globalOps)
+        if selectedAreaID != nil {
+            editArea { update(&$0.ops) }
+        } else {
+            change { update(&$0.globalOps) }
+        }
+    }
+
+    func change(_ update: (inout RecipeV1) -> Void) {
         do {
+            guard var next = try recipeForEditing() else { return }
+            update(&next)
             try next.validated()
             cancelReferenceFit(for: next)
             draft = next
+            if let pendingArea, next.localLayers.contains(where: { $0.id == pendingArea.id }) { self.pendingArea = nil }
             bypass = false
             activeCandidate = nil
             liveStyle = nil
@@ -548,6 +585,8 @@ final class Studio {
 
     func commitDraft(label: String = "Manual adjustment") {
         guard let draft, let current = recipe else { return }
+        // An area's change is named after the area, for example "Sky · Exposure".
+        let label = selectedAreaID == nil ? label : areaVersionLabel(label)
         self.draft = nil
         if draft == current { return }
         commit(draft, label: label)
@@ -564,14 +603,17 @@ final class Studio {
     }
 
     func cancelDraft() {
-        guard draft != nil || isPreviewing else { return }
+        guard draft != nil || isPreviewing || pendingArea != nil || movingArea != nil else { return }
         draft = nil
+        movingArea = nil
+        if pendingArea != nil { pendingArea = nil; selectedAreaID = nil }
         activeCandidate = nil
         liveStyle = nil
         perform { _ in try renderViewer() }
     }
 
     func reset() {
+        if selectedAreaID != nil { resetArea(); return }
         guard var reset = recipe else { return }
         reset.globalOps = .identity
         reset.globalLUT = nil
@@ -728,11 +770,15 @@ final class Studio {
         let isBypassed = bypass
         let selectedGrade = savedGradeID ?? regionCandidate?.gradeID ??
             (comparisonRecipe == nil ? clip?.workingGradeID : activeCandidate)
-        let reviewID = !isBypassed && chosen == recipe ? selectedGrade : nil
-        let localPlan = isBypassed ? nil : try selectedGrade.flatMap { try stillPreviewPlan(for: chosen, gradeID: $0) }
+        let liveLayers = isBypassed || override != nil ? nil : try liveAreaLayers(for: chosen)
+        let reviewID = !isBypassed && chosen == recipe && liveLayers == nil ? selectedGrade : nil
+        // Live layers replace the saved ones, so the plan is the saved grade's and only its protection is used.
+        var planned = chosen
+        if liveLayers != nil, let recipe { planned.localLayers = recipe.localLayers }
+        let localPlan = isBypassed ? nil : try selectedGrade.flatMap { try stillPreviewPlan(for: planned, gradeID: $0) }
         if synchronousVerification {
-            let display = try PreviewRenderer.draw(sample, recipe: chosen, lut: lookup, renderer: renderer,
-                                                  needOriginal: needOriginal, bypass: isBypassed, localPlan: localPlan)
+            let display = try PreviewRenderer.draw(sample, recipe: chosen, lut: lookup, renderer: renderer, needOriginal: needOriginal,
+                                                   bypass: isBypassed, localPlan: localPlan, liveLayers: liveLayers)
             updatePreview(display, sample: sample)
             displayedGradeID = reviewID
             return
@@ -744,7 +790,8 @@ final class Studio {
         previewTask = Task { [weak self, previewRenderer] in
             do {
                 let display = try await previewRenderer.draw(sample, recipe: chosen, lut: lookup, renderer: renderer,
-                                                             needOriginal: needOriginal, bypass: isBypassed, localPlan: localPlan)
+                                                             needOriginal: needOriginal, bypass: isBypassed, localPlan: localPlan,
+                                                             liveLayers: liveLayers)
                 guard let self, self.previewGeneration == generation, !Task.isCancelled else { return }
                 self.updatePreview(display, sample: sample)
                 self.displayedGradeID = reviewID
@@ -840,20 +887,21 @@ private actor PreviewRenderer {
 
     func draw(
         _ image: StillImage, recipe: RecipeV1, lut: CubeLUT?, renderer: ColorRenderer,
-        needOriginal: Bool, bypass: Bool, localPlan: StillGradeFramePlan?
+        needOriginal: Bool, bypass: Bool, localPlan: StillGradeFramePlan?, liveLayers: [ResolvedLocalColorLayer]?
     ) throws -> Result {
         try Self.draw(image, recipe: recipe, lut: lut, renderer: renderer, needOriginal: needOriginal,
-                      bypass: bypass, localPlan: localPlan)
+                      bypass: bypass, localPlan: localPlan, liveLayers: liveLayers)
     }
 
     static func draw(
         _ image: StillImage, recipe: RecipeV1, lut: CubeLUT?, renderer: ColorRenderer,
-        needOriginal: Bool, bypass: Bool, localPlan: StillGradeFramePlan?
+        needOriginal: Bool, bypass: Bool, localPlan: StillGradeFramePlan?, liveLayers: [ResolvedLocalColorLayer]?
     ) throws -> Result {
         try Task.checkCancellation()
         let original = needOriginal ? try StillMedia.displayImage(image.rgba, width: image.width, height: image.height) : nil
         if bypass { return Result(original: original, graded: nil) }
-        let frame = try StillGradeFramePlan.render(image, recipe: recipe, lut: lut, renderer: renderer, plan: localPlan)
+        let frame = try StillGradeFramePlan.render(image, recipe: recipe, lut: lut, renderer: renderer, plan: localPlan,
+                                                   liveLayers: liveLayers)
         try Task.checkCancellation()
         return try Result(original: original, graded: StillMedia.displayImage(frame.rgba, width: image.width, height: image.height))
     }

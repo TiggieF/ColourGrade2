@@ -88,7 +88,9 @@ final class DraftRecovery {
         var entries: [String: DraftJournalEntry] = [:]
         func add(_ entry: DraftJournalEntry) { entries[entry.key] = entry }
         if let draft = studio.draft, let recipe = studio.recipe, draft != recipe, let project = studio.project,
-           let clip = studio.clip, studio.asset?.mediaKind == .still, draft.clipInstanceID == clip.id {
+           let clip = studio.clip, studio.asset?.mediaKind == .still, draft.clipInstanceID == clip.id,
+           // An area's slider saves when it is let go, so only whole-photo changes are kept here.
+           draft.globalOps != recipe.globalOps || draft.globalLUT != recipe.globalLUT {
             add(.still(.init(projectID: project.id, projectRevision: project.revision, clipID: clip.id,
                              mappingID: clip.mappingID, baseGradeID: clip.workingGradeID, frameIndexDigest: nil),
                        .init(ops: draft.globalOps, lutStrength: draft.globalLUT?.strength)))

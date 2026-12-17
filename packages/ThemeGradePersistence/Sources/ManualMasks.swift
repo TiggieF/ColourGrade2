@@ -150,6 +150,17 @@ extension ProjectCoordinator {
                                edits: [ManualMaskEdit], viewport: MaskViewRect, featherRadius: Double = 0,
                                correction: ManualMaskCorrection? = nil, previewSourceURL: URL? = nil,
                                commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
+        let anchor = try ManualMaskAnchor(sampleIndex: frame.sampleIndex, edits: edits)
+        return try saveMask(projectID: projectID, expectedRevision: expectedRevision, frame: frame, label: label,
+                            plane: { try anchor.rasterize(size: $0, featherRadius: featherRadius) }, viewport: viewport,
+                            featherRadius: featherRadius, correction: correction, previewSourceURL: previewSourceURL,
+                            area: nil, commandID: commandID)
+    }
+
+    func saveMask(projectID: UUID, expectedRevision: Int64, frame: ManualMaskFrame, label: String,
+                          plane: (MaskRasterSize) throws -> MaskPlane, viewport: MaskViewRect, featherRadius: Double,
+                          correction: ManualMaskCorrection?, previewSourceURL: URL?, area: PhotoArea?,
+                          commandID: UUID) throws -> CommandReceipt {
         let label = try Self.validatedName(label, max: 120)
         let size = try maskSize(frame)
         let mapping = try MaskPreviewMapping(aspectFitIn: viewport, orientedSourceWidth: frame.orientedWidth,
@@ -158,8 +169,9 @@ extension ProjectCoordinator {
         let captureBytes = try CanonicalJSON.encode(capture)
         let orientationBytes = try maskOrientationBytes(orientation: frame.orientation, width: frame.orientedWidth,
                                                         height: frame.orientedHeight)
-        let anchor = try ManualMaskAnchor(sampleIndex: frame.sampleIndex, edits: edits)
-        let coverage = try anchor.rasterize(size: size, featherRadius: featherRadius).littleEndianBytes
+        let drawn = try plane(size)
+        guard drawn.size == size else { throw MaskRasterError.invalidPlaneLength }
+        let coverage = drawn.littleEndianBytes
         guard coverage.contains(where: { $0 != 0 }) else {
             throw PersistenceError.invalid("Draw a mask with visible coverage before saving.")
         }
@@ -176,6 +188,8 @@ extension ProjectCoordinator {
             payload["corrected_region_id"] = .uuid(correction.regionID)
             payload["corrected_manifest_sha256"] = .string(correction.priorManifestDigest)
         }
+        let areaFields = try area.map(WireValue.encode)
+        if let areaFields { payload["area"] = areaFields }
         return try mutation(commandID: commandID, type: "SaveManualMask", projectID: projectID,
                             expectedRevision: expectedRevision, payload: payload) { _, now in
             let range = try validatedMaskSample(projectID: projectID, frame: frame)
@@ -220,6 +234,8 @@ extension ProjectCoordinator {
                 "capture_sha256": .string(captureDigest)
             ]
             if let correction { config["corrected_manifest_sha256"] = .string(correction.priorManifestDigest) }
+            // How the area was made, so it can be moved later. The saved coverage alone decides the picture.
+            if let areaFields { config["area"] = areaFields }
             let configDigest = try registerJSON(config, role: "mask_adapter_config", at: now)
             let binding = MaskSourceBinding(sourceAssetID: frame.sourceAssetID, sourceMediaDigest: frame.sourceMediaDigest,
                                             frameIndexDigest: frame.frameIndexDigest, orientationTransformDigest: orientationDigest)

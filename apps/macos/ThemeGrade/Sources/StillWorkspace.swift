@@ -221,6 +221,11 @@ struct StillWorkspace: View {
                         ProtectionSuggestionOutlines(suggestions: studio.currentProtectionSuggestions,
                                                      imageWidth: shown.width, imageHeight: shown.height)
                     }
+                    if ui.stillPage == .adjust, ui.showsInspector, !studio.fullResolution, !studio.bypass,
+                       studio.viewerMode == .result, let shown = studio.resultImage, let chosen = studio.shownArea {
+                        AreaOnPhoto(studio: studio, area: chosen.area, plane: chosen.plane,
+                                    imageWidth: shown.width, imageHeight: shown.height).id(studio.selectedAreaID)
+                    }
                     if studio.preparingStillPreview {
                         VStack {
                             HStack {
@@ -305,16 +310,28 @@ struct StillWorkspace: View {
 
     private var adjustments: some View {
         Group {
+            AreaList(studio: studio)
+            if let item = studio.selectedArea { AreaShapeControls(studio: studio, item: item).id(item.id) }
+            Divider()
             HStack {
-                DeskHeader("Adjustments", "slider.horizontal.3")
+                DeskHeader(studio.selectedArea.map { "Adjust \($0.name)" } ?? "Adjustments", "slider.horizontal.3")
                 Spacer()
                 Button(studio.bypass ? "Show Grade" : "Hide Grade") { studio.toggleBypass() }
                     .help("Compare with the original while you hold the grade aside")
-                Button("Reset") { studio.reset() }.help("Remove all adjustments. Undo brings them back.")
+                Button("Reset") { studio.reset() }
+                    .help(studio.selectedAreaID == nil ? "Remove all adjustments. Undo brings them back."
+                          : "Remove this area’s adjustments. Undo brings them back.")
                 HelpLink(.adjust)
             }
             DeskHint("Each change is saved as a new version when you let go. Click a number to type one; double-click a name to reset it.")
             if let grade = studio.workingVersion { Text("Current: \(grade.label)").font(.caption).foregroundStyle(Desk.muted) }
+            sliders.disabled(studio.areaTouchesProtection)
+            if studio.selectedAreaID == nil { lookupTable }
+        }.disabled(studio.recipe == nil || studio.photo == nil)
+    }
+
+    private var sliders: some View {
+        Group {
             control("Exposure", \.exposureEV, scale: .exposure)
             control("Warmth", \.warmth, scale: .warmth, track: .warmth)
             control("Tint", \.tint, scale: .tint, track: .tint)
@@ -340,6 +357,11 @@ struct StillWorkspace: View {
                                       commit: { studio.commitDraft(label: "Split Tone") })
                 }.padding(.top, 6)
             }
+        }
+    }
+
+    private var lookupTable: some View {
+        Group {
             HStack {
                 Button("Apply a LUT File…") { studio.importLUT() }.help("Apply a .cube 3D LUT to this photo")
                 if studio.recipe?.globalLUT != nil { Button("Remove LUT") { studio.removeLUT() } }
@@ -348,7 +370,7 @@ struct StillWorkspace: View {
                 AdjustmentSlider(label: "LUT Strength", value: lookup.strength, scale: .lutStrength,
                                  set: studio.setLUTStrength, commit: { studio.commitDraft(label: "LUT Strength") })
             }
-        }.disabled(studio.recipe == nil || studio.photo == nil)
+        }
     }
 
     private func control(

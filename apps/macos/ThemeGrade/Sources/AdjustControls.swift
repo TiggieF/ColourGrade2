@@ -8,6 +8,7 @@ struct AdjustmentScale: Sendable {
         case centered(span: Double)
         case exposure
         case percent
+        case degrees
     }
 
     let kind: Kind
@@ -22,6 +23,10 @@ struct AdjustmentScale: Sendable {
     static let lutStrength = AdjustmentScale(kind: .percent, bounds: 0...1, neutral: 1)
     static let amount = AdjustmentScale(kind: .percent, bounds: 0...1, neutral: 0)
 
+    /// Where something sits across or down the photo, or how far it reaches, as a share of the photo.
+    static let place = AdjustmentScale(kind: .percent, bounds: 0...1, neutral: 0.5)
+    static let angle = AdjustmentScale(kind: .degrees, bounds: -180...180, neutral: 0)
+
     static func centered(neutral: Double, span: Double) -> AdjustmentScale {
         AdjustmentScale(kind: .centered(span: span), bounds: (neutral - span)...(neutral + span), neutral: neutral)
     }
@@ -30,7 +35,7 @@ struct AdjustmentScale: Sendable {
     func reading(_ value: Double) -> Double {
         switch kind {
         case .centered(let span): (value - neutral) / span * 100
-        case .exposure: value
+        case .exposure, .degrees: value
         case .percent: value * 100
         }
     }
@@ -39,7 +44,7 @@ struct AdjustmentScale: Sendable {
     func value(forReading reading: Double) -> Double {
         let raw: Double = switch kind {
         case .centered(let span): neutral + reading / 100 * span
-        case .exposure: reading
+        case .exposure, .degrees: reading
         case .percent: reading / 100
         }
         return min(bounds.upperBound, max(bounds.lowerBound, raw))
@@ -57,13 +62,15 @@ struct AdjustmentScale: Sendable {
             return (rounded > 0 ? "+" : rounded < 0 ? "−" : "") + digits + " EV"
         case .percent:
             return "\(Int(shown.rounded()))%"
+        case .degrees:
+            return "\(Int(shown.rounded()))°"
         }
     }
 
     /// The value for typed text such as "+25", "−40", "0.5 EV" or "80%", or nil when it isn't a number.
     func value(typed text: String) -> Double? {
         var cleaned = text.replacingOccurrences(of: "−", with: "-").replacingOccurrences(of: "+", with: "")
-        for unit in ["EV", "ev", "%"] { cleaned = cleaned.replacingOccurrences(of: unit, with: "") }
+        for unit in ["EV", "ev", "%", "°"] { cleaned = cleaned.replacingOccurrences(of: unit, with: "") }
         cleaned = cleaned.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
         guard let number = Double(cleaned), number.isFinite else { return nil }
         return value(forReading: number)

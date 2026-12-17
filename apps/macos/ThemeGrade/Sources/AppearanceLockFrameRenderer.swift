@@ -9,7 +9,8 @@ enum AppearanceLockFrameRenderer {
                        renderer: ColorRenderer, lut: CubeLUT?, time: RationalTime, sampleIndex: Int,
                        plan: FrozenLocalGrade, viewProfile: ColorProfile?, finalWorkingLinear: Bool,
                        preClampWorkingLinear: Bool = false,
-                       additionalLayers: [ResolvedLocalColorLayer] = []) throws -> RenderedFrame {
+                       additionalLayers: [ResolvedLocalColorLayer] = [],
+                       liveLayers: [ResolvedLocalColorLayer]? = nil) throws -> RenderedFrame {
         let frame = try plan.frame(at: time, sampleIndex: sampleIndex)
         var reachable = Set<String>()
         var remainingConsumers: [String: Int] = [:]
@@ -26,6 +27,13 @@ enum AppearanceLockFrameRenderer {
             for parent in parents {
                 remainingConsumers[parent, default: 0] += 1
                 try countReferences(from: parent)
+            }
+        }
+
+        func saved(_ node: FrozenGradeFrame.Node) throws -> [ResolvedLocalColorLayer] {
+            try node.localSamples.map {
+                try ResolvedLocalColorLayer(operations: $0.operations, opacity: $0.opacity,
+                    maskWidth: $0.width, maskHeight: $0.height, maskUInt16LE: $0.coverage, placement: $0.placement)
             }
         }
 
@@ -53,10 +61,8 @@ enum AppearanceLockFrameRenderer {
                 cube = nil
             }
 
-            var layers = try node.localSamples.map {
-                try ResolvedLocalColorLayer(operations: $0.operations, opacity: $0.opacity,
-                    maskWidth: $0.width, maskHeight: $0.height, maskUInt16LE: $0.coverage, placement: $0.placement)
-            }
+            // Unsaved area edits stand in for the root's saved layers. A baseline always keeps its own.
+            var layers = try root ? liveLayers ?? saved(node) : saved(node)
             // Proposed lighting can augment the root preview, never a frozen baseline.
             if root { layers.append(contentsOf: additionalLayers) }
             let locks = try node.appearanceLocks.map { sample in

@@ -50,7 +50,7 @@ public struct MaskRasterSize: Equatable, Sendable {
 /// A scalar plane in top-left row-major order.
 public struct MaskPlane: Equatable, Sendable {
     public let size: MaskRasterSize
-    private let samples: [UInt16]
+    let samples: [UInt16]
 
     public init(size: MaskRasterSize, samples: [UInt16]) throws {
         guard samples.count == size.count else { throw MaskRasterError.invalidPlaneLength }
@@ -77,6 +77,63 @@ public struct MaskPlane: Equatable, Sendable {
 
     public var sha256: String {
         ContentDigest.sha256(littleEndianBytes)
+    }
+
+    /// Averages a larger picture of coverage values from 0 to 1 down to mask size.
+    public static func averaging(width: Int, height: Int, to size: MaskRasterSize,
+                                 value: (_ x: Int, _ y: Int) -> Double) throws -> MaskPlane {
+        guard width > 0, height > 0 else { throw MaskRasterError.invalidDimensions }
+        var samples = [UInt16](repeating: 0, count: size.count)
+        for row in 0..<size.height {
+            let top = row * height / size.height, bottom = max(top + 1, (row + 1) * height / size.height)
+            for column in 0..<size.width {
+                let left = column * width / size.width, right = max(left + 1, (column + 1) * width / size.width)
+                var sum = 0.0
+                for y in top..<bottom { for x in left..<right { sum += value(x, y) } }
+                let mean = sum / Double((bottom - top) * (right - left))
+                samples[row * size.width + column] = UInt16((min(1, max(0, mean.isFinite ? mean : 0)) * 65535).rounded())
+            }
+        }
+        return try MaskPlane(size: size, samples: samples)
+    }
+
+    /// The stronger of two coverages everywhere.
+    public func union(_ other: MaskPlane) throws -> MaskPlane {
+        guard other.size == size else { throw MaskRasterError.invalidPlaneLength }
+        return try MaskPlane(size: size, samples: zip(samples, other.samples).map(max))
+    }
+
+    /// Removes the coverage wherever another plane has any, and one sample further, so interpolation never blends them.
+    public func leavingOut(_ other: MaskPlane) throws -> MaskPlane {
+        guard other.size == size else { throw MaskRasterError.invalidPlaneLength }
+        var kept = samples
+        let w = size.width, h = size.height
+        for row in 0..<h {
+            for column in 0..<w where other.samples[row * w + column] != 0 {
+                for y in max(0, row - 1)...min(h - 1, row + 1) {
+                    for x in max(0, column - 1)...min(w - 1, column + 1) { kept[y * w + x] = 0 }
+                }
+            }
+        }
+        return try MaskPlane(size: size, samples: kept)
+    }
+
+    /// True when interpolated coverage of the two planes meets anywhere.
+    public func touches(_ other: MaskPlane) throws -> Bool { try leavingOut(other) != self }
+
+    /// The share of the picture that is covered, from 0 to 1.
+    public var share: Double { samples.reduce(0.0) { $0 + Double($1) } / (65535 * Double(size.count)) }
+
+    /// The centre of the covered part, or nil when nothing is covered.
+    public var centre: MaskPoint? {
+        var x = 0.0, y = 0.0, mass = 0.0
+        for (i, sample) in samples.enumerated() where sample != 0 {
+            let weight = Double(sample)
+            x += weight * (Double(i % size.width) + 0.5)
+            y += weight * (Double(i / size.width) + 0.5)
+            mass += weight
+        }
+        return mass > 0 ? MaskPoint(x: x / mass / Double(size.width), y: y / mass / Double(size.height)) : nil
     }
 
     /// Inside the closed source extent, bilinear interpolation repeats edge texels.
