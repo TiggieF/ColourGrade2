@@ -19,6 +19,7 @@ struct OverviewView: View {
     /// A mark a tile can carry, and a filter for it.
     enum Mark: String, CaseIterable, Identifiable {
         case ungraded = "Not graded", unsaved = "Unsaved changes", missing = "Original not found", odd = "Doesn’t fit its group"
+        case blurred = "Looks blurred", nearCopy = "Near copy of another photo"
         var id: String { rawValue }
         var symbol: String {
             switch self {
@@ -26,6 +27,8 @@ struct OverviewView: View {
             case .unsaved: "pencil.circle"
             case .missing: "questionmark.folder"
             case .odd: "exclamationmark.triangle"
+            case .blurred: "circle.dotted"
+            case .nearCopy: "square.on.square"
             }
         }
     }
@@ -62,6 +65,8 @@ struct OverviewView: View {
         if video.controlDrafts[item.id] != nil || (studio.clip?.id == item.id && studio.draft != nil) { marks.append(.unsaved) }
         if ui.tiles.failure(for: item.clip, item.asset) == "Original not found" { marks.append(.missing) }
         if odd.contains(item.id) { marks.append(.odd) }
+        if ui.tidy?.blurred.contains(item.id) == true { marks.append(.blurred) }
+        if ui.tidy?.copies[item.id] != nil { marks.append(.nearCopy) }
         return marks
     }
 
@@ -78,6 +83,14 @@ struct OverviewView: View {
             }
             if ui.together != nil {
                 AdjustTogetherBar(studio: studio)
+                Divider()
+            }
+            if let style = ui.triedStyle {
+                triedStyleBar(style)
+                Divider()
+            }
+            if ui.tidyTask != nil || ui.tidy != nil {
+                tidyBar
                 Divider()
             }
             if ui.overviewCompare, comparing.count >= 2 {
@@ -159,7 +172,7 @@ struct OverviewView: View {
     }
 
     /// Even Out or Adjust Together is being tried; only one change is shown on the tiles at a time.
-    private var busy: Bool { ui.evenOutTask != nil || ui.evenOut != nil || ui.together != nil }
+    private var busy: Bool { ui.evenOutTask != nil || ui.evenOut != nil || ui.together != nil || ui.triedStyle != nil }
 
     private var comparing: [Item] {
         let ids = ui.media.ids(in: studio)
@@ -194,6 +207,15 @@ struct OverviewView: View {
                 Button("Even Out") { startEvenOut(groups: groups) }
                     .buttonStyle(DeskButton()).disabled(selected < 1 || busy)
                     .help("The selected photos look right: move the rest of their groups towards them in exposure, warmth and tint")
+                Button("Tidy Up") { startTidy() }
+                    .buttonStyle(DeskButton()).disabled(ui.tidyTask != nil || items.isEmpty)
+                    .help("Find photos that look blurred and near copies of another photo. It only suggests; nothing is removed.")
+                Menu("Try a Style") {
+                    ForEach(studio.styles) { style in Button(style.name) { tryStyle(style) } }
+                }
+                .fixedSize().disabled(studio.styles.isEmpty || (busy && ui.triedStyle == nil))
+                .help(studio.styles.isEmpty ? "Save or learn a style first, under Style."
+                      : "Show a style on every photo here, to choose a look by its effect on the whole set. Nothing is saved.")
                 Button("Compare \(min(selected, 4))") { ui.overviewCompare = true }
                     .buttonStyle(DeskButton()).disabled(selected < 2)
                     .help("Show two to four selected items large, side by side (⌘-click to select)")
@@ -275,6 +297,95 @@ struct OverviewView: View {
             }
             ui.evenOutTask = nil
         }
+    }
+
+    private func triedStyleBar(_ style: StyleRecord) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "paintpalette").foregroundStyle(Desk.accent)
+            Text("Showing “\(style.name)” on every photo, as it was learned. Hold \\ to see them as they are now.").font(.callout)
+            Spacer()
+            Button("Stop") { stopTryingStyle() }.buttonStyle(DeskButton()).keyboardShortcut(.cancelAction)
+            Button("Use on Selected…") {
+                ui.media.batchStyle = style.id
+                ui.media.batchStyleAdapts = false
+                stopTryingStyle()
+                ui.media.sheet = .apply
+            }
+            .buttonStyle(DeskButton(primary: true)).disabled(!ui.media.allowsBatch(in: studio))
+            .help("Opens Apply to Selected with this style. ⌘-click tiles to select them.")
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(Desk.raised)
+    }
+
+    private var tidyBar: some View {
+        HStack(spacing: 10) {
+            if let tidy = ui.tidy {
+                Image(systemName: "sparkles").foregroundStyle(Desk.accent)
+                Text(TidyMeasure.summary(tidy)).font(.callout)
+                Spacer()
+                if !tidy.marked.isEmpty {
+                    Button("Show Them") { ui.overviewFilter = tidy.blurred.isEmpty ? .nearCopy : tidy.copies.isEmpty ? .blurred : nil }
+                        .buttonStyle(DeskButton())
+                    Button("Select Them") { selectTidy(tidy) }.buttonStyle(DeskButton())
+                        .help("Selects them, so you can look closer, compare or remove them (⌘⌫)")
+                }
+                Button("Done") { stopTidy() }.buttonStyle(DeskButton()).keyboardShortcut(.cancelAction)
+            } else {
+                ProgressView().controlSize(.small)
+                Text("Looking at the photos… \(ui.tidyProgress) of \(items.filter { $0.asset.mediaKind == .still }.count)").font(.callout)
+                Spacer()
+                Button("Cancel") { stopTidy() }.buttonStyle(DeskButton())
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(Desk.raised)
+    }
+
+    private func startTidy() {
+        guard let library = studio.coordinator.map(Studio.SourceLibrary.init) else { return }
+        let chosen = items.map { (clip: $0.clip, asset: $0.asset) }
+        ui.tidy = nil
+        ui.tidyProgress = 0
+        ui.tidyTask = Task { [ui, studio] in
+            do {
+                let result = try await TidyMeasure.look(chosen, library: library) { ui.tidyProgress = $0 }
+                try Task.checkCancellation()
+                ui.tidy = result
+            } catch is CancellationError {
+            } catch {
+                studio.error = error.localizedDescription
+            }
+            ui.tidyTask = nil
+        }
+    }
+
+    private func stopTidy() {
+        ui.tidyTask?.cancel()
+        ui.tidyTask = nil
+        ui.tidy = nil
+        if ui.overviewFilter == .blurred || ui.overviewFilter == .nearCopy { ui.overviewFilter = nil }
+    }
+
+    private func selectTidy(_ tidy: TidyResult) {
+        let order = items.map(\.id).filter(tidy.marked.contains)
+        guard let first = order.first else { return }
+        ui.media.click(first, in: studio, order: items.map(\.id), modifiers: [])
+        for id in order.dropFirst() { ui.media.click(id, in: studio, order: items.map(\.id), modifiers: .command) }
+    }
+
+    private func tryStyle(_ style: StyleRecord) {
+        do {
+            ui.tiles.proposals = try studio.styleProposals(style, for: items.map(\.clip))
+            ui.triedStyle = style
+        } catch {
+            studio.error = error.localizedDescription
+        }
+    }
+
+    private func stopTryingStyle() {
+        ui.triedStyle = nil
+        ui.tiles.proposals = [:]
     }
 
     private func discardEvenOut() {

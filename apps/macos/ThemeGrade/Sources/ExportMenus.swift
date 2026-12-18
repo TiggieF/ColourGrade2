@@ -23,6 +23,8 @@ struct StillExportItems: View {
             Button("On Black…") { studio.exportStill(.jpeg, background: [0, 0, 0]) }
             Button("On White…") { studio.exportStill(.jpeg, background: [1, 1, 1]) }
         }.disabled(!supports(StillExportPreset.jpeg.rawValue))
+        Button("Before and After Card…") { studio.exportBeforeAfter() }
+            .help("One picture to share: the original and the graded photo side by side, with its name")
         Divider()
         Button("Colours as a LUT (.cube)…") { studio.exportLUT() }
             .disabled(!supports("lut_cube_global"))

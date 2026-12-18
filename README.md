@@ -27,7 +27,7 @@ curl -fsSL https://raw.githubusercontent.com/TiggieF/ColourGrade2/main/install.s
 
 The [installer](install.sh) downloads the latest release, checks its SHA-256 checksum, puts `ThemeGrade.app` in Applications and opens it. It's short, so you can read it first. A previous copy goes to the Trash.
 
-> **About the download.** The current release is 0.2.0, from 17 December 2026. It has everything on this page except **Copy the Mood**, which comes in the next one. If you have 0.1.0, the same command updates it and keeps your projects.
+> **About the download.** The current release is 0.2.0, from 17 December 2026. Everything added since then comes in the next release: **Copy the Mood**, the Overview, video with the photo tools, scopes, crop, noise reduction and finish, HEVC, and the tools in the last rows of the table below. If you have 0.1.0, the same command updates it and keeps your projects.
 
 <details>
 <summary><b>Install by hand</b></summary>
@@ -94,10 +94,14 @@ All of this is built too:
 | | |
 |---|---|
 | **Protect what matters** | Keep skin, a logo or a brand colour as it is while everything else changes. It can also suggest faces and text to protect. |
-| **Grade video** | Finds the shots, gives each its own grade and follows changing light. Exports ProRes masters or H.264 review files with the original audio. |
-| **Fine-tune by hand** | Exposure, warmth, tint, contrast, saturation, tone curve, split toning and `.cube` files. |
+| **Grade video** | Finds the shots, gives each its own grade and follows changing light. Sliders, curves, `.cube` files and styles work on video as on photos. Exports ProRes masters, H.264 or smaller 10-bit HEVC with the original audio. |
+| **Fine-tune by hand** | Exposure, warmth, tint, contrast, saturation, tone curve, split toning and `.cube` files, with a waveform, parade and vectorscope. |
+| **Finish for posting** | Crop and straighten with shapes for posting, noise reduction, glow, soft highlights and grain, and sizes for the web, Instagram, YouTube or 4K. Exports keep the camera details and leave out the place unless you ask. |
+| **See the whole shoot** | The Overview shows every photo and video with its grade. Even Out makes a set match, Adjust Together moves them as one, Try a Style shows a look on all of them, and Tidy Up points out blurred shots and near copies. |
+| **Find a look without sliders** | Four Choices shows four versions and narrows down with each pick. Mix Styles blends up to four looks with one dot. ⌘K finds any command by typing it. |
 | **Never lose work** | Every grade is a version you can return to. Unsaved changes come back after a crash. |
-| **Fit into your workflow** | Opens camera RAW, iPhone HEIC and Display P3 photos, and H.264, HEVC and ProRes video up to 4K. Exports 16-bit PNG, JPEG, `.cube` and Final Cut Pro XML. |
+| **Fit into your workflow** | Opens camera RAW, iPhone HEIC and Display P3 photos, and H.264, HEVC and ProRes video up to 4K. Exports 16-bit PNG, JPEG, `.cube`, before-and-after cards and Final Cut Pro XML. |
+| **Check for everyone** | See the picture as people with the three common kinds of colour blindness see it. |
 | **Stay private** | Everything runs on your Mac, with no account. An optional cloud planner is off by default. It uses your own Anthropic key, sends small previews only when you use it, and lists what it sent. |
 
 ThemeGrade suggests and you decide. It never approves a grade for you, and it learns only from the looks you choose to teach it.
@@ -114,7 +118,7 @@ We tested the current source ourselves, on photos kept back from tuning. The edi
 | **98%** | of softened photos end up closer to the sharp original with **Make Clearer** | [16 photos, 576 tests](docs/how-it-works.md#make-clearer) | 95 to 100% |
 | **2 seconds** | to copy a whole look, and 0.8 for a match from a different scene, 95% of the time | [one Mac, with an M2 Pro](docs/how-it-works.md#speed) | Slower on older Macs |
 
-It isn't perfect. A match from a different scene can look too subtle, the sky finder can mistake bright rock for sky, and areas, styles and **Make Clearer** work on photos but not on video yet. [How it works, and how well](docs/how-it-works.md) has every result, the limits and the maths.
+It isn't perfect. A match from a different scene can look too subtle, the sky finder can mistake bright rock for sky, and areas, noise reduction, crop and **Make Clearer** work on photos but not on video yet. [How it works, and how well](docs/how-it-works.md) has every result, the limits and the maths.
 
 ## Picture manual
 
@@ -259,6 +263,7 @@ Labelled clips, such as iPhone HDR and Apple Log, are restored by themselves. Fo
 | ⇧⌘M | Match to Reference | hold \\ | See the original |
 | ⌘Return | Keep the preview | ⌥⌘0 | Zoom to 100% |
 | ⇧⌘C, ⇧⌘V | Copy and paste a grade | ⌘E | Export |
+| ⌘K | Search for any command | G | Overview of everything |
 
 Need more? The [full user guide](docs/user-guide.md) covers every tool in detail.
 

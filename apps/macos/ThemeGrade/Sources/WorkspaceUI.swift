@@ -1,4 +1,5 @@
 import SwiftUI
+import ThemeGradeCore
 import ThemeGradePersistence
 
 /// Interface state shared by the menus, the step bar and the panels.
@@ -15,6 +16,8 @@ final class WorkspaceUI {
         didSet { UserDefaults.standard.set(stillScopes, forKey: Preference.stillReadout) }
     }
     var videoScopes = false
+    /// The viewer as a colour-blind person sees it. Never saved, so the app always opens with it off (N27).
+    var colourVision = ColourVision.typical
     /// Reference and result side by side.
     var sideBySide = false
     /// The photo's zoom when it shows its own pixels, where 1 is 100% (N12).
@@ -57,6 +60,16 @@ final class WorkspaceUI {
     @ObservationIgnored var oddPairs: [String: SIMD3<Double>?] = [:]
     /// A change tried on every selected photo at once, shown on the tiles until Keep or Discard (N24).
     var together: TogetherSession?
+    /// A style shown on every photo tile, saved nowhere (N27).
+    var triedStyle: StyleRecord?
+    /// The open Four Choices search, the style mixer and ⌘K search (N27).
+    var fourChoices: FourChoicesSession?
+    var mixingStyles = false
+    /// Blurred photos and near copies found in the Overview, and the search while it runs (N27).
+    var tidy: TidyResult?
+    var tidyTask: Task<Void, Never>?
+    var tidyProgress = 0
+    var showsCommandSearch = false
 
     func endTogether() {
         together = nil

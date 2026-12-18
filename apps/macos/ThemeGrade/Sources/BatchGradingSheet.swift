@@ -15,6 +15,8 @@ final class MediaSelection {
     var sheet: Sheet?
     /// The style the apply sheet opens with, when it was opened from a style.
     var batchStyle: UUID?
+    /// Whether that style starts adapted to each photo. Trying a style in the Overview shows it as learned (N27).
+    var batchStyleAdapts = true
     /// The running batch's sheet was put away with Keep Working; its progress shows in the status bar (N26).
     var batchHidden = false
 
@@ -275,8 +277,9 @@ struct PhotoBatchApplySheet: View {
         .onAppear {
             strength = studio.strength
             styleID = media.batchStyle ?? studio.styles.first?.id
-            if media.batchStyle != nil { mode = .useStyle }
+            if media.batchStyle != nil { mode = .useStyle; adapts = media.batchStyleAdapts }
             media.batchStyle = nil
+            media.batchStyleAdapts = true
         }
     }
 

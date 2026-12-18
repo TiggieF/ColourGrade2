@@ -52,6 +52,8 @@ Press **G**, or choose **View → Overview** (⇧⌘G), to see every photo and v
 * Drag the size slider, or pinch, to make tiles larger or smaller.
 * **Adjust Together** changes every selected photo at once, with sliders for exposure, warmth, tint, contrast and saturation. Each photo keeps its own grade and the change is added to it, so a set gets brighter together and keeps its differences. The tiles change as you drag. **Keep** saves a version of each photo named *Adjusted Together*; **Discard** forgets the change.
 * **Even Out** makes a set match. Select the photos that already look right and choose **Even Out**. The other photos in their groups move towards them in exposure, warmth and tint, and the tiles show the result before anything is saved. Hold **\\** to see them as they are now, then choose **Keep** or **Discard**.
+* **Try a Style** shows one of your styles on every photo, as it was learned, so you choose a look by how the whole set takes it. Nothing is saved. **Use on Selected…** opens **Apply to Selected** with that style; **Stop** brings back the saved grades.
+* **Tidy Up** marks photos that look blurred and photos that are near copies of another, such as a brighter or slightly cropped second shot. **Select Them** selects the marked photos so you can compare them or remove them (⌘⌫). It only suggests: nothing is removed for you, and a soft photo of a dark night or with a blurred background isn't marked.
 
 Even Out compares the parts that two photos both show, so a red coat in one photo doesn't make it look too warm. Light that changes slowly, such as a day from morning to evening, keeps its order; only the photos that jump out of it move. A photo that shares nothing visible with its neighbours is left as it is and named. **Keep** gives each changed photo a new version named *Even Out*, so **Undo** works photo by photo, and a photo you changed in the meantime is left alone and named. Videos are left out.
 
@@ -178,6 +180,22 @@ Zoom to 100% (⌥⌘0) to judge the result. It changes only brightness, so colou
 
 It uses no generative AI: it only sharpens what the photo recorded. If an edge gets a faint halo, lower Sharpness. A photo that is slightly soft comes out clearly sharper. One that is badly out of focus, or shaken so that edges look double, gets better but can't be repaired. It works on photos, not video. It stays with its own photo, so copying a grade, styles and .cube files leave it out.
 
+## Find a grade by picking
+
+**Adjust → Four Choices…** shows four versions of the open photo. Click the one you like best (or press 1 to 4), and four closer ones appear. After a few picks they differ only a little; choose **Keep Your Pick** to save the last one you picked as a new version. It changes exposure, warmth, contrast and saturation from where the photo is now, and each pick rules out about three quarters of what was left. **Start Over** begins again, and **Cancel** saves nothing.
+
+## Search for a command
+
+Press **⌘K** and type what you want to do, such as *warmer*, *export*, *crop* or *scopes*, then press Return. Every menu command is there, plus small steps on the open photo: **Warmer**, **Cooler**, **Brighter**, **Darker**, **More Contrast**, **Less Contrast**, **More Colour** and **Less Colour**, each saved as a version like a slider. Commands that can't run now are greyed.
+
+## Check for colour blindness
+
+**View → See as Colour-Blind** shows the viewer as people with protanopia, deuteranopia or tritanopia see it, so you can check that a red and a green, or a blue and a yellow, still stand apart. Only the picture on screen changes: exports, scopes and matching see the real colours. Choose **Off** to go back; it is always off when ThemeGrade opens.
+
+## Share a before and after
+
+**File → Export → Before and After Card…** saves one JPEG with the original and the graded photo side by side and the photo's name underneath. ThemeGrade's own **Learn a Style** reads such a card back as a style.
+
 ## Noise, finish and crop
 
 In **Adjust**, under the sliders:
@@ -209,6 +227,7 @@ A **style** is a look with a name. It belongs to the library, so you can use it 
 3. **Save it.** Give it a name and choose **Save Style**, or **Save and Preview on This Photo**.
 4. **Use it.** Click the style to preview it on the open photo. Move **Strength**, then choose **Keep Style** (⌘Return) or **Discard**. Keeping saves one new version and never approves. The style replaces any LUT on the photo.
 5. **Use it on many photos and videos.** Select them in the library and choose **Grade → Apply to Selected… → Use a style**.
+6. **Mix styles.** **Mix Styles…**, under the styles or in the **Grade** menu, puts up to four styles at the corners of a square. Drag the dot between them and the open photo shows the mix. An empty corner means no change, so dragging towards it makes the mix gentler. **Save as Style** keeps the mix as a new style of its own.
 
 <img src="images/manual/08-learn.jpg" width="920" alt="The Learn a Style sheet">
 

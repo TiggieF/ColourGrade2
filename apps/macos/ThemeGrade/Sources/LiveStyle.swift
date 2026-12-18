@@ -186,6 +186,19 @@ extension Studio {
         status = "Discarded the style. Your grade is unchanged."
     }
 
+    /// Every photo's saved grade with the style on top, as learned and at full strength, for the Overview's tiles (N27).
+    /// Videos keep their tiles. Nothing is saved.
+    func styleProposals(_ style: StyleRecord, for clips: [ClipRecord]) throws -> [UUID: RecipeV1] {
+        guard let coordinator else { throw ContractError.invalid("The library isn't open.") }
+        let lut = try styleCube(style).reference()
+        var proposals: [UUID: RecipeV1] = [:]
+        for clip in clips where mediaLibrary[clip.sourceAssetID]?.mediaKind == .still {
+            let base = try coordinator.recipe(gradeID: clip.workingGradeID)
+            proposals[clip.id] = LiveStyle.recipe(base: base, lut: lut, move: nil, strength: 1)
+        }
+        return proposals
+    }
+
     // MARK: - The saved styles
 
     func styleCube(_ style: StyleRecord) throws -> CubeLUT {

@@ -30,6 +30,7 @@ struct ThemeGradeApp: App {
             workspace
                 .frame(minWidth: 1024, minHeight: 700)
                 .environment(ui)
+                .environment(\.colourVision, ui.colourVision)
                 .onAppear {
                     // Finder's Open With and the Dock icon import through the same path as a drop (N12).
                     appDelegate.opened.attach { [studio, video] urls in studio.openFiles(urls, video: video) }
@@ -177,6 +178,10 @@ struct Workspace: View {
         .styles(studio: studio)
         .overlay(alignment: .bottom) { RemovalBar(studio: studio) }
         .sheet(isPresented: $ui.showsRecentlyDeleted) { RecentlyDeletedSheet(studio: studio) }
+        .sheet(isPresented: $ui.mixingStyles) { StyleMixerSheet(studio: studio) }
+        .sheet(isPresented: $ui.showsCommandSearch) {
+            CommandSearchSheet(catalogue: CommandCatalogue(studio: studio, video: video, ui: ui, openWindow: { openWindow(id: $0) }))
+        }
         .sheet(isPresented: $ui.showsCameraDevelopment) {
             CameraDevelopmentSheet(studio: studio, video: video)
         }

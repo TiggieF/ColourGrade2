@@ -32,6 +32,11 @@ struct StillWorkspace: View {
     private var comparisonTarget: CGImage? { activeExample ?? studio.referenceImage }
 
     var body: some View {
+        @Bindable var ui = ui
+        return content.sheet(item: $ui.fourChoices) { FourChoicesSheet(studio: studio, session: $0) }
+    }
+
+    private var content: some View {
         HSplitView {
             VStack(spacing: 0) {
                 if studio.asset != nil {
@@ -343,6 +348,10 @@ struct StillWorkspace: View {
                 Button("Reset") { studio.reset() }
                     .help(studio.selectedAreaID == nil ? "Remove all adjustments. Undo brings them back."
                           : "Remove this area’s adjustments. Undo brings them back.")
+                if studio.selectedAreaID == nil {
+                    Button("Four Choices…") { ui.fourChoices = studio.startFourChoices() }
+                        .help("Pick the best of four versions a few times to find a grade without the sliders")
+                }
                 HelpLink(.adjust)
             }
             DeskHint("Each change is saved as a new version when you let go. Click a number to type one; double-click a name to reset it.")

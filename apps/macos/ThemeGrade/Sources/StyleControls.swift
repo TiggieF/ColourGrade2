@@ -31,7 +31,13 @@ struct StyleSection: View {
             }
             .buttonStyle(DeskButton()).disabled(studio.saveStyleUnavailableReason != nil)
             .help(studio.saveStyleUnavailableReason ?? "Use this photo’s adjustments and LUT on other photos")
+            Button { ui.mixingStyles = true } label: {
+                Label("Mix Styles…", systemImage: "square.grid.2x2").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(DeskButton()).disabled(studio.styles.count < 2)
+            .help(studio.styles.count < 2 ? "Save or learn two styles first" : "Make a new look between two to four styles")
         }
+
         .dropDestination(for: URL.self) { urls, _ in
             ui.learnStyle(from: urls, studio: studio)
             return true

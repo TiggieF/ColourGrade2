@@ -105,6 +105,8 @@ enum GuideContent {
                   text: "Select several photos and videos in the library and choose Grade → Apply to Selected… → Use a style. Each photo is adapted on its own, each video uses the style as it was learned, and each gets its own new version."),
             .init(heading: "Save, rename and remove",
                   text: "Save This Grade as a Style keeps the open photo's adjustments and LUT under a name. Use the menu beside a style to rename or remove it. Photos that already use a removed style keep their look."),
+            .init(heading: "Mix styles",
+                  text: "Mix Styles… puts up to four styles at the corners of a square. Drag the dot between them to see the mix on the open photo; an empty corner means no change. Save as Style keeps the mix as a style of its own. In the Overview, Try a Style shows one style on every photo at once."),
             .init(heading: "What a style can't do",
                   text: "A style changes colour and tone across the whole picture. It can't copy a new sky, retouching, sharpening or light added to one area, and a split picture only shows it the colours beside the line.")
         ]
@@ -120,7 +122,13 @@ enum GuideContent {
             .init(heading: "Copy a grade to another photo",
                   text: "Edit → Copy Grade (⇧⌘C) copies the open photo's adjustments and LUT. Open another photo and choose Paste Grade (⇧⌘V) to save them as its new version. Its protected areas stay as they are, and nothing is approved. Right-click a photo in the library for the same actions."),
             .init(heading: "Many photos at once",
-                  text: "Press G for the Overview: every photo and video with its grade. Select photos there (⌘-click) and choose Adjust Together to move them all with one set of sliders, each from its own grade. Or select the photos that look right and choose Even Out: the rest of their groups move towards them in exposure, warmth and tint. Both show on the tiles first; hold \\ to see them as they are now, then choose Keep or Discard."),
+                  text: "Press G for the Overview: every photo and video with its grade. Select photos there (⌘-click) and choose Adjust Together to move them all with one set of sliders, each from its own grade. Or select the photos that look right and choose Even Out: the rest of their groups move towards them in exposure, warmth and tint. Both show on the tiles first; hold \\ to see them as they are now, then choose Keep or Discard. Tidy Up marks photos that look blurred and near copies, and removes nothing."),
+            .init(heading: "Four Choices",
+                  text: "Four Choices… shows four versions of the open photo. Click the one you like best, or press 1 to 4, and four closer ones appear. After a few picks, Keep Your Pick saves the last one as a new version. It changes exposure, warmth, contrast and saturation."),
+            .init(heading: "Noise, finish and crop",
+                  text: "Noise Reduction smooths grain while keeping edges; Show What It Removes shows what it takes away. Glow, Soft Highlights and Grain are added effects. Crop and Straighten sets a shape, an angle and where the crop sits; the export and the Overview use it. These stay with their own photo."),
+            .init(heading: "Search and check",
+                  text: "⌘K searches every command: type warmer, export or crop and press Return. View → See as Colour-Blind shows the viewer as people with protanopia, deuteranopia or tritanopia see it; exports never change."),
             .init(heading: "LUT files",
                   text: "Apply a LUT File applies a .cube 3D LUT. Use LUT Strength to blend it."),
             .init(heading: "Compare and undo",
@@ -170,7 +178,9 @@ enum GuideContent {
             .init(heading: "Photos",
                   text: "PNG, 16-bit keeps every detail. JPEG makes a smaller file. JPEG with Background fills transparent areas. Look as 3D LUT saves the grade as a .cube for other apps when it uses no local edits. Settings → Export sets the format File → Export (⌘E) uses and the JPEG quality (95% to start). Export Again (⇧⌘E) saves the open photo in the last format and folder you chose this session, under a new name."),
             .init(heading: "Video",
-                  text: "ProRes 422 HQ Master keeps full quality for editing. H.264 Review Copy makes a smaller file for sharing."),
+                  text: "ProRes 422 HQ Master keeps full quality for editing. H.264 Review Copy makes a smaller file for sharing. HEVC Copy, Smaller is 10-bit and smaller still for the same picture."),
+            .init(heading: "Size, details and cards",
+                  text: "Settings → Export → Size makes copies for the web, Instagram, a YouTube thumbnail or 4K, sharpened after resizing. Exports keep the date, camera, lens, artist and copyright; the place only with Include Location. Before and After Card… saves the original and the graded photo side by side as one picture."),
             .init(heading: "Several photos",
                   text: "Select several photos and videos in the library, then choose File → Export Selected…. Pick a folder, a format for photos and one for videos, and a name such as {name}-graded. Photos come first, then each video, which opens while it is written. Each file uses the current version and gets its own receipt. Existing files are never replaced. If one fails, the rest still export, and Cancel stops after the one in progress."),
             .init(heading: "Before exporting",
@@ -214,6 +224,7 @@ enum GuideContent {
 
 enum ShortcutList {
     static let items: [(keys: String, action: String)] = [
+        ("⌘K", "Search for any command, for example warmer, export or crop"),
         ("⌘O", "Import photo"), ("⇧⌘O", "Import video"), ("⌘S", "Save version"), ("⌘E", "Export the photo or a ProRes master"), ("⇧⌘E", "Export the photo again"),
         ("⌘Z / ⇧⌘Z", "Undo / redo"), ("⇧⌘M", "Match to reference"), ("⇧⌘R", "Choose or add a reference photo"),
         ("⌘1 – ⌘5", "Original, Before / After, Result, Reference, Side by Side"),

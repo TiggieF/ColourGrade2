@@ -299,6 +299,30 @@ Each gets a small trial first, and is built only if it helps. Best first.
 | N27-T06 | Style mixer | Two to four styles at the corners of a square, and a dot between them. At a corner the mix equals that style exactly. Between them it is the weighted average of the tables, and an empty corner counts as no change. **Save as Style** makes an ordinary style that can be renamed and removed. |
 | N27-T07 | Four choices | Four versions of the open photo; picking one shows four closer ones. A simulated person who always picks the version nearest a hidden grade gets from ΔE 10 or more to within ΔE 2.5 in 8 picks or fewer, in 9 of 10 trials. Nothing is saved until **Keep**. |
 
+**Amended before building N27-T07:** the search covers exposure, warmth, contrast and saturation, not tint as well. Each pick tells at most two bits, so 8 picks hold 16 bits; narrowing five controls from ΔE 10–20 to ΔE 2.5 needs about 15 bits even with perfect picks, and a simulation reached it in only 27% of trials. Four controls need about 12 bits and reached it in 97%.
+
+**Results, 18 December 2026.**
+
+| ID | Result |
+|---|---|
+| N27-T01 | Pass. Tiles with the style were 0.0 levels from the tiles after **Use a style** without adapting. Nothing was saved. 50 photos of 1,600 × 1,067 showed the style in 0.86 s in a release build. |
+| N27-T02 | Pass. Each half is 0 levels from the original and the export drawn at that size. Saved as JPEG and opened again, Learn Style read the card as two copies side by side at 0.5, sure of it, and learned a style that left ΔE76 0.97 of a 5.4 difference. |
+| N27-T03 | Pass. Greys moved at most 1 level. A red and green 94.5 apart came out 6.3 apart for deuteranopia. The viewer's picture is the only thing that changes. |
+| N27-T04 | Pass. "warmer", "export", "crop", "scopes", "undo", "overview", "noise", "colour blind" and "sharpen" each find the right command first. The menus and ⌘K now use one list, so a result runs exactly what its menu item runs and is greyed where it is. |
+| N27-T05 | Pass. On 40 free photos: 10 of 10 near copies and 10 of 10 blurred copies found, 0 of the 40 originals marked. Originals measured at most 0.67 px of blur and blurred copies at least 2.0 px, against a limit of 1.6. Near copies scored at least 0.987 and different photos at most 0.897, against a limit of 0.95. |
+| N27-T06 | Pass. At a corner the mix is that style point for point; halfway between two it is their average within 10⁻⁶. A mix saves, renames and removes like any style. |
+| N27-T07 | Pass, just. 9 of 10 simulated people reached ΔE 2.5 within 8 picks, after 6 picks in the middle case; the tenth ended at 2.50. |
+
+**What changes for you.**
+
+* **Overview → Try a Style** shows a style on every photo. **Use on Selected…** opens Apply to Selected with it.
+* **Overview → Tidy Up** marks photos that look blurred and near copies. **Select Them** selects them for a closer look or removal; nothing is removed for you.
+* **File → Export → Before and After Card…** saves one picture to share.
+* **View → See as Colour-Blind** shows the viewer as people with protanopia, deuteranopia or tritanopia see it.
+* **⌘K** searches every command, including small steps such as Warmer or More Contrast.
+* **Grade → Mix Styles…** makes a new style between two to four others.
+* **Adjust → Four Choices…** finds a grade by picking the best of four versions a few times.
+
 Not tried in this round, with reasons: **Learns your taste** needs many kept and discarded grades before it can be tested fairly. **Look from a film frame** is already one step with **Copy the Mood** and **Save This Grade as a Style…**. **Map of looks** only helps with many styles; **Tidy up** shows near copies. **Story strip** needs the video timeline work in N28 first.
 
 ### N28 · Original colour first

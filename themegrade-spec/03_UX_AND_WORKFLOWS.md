@@ -86,6 +86,16 @@ The December development workspace opens on Match. Toggle the library and inspec
 - **Details.** Exports copy EXIF, TIFF, IPTC and ExifAux details without orientation, size, colour space or maker notes, and set orientation 1. GPS and IPTC place names are copied only with **Include Location** (off to start). The receipt records which.
 - **HEVC.** `review_hevc_709`: 10-bit 4:2:0 HEVC Main 10 in MP4, Rec. 709 tagged, at about 0.07 bits per pixel per frame with a 2.5 Mbit/s floor, padded and frame-rate converted like H.264.
 
+**Ideas tried small (N27).**
+
+- **Try a Style** (Overview) sets the tiles' proposed recipes to each photo's saved recipe with the style's table at full strength, unadapted (`styleProposals`); videos keep their tiles. Nothing is stored. **Use on Selected…** opens Apply to Selected with the style chosen and adapting off.
+- **Tidy Up** (Overview) reads each photo at 1,600 px, takes N21's blur measure scaled to 1,600 px (limit 1.6 px) and a 24 × 24 normalised brightness fingerprint of the whole picture and nine 95% windows (`TidyUp`); a later photo whose likeness to an earlier one is at least 0.95 is its near copy. Marks only.
+- **Before and After Card** draws the original and the saved grade at viewer size, cropped alike, touching side by side at up to 1,200 px each, over a band with the photo's name. Written as JPEG at 92%, with no receipt, like the contact sheet.
+- **See as Colour-Blind** applies Machado, Oliveira and Fernandes (2009) at full strength in linear sRGB to the viewer's pictures only (`ColourVision`); not saved, off at launch.
+- **⌘K** searches `CommandCatalogue`, the one list the menus are built from: title words, then keywords, then any part of the title, with commands that can run first. Includes nudges (Warmer ±0.05 warmth, Brighter ±0.15 EV, contrast ±0.05, saturation ±0.1), each committed as a version.
+- **Mix Styles** averages up to four tables with bilinear weights from a dot in a square (`StyleMix`); an empty corner is the identity table, and a corner returns its table exactly. Saved as an ordinary style with origin `mix`.
+- **Four Choices** keeps 2,000 weighted guesses of exposure, warmth, contrast and saturation in units of about ΔE 10 on the open photo, shows the four weighted k-means centres, and reweights by a multinomial logit on squared distance after each pick, with systematic resampling and Metropolis moves (`FourChoices`). Keep commits the last pick.
+
 See [stage evidence](27_STAGE_PLANS.md#reference-workspace) for release checks and the distinction between implemented controls and target behaviour.
 
 ### 2.3 Theme editor
