@@ -457,11 +457,14 @@ public enum StillMedia {
             kept[kCGImagePropertyExifDictionary as String] = exif
         }
         if let aux = all[kCGImagePropertyExifAuxDictionary as String] { kept[kCGImagePropertyExifAuxDictionary as String] = aux }
-        if var tiff = all[kCGImagePropertyTIFFDictionary as String] as? [String: Any] {
-            tiff[kCGImagePropertyTIFFOrientation as String] = nil
-            tiff[kCGImagePropertyTIFFPhotometricInterpretation as String] = nil
-            tiff[kCGImagePropertyTIFFCompression as String] = nil
-            kept[kCGImagePropertyTIFFDictionary as String] = tiff
+        // Only who and what took the photo: the rest of TIFF describes how that file was laid out, such as an
+        // iPhone photo's 512-pixel tiles, and is wrong for the exported file.
+        if let tiff = all[kCGImagePropertyTIFFDictionary as String] as? [String: Any] {
+            let wanted = [kCGImagePropertyTIFFMake, kCGImagePropertyTIFFModel, kCGImagePropertyTIFFDateTime,
+                          kCGImagePropertyTIFFArtist, kCGImagePropertyTIFFCopyright, kCGImagePropertyTIFFImageDescription]
+                .map { $0 as String }
+            let chosen = tiff.filter { wanted.contains($0.key) }
+            if !chosen.isEmpty { kept[kCGImagePropertyTIFFDictionary as String] = chosen }
         }
         if var iptc = all[kCGImagePropertyIPTCDictionary as String] as? [String: Any] {
             iptc[kCGImagePropertyIPTCImageOrientation as String] = nil

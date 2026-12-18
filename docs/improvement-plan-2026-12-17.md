@@ -313,6 +313,8 @@ Each gets a small trial first, and is built only if it helps. Best first.
 | N27-T06 | Pass. At a corner the mix is that style point for point; halfway between two it is their average within 10⁻⁶. A mix saves, renames and removes like any style. |
 | N27-T07 | Pass, just. 9 of 10 simulated people reached ΔE 2.5 within 8 picks, after 6 picks in the middle case; the tenth ended at 2.50. |
 
+**Found on the way:** since N33, an export from an iPhone photo copied the photo's 512-pixel tile size into the exported file's details, so the same picture exported from the original and from an old stored copy differed by a few hundred bytes. Exports now copy only the make, model, date, artist, copyright and description from that part of the details; the pixels were always the same.
+
 **What changes for you.**
 
 * **Overview → Try a Style** shows a style on every photo. **Use on Selected…** opens Apply to Selected with it.
