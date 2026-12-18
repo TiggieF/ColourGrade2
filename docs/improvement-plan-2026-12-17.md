@@ -133,6 +133,21 @@ The single worst colour is still 5 to 15 levels off, so the old rule would refus
 | N23-T05 | Phone photos are light and lose nothing. | At most 1 MB of library per photo. Exports match today's bit for bit. |
 | N23-T06 | Originals are never touched. | Their checksums and dates are the same after every test. |
 
+**Results, 18 December 2026.** Built. Measured on an M2 Pro with macOS 27.
+
+| ID | Result |
+|---|---|
+| N23-T01 | Pass. Each row has its own test, also after reopening the library, and 11 more go through the window: remove, Undo, Recently Deleted, emptying, backups and restore. |
+| N23-T02 | Pass. Empty: 664,705 bytes. With 40 graded photos: 9,490,354. Removed and emptied: 570,913, smaller than at the start. |
+| N23-T03 | Pass. 1,000 random sequences: every remaining grade still renders the same bytes. |
+| N23-T04 | Pass. Stopped after each step of emptying, the library opens and nothing in use is missing. |
+| N23-T05 | Pass. A phone photo adds 126 KB to the library; its old copy was 7.7 MB. The same grade exports the same file, bit for bit, from the original as from the old copy. |
+| N23-T06 | Pass. The originals' checksums and dates are compared before and after the tests. |
+
+**What changes for you.** Nothing asks before removing, because Undo and Recently Deleted put it back. Only emptying asks. A weekly backup is on by default, beside the library, and keeps the last three. Restoring one takes effect the next time ThemeGrade opens, and the library it replaced stays in the list.
+
+**Not done:** the old "delete the copy of a removed project" code is still in the library package, though no screen uses it any more.
+
 ### N24 · Overview
 
 **The idea.** One place with three distances, like stepping back from a wall of prints:
@@ -436,7 +451,7 @@ The owner brought five documents from ChatGPT: a review of release 0.2.0, and fo
 |---|---|---|
 | 1 | **N30**, the parts that need no decision: checks on GitHub, wording, fewer documents | Small, and everything after it is tested in public |
 | 2 | **N22**: LUT files and fast opening | The worst faults you can meet today |
-| 3 | **N23**: deleting, space and backup | A tool for real work must give space back |
+| 3 | **N23**: deleting, space and backup. Built. | A tool for real work must give space back |
 | 4 | **N31**: harder test, separate strengths, choices, better reader | The main promise |
 | 5 | **N24**, **N25**, **N26**: overview, Even Out, background work | Finishing hundreds of photos is where a small app can win |
 | 6 | **N33**, then **N27** | New features last |
