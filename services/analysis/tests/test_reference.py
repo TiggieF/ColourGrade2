@@ -2,9 +2,11 @@ from hashlib import sha256
 from math import log2
 import struct
 import unittest
+from unittest import mock
 
-from themegrade_worker.contracts import WorkerError, canonical_digest
+from themegrade_worker.contracts import WorkerError, canonical_digest, operations
 from themegrade_worker.contracts import recipe as check_recipe
+from themegrade_worker import reference
 from themegrade_worker.reference import LOOK_FIT_VERSION, SCENE_FIT_VERSION, fit
 from themegrade_worker.retrieval import describe, retrieve
 from test_protocol import suite_scope, uid
@@ -231,6 +233,50 @@ class SceneFitTests(unittest.TestCase):
         self.assertAlmostEqual(result["candidate_ops"][0]["params"]["ev"], everything["candidate_ops"][0]["params"]["ev"])
         payload["fit_bounds"] = {"/global_ops/0/params/ev": [-0.05, 0.05]}
         self.assertEqual(self.run_fit(payload)["candidate_ops"][0]["params"]["ev"], -0.05)
+
+    def test_other_readings_are_offered_only_for_another_scene(self):
+        """N31: one photo of another scene can't settle the look, so readings that differ clearly come with it."""
+        shown = self.run_fit(scene_payload(self.access, self.recipe, self.ALL))
+        self.assertTrue(shown["fit_alternatives"] and shown["fit_choice_reason"] in ("warmth", "strength"))
+        # Every reading is made; only those that look clearly different are offered.
+        with mock.patch.object(reference, "CHOICE_DIFFERENCE", 0):
+            result = self.run_fit(scene_payload(self.access, self.recipe, self.ALL))
+        kinds = [item["kind"] for item in result["fit_alternatives"]]
+        self.assertEqual(kinds, ["careful", "stronger", "warmth_is_light", "warmth_is_edit"])
+        self.assertEqual(result["fit_choice_reason"], "warmth")
+        self.assertLess(len(shown["fit_alternatives"]), len(kinds))
+        for item in result["fit_alternatives"]:
+            self.assertNotEqual(item["candidate_ops"], result["candidate_ops"])
+            operations(item["candidate_ops"])
+        light = next(item for item in result["fit_alternatives"] if item["kind"] == "warmth_is_light")
+        self.assertEqual(light["candidate_ops"][1], self.recipe["global_ops"][1])
+        edit = next(item for item in result["fit_alternatives"] if item["kind"] == "warmth_is_edit")
+        compared = self.run_fit(scene_payload(self.access, self.recipe, self.ALL) | {"fit_version": LOOK_FIT_VERSION})
+        # Taking the warmth as part of the edit copies the reference's colour as a direct comparison would.
+        self.assertAlmostEqual(edit["candidate_ops"][1]["params"]["warmth"], compared["candidate_ops"][1]["params"]["warmth"],
+                               delta=0.05)
+        self.assertEqual(shown, self.run_fit(scene_payload(self.access, self.recipe, self.ALL)))
+        # Without the palette there is no question about warmth, and unchosen parts never move.
+        exposure = self.run_fit(scene_payload(self.access, self.recipe, ["exposure"]))
+        for item in exposure.get("fit_alternatives", []):
+            self.assertNotIn(item["kind"], ("warmth_is_light", "warmth_is_edit"))
+            self.assertEqual(item["candidate_ops"][1:], self.recipe["global_ops"][1:])
+        # Strength applies to every reading as it does to the first.
+        with mock.patch.object(reference, "CHOICE_DIFFERENCE", 0):
+            half = self.run_fit(scene_payload(self.access, self.recipe, self.ALL, strength=0.5))
+        for item in half["fit_alternatives"]:
+            full = next(other for other in result["fit_alternatives"] if other["kind"] == item["kind"])
+            self.assertAlmostEqual(item["candidate_ops"][0]["params"]["ev"], 0.5 * full["candidate_ops"][0]["params"]["ev"])
+
+    def test_the_same_scene_needs_no_choice(self):
+        def picture(gain):
+            return [tuple(min(1, gain * channel) for channel in
+                          (0.15 + 0.5 * (i % 64) / 63, 0.2 + 0.4 * (i // 64) / 63, 0.25 + 0.2 * ((i // 8) % 8) / 7)) + (1,)
+                    for i in range(4096)]
+
+        result = self.run_fit(scene_payload(self.access, self.recipe, self.ALL, source=self.access.rgba("source", picture(1), 64, 64),
+                                            reference=self.access.rgba("reference", picture(1.2), 64, 64)))
+        self.assertNotIn("fit_alternatives", result)
 
     def test_zero_strength_weak_evidence_and_regions(self):
         zero = self.run_fit(scene_payload(self.access, self.recipe, self.ALL, strength=0))

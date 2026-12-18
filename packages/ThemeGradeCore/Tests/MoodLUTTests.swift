@@ -84,4 +84,26 @@ struct MoodLUTTests {
             try MoodLUT.fit(source: [1, 1], width: 96, height: 64, reference: golden, referenceWidth: 96, referenceHeight: 64)
         }
     }
+
+    /// N31: light and colour can each be given any strength, and both at 0 change nothing.
+    @Test func lightAndColourHaveTheirOwnStrength() throws {
+        let mood = try #require(try MoodLUT.mood(source: plain, width: width, height: height,
+                                                 reference: golden, referenceWidth: width, referenceHeight: height))
+        let whole = try MoodLUT.fit(source: plain, width: width, height: height, reference: golden, referenceWidth: width, referenceHeight: height)
+        #expect(try mood.table() == whole)
+        func shown(_ light: Double, _ colour: Double) throws -> [SIMD3<Double>] {
+            try apply(CubeLUT.parse(mood.table(light: light, colour: colour), inputProfile: .sRGB, outputProfile: .sRGB),
+                      [SIMD3(repeating: 0.25), SIMD3(repeating: 0.7)])
+        }
+        let greys = [SIMD3(repeating: 0.25), SIMD3(repeating: 0.7)]
+        for (now, was) in zip(try shown(0, 0), greys) { #expect(simd_distance(now, was) < 0.004) }
+        // Colour alone warms the greys but leaves their lightness; light alone keeps them grey.
+        for (now, was) in zip(try shown(0, 1), greys) {
+            #expect(now.x > now.z + 0.04)
+            #expect(abs(MoodLUT.lab(now).x - MoodLUT.lab(was).x) < 0.02)
+        }
+        for colour in try shown(1, 0) { #expect(abs(colour.x - colour.z) < 0.01) }
+        let half = try shown(1, 0.5), full = try shown(1, 1)
+        #expect(half[1].x - half[1].z < full[1].x - full[1].z)
+    }
 }

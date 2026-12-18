@@ -315,7 +315,9 @@ The `fit_version` value `deterministic_reference_fit_v3` is the default of the m
 5. Move each selected control by t times the compared move plus 1 - t times the estimated look, within the control's radius and the request's bounds. Unselected facets keep the base value exactly.
 6. Scale the whole move down, by eight halvings, until at most 2% more of the photo than in the base goes above 1.15 in any channel, and at most 2% more goes below -0.03, both before the final clamp. This replaces the clipping rule of section 7.5 for v3.
 
-The result adds `fit_same_scene` (t) and `fit_reference_look` (the largest component of the reference's held-back estimate). The objective fields still report the section 7.5 distance for comparison, but do not decide whether a v3 result is kept. A v3 request must not contain `paired_regions`: chosen regions already say what corresponds and use v2. When t is low, the caller must say that the pictures show different scenes and that warmth may come from the light.
+7. When t is below 0.5, make four other readings in the same way: **careful**, half of each move; **stronger**, the reference's estimate without holding it back; **warmth_is_light**, with warmth and tint at the base; and **warmth_is_edit**, with warmth and tint from the compared candidate. The two warmth readings need a selected palette. Render the first answer and each reading on the source samples, and keep a reading only if its mean CIELAB distance from the first answer and from every reading kept before it is at least 3. Strength applies to each reading as to the first answer.
+
+The result adds `fit_same_scene` (t) and `fit_reference_look` (the largest component of the reference's held-back estimate). When readings were kept it also adds `fit_alternatives`, a list of `{kind, candidate_ops}` in the order above, and `fit_choice_reason`: `warmth` if a warmth reading was kept, otherwise `strength`. The caller shows them beside the first answer and says why, and MUST NOT pick one itself. The objective fields still report the section 7.5 distance for comparison, but do not decide whether a v3 result is kept. A v3 request must not contain `paired_regions`: chosen regions already say what corresponds and use v2. When t is low, the caller must say that the pictures show different scenes and that warmth may come from the light.
 
 ### 7.8 Copied mood
 
@@ -327,6 +329,8 @@ The `MoodLUT` fit serves an explicit request, Copy the Mood, to give a photo the
 4. The offset at a level is the reference's mean minus 0.25 times the photo's, times d²/(d² + 0.03²), where d is the distance between the means. Its length is limited to 0.09 by a tanh, and it fades out toward black and white. The gain is the ratio of the two distances, each plus 0.02, within [0.65, 1.25].
 5. For each table colour, apply the gain around the photo's mean and add the offset divided by 1 + (r/0.12)², where r is the colour's distance from that mean. Hold back 70% of both for skin: hues near 53° with a width of 17°, and a chroma from about 0.03 to 0.17.
 6. Bring a colour outside sRGB back by lowering (a, b) only.
+
+The light and colour of the change have separate strengths, each from 0 to 1. Light moves each lightness part of the way from where it was to where step 2 puts it. Colour scales the sum of step 5's two changes. At full strength the table is the one above, to the bit. While the two strengths are equal the caller may instead blend the full table with the table's strength.
 
 A photo used as its own reference MUST change by no more than rounding. The recipe's other adjustments stay, and any earlier table is replaced, which the caller must say before saving.
 

@@ -112,6 +112,9 @@ final class Studio {
     var comparisonRequest: StillComparisonRequest?
     /// The full-strength fit behind the open match preview, shown at `strength` (N11).
     var liveMatch: LiveMatch?
+    /// The colour strength of the match preview, when it was moved apart from Light (N31).
+    var colourStrength: Double?
+    var moodTask: Task<Void, Never>?
     /// Saved styles, oldest first, and the one previewed on the open photo (N17).
     var styles: [StyleRecord] = []
     var liveStyle: LiveStyle?
@@ -832,7 +835,7 @@ final class Studio {
         var comparisonRecipe: RecipeV1?
         if override == nil, draft == nil, let liveMatch, let activeCandidate, activeCandidate == liveMatchGradeID {
             // A match preview follows the strength slider, rendered like any saved grade.
-            comparisonRecipe = liveMatch.recipe(at: strength)
+            comparisonRecipe = liveMatch.recipe(at: strength, colour: colourStrength)
         } else if override == nil, draft == nil, let activeCandidate, let comparisonRequest,
            let candidate = comparisonRequest.candidates.first(where: { $0.row.gradeID == activeCandidate }) {
             if !fullResolution {

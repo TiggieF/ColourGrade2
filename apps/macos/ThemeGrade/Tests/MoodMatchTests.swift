@@ -82,6 +82,30 @@ struct MoodMatchTests {
         }
     }
 
+    /// N31: a copied mood's colour can be weaker than its light, and Keep Match saves the table made for both.
+    @Test func theMoodsColourHasItsOwnStrength() async throws {
+        try await withStudio(1) { studio in
+            let state = try #require(studio.coordinator), base = try #require(studio.recipe)
+            await studio.copyMood()?.value
+            try ok(studio)
+            #expect(studio.hasColourStrength && studio.shownColour == 1)
+            let full = try warmth(studio, #require(studio.liveLook).recipe), before = try warmth(studio, base)
+            studio.setColourStrength(0)
+            #expect(studio.liveLook?.isCurrent == false)
+            await studio.moodTask?.value
+            let live = try #require(studio.liveLook)
+            #expect(live.isCurrent && live.recipe.globalLUT?.strength == 1 && live.title == "Mood match, light 100%, colour 0%")
+            let noColour = try warmth(studio, live.recipe)
+            #expect(abs(noColour - before) < 0.25 * abs(full - before), "\(before) → \(noColour), full \(full)")
+            studio.keepMatch()
+            try ok(studio)
+            let kept = try #require(studio.workingVersion)
+            #expect(kept.label == "Mood match, light 100%, colour 0%" && studio.recipe?.globalLUT?.sha256 == live.lut.sha256)
+            #expect(studio.liveLook == nil && studio.colourStrength == nil)
+            try state.verifyIntegrity()
+        }
+    }
+
     @Test func slidersStayAndATableThePersonChoseIsReplacedOnlyWithWarning() async throws {
         try await withStudio(1) { studio in
             studio.edit { $0.exposureEV = 0.3 }

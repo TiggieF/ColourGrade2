@@ -114,7 +114,8 @@ struct StillWorkspace: View {
         if let live = studio.liveStyle { return live.label + " · preview" }
         if let live = studio.liveLook { return live.title + " · preview" }
         if studio.isPreviewingLiveMatch, let live = studio.liveMatch {
-            return LiveMatch.label(live.label, strength: studio.strength) + " · preview"
+            let title = LiveMatch.label(live.label, strength: studio.strength, colour: studio.colourStrength)
+            return title + (live.reading.map { " · \($0.title)" } ?? "") + " · preview"
         }
         if let id = studio.activeCandidate {
             let title = studio.candidates.first { $0.gradeID == id }?.label ?? studio.versions.first { $0.id == id }?.label
@@ -521,25 +522,45 @@ struct StillWorkspace: View {
         }
     }
 
-    /// One decision for a match: the strength to keep it at, Discard or Keep Match (N11).
+    /// One decision for a match: how strong its light and colour are, which reading, then Discard or Keep Match (N11, N31).
     private var matchTray: some View {
         let percent = studio.shownStrength.formatted(.percent.precision(.fractionLength(0)))
+        let colour = studio.shownColour.formatted(.percent.precision(.fractionLength(0)))
+        let separate = studio.hasColourStrength
         return VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 10) {
-                Text("Strength").fontWeight(.medium)
-                Slider(value: Binding(get: { studio.shownStrength }, set: { studio.setMatchStrength($0) }), in: 0...1)
-                    .accessibilityLabel("Match strength").accessibilityValue(percent)
-                    .disabled(studio.bypass)
-                Text(percent).font(Desk.mono).foregroundStyle(Desk.accent).frame(width: 44, alignment: .trailing)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 10) {
+                        Text(separate ? "Light" : "Strength").fontWeight(.medium).frame(width: 58, alignment: .leading)
+                        Slider(value: Binding(get: { studio.shownStrength }, set: { studio.setMatchStrength($0) }), in: 0...1)
+                            .accessibilityLabel(separate ? "Light strength" : "Match strength").accessibilityValue(percent)
+                            .disabled(studio.bypass)
+                            .help(separate ? "How far brightness, contrast and the curve follow the reference" : "How strong the match is")
+                        Text(percent).font(Desk.mono).foregroundStyle(Desk.accent).frame(width: 44, alignment: .trailing)
+                    }
+                    if separate {
+                        HStack(spacing: 10) {
+                            Text("Colour").fontWeight(.medium).frame(width: 58, alignment: .leading)
+                            Slider(value: Binding(get: { studio.shownColour }, set: { studio.setColourStrength($0) }), in: 0...1)
+                                .accessibilityLabel("Colour strength").accessibilityValue(colour)
+                                .disabled(studio.bypass)
+                                .help("How far warmth, tint and colour strength follow the reference")
+                            Text(colour).font(Desk.mono).foregroundStyle(Desk.accent).frame(width: 44, alignment: .trailing)
+                        }
+                    }
+                }
                 Button("Discard") { studio.discardMatch() }
                     .buttonStyle(DeskButton())
                     .help("Close the preview. Nothing is saved.")
                 Button("Keep Match") { studio.keepMatch() }
                     .buttonStyle(DeskButton(primary: true))
                     .keyboardShortcut(.return, modifiers: [.command])
-                    .disabled(studio.bypass || studio.draft != nil || studio.isBusy)
+                    .disabled(studio.bypass || studio.draft != nil || studio.isBusy || studio.liveLook?.isCurrent == false)
                     .help(studio.bypass ? "Show the grade again to keep the match."
-                          : "Save the match at \(percent) as a new version (⌘Return). Approving stays a separate step.")
+                          : "Save the match at \(LiveMatch.amounts(strength: studio.shownStrength, colour: separate ? studio.shownColour : nil)) as a new version (⌘Return). Approving stays a separate step.")
+            }
+            if studio.isPreviewingLiveMatch, let live = studio.liveMatch, !live.readings.isEmpty {
+                readingChoices(live)
             }
             if studio.liveLook != nil {
                 HStack(spacing: 10) {
@@ -548,12 +569,29 @@ struct StillWorkspace: View {
                     if studio.liveLook?.isMood == false { adjustableMatch }
                 }
             } else if studio.comparisonPair != nil {
-                comparisonButtons.disabled(studio.strength != studio.liveMatch?.storedStrength)
-                if studio.strength != studio.liveMatch?.storedStrength {
-                    DeskHint("A and B compare the match at the strength it was made at. Move Strength back to compare them.")
+                comparisonButtons.disabled(!studio.showsStoredMatch)
+                if !studio.showsStoredMatch {
+                    DeskHint("A and B compare the first answer at the strength it was made at. Choose it again and move Light back to compare them.")
                 }
             }
         }.padding(12).background(Desk.panel)
+    }
+
+    /// Other readings of a reference of another scene, when one photo can't decide (N31).
+    private func readingChoices(_ live: LiveMatch) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let reason = live.choiceReason { Text(reason).font(.system(size: 12)).foregroundStyle(Desk.muted) }
+            HStack(spacing: 6) {
+                Button("First Answer") { studio.chooseReading(nil) }
+                    .buttonStyle(DeskButton(selected: live.reading == nil))
+                    .help("The match as it was made")
+                ForEach(live.readings) { reading in
+                    Button(reading.kind.title) { studio.chooseReading(reading.kind) }
+                        .buttonStyle(DeskButton(selected: live.reading == reading.kind))
+                        .help(reading.kind.help)
+                }
+            }.controlSize(.small)
+        }
     }
 
     @ViewBuilder private var comparisonButtons: some View {

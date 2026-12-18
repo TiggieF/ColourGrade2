@@ -11,7 +11,7 @@ from .contracts import (
 )
 from .images import LUMINANCE, area_resample, luminance, read_image, srgb_decode, srgb_encode
 from .scene_look import (
-    REFERENCE_DOUBT, SOURCE_DOUBT, certain, colour_distance, estimate, same_framing, same_scene,
+    REFERENCE_DOUBT, SOURCE_DOUBT, certain, colour_distance, estimate, lab, same_framing, same_scene,
 )
 
 LUT_F32 = "application/x-themegrade-lut-rgbf32le"
@@ -41,6 +41,11 @@ LOOK_CLIP_INCREASE_LIMIT = 0.005
 SCENE_LOSS_INCREASE_LIMIT = 0.02
 SCENE_LOSS_BRIGHT = 1.15
 SCENE_LOSS_DARK = -0.03
+# Below this trust the photos show different scenes, and other readings of the look are offered when they differ.
+CHOICE_TRUST = 0.5
+# The careful reading moves this share of the way, and a reading is offered only if it differs by this much (CIELAB).
+CHOICE_CAREFUL = 0.5
+CHOICE_DIFFERENCE = 3.0
 REGION_GRID = 1_000_000
 REGION_MIN_EDGE = 16
 
@@ -316,7 +321,7 @@ def _bounds(base_ops, controls, supplied):
 
 
 def _scene_candidate(source, reference, base_ops, compared_ops, lut, controls, bounds, check_cancel):
-    """The reference's look for this photo, at full strength.
+    """The reference's look for this photo, at full strength, and other readings of it when one photo can't decide.
 
     Two answers are blended. `compared_ops` makes the photo measure like the reference, which is right when both show
     one scene. `estimate` reads the look from the reference alone, which is right when they don't.
@@ -325,42 +330,69 @@ def _scene_candidate(source, reference, base_ops, compared_ops, lut, controls, b
     rendered = _render(source, base_ops, lut)[0]
     compared = _render(source, compared_ops, lut)[0]
     trust = same_scene(colour_distance(compared, reference), same_framing(rendered, reference))
-    look = certain(estimate(reference), REFERENCE_DOUBT)
-    alone = look - certain(estimate(rendered), SOURCE_DOUBT)
+    raw = estimate(reference)
+    look = certain(raw, REFERENCE_DOUBT)
+    own = certain(estimate(rendered), SOURCE_DOUBT)
     check_cancel()
-    full = deepcopy(base_ops)
-    moves = []
-    for control, share in zip(available, alone):
-        if control not in controls:
-            continue
-        anchor, width = _get(base_ops, control), control[4]
-        move = trust * (_get(compared_ops, control) - anchor) + (1 - trust) * float(share) * width
-        low, high = bounds[_path(control)]
-        moves.append((control, anchor, min(max(anchor + min(max(move, -width), width), low), high) - anchor))
-
-    def scaled(amount):
-        for control, anchor, move in moves:
-            _set(full, control, anchor + amount * move)
-        return full
-
     before = _lost_detail(source, base_ops, lut)
 
-    def keeps_detail(amount):
-        return all(after <= start + SCENE_LOSS_INCREASE_LIMIT
-                   for after, start in zip(_lost_detail(source, scaled(amount), lut), before))
-
-    amount = 1.0
-    if not keeps_detail(1.0):
-        amount, high = 0.0, 1.0
-        for _ in range(8):
-            check_cancel()
-            middle = (amount + high) / 2
-            if keeps_detail(middle):
-                amount = middle
+    def candidate(shares, *, palette_from=None, scale=1.0):
+        """Ops for one reading: each control moves by its share of its radius, held to the bounds and to the detail."""
+        full = deepcopy(base_ops)
+        moves = []
+        for control, share in zip(available, shares):
+            if control not in controls:
+                continue
+            anchor, width = _get(base_ops, control), control[4]
+            if palette_from is not None and control[0] == "palette":
+                move = _get(palette_from, control) - anchor
             else:
-                high = middle
-    return {"ops": deepcopy(scaled(amount)), "same_scene": trust,
-            "reference_look": float(np.abs(look).max())}
+                move = scale * (trust * (_get(compared_ops, control) - anchor) + (1 - trust) * float(share) * width)
+            low, high = bounds[_path(control)]
+            moves.append((control, anchor, min(max(anchor + min(max(move, -width), width), low), high) - anchor))
+
+        def scaled(amount):
+            for control, anchor, move in moves:
+                _set(full, control, anchor + amount * move)
+            return full
+
+        def keeps_detail(amount):
+            return all(after <= start + SCENE_LOSS_INCREASE_LIMIT
+                       for after, start in zip(_lost_detail(source, scaled(amount), lut), before))
+
+        amount = 1.0
+        if not keeps_detail(1.0):
+            amount, high = 0.0, 1.0
+            for _ in range(8):
+                check_cancel()
+                middle = (amount + high) / 2
+                if keeps_detail(middle):
+                    amount = middle
+                else:
+                    high = middle
+        return deepcopy(scaled(amount))
+
+    chosen = candidate(look - own)
+    result = {"ops": chosen, "same_scene": trust, "reference_look": float(np.abs(look).max()), "alternatives": []}
+    if trust >= CHOICE_TRUST:
+        return result
+    # One photo of another scene can't say how strong the look is, or whether its warmth is the light or the edit.
+    readings = [("careful", candidate(look - own, scale=CHOICE_CAREFUL)), ("stronger", candidate(raw - own))]
+    if any(control[0] == "palette" for control in controls):
+        readings += [("warmth_is_light", candidate(look - own, palette_from=base_ops)),
+                     ("warmth_is_edit", candidate(look - own, palette_from=compared_ops))]
+    shown = lab(_render(source, chosen, lut)[0])
+    kept, warmth_differs = [], False
+    for kind, ops in readings:
+        check_cancel()
+        apart = float(np.linalg.norm(lab(_render(source, ops, lut)[0]) - shown, axis=1).mean())
+        if apart >= CHOICE_DIFFERENCE and all(ops != other for _, other in kept):
+            kept.append((kind, ops))
+            warmth_differs |= kind.startswith("warmth")
+    if kept:
+        result["alternatives"] = [{"kind": kind, "candidate_ops": ops} for kind, ops in kept]
+        result["choice_reason"] = "warmth" if warmth_differs else "strength"
+    return result
 
 
 def _open_measure(source, lut, target, usable, shadows, facets, controls, initial):
@@ -557,6 +589,13 @@ def fit(payload, scope, access, check_cancel):
         result.update(fit_version=payload["fit_version"], fit_status=status, fit_limited_facets=sorted(limited_facets))
     if scene is not None:
         result.update(fit_same_scene=scene["same_scene"], fit_reference_look=scene["reference_look"])
+        if scene["alternatives"]:
+            for alternative in scene["alternatives"]:
+                ops = alternative["candidate_ops"]
+                for control, anchor in zip(controls, initial):
+                    _set(ops, control, anchor + strength * (_get(ops, control) - anchor))
+                operations(ops)
+            result.update(fit_alternatives=scene["alternatives"], fit_choice_reason=scene["choice_reason"])
     if paired_regions:
         result["paired_regions_sha256"] = canonical_digest(paired_regions)
     return result

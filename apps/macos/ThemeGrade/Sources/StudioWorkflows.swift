@@ -247,8 +247,13 @@ extension Studio {
                 try self.prepareStillComparison([fit, current], provenance: version.rawValue, state: state,
                                                 referenceFacetsByCandidate: [fit.id: allowed], exampleImage: examplePreview)
                 // Recorded after preparing, which resets any earlier comparison and its live match.
+                let readings = try LiveMatch.Reading.all(in: output)
+                for reading in readings { try self.assertValidFacets(base: request.base, fit: reading.ops, allowed: allowed) }
                 self.liveMatch = LiveMatch(base: start, full: full, label: label, provenance: version.rawValue, facets: allowed,
-                                           candidateID: fit.id, storedStrength: shown, note: version.note(for: output, offersMood: true))
+                                           candidateID: fit.id, storedStrength: shown, note: version.note(for: output, offersMood: true),
+                                           first: full, readings: readings,
+                                           choiceReason: readings.isEmpty ? nil : LiveMatch.Reading.reason(in: output))
+                self.colourStrength = nil
                 if self.liveMatchGradeID == nil {
                     self.liveMatch = nil
                 } else if self.isPreviewingLiveMatch {

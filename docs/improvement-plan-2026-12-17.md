@@ -392,6 +392,25 @@ Recent work points the same way: [CanonCGT](https://arxiv.org/abs/2606.01638) (C
 
 The review asked for 50% and 95%. Its own research file says one photo can't give a unique answer, and suggests 30% and 88%. Those are used here.
 
+**Results, 18 December 2026.** Built: the harder test, separate **Light** and **Colour**, and other readings to choose from. The better reader was tried and not kept. Measured on the 31 held-out photos, at full strength unless a line says otherwise.
+
+| ID | Result |
+|---|---|
+| N31-T01 | **Missed.** 83% of pairs closer (95% range 77–88%), as before. |
+| N31-T02 | **Missed.** 21% of the error removed (18–25%), as before. |
+| N31-T03 | **Missed.** 11% of pairs end up more than 10% further away (7–17%). |
+| N31-T04 | **Missed.** The best of the versions shown removes 26%. Other readings appear for 75% of pairs. |
+| N31-T05 | **Missed.** On the harder test (1,116 pairs): 53% closer and 6.5% worse on average at full strength; 60% closer and no change on average at 70%, the app's starting strength. By group at 70%: similar 66% closer, warmth 57%, mixed 58%, different 58%. |
+| N31-T06 | Pass. 0.5 seconds for 95% of matches, and the same answers each run. |
+
+**What the harder test showed.** [match_hard.py](../tools/evaluation/match_hard.py) puts film curves, shared colour tables and edits by hand on the photos, none made with ThemeGrade's sliders. Even fitted on the *same* photo, the sliders remove only 22% of those looks, because the looks move single colours and the sliders can't. So the pass marks above can't be reached by any reader that only sets the sliders.
+
+**The better reader.** A curved reader (kernel regression) with the colourist clues was trained on 8,000 pairs of the other photos, with a wide mix of looks and light, and the same-photo fit as the answer. Tested on photos it hadn't seen, it removed 4.7% of the error against 4.2% for a straight reader. For each of the ten sliders, one photo of another scene predicts almost none of the change (R² from −0.06 to 0.11). It wasn't worth its size, so today's reader stays.
+
+**What changes for you.** Under a match, **Light** sets how far brightness and contrast follow the reference, and **Colour** how far warmth and colour strength do. Colour follows Light until you move it. **Copy the Mood** has both too, and the table is made again for the two. When other readings look clearly different, **Gentler**, **Stronger**, **Warmth Was the Light** and **Warmth Was the Edit** appear with a line saying why. The app never picks one.
+
+**Not done:** a version of the test with people in the photos. The free photos it needs are listed in [free_photos.py](../tools/evaluation/free_photos.py).
+
 ### N32 · Ask real people
 
 **Dropped by the owner on 17 December 2026.** So no page may say that people prefer ThemeGrade's results. The plan is kept here in case that changes.
@@ -452,7 +471,7 @@ The owner brought five documents from ChatGPT: a review of release 0.2.0, and fo
 | 1 | **N30**, the parts that need no decision: checks on GitHub, wording, fewer documents | Small, and everything after it is tested in public |
 | 2 | **N22**: LUT files and fast opening | The worst faults you can meet today |
 | 3 | **N23**: deleting, space and backup. Built. | A tool for real work must give space back |
-| 4 | **N31**: harder test, separate strengths, choices, better reader | The main promise |
+| 4 | **N31**: harder test, separate strengths, choices, better reader. Built; pass marks missed, see results. | The main promise |
 | 5 | **N24**, **N25**, **N26**: overview, Even Out, background work | Finishing hundreds of photos is where a small app can win |
 | 6 | **N33**, then **N27** | New features last |
 

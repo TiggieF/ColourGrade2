@@ -11,8 +11,8 @@ import ThemeGradePlanning
 struct LiveMatch {
     /// The saved recipe the fit started from, without what an earlier match added.
     let base: RecipeV1
-    /// The worker's fit at strength 1.
-    let full: OpsV1
+    /// The worker's fit at strength 1: the reading on screen.
+    var full: OpsV1
     let label: String
     let provenance: String
     let facets: Set<ReferenceFacet>
@@ -21,28 +21,93 @@ struct LiveMatch {
     let storedStrength: Double
     /// What the match could and couldn't tell about the reference.
     var note: String?
+    /// The worker's first reading, and other readings to try when one photo of another scene can't decide (N31).
+    var first: OpsV1?
+    var readings: [Reading] = []
+    var reading: Reading.Kind?
+    var choiceReason: String?
 
-    func recipe(at strength: Double) -> RecipeV1 {
+    /// Another way to read the reference's look, offered when one photo can't settle it.
+    struct Reading: Equatable, Identifiable {
+        enum Kind: String, CaseIterable {
+            case careful, stronger
+            case warmthIsLight = "warmth_is_light", warmthIsEdit = "warmth_is_edit"
+
+            var title: String {
+                switch self {
+                case .careful: "Gentler"
+                case .stronger: "Stronger"
+                case .warmthIsLight: "Warmth Was the Light"
+                case .warmthIsEdit: "Warmth Was the Edit"
+                }
+            }
+
+            var help: String {
+                switch self {
+                case .careful: "Half as far as the first answer"
+                case .stronger: "The reference’s look read without holding a weak look back"
+                case .warmthIsLight: "Keep this photo’s warmth: the reference’s came from its light"
+                case .warmthIsEdit: "Bring the reference’s warmth over: it was part of its edit"
+                }
+            }
+        }
+
+        let kind: Kind
+        let ops: OpsV1
+        var id: Kind { kind }
+
+        /// The readings in a worker result, in the order given. Unknown kinds are left out.
+        static func all(in result: JSONValue) throws -> [Reading] {
+            guard case let .array(items)? = result["fit_alternatives"] else { return [] }
+            return try items.compactMap { item in
+                guard let kind = item["kind"]?.stringValue.flatMap(Kind.init(rawValue:)), let ops = item["candidate_ops"] else { return nil }
+                return Reading(kind: kind, ops: try CanonicalJSON.decode(OpsV1.self, from: CanonicalJSON.encode(ops)))
+            }
+        }
+
+        static func reason(in result: JSONValue) -> String? {
+            switch result["fit_choice_reason"]?.stringValue {
+            case "warmth": "One photo of another scene can’t show whether its warmth came from the light or the edit. Try both."
+            case "strength": "One photo of another scene can’t show how strong its look is. Try a gentler or stronger one."
+            default: nil
+            }
+        }
+    }
+
+    /// Shows another reading, or the first one again with nil.
+    mutating func choose(_ kind: Reading.Kind?) {
+        guard let first else { return }
+        full = kind.flatMap { kind in readings.first { $0.kind == kind }?.ops } ?? first
+        reading = kind == nil || full == first ? nil : kind
+    }
+
+    /// The light controls follow `strength`, and the colour controls follow `colour` when it is set (N31).
+    func recipe(at strength: Double, colour: Double? = nil) -> RecipeV1 {
         var recipe = base
-        recipe.globalOps = Self.blend(base: base.globalOps, full: full, strength: strength)
+        recipe.globalOps = Self.blend(base: base.globalOps, full: full, light: strength, colour: colour ?? strength)
         return recipe
     }
 
     static func blend(base: OpsV1, full: OpsV1, strength: Double) -> OpsV1 {
+        blend(base: base, full: full, light: strength, colour: strength)
+    }
+
+    /// Light is brightness, contrast and the curve. Colour is warmth, tint, colour strength and the colour of shadows and highlights.
+    static func blend(base: OpsV1, full: OpsV1, light: Double, colour: Double) -> OpsV1 {
         // The ends are exact: in floating point `a + 1 × (b − a)` need not equal `b`.
-        if strength <= 0 { return base }
-        if strength >= 1 { return full }
-        func mix(_ low: Double, _ high: Double) -> Double { low + strength * (high - low) }
-        func mix(_ low: [Double], _ high: [Double]) -> [Double] { zip(low, high).map { mix($0, $1) } }
+        func mix(_ low: Double, _ high: Double, _ amount: Double) -> Double {
+            amount <= 0 ? low : amount >= 1 ? high : low + amount * (high - low)
+        }
+        func mix(_ low: [Double], _ high: [Double], _ amount: Double) -> [Double] { zip(low, high).map { mix($0, $1, amount) } }
         var ops = base
-        ops.exposureEV = mix(base.exposureEV, full.exposureEV)
-        ops.warmth = mix(base.warmth, full.warmth)
-        ops.tint = mix(base.tint, full.tint)
-        ops.contrast = mix(base.contrast, full.contrast)
-        ops.curve = mix(base.curve, full.curve)
-        ops.shadowRGB = mix(base.shadowRGB, full.shadowRGB)
-        ops.highlightRGB = mix(base.highlightRGB, full.highlightRGB)
-        ops.saturation = mix(base.saturation, full.saturation)
+        ops.exposureEV = mix(base.exposureEV, full.exposureEV, light)
+        ops.warmth = mix(base.warmth, full.warmth, colour)
+        ops.tint = mix(base.tint, full.tint, colour)
+        ops.contrast = mix(base.contrast, full.contrast, light)
+        ops.curve = mix(base.curve, full.curve, light)
+        ops.shadowRGB = mix(base.shadowRGB, full.shadowRGB, colour)
+        ops.highlightRGB = mix(base.highlightRGB, full.highlightRGB, colour)
+        ops.saturation = mix(base.saturation, full.saturation, colour)
         return ops
     }
 
@@ -98,8 +163,16 @@ struct LiveMatch {
         return ops
     }
 
-    static func label(_ label: String, strength: Double) -> String {
-        "\(label) \(strength.formatted(.percent.precision(.fractionLength(0))))"
+    static func label(_ label: String, strength: Double, colour: Double? = nil) -> String {
+        guard let colour, colour != strength else { return "\(label) \(amounts(strength: strength))" }
+        return "\(label), \(amounts(strength: strength, colour: colour))"
+    }
+
+    /// "70%", or "light 70%, colour 40%" when the two differ.
+    static func amounts(strength: Double, colour: Double? = nil) -> String {
+        func percent(_ value: Double) -> String { value.formatted(.percent.precision(.fractionLength(0))) }
+        guard let colour, colour != strength else { return percent(strength) }
+        return "light \(percent(strength)), colour \(percent(colour))"
     }
 }
 
@@ -122,7 +195,39 @@ extension Studio {
         let value = min(1, max(0, value))
         guard value != shownStrength else { return }
         if liveLook != nil { liveLook?.strength = value } else { strength = value }
+        if liveLook?.colour != nil { return remakeMood() }
         if isPreviewingMatch { perform { _ in try renderViewer() } }
+    }
+
+    /// The colour strength on screen. It follows Light until it is moved (N31).
+    var shownColour: Double { liveLook.map { $0.colour ?? $0.strength } ?? colourStrength ?? strength }
+
+    /// Whether the match on screen has a colour strength of its own: a slider match or a copied mood.
+    var hasColourStrength: Bool { liveLook?.isMood ?? isPreviewingLiveMatch }
+
+    /// Moves the colour strength of the match on screen. Nothing is saved until Keep Match.
+    func setColourStrength(_ value: Double) {
+        let value = min(1, max(0, value))
+        guard hasColourStrength, value != shownColour else { return }
+        if liveLook != nil {
+            liveLook?.colour = value
+            return remakeMood()
+        }
+        colourStrength = value
+        perform { _ in try renderViewer() }
+    }
+
+    /// Shows another reading of the reference, or the first again with nil. Nothing is saved until Keep Match.
+    func chooseReading(_ kind: LiveMatch.Reading.Kind?) {
+        guard isPreviewingLiveMatch, liveMatch?.reading != kind else { return }
+        liveMatch?.choose(kind)
+        perform { _ in try renderViewer() }
+    }
+
+    /// Whether the A/B comparison still shows what was stored: the first reading at the strength it was made at.
+    var showsStoredMatch: Bool {
+        guard let liveMatch else { return false }
+        return strength == liveMatch.storedStrength && colourStrength == nil && liveMatch.reading == nil
     }
 
     /// Called when a strength drag or preset ends. A match preview saves its strength only on Keep Match.
@@ -136,8 +241,8 @@ extension Studio {
         if liveLook != nil { return keepLook() }
         guard let live = liveMatch, let gradeID = liveMatchGradeID, let request = comparisonRequest,
               let project, clip?.id == request.binding.clipID, draft == nil, !bypass else { return }
-        let chosen = live.recipe(at: strength)
-        let keptStrength = strength
+        let chosen = live.recipe(at: strength, colour: colourStrength)
+        let keptStrength = strength, keptColour = colourStrength
         perform { state in
             guard chosen != recipe else {
                 keepCurrentTreatment()
@@ -150,7 +255,7 @@ extension Studio {
                 target = gradeID
             } else {
                 // A different strength from the stored preview: store it with the same fit provenance and facets.
-                let proposed = ProposedGrade(recipe: chosen, label: LiveMatch.label(live.label, strength: keptStrength))
+                let proposed = ProposedGrade(recipe: chosen, label: LiveMatch.label(live.label, strength: keptStrength, colour: keptColour))
                 let receipt = try state.materializeCandidates(projectID: project.id, expectedRevision: project.revision,
                     clipID: request.binding.clipID, baseGradeID: request.binding.workingGradeID, candidates: [proposed],
                     provenance: live.provenance, referenceFacetsByCandidate: [proposed.id: live.facets])
@@ -160,9 +265,10 @@ extension Studio {
             _ = try state.applyCandidate(projectID: project.id, expectedRevision: project.revision, clipID: request.binding.clipID,
                                          baseGradeID: request.binding.workingGradeID, gradeID: target)
             liveMatch = nil
+            colourStrength = nil
             try refreshProject()
             if primaryReference != nil, primaryReference?.strength != keptStrength { try saveReferenceOptions() }
-            status = "Kept the match at \(keptStrength.formatted(.percent.precision(.fractionLength(0))))."
+            status = "Kept the match at \(LiveMatch.amounts(strength: keptStrength, colour: keptColour))."
         }
     }
 
@@ -170,6 +276,7 @@ extension Studio {
     func discardMatch() {
         if liveLook != nil { return discardLook() }
         liveMatch = nil
+        colourStrength = nil
         keepCurrentTreatment()
         if let saved = primaryReference?.strength { strength = saved }
         status = "Discarded the match. Your grade is unchanged."
