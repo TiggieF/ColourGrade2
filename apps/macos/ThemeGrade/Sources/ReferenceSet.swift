@@ -29,8 +29,8 @@ extension Studio {
     func saveReferenceSelection(_ inputs: [ReferenceInput], appending: Bool,
                                 project: ProjectRecord, state: ProjectCoordinator) throws {
         let retained = try appending ? savedReferenceInputs(project: project, state: state) : []
-        guard inputs.count + retained.count <= 3 else {
-            throw ContractError.invalid("Remove a reference before adding another. You can keep up to three.")
+        guard inputs.count + retained.count <= ProjectCoordinator.referenceLimit else {
+            throw ContractError.invalid("Remove a reference before adding another. You can keep up to six.")
         }
         _ = try state.setReferenceSelection(projectID: project.id, expectedRevision: project.revision,
                                             references: inputs + retained)

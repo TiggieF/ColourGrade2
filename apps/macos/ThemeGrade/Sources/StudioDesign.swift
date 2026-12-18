@@ -187,7 +187,7 @@ struct StartGrading: View {
             HStack(spacing: 10) {
                 Button { studio.pickStill() } label: { Label("Import Photo", systemImage: "photo") }
                     .buttonStyle(DeskButton(primary: true))
-                Button { video.pick() } label: { Label("Import Video", systemImage: "film") }
+                Button { video.pick() } label: { Label("Import Videos", systemImage: "film") }
                     .buttonStyle(DeskButton()).disabled(video.operation != nil)
                 Button { video.pickFinalCutTimeline() } label: { Label("Final Cut Timeline", systemImage: "timeline.selection") }
                     .buttonStyle(DeskButton()).disabled(video.operation != nil)

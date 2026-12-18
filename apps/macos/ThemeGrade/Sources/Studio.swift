@@ -21,6 +21,8 @@ final class Studio {
     var projects: [ProjectRecord] = []
     var themes: [ThemeRecord] = []
     var clips: [ClipRecord] = []
+    /// Items still at the version they were added with, for the Overview's marks (N24).
+    private(set) var ungradedClipIDs: Set<UUID> = []
     private(set) var mediaLibrary: [UUID: AssetRecord] = [:]
     var finalCutTimeline: ImportedFCPXMLTimeline?
     var finalCutAudioBundles: [UUID: URL] = [:]
@@ -103,7 +105,9 @@ final class Studio {
     var importing: Task<Void, Never>?
     /// Set while several photos are being imported.
     var importRun: ImportRun?
-    var isImporting: Bool { importing != nil || importRun != nil }
+    /// Photos and videos dropped together, imported one after another (N26).
+    var mixedImport: Task<Void, Never>?
+    var isImporting: Bool { importing != nil || importRun != nil || mixedImport != nil }
     @ObservationIgnored var importGeneration = UUID()
     let mediaIntake = MediaIntake()
     var facets = Set(ReferenceInput.allFacets.compactMap(ReferenceFacet.init(rawValue:)))
@@ -242,8 +246,8 @@ final class Studio {
         if project?.themeVersionID != previousPin { refreshExamples() }
         pendingRemember = try state.pendingRemember(projectID: projectID).first { !dismissedRememberIDs.contains($0.macroID) }
         clips = try state.clips(projectID: projectID)
-        let ids = Set(clips.map(\.sourceAssetID))
-        mediaLibrary = try Dictionary(uniqueKeysWithValues: ids.map { ($0, try state.asset(id: $0)) })
+        ungradedClipIDs = try state.ungradedClips(projectID: projectID)
+        mediaLibrary = try state.assets(projectID: projectID)
         finalCutTimeline = try state.importedFCPXMLTimeline(projectID: projectID)
         let selected = clipID ?? clip?.id
         let firstTimelineClip = finalCutTimeline?.items.compactMap(\.clipInstanceID).first
@@ -256,12 +260,33 @@ final class Studio {
         refreshLibrary()
     }
 
+    /// After one item's grade changed: reads that item again, not the whole project (N24-T05).
+    func refreshGrade(of clipID: UUID) throws {
+        guard let state = coordinator, let projectID = project?.id,
+              let index = clips.firstIndex(where: { $0.id == clipID }) else { return try refreshProject() }
+        let previousPin = project?.themeVersionID
+        project = try state.project(id: projectID)
+        if project?.themeVersionID != previousPin { refreshExamples() }
+        pendingRemember = try state.pendingRemember(projectID: projectID).first { !dismissedRememberIDs.contains($0.macroID) }
+        let item = try state.clip(id: clipID)
+        clips[index] = item
+        if clip?.id == clipID { try loadClip(item) }
+        let history = clip?.id == clipID ? versions : try state.grades(clipID: clipID)
+        if history.first(where: { $0.id == item.workingGradeID })?.parentID == nil {
+            ungradedClipIDs.insert(clipID)
+        } else {
+            ungradedClipIDs.remove(clipID)
+        }
+        refreshLibrary()
+    }
+
     /// Shows media that was just added, without touching the open photo or its unsaved changes.
     func refreshMedia() throws {
         guard let state = coordinator, let projectID = project?.id else { return }
         project = try state.project(id: projectID)
         clips = try state.clips(projectID: projectID)
-        mediaLibrary = try Dictionary(uniqueKeysWithValues: Set(clips.map(\.sourceAssetID)).map { ($0, try state.asset(id: $0)) })
+        ungradedClipIDs = try state.ungradedClips(projectID: projectID)
+        mediaLibrary = try state.assets(projectID: projectID)
         refreshLibrary()
     }
 
@@ -321,7 +346,7 @@ final class Studio {
     }
 
     func selectClip(_ id: UUID) {
-        cancelAnalysis()
+        stopAnalysis()
         guard let item = clips.first(where: { $0.id == id }) else { return }
         if clip?.id != item.id { relevantOutcomeIDs = nil }
         perform { _ in try loadClip(item) }
@@ -546,11 +571,12 @@ final class Studio {
         }
 
         /// The same colours at screen size, read straight from the file.
-        func readStillPreview(_ asset: AssetRecord) throws -> StillImage {
+        func readStillPreview(_ asset: AssetRecord, maxEdge: Int = 1280, reduced: Bool = false) throws -> StillImage {
             try Task.checkCancellation()
             let file = try coordinator.stillSource(assetID: asset.id)
             try Task.checkCancellation()
-            let preview = try convert(file) { try $0.preview(named: asset.sha256) } ?? StillMedia.openPreview(file.data, declareSRGB: true)
+            let preview = try convert(file) { try $0.preview(maxEdge: maxEdge, named: asset.sha256) }
+                ?? StillMedia.openPreview(file.data, declareSRGB: true, maxEdge: maxEdge, reduced: reduced)
             guard preview.sourceDigest == asset.sha256, (preview.width < preview.height) == (asset.width < asset.height) else {
                 throw ContractError.invalid("The source file has changed.")
             }
@@ -681,7 +707,7 @@ final class Studio {
         perform {
             _ = try $0.commitManualGrade(projectID: project.id, expectedRevision: project.revision,
                                          clipID: clip.id, baseGradeID: clip.workingGradeID, recipe: proposed, label: label)
-            try refreshProject()
+            try refreshGrade(of: clip.id)
             status = "Grade saved"
         }
     }
@@ -776,22 +802,103 @@ final class Studio {
         guard manifest == cube.digest else { throw ContractError.invalid("The LUT artifact identity changed.") }
     }
 
-    func importLUT() {
+    func importLUT(video: VideoStudio? = nil) {
         guard let recipe else { return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [UTType(filenameExtension: "cube") ?? .data]
-        panel.message = "Choose a 3D LUT (.cube) made for normal sRGB pictures. Camera LUTs for Log footage don’t fit a photo."
+        panel.message = recipe.inputProfileID == .sRGB
+            ? "Choose a 3D LUT (.cube) made for normal sRGB pictures. Camera LUTs for Log footage don’t fit a photo."
+            : "Choose a 3D LUT (.cube) made for normal Rec. 709 video. ThemeGrade turns Log footage into normal video itself, so camera LUTs for Log don’t fit."
         panel.prompt = "Apply LUT"
         panel.chooseWorkspaceURL { [weak self] url in
-            guard let self, self.clip?.id == recipe.clipInstanceID else { return }
-            var next = recipe
-            perform {
-                let cube = try CubeLUT.parse(Data(contentsOf: url), inputProfile: .sRGB, outputProfile: .sRGB)
-                try storeLUT(cube, in: $0)
-                next.globalLUT = try cube.reference()
-                commit(next, label: "Import 3D LUT")
-            }
+            guard let self, self.clip?.id == recipe.clipInstanceID, self.recipe == recipe else { return }
+            applyLUTFile(url, video: video)
         }
+    }
+
+    /// Reads a .cube file for the open photo or video, in its own colours, and saves it as a new version.
+    func applyLUTFile(_ url: URL, video: VideoStudio? = nil) {
+        guard var next = recipe else { return }
+        perform {
+            let profile = next.inputProfileID
+            let cube = try CubeLUT.parse(Data(contentsOf: url), inputProfile: profile, outputProfile: profile)
+            try storeLUT(cube, in: $0)
+            next.globalLUT = try cube.reference()
+            video?.stop()
+            commit(next, label: "Import 3D LUT")
+            video?.synchronizeGrade()
+        }
+    }
+
+    /// Saves the tone curve and split tone a video showed while they moved, for the whole clip (N26).
+    func keepVideoShape(_ video: VideoStudio, label: String) {
+        guard let shape = video.shapePreview else { return }
+        video.shapePreview = nil
+        guard let recipe else { return }
+        let next = shape.applied(to: recipe)
+        guard next != recipe else { video.seek(video.sample); return }
+        video.stop()
+        commit(next, label: label)
+        video.synchronizeGrade()
+    }
+
+    /// Why a style can't be previewed on the open video now, or nil.
+    func videoStyleBlocker(_ video: VideoStudio) -> String? {
+        if video.clip == nil || recipe == nil || video.clip?.id != clip?.id { return "Open a video first." }
+        if !video.canUseSource { return "Find the original video first." }
+        if video.hasDraftControls { return "Save or discard the video's change first." }
+        if video.operation != nil { return "Wait for the video's current task to finish." }
+        return nil
+    }
+
+    /// Shows a style on the open video. Nothing is saved until Keep Style.
+    func previewVideoStyle(_ style: StyleRecord, video: VideoStudio) {
+        if let blocker = videoStyleBlocker(video) { error = blocker; return }
+        perform { _ in
+            let lut = try styleCube(style).reference()
+            video.stylePreview = .init(style: style, lut: lut, strength: video.stylePreview?.strength ?? 1)
+            video.seek(video.sample)
+            status = "Previewing “\(style.name)” on this clip. Keep it or discard it under the styles."
+        }
+    }
+
+    func setVideoStyleStrength(_ strength: Double, video: VideoStudio) {
+        guard video.stylePreview != nil else { return }
+        video.stylePreview?.strength = min(1, max(0, strength))
+        video.seek(video.sample)
+    }
+
+    /// Saves the previewed style as the clip's LUT, at the strength shown, as a new version.
+    func keepVideoStyle(_ video: VideoStudio) {
+        guard let preview = video.stylePreview, var next = recipe else { return }
+        video.stylePreview = nil
+        guard preview.strength > 0 else { video.seek(video.sample); return }
+        next.globalLUT = preview.lut
+        next.globalLUT?.strength = preview.strength
+        video.stop()
+        commit(next, label: LiveStyle.label(preview.style.name, strength: preview.strength))
+        video.synchronizeGrade()
+        status = "Kept “\(preview.style.name)” on this clip."
+    }
+
+    func discardVideoStyle(_ video: VideoStudio) {
+        guard video.stylePreview != nil else { return }
+        video.stylePreview = nil
+        video.seek(video.sample)
+    }
+
+    /// Saves the LUT strength a video slider showed while it moved (N26).
+    func keepVideoLUTStrength(_ video: VideoStudio) {
+        guard let strength = video.lutStrengthPreview else { return }
+        video.lutStrengthPreview = nil
+        guard var next = recipe, next.globalLUT != nil, next.globalLUT?.strength != strength else {
+            video.seek(video.sample)
+            return
+        }
+        next.globalLUT?.strength = strength
+        video.stop()
+        commit(next, label: "LUT Strength")
+        video.synchronizeGrade()
     }
 
     func setLUTStrength(_ strength: Double) {
@@ -803,10 +910,12 @@ final class Studio {
         perform { _ in try renderViewer() }
     }
 
-    func removeLUT() {
+    func removeLUT(video: VideoStudio? = nil) {
         guard var recipe else { return }
         recipe.globalLUT = nil
+        video?.stop()
         commit(recipe, label: "Remove LUT")
+        video?.synchronizeGrade()
     }
 
     func canRemoveLocalContrast(video: VideoStudio? = nil) -> Bool {
@@ -955,9 +1064,15 @@ final class Studio {
         }
     }
 
+    /// The status bar's Cancel: a running batch stops after the item in progress, otherwise the analysis stops.
     func cancelAnalysis() {
         // A running photo batch also counts as busy; its Cancel stops after the current photo.
         if let photoBatch, photoBatch.isRunning { photoBatch.cancel(); return }
+        stopAnalysis()
+    }
+
+    /// Stops a match or other analysis of the open photo. A batch goes on: opening or editing a photo doesn't stop it (N26).
+    func stopAnalysis() {
         guard let analysis else { return }
         _ = try? coordinator?.cancelJob(analysis.ticket)
         analysis.task.cancel()
@@ -974,7 +1089,7 @@ final class Studio {
 
     private func cancelReferenceFit(for next: RecipeV1) {
         guard analysis?.ticket.method == "reference.fit", next != (draft ?? recipe) else { return }
-        cancelAnalysis()
+        stopAnalysis()
         status = "Reference match cancelled while editing the grade."
     }
 

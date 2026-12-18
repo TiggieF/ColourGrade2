@@ -149,7 +149,7 @@ extension Studio {
         runImport(urls.map { ($0, nil) }, declareSRGB: false, note: note)
     }
 
-    private func runImport(_ files: [(url: URL, digest: String?)], declareSRGB: Bool, note: String?) {
+    func runImport(_ files: [(url: URL, digest: String?)], declareSRGB: Bool, note: String?) {
         cancelImport()
         // Photos stay where they are, so the library needs only a little for each.
         if let full = DiskSpace.issue(needed: Int64(files.count) * 1_000_000, at: root, free: freeSpace) {
@@ -326,7 +326,7 @@ extension Studio {
         switch result {
         case .profile: break
         case .reference(let verified, let png, let width, let height):
-            guard !request.appendReference || selectedReferences.count < 3 else {
+            guard !request.appendReference || selectedReferences.count < ProjectCoordinator.referenceLimit else {
                 throw ContractError.invalid("Remove a reference before adding another.")
             }
             let selection = ReferenceInput(sourceAssetID: verified.asset.id, imagePNG: png,

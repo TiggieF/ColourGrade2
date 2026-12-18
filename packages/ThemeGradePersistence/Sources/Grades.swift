@@ -28,6 +28,16 @@ extension ProjectCoordinator {
         }
     }
 
+    /// The items whose current version is still the one they were added with (N24).
+    public func ungradedClips(projectID: UUID) throws -> Set<UUID> {
+        try locked {
+            Set(try db.query("""
+                SELECT c.id FROM clip_instances c JOIN grade_versions g ON g.id=c.working_grade_version_id
+                WHERE c.project_id=? AND g.parent_id IS NULL
+                """, [.uuid(projectID)]).map { try $0.id("id") })
+        }
+    }
+
     func retainedClipBinding(_ id: UUID) throws -> (projectID: UUID, sourceAssetID: UUID) {
         let row = try required("SELECT project_id,source_asset_id FROM clip_instances WHERE id=?",
                                [.uuid(id)], label: "Retained clip occurrence")

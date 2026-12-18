@@ -169,8 +169,8 @@ extension Studio {
         return nil
     }
 
-    /// Imports dropped or opened files through the normal import paths: photos one after another,
-    /// or one video on its own. Returns whether anything started importing.
+    /// Imports dropped or opened files through the normal import paths: photos one after another, then each video
+    /// (N26). Returns whether anything started importing.
     @discardableResult
     func openFiles(_ urls: [URL], video: VideoStudio) -> Bool {
         guard !urls.isEmpty else { return false }
@@ -179,17 +179,13 @@ extension Studio {
             return false
         }
         let media = DroppedMedia(urls)
-        var notes: [String] = []
-        if !media.unsupported.isEmpty {
-            notes.append("ThemeGrade can't open \(DroppedMedia.names(media.unsupported)). "
-                         + "Drop photos, such as JPEG, PNG, TIFF or HEIC, or a MOV or MP4 video.")
+        let note = media.unsupported.isEmpty ? nil
+            : "ThemeGrade can't open \(DroppedMedia.names(media.unsupported)). "
+              + "Drop photos, such as JPEG, PNG, TIFF or HEIC, or MOV or MP4 videos."
+        if !media.videos.isEmpty, !media.photos.isEmpty || media.videos.count > 1 {
+            importMixed(photos: media.photos, videos: media.videos, note: note, video: video)
+            return true
         }
-        if !media.photos.isEmpty, !media.videos.isEmpty {
-            notes.append("Videos import one at a time, so \(DroppedMedia.names(media.videos)) wasn't imported. Drop it on its own.")
-        } else if media.videos.count > 1 {
-            notes.append("Videos import one at a time. Drop one video.")
-        }
-        let note = notes.isEmpty ? nil : notes.joined(separator: " ")
         if media.photos.count == 1, note == nil {
             startStillImport(media.photos[0])
         } else if !media.photos.isEmpty {
@@ -202,6 +198,44 @@ extension Studio {
             return false
         }
         return true
+    }
+
+    /// Imports photos, then videos one at a time, into the open project, or a new one made by the first item (N26).
+    /// Each file stands alone: one that can't be read is named at the end, and the rest still arrive.
+    func importMixed(photos: [URL], videos: [URL], note: String?, video: VideoStudio) {
+        mixedImport = Task { [weak self] in
+            guard let self else { return }
+            defer { self.mixedImport = nil }
+            var problems: [String] = note.map { [$0] } ?? []
+            var photosAdded = 0
+            if !photos.isEmpty {
+                let before = clips.count
+                runImport(photos.map { ($0, nil) }, declareSRGB: false, note: nil)
+                while importRun != nil || importing != nil {
+                    try? await Task.sleep(for: .milliseconds(20))
+                    if Task.isCancelled { return }
+                }
+                photosAdded = clips.count - before
+                if let error { problems.append(error); self.error = nil }
+            }
+            var videosAdded = 0, failed: [(name: String, reason: String)] = []
+            for url in videos {
+                guard !Task.isCancelled, project != nil || photos.isEmpty else { break }
+                video.issue = nil
+                video.open(url)
+                if let operation = video.operation { await operation.value }
+                if let issue = video.issue { failed.append((url.lastPathComponent, issue)) } else { videosAdded += 1 }
+            }
+            if failed.count == 1 {
+                problems.append("Couldn't import \(failed[0].name). \(failed[0].reason)")
+            } else if !failed.isEmpty {
+                problems.append("Couldn't import \(failed.count) videos.\n" + failed.map { "\($0.name): \($0.reason)" }.joined(separator: "\n"))
+            }
+            let photoCount = photos.isEmpty ? nil : "\(photosAdded) of \(photos.count) photos"
+            let videoCount = "\(videosAdded) of \(videos.count) videos"
+            status = "Imported " + [photoCount, videoCount].compactMap { $0 }.joined(separator: " and ")
+            if !problems.isEmpty { error = problems.joined(separator: "\n\n") }
+        }
     }
 
     /// A photo dropped on the reference area becomes the reference, as Choose Reference Photo does.

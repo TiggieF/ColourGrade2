@@ -35,6 +35,8 @@ public final class ProjectCoordinator {
     let faultInjector: ((PersistenceCheckpoint) throws -> Void)?
     let maintenance: LibraryMaintenance
     private(set) var recoveringLanes: Set<JobLane> = []
+    /// Asset probe manifests by digest. A digest names its content, so a manifest never changes (N24).
+    var probeManifests: [String: WireValue] = [:]
     /// Makes the 16-bit copy that ThemeGrade 0.2 kept of a phone photo again, for a project bundle.
     public var rebuildConversion: ((StillSource) throws -> Data)?
 

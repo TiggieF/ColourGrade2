@@ -173,7 +173,7 @@ struct Workspace: View {
         layout
         .disclosureGroupStyle(DeskDisclosureStyle())
         .draftRecovery(studio: studio, video: video)
-        .photoBatches(studio: studio)
+        .photoBatches(studio: studio, video: video)
         .styles(studio: studio)
         .overlay(alignment: .bottom) { RemovalBar(studio: studio) }
         .sheet(isPresented: $ui.showsRecentlyDeleted) { RecentlyDeletedSheet(studio: studio) }
@@ -240,7 +240,9 @@ struct Workspace: View {
 
     @ViewBuilder
     private var detail: some View {
-        if showsVideo {
+        if ui.showsOverview, studio.project != nil, !studio.clips.isEmpty {
+            OverviewView(studio: studio, video: video)
+        } else if showsVideo {
             #if THEMEGRADE_PROVIDER_UI
             VideoWorkspace(model: video, showsInspector: ui.showsInspector, cloud: cloud)
             #else
@@ -520,7 +522,11 @@ struct Workspace: View {
                 Text(video.status).lineLimit(1)
                 Button("Cancel Video Job") { video.cancel() }
             }
-            if studio.isBusy || (studio.nativeExport == nil && video.operation == nil && !studio.isImporting) {
+            if ui.media.batchHidden, studio.photoBatch != nil {
+                if studio.photoBatch?.isRunning == true { WorkspaceActivityIndicator() }
+                HiddenBatchStatus(studio: studio, media: ui.media)
+                if studio.photoBatch?.isRunning == true { Button("Cancel") { studio.cancelAnalysis() } }
+            } else if studio.isBusy || (studio.nativeExport == nil && video.operation == nil && !studio.isImporting) {
                 if studio.isBusy || studio.linkingExternalOriginal { WorkspaceActivityIndicator() }
                 Text(studio.status.isEmpty ? "Ready" : studio.status).lineLimit(1).help(studio.status)
                 if studio.isBusy { Button("Cancel") { studio.cancelAnalysis() } }

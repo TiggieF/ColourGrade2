@@ -570,7 +570,7 @@ extension Studio {
         completion: @escaping @MainActor (JSONValue, ProjectCoordinator, WorkerScope) throws -> Void
     ) {
         guard let worker, let state = coordinator else { error = WorkerError.unavailable.localizedDescription; return }
-        cancelAnalysis()
+        stopAnalysis()
         do {
             let ticket = try state.beginJob(projectID: scope.projectID, expectedRevision: scope.revision,
                                             method: method, input: CanonicalJSON.encode(payload))

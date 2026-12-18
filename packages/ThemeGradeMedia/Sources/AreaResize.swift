@@ -82,17 +82,19 @@ struct AreaResize {
 extension StillMedia {
     /// A photo at screen size, straight from the file: the same colours as opening it whole and shrinking it, without
     /// ever holding every pixel as full-precision numbers.
-    public static func openPreview(_ bytes: Data, declareSRGB: Bool = false, maxEdge: Int = 1280) throws -> StillImage {
-        try readPreview(bytes, declareSRGB: declareSRGB, maxEdge: maxEdge).preview
+    /// `reduced` lets a large JPEG decode at a fraction of its size first, for small tiles. The picture then differs
+    /// slightly from the exact one, well under what the eye sees at that size (N24).
+    public static func openPreview(_ bytes: Data, declareSRGB: Bool = false, maxEdge: Int = 1280, reduced: Bool = false) throws -> StillImage {
+        try readPreview(bytes, declareSRGB: declareSRGB, maxEdge: maxEdge, reduced: reduced).preview
     }
 
     /// The same, with the size of the whole photo the right way up.
     public static func readPreview(_ bytes: Data, declareSRGB: Bool = false, maxEdge: Int = 1280,
-                                   checkingCodec: ((String) throws -> Void)? = nil) throws
+                                   checkingCodec: ((String) throws -> Void)? = nil, reduced: Bool = false) throws
         -> (preview: StillImage, width: Int, height: Int) {
-        let found = try checked(bytes, declareSRGB: declareSRGB, checkingCodec: checkingCodec)
+        let found = try checked(bytes, declareSRGB: declareSRGB, checkingCodec: checkingCodec, reducedFor: reduced ? maxEdge : nil)
         let width = found.image.width, height = found.image.height, turned = found.orientation >= 5
-        let size = turned ? (height, width) : (width, height)
+        let size = turned ? (found.height, found.width) : (found.width, found.height)
         guard [.none, .noneSkipLast, .noneSkipFirst].contains(found.image.alphaInfo) else {
             return (try open(bytes, declareSRGB: declareSRGB).preview(maxEdge: maxEdge), size.0, size.1)
         }

@@ -1,6 +1,7 @@
 import SwiftUI
 import ThemeGradeContracts
 import ThemeGradeMedia
+import ThemeGradePersistence
 
 /// Menu bar commands. Every main action in the panels also has a menu item here.
 struct ThemeGradeCommands: Commands {
@@ -16,7 +17,7 @@ struct ThemeGradeCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button("Import Photo…") { studio.pickStill() }.keyboardShortcut("o")
                 .disabled(video.drawingMask || studio.isImporting)
-            Button("Import Video…") { video.pick() }.keyboardShortcut("o", modifiers: [.command, .shift])
+            Button("Import Videos…") { video.pick() }.keyboardShortcut("o", modifiers: [.command, .shift])
                 .disabled(video.operation != nil || video.drawingMask)
             Button("Import Final Cut Timeline…") { video.pickFinalCutTimeline() }
                 .disabled(video.operation != nil || video.drawingMask)
@@ -98,6 +99,10 @@ struct ThemeGradeCommands: Commands {
                 else { studio.viewerMode = .result; ui.sideBySide = true }
             }.keyboardShortcut("5").disabled(studio.referenceImage == nil || studio.asset == nil)
             Divider()
+            // G alone opens it too, from the viewer's key handler (N24).
+            Button(ui.showsOverview ? "Close Overview" : "Overview") { ui.showsOverview.toggle() }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
+                .disabled(studio.project == nil || studio.clips.isEmpty)
             Button(ui.showsLibrary ? "Hide Library" : "Show Library") { ui.showsLibrary.toggle() }
                 .keyboardShortcut("1", modifiers: [.command, .option])
             Button(ui.showsInspector ? "Hide Inspector" : "Show Inspector") { ui.showsInspector.toggle() }
@@ -130,7 +135,7 @@ struct ThemeGradeCommands: Commands {
                 studio.pickStill(asReference: true, appendReference: studio.primaryReference != nil)
             }
             .keyboardShortcut("r", modifiers: [.command, .shift])
-            .disabled(studio.project == nil || studio.isImporting || studio.selectedReferences.count >= 3)
+            .disabled(studio.project == nil || studio.isImporting || studio.selectedReferences.count >= ProjectCoordinator.referenceLimit)
             Divider()
             Button("Learn a Style…") { ui.learnStyle() }.disabled(studio.coordinator == nil || video.drawingMask)
             Button("Save Grade as Style…") {

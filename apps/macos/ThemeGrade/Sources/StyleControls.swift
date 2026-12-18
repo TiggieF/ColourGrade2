@@ -87,7 +87,7 @@ private struct StyleRow: View {
     }
 
     @ViewBuilder private var actions: some View {
-        Button("Apply to Selected Photos…") {
+        Button("Apply to Selected…") {
             ui.media.batchStyle = style.id
             ui.media.sheet = .apply
         }.disabled(!ui.media.allowsBatch(in: studio))

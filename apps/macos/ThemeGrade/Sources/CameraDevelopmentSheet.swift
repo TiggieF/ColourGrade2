@@ -34,7 +34,7 @@ struct CameraDevelopmentSheet: View {
     private var appending: Bool { reference && keepReferences && !studio.selectedReferences.isEmpty }
 
     private var ready: Bool {
-        guard input != nil, !appending || studio.selectedReferences.count < 3 else { return false }
+        guard input != nil, !appending || studio.selectedReferences.count < ProjectCoordinator.referenceLimit else { return false }
         if route.isLog {
             return cube != nil && !profile.isEmpty && confirmed && (route != .logVideo || fullRange != nil)
         }
@@ -57,7 +57,7 @@ struct CameraDevelopmentSheet: View {
                     }.pickerStyle(.segmented)
                     if reference && !studio.selectedReferences.isEmpty {
                         Toggle("Keep existing references", isOn: $keepReferences)
-                        if appending && studio.selectedReferences.count >= 3 {
+                        if appending && studio.selectedReferences.count >= ProjectCoordinator.referenceLimit {
                             Text("All three slots are full. Remove one in Match or uncheck to replace the set.")
                                 .foregroundStyle(.orange).font(.caption).fixedSize(horizontal: false, vertical: true)
                         } else if !keepReferences {

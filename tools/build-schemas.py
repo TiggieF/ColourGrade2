@@ -157,7 +157,7 @@ definitions["PlanningContext"] = obj(schema_version=version, context_id=entity_i
     theme_id=entity_id, theme_version_id=entity_id, source_range=nullable(ref("TimeRange")), user_feedback_id=entity_id,
     instruction_text=text(16000), requested_scope={"enum": ["region", "shot", "project", "theme"]},
     allowed_targets=seq({"type": "object"}, 128), representative_frames=seq(representative, 8, 1),
-    reference_selection_version_id=nullable(entity_id), selected_references=seq(selected, 3),
+    reference_selection_version_id=nullable(entity_id), selected_references=seq(selected, 6),
     approved_examples=seq({"type": "object"}, 3), confirmed_rules=seq({"type": "object"}, 128),
     unresolved_inferences=seq({"type": "object"}, 8),
     current_recipe=ref("Recipe"), operation_schema_version={"const": "tg-color-1"},

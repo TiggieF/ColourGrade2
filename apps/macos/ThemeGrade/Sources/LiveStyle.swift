@@ -193,7 +193,7 @@ extension Studio {
         return try Self.cube(digest: style.lutSHA256, in: coordinator)
     }
 
-    static func cube(digest: String, in state: ProjectCoordinator) throws -> CubeLUT {
+    nonisolated static func cube(digest: String, in state: ProjectCoordinator) throws -> CubeLUT {
         let manifest = try state.artifact(digest: digest)
         let keys = try CanonicalJSON.decode(JSONValue.self, from: manifest)
         guard let vertexDigest = keys["vertex_blob_sha256"]?.stringValue else {

@@ -56,41 +56,60 @@ extension ProjectCoordinator {
     }
 
     public func asset(id: UUID) throws -> AssetRecord {
+        try locked { try decodeAsset(required("SELECT * FROM source_assets WHERE id=?", [.uuid(id)], label: "Source asset")) }
+    }
+
+    /// Every asset a project's items use, in one read, by id (N24).
+    public func assets(projectID: UUID) throws -> [UUID: AssetRecord] {
         try locked {
-            let row = try required("SELECT * FROM source_assets WHERE id=?", [.uuid(id)], label: "Source asset")
-            let digest = try row.text("probe_sha256")
-            guard let manifest = try jsonArtifact(digest).objectValue,
-                  let filename = manifest["name"]?.stringValue,
-                  let profileRaw = manifest["source_profile_id"]?.stringValue,
-                  let profile = ColorProfile(rawValue: profileRaw),
-                  let width = manifest["width"]?.intValue,
-                  let height = manifest["height"]?.intValue,
-                  let orientation = manifest["orientation"]?.intValue,
-                  let mediaKind = MediaKind(rawValue: try row.text("media_kind")) else {
-                throw PersistenceError.corrupt("Invalid asset probe manifest")
-            }
-            let index = manifest["frame_index_sha256"]?.stringValue
-            let range: RationalRange?
-            if mediaKind == .video {
-                guard let value = manifest["source_range"], index != nil else {
-                    throw PersistenceError.corrupt("Video probe is missing its exact time range or frame index")
-                }
-                range = try CanonicalJSON.decode(RationalRange.self, from: CanonicalJSON.encode(value))
-            } else {
-                range = nil
-            }
-            let recognised = manifest["color_format"]?.stringValue ?? AssetRecord.ordinaryColorFormat
-            let chosen = mediaKind == .video ? try chosenVideoColorFormat(assetID: id) : nil
-            let development = manifest["camera_development"]?.objectValue
-            let converts = try development?["originalSHA256"]?.stringValue == row.text("source_sha256")
-            return try AssetRecord(id: id, sha256: row.text("source_sha256"), byteLength: row.int("byte_length"),
-                                   probeDigest: digest, name: filename, profile: profile, width: Int(width),
-                                   height: Int(height), orientation: Int(orientation), mediaKind: mediaKind,
-                                   frameIndexDigest: index, sourceRange: range,
-                                   colorFormat: chosen ?? recognised, recognisedColorFormat: recognised,
-                                   hasChosenColorFormat: chosen != nil,
-                                   convertedPixels: converts ? development?["outputSHA256"]?.stringValue : nil)
+            let rows = try db.query("""
+                SELECT * FROM source_assets WHERE id IN (SELECT source_asset_id FROM clip_instances WHERE project_id=?)
+                """, [.uuid(projectID)])
+            return try Dictionary(uniqueKeysWithValues: rows.map { row in let asset = try decodeAsset(row); return (asset.id, asset) })
         }
+    }
+
+    private func decodeAsset(_ row: SQLRow) throws -> AssetRecord {
+        let id = try row.id("id")
+        let digest = try row.text("probe_sha256")
+        let probe: WireValue
+        if let known = probeManifests[digest] {
+            probe = known
+        } else {
+            probe = try jsonArtifact(digest)
+            probeManifests[digest] = probe
+        }
+        guard let manifest = probe.objectValue,
+              let filename = manifest["name"]?.stringValue,
+              let profileRaw = manifest["source_profile_id"]?.stringValue,
+              let profile = ColorProfile(rawValue: profileRaw),
+              let width = manifest["width"]?.intValue,
+              let height = manifest["height"]?.intValue,
+              let orientation = manifest["orientation"]?.intValue,
+              let mediaKind = MediaKind(rawValue: try row.text("media_kind")) else {
+            throw PersistenceError.corrupt("Invalid asset probe manifest")
+        }
+        let index = manifest["frame_index_sha256"]?.stringValue
+        let range: RationalRange?
+        if mediaKind == .video {
+            guard let value = manifest["source_range"], index != nil else {
+                throw PersistenceError.corrupt("Video probe is missing its exact time range or frame index")
+            }
+            range = try CanonicalJSON.decode(RationalRange.self, from: CanonicalJSON.encode(value))
+        } else {
+            range = nil
+        }
+        let recognised = manifest["color_format"]?.stringValue ?? AssetRecord.ordinaryColorFormat
+        let chosen = mediaKind == .video ? try chosenVideoColorFormat(assetID: id) : nil
+        let development = manifest["camera_development"]?.objectValue
+        let converts = try development?["originalSHA256"]?.stringValue == row.text("source_sha256")
+        return try AssetRecord(id: id, sha256: row.text("source_sha256"), byteLength: row.int("byte_length"),
+                               probeDigest: digest, name: filename, profile: profile, width: Int(width),
+                               height: Int(height), orientation: Int(orientation), mediaKind: mediaKind,
+                               frameIndexDigest: index, sourceRange: range,
+                               colorFormat: chosen ?? recognised, recognisedColorFormat: recognised,
+                               hasChosenColorFormat: chosen != nil,
+                               convertedPixels: converts ? development?["outputSHA256"]?.stringValue : nil)
     }
 
     public func sourceURL(assetID: UUID) throws -> URL {

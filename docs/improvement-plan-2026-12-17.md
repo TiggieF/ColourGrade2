@@ -183,6 +183,21 @@ Pinch, ⌘-scroll or press **G** to move between them. Double-click a tile to op
 | N24-T05 | Big projects stay quick. | Saving a slider takes under 0.05 s with 2,000 items. |
 | N24-T06 | It is easy. | Five people find the two photos that don't fit in a set of 40 in under 30 s, without help. |
 
+**Results, 18 December 2026.** Built. Measured on an M2 Pro with macOS 27, in a release build where a time is given.
+
+| ID | Result |
+|---|---|
+| N24-T01 | Pass. 100 photos of 6000 × 4000: every tile in 0.41 s the first time and 0.0002 s after that, using 65 MB. |
+| N24-T02 | Not measured. Scrolling 1,000 items needs a frame-rate recording of the window, which hasn't been done. |
+| N24-T03 | Pass. 30 photos of 6000 × 4000 on screen: a slider step redraws all of them in 0.051 s (median of 8 steps, slowest 0.107 s). |
+| N24-T04 | Pass. Each tile against the shrunk export: 0.27 to 0.44 CIEDE2000 on average. |
+| N24-T05 | Pass. With 2,000 items, saving a slider takes 0.008 s. |
+| N24-T06 | Not done. It needs five people. |
+
+**What changes for you.** Press **G** for the Overview. Select photos and choose **Adjust Together** to move them all with one set of sliders, each from its own grade, or **Even Out** to move the odd ones towards those that look right. The tiles show the change first. Hold **\\** to see them as they are now, then choose **Keep** or **Discard**. Groups follow the light and the things seen in neighbouring photos, and a mark shows the photos that don't fit.
+
+**Not done, or done differently:** Adjust Together lives in the Overview's bar, not in the panel on the right. **Undo** takes a kept step back photo by photo, not all at once. T02 and T06 are open.
+
 ### N25 · Even Out
 
 **Outcome.** Photos of one event look as if they were taken in the same light. Pick one or more photos that look right, press **Even Out**, and the others move towards them. It only changes exposure, warmth and tint unless you ask for more.
@@ -198,6 +213,26 @@ Pinch, ⌘-scroll or press **G** to move between them. Double-click a tile to op
 | N25-T03 | Odd ones are found. | At least 90% of shifted photos are marked, and at most 5% of the others. |
 | N25-T04 | Real light stays. | Pictures of one place over a day: the order from cool to warm doesn't change. |
 
+**Results, 18 December 2026.** Built. Each test photo is cut into 12 framings of one scene, as if taken a moment apart. T01 and T03 shift some framings by random exposure, warmth and tint; T02 shifts none; T04 warms them in steps, as light does over a day. The settings were tuned on 154 development photos only. The 78 held-out photos were measured once with the first method, which used Apple's image alignment, and once with the final one.
+
+| ID | Held-out, final | Held-out, first method | Development |
+|---|---|---|---|
+| N25-T01 | Pass. 80% of the spread taken out. | 29% | 74% |
+| N25-T02 | Pass. Moved 0.01 CIEDE2000 on average, 0.26 at most. | 0.02, at most 0.46 | 0.02, at most 0.92 on two night photos |
+| N25-T03 | Pass. 98% of shifted photos marked, none of the others. | 12%, 3% | 95%, 0.3% |
+| N25-T04 | 77 of 78 sets keep their order from cool to warm. | all | 150 of 154 |
+
+**What made the difference.**
+
+* **Lining photos up.** Apple's image alignment often failed when framings differed in zoom or overlapped only partly. ThemeGrade now searches zoom and position itself, coarse to fine, and finds 111 of 114 true pairs on the development photos.
+* **Throwing out pairs that disagree.** Repeating textures, such as leaves or tiles, can line up in the wrong place. A pair whose gap disagrees with the rest of the set by more than 0.25 is left out, the worst first.
+* **Groups that follow the scene.** Grouping by colour alone split a shifted photo away from its scene, so it couldn't be evened out. Groups now look two photos ahead and join when photos show the same things.
+* **What T04 measures.** The order is read from the warmth control of each photo, not from the average colour. The average colour of a near-black photo can't show a warmth order at all, so it made dark photos fail when nothing was wrong. Both are recorded.
+
+**Tried and not kept:** leaving out pixels darker than 1% light, to steady night photos. It fixed one of the two, but took out too much: 67% of the spread instead of 74%, and 88% of odd ones found instead of 95%.
+
+**Not done:** the one held-out set that lost its order is an animal photo whose warm steps were partly taken out. The two development night photos still move by up to 0.9 when nothing was wrong.
+
 ### N26 · One app for photos and videos
 
 1. **Same tools.** Styles, copied grades, the tone curve, split tone and LUT export for video. Areas and Clarity come after a test of their speed.
@@ -212,6 +247,25 @@ Pinch, ⌘-scroll or press **G** to move between them. Double-click a tile to op
 | N26-T01 | One look is the same on both. | A frame and a photo with the same pixels and grade differ by at most 1 level of 255. |
 | N26-T02 | A mixed set works. | 20 photos and 3 videos: import, one style, export. One broken file doesn't stop the rest. |
 | N26-T03 | Work goes on. | During a batch export, opening and grading a photo takes at most twice as long as usual. |
+
+**Results, 18 December 2026.** Built, except where listed below. Measured on an M2 Pro with macOS 27.
+
+| ID | Result |
+|---|---|
+| N26-T01 | Pass. The same light and grade on a photo and on a video frame: 0 levels apart for the sliders, for a curve with split tone, and for a LUT. |
+| N26-T02 | Pass. 20 photos, 3 videos and a broken video dropped together: the 23 import and the broken one is named. One style goes on all 23. A photo whose original broke afterwards is named at export, and the other 22 are written: 19 JPEGs and 3 MP4s. |
+| N26-T03 | Pass. With 12-megapixel photos, opening and grading one took 0.75 s usually and 0.79 s during a batch export (1.06×). The batch finished every photo. |
+
+**What changes for you.**
+
+* **Video has the photo tools.** Sliders save when you let go, and Undo takes them back. Tone Curve, Split Tone, Apply a LUT File and styles work on videos. Copy Grade and Paste Grade go between photos and videos.
+* **Photos and videos together.** Drop or choose both at once. Apply to Selected… gives videos the same grade or a style. Export Selected… writes photos, then videos.
+* **Keep working.** Opening another photo no longer stops a batch. **Keep Working** puts the progress away, and **Pause** holds it.
+* **Six references** instead of three.
+
+**Found on the way:** opening any photo stopped a running batch, because it used the status bar's Cancel. Opening a photo now stops only a match in progress.
+
+**Not done:** areas and Clarity on video. Imports and single video exports still run on their own, not in the batch queue. A video exported in a batch opens while it is written.
 
 ### N27 · Ideas worth trying
 

@@ -14,9 +14,11 @@ enum PhotoBatchMode: String, CaseIterable, Identifiable {
     case useStyle = "Use a style"
 
     var id: Self { self }
+    /// A grade or a style goes onto a video for its whole length; a match or a mood is made frame by frame, on its own.
+    var takesVideos: Bool { self == .sameGrade || self == .useStyle }
 }
 
-/// File formats for Export Selected Photos. They are the single-photo still presets.
+/// Photo file formats for Export Selected. They are the single-photo still presets.
 enum PhotoBatchFormat: String, CaseIterable, Identifiable {
     case png = "PNG, 16-bit"
     case jpeg = "JPEG"
@@ -80,6 +82,8 @@ final class PhotoBatch {
     private(set) var items: [Item]
     private(set) var stopping = false
     private(set) var isRunning = true
+    /// Waits before the next item; the one in progress finishes (N26).
+    private(set) var paused = false
     fileprivate(set) var task: Task<Void, Never>?
     /// Export names already used in this batch, so two photos called the same never collide.
     fileprivate var reservedNames = Set<String>()
@@ -91,6 +95,8 @@ final class PhotoBatch {
     }
 
     var photoCount: Int { items.filter { if case .skipped = $0.status { false } else { true } }.count }
+    /// "photos", or "photos and videos" when videos are part of the batch (N26).
+    var noun = "photos"
     var doneCount: Int { items.filter { if case .done = $0.status { true } else { false } }.count }
     var failedCount: Int { items.filter { if case .failed = $0.status { true } else { false } }.count }
     var skippedCount: Int { items.filter { if case .skipped = $0.status { true } else { false } }.count }
@@ -109,7 +115,7 @@ final class PhotoBatch {
 
     var summary: String {
         let verb = if case .export = kind { "Exported" } else { "Graded" }
-        var parts = ["\(verb) \(doneCount) of \(photoCount) photos"]
+        var parts = ["\(verb) \(doneCount) of \(photoCount) \(noun)"]
         if failedCount > 0 { parts.append("\(failedCount) failed") }
         if cancelledCount > 0 { parts.append("\(cancelledCount) not started") }
         return parts.joined(separator: " · ")
@@ -119,7 +125,11 @@ final class PhotoBatch {
     func cancel() {
         guard isRunning else { return }
         stopping = true
+        paused = false
     }
+
+    func pause() { if isRunning, !stopping { paused = true } }
+    func resume() { paused = false }
 
     /// Waits for the whole batch, including the final library refresh.
     func finished() async { await task?.value }
@@ -190,7 +200,7 @@ private enum PhotoBatchIssue: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .video: "Videos aren't included. Grade and export videos one at a time."
+        case .video: "Videos aren't included here. Match each video on its own in Match."
         case .themeRule: "The match breaks a rule in the current theme, so it wasn't applied."
         }
     }
@@ -301,20 +311,22 @@ extension Studio {
             }
         }
         let batch = PhotoBatch(kind: .grade(mode), projectID: project.id,
-                               items: batchItems(mediaItems(ids).filter { $0.id != excluded }))
+                               items: batchItems(mediaItems(ids).filter { $0.id != excluded }, videos: mode.takesVideos))
         guard batch.photoCount > 0 else {
             error = "Select at least one other photo."
             return nil
         }
-        runPhotoBatch(batch, state: coordinator, work: work)
+        runPhotoBatch(batch, state: coordinator, videos: mode.takesVideos, work: work)
         return batch
     }
 
     /// Exports each selected photo's current version into one folder through the still publication
     /// journal, so every file gets its own receipt. Existing files are never replaced.
+    /// With `video`, the selected videos follow the photos, each opened and exported in turn as `videoPreset` (N26).
     @discardableResult
     func exportPhotos(_ ids: Set<UUID>, to folder: URL, format: PhotoBatchFormat,
                       naming pattern: String = PhotoBatchNaming.defaultPattern,
+                      video: VideoStudio? = nil, videoPreset: VideoEncodePreset = .reviewH264,
                       beforePublication: (@MainActor (Int, URL) throws -> Void)? = nil) -> PhotoBatch? {
         if let blocker = photoBatchBlocker {
             error = blocker
@@ -327,11 +339,17 @@ extension Studio {
             self.error = error.localizedDescription
             return nil
         }
-        let batch = PhotoBatch(kind: .export(folder: folder), projectID: project.id, items: batchItems(mediaItems(ids)))
+        // Photos first, so a video opening for its export doesn't hold them up.
+        let chosen = mediaItems(ids)
+        let isVideo = { (clip: ClipRecord) in self.mediaLibrary[clip.sourceAssetID]?.mediaKind == .video }
+        let ordered = video == nil ? chosen : chosen.filter { !isVideo($0) } + chosen.filter(isVideo)
+        let batch = PhotoBatch(kind: .export(folder: folder), projectID: project.id, items: batchItems(ordered, videos: video != nil))
         guard batch.photoCount > 0 else {
-            error = "Select at least one photo."
+            error = video == nil ? "Select at least one photo." : "Select at least one photo or video."
             return nil
         }
+        if video != nil { try? NativeCapabilities.requireExport(preset: videoPreset.rawValue) }
+        let reopen = clip?.id
         let count = batch.photoCount
         let needed = batch.items.compactMap { item in clips.first { $0.id == item.id }.flatMap { mediaLibrary[$0.sourceAssetID] } }
             .filter { $0.mediaKind == .still }.reduce(0) { $0 + DiskSpace.photo(format.preset, width: $1.width, height: $1.height) }
@@ -339,9 +357,17 @@ extension Studio {
             error = full
             return nil
         }
-        runPhotoBatch(batch, state: coordinator) { [weak batch] studio, clip, asset in
+        runPhotoBatch(batch, state: coordinator, videos: video != nil) { [weak batch] studio, clip, asset in
             guard let batch, let item = batch.items.first(where: { $0.id == clip.id }) else { throw CancellationError() }
             let stem = PhotoBatchNaming.stem(pattern: pattern, photoName: asset.name, number: item.number, count: count)
+            if asset.mediaKind == .video, let video {
+                let target = PhotoBatchNaming.unusedURL(in: folder, stem: stem, extension: videoPreset.fileExtension,
+                                                        taken: &batch.reservedNames)
+                let outcome = try await studio.batchExportVideo(clip, preset: videoPreset, to: target, video: video)
+                // The open item goes back to what it was once the last video is written.
+                if batch.items.last?.id == clip.id, let reopen, reopen != clip.id { studio.selectClip(reopen) }
+                return outcome
+            }
             let target = PhotoBatchNaming.unusedURL(in: folder, stem: stem, extension: format.preset.fileExtension,
                                                     taken: &batch.reservedNames)
             return try await studio.batchExport(format, to: target, clip: clip, asset: asset, projectID: project.id,
@@ -350,10 +376,36 @@ extension Studio {
         return batch
     }
 
-    private func batchItems(_ chosen: [ClipRecord]) -> [PhotoBatch.Item] {
+    /// Opens a video, exports its current version and chosen range like Export → Video does, and waits for the file.
+    private func batchExportVideo(_ item: ClipRecord, preset: VideoEncodePreset, to target: URL,
+                                  video: VideoStudio) async throws -> PhotoBatch.Outcome {
+        if clip?.id != item.id { selectClip(item.id) }
+        video.synchronizeSelection()
+        let deadline = ContinuousClock.now + .seconds(120)
+        while !(video.clip?.id == item.id && video.canExportVideo) {
+            try Task.checkCancellation()
+            if let load = video.selectionLoading { await load.value }
+            if let operation = video.operation { await operation.value }
+            if video.clip?.id == item.id, video.sourceNeedsRelink, video.selectionLoading == nil {
+                throw VideoMediaError.read(video.issue ?? "The original of \(clipName(item)) can't be found.")
+            }
+            guard ContinuousClock.now < deadline else { throw VideoMediaError.read("\(clipName(item)) didn't open in time.") }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        video.issue = nil
+        video.exportVideo(preset, to: target)
+        if let operation = video.operation { await operation.value }
+        if let issue = video.issue { throw VideoMediaError.read(issue) }
+        guard FileManager.default.fileExists(atPath: target.path) else {
+            throw VideoMediaError.read("\(clipName(item)) wasn't written.")
+        }
+        return PhotoBatch.Outcome(detail: "Exported", output: target)
+    }
+
+    private func batchItems(_ chosen: [ClipRecord], videos: Bool = false) -> [PhotoBatch.Item] {
         var number = 0
         return chosen.map { item in
-            if mediaLibrary[item.sourceAssetID]?.mediaKind == .video {
+            if !videos, mediaLibrary[item.sourceAssetID]?.mediaKind == .video {
                 return PhotoBatch.Item(id: item.id, name: clipName(item), number: 0,
                                        status: .skipped(PhotoBatchIssue.video.localizedDescription))
             }
@@ -362,19 +414,23 @@ extension Studio {
         }
     }
 
-    private func runPhotoBatch(_ batch: PhotoBatch, state: ProjectCoordinator,
+    private func runPhotoBatch(_ batch: PhotoBatch, state: ProjectCoordinator, videos: Bool = false,
                      work: @escaping @MainActor (Studio, ClipRecord, AssetRecord) async throws -> PhotoBatch.Outcome) {
+        if videos, batch.items.contains(where: { item in
+            item.status == .waiting && clips.first { $0.id == item.id }.flatMap { mediaLibrary[$0.sourceAssetID] }?.mediaKind == .video
+        }) { batch.noun = "photos and videos" }
         photoBatch = batch
         status = batch.title + "…"
         batch.task = Task { [weak self] in
             for index in batch.items.indices where batch.items[index].status == .waiting {
+                while batch.paused, !batch.stopping, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
                 guard let self, !batch.stopping, !Task.isCancelled else { break }
                 batch.begin(index)
                 do {
                     // Read the photo's saved state now. Each photo stands alone, so a failure here stays here.
                     let clip = try state.clip(id: batch.items[index].id)
                     let asset = try state.asset(id: clip.sourceAssetID)
-                    guard asset.mediaKind == .still else { throw PhotoBatchIssue.video }
+                    guard asset.mediaKind == .still || videos else { throw PhotoBatchIssue.video }
                     batch.finish(index, with: try await work(self, clip, asset))
                 } catch {
                     batch.fail(index, error is CancellationError ? "Cancelled" : error.localizedDescription)
@@ -415,6 +471,8 @@ extension Studio {
         var next = base
         next.globalOps = source.globalOps
         next.globalLUT = source.globalLUT
+        // A video gets the look for its whole length, as Paste Grade gives it (N26).
+        if asset.mediaKind == .video { next.globalKeyframes = [] }
         guard next != base else { return PhotoBatch.Outcome(detail: "Already has this grade") }
         try next.validated()
         let live = try state.project(id: projectID)
@@ -428,7 +486,8 @@ extension Studio {
         let library = SourceLibrary(state)
         let base = try state.recipe(gradeID: clip.workingGradeID)
         var move: StyleAdapter.Move?
-        if use.adapts, let target = use.style.start {
+        // A video uses the style as it was learned (N26).
+        if use.adapts, asset.mediaKind == .still, let target = use.style.start {
             let plan = base.hasSpatialEdits
                 ? try StillGradeFramePlan.load(recipe: base, gradeID: clip.workingGradeID, state: state) : nil
             let cube = try Self.cube(digest: use.style.lutSHA256, in: state)

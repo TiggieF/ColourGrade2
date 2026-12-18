@@ -117,8 +117,11 @@ public enum StillMedia {
     }
 
     /// Checks that a file is an sRGB still that ThemeGrade reads as it is, before any pixel is decoded.
-    static func checked(_ bytes: Data, declareSRGB: Bool, checkingCodec: ((String) throws -> Void)? = nil) throws
-        -> (image: CGImage, orientation: Int, isTagged: Bool) {
+    /// `reducedFor` lets a JPEG decode at a half, quarter or eighth of its size when the picture is wanted at least
+    /// twice smaller than that, for small tiles (N24). The size returned is always the whole photo's.
+    static func checked(_ bytes: Data, declareSRGB: Bool, checkingCodec: ((String) throws -> Void)? = nil,
+                        reducedFor maxEdge: Int? = nil) throws
+        -> (image: CGImage, orientation: Int, isTagged: Bool, width: Int, height: Int) {
         guard let source = CGImageSourceCreateWithData(bytes as CFData, nil), CGImageSourceGetCount(source) == 1,
               let identifier = CGImageSourceGetType(source) as String?,
               [UTType.png.identifier, UTType.jpeg.identifier, UTType.tiff.identifier].contains(identifier),
@@ -142,9 +145,15 @@ public enum StillMedia {
         let codec = identifier == UTType.png.identifier ? "png\(depth)"
             : (identifier == UTType.jpeg.identifier ? "jpeg" : "tiff")
         try checkingCodec?(codec)
-        guard let image = CGImageSourceCreateImageAtIndex(
-            source, 0, [kCGImageSourceShouldCache: false] as CFDictionary
-        ), image.colorSpace?.model == .rgb, image.bitsPerComponent == depth else {
+        var options: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        var factor = 1
+        if let maxEdge, identifier == UTType.jpeg.identifier,
+           let reduced = [8, 4, 2].first(where: { max(width, height) / $0 >= 2 * maxEdge }) {
+            factor = reduced
+            options[kCGImageSourceSubsampleFactor] = factor
+        }
+        guard let image = CGImageSourceCreateImageAtIndex(source, 0, options as CFDictionary),
+              image.colorSpace?.model == .rgb, image.bitsPerComponent == depth else {
             throw StillMediaError.unsupported("Use an RGB still with 8- or 16-bit integer components.")
         }
         let profile = (props[kCGImagePropertyProfileName as String] as? String)?.lowercased()
@@ -165,8 +174,10 @@ public enum StillMedia {
         }
         let orientation = props[kCGImagePropertyOrientation as String] as? Int ?? 1
         guard (1...8).contains(orientation) else { throw StillMediaError.decodeFailed }
-        guard image.width == width, image.height == height else { throw StillMediaError.decodeFailed }
-        return (image, orientation, isTagged)
+        guard abs(image.width - (width + factor - 1) / factor) <= 1, abs(image.height - (height + factor - 1) / factor) <= 1 else {
+            throw StillMediaError.decodeFailed
+        }
+        return (image, orientation, isTagged, width, height)
     }
 
     /// Still file types ThemeGrade can import, camera RAW included. PNG, JPEG and LZW or uncompressed TIFF that are

@@ -53,11 +53,11 @@ struct MediaRowMenu: View {
                 Button("PNG, 16-bit…") { whenReady { studio.exportStill(.png) } }
                 Button("JPEG…") { whenReady { studio.exportStill(.jpeg) } }
             }.disabled(studio.nativeExport != nil || studio.isBusy || (open && !studio.canExportStill))
-            Button("Copy Grade") { studio.copyGrade(from: clipID) }
-                .disabled(studio.copyGradeBlocker(clipID) != nil)
-            Button("Paste Grade") { studio.pasteGrade(to: clipID) }
-                .disabled(studio.pasteGradeBlocker(clipID) != nil || studio.copiedGrade?.sourceClipID == clipID)
         }
+        Button("Copy Grade") { studio.copyGrade(from: clipID, video: video) }
+            .disabled(studio.copyGradeBlocker(clipID, video: video) != nil)
+        Button("Paste Grade") { studio.pasteGrade(to: clipID, video: video) }
+            .disabled(studio.pasteGradeBlocker(clipID, video: video) != nil || studio.copiedGrade?.sourceClipID == clipID)
         Divider()
         let selected = ui.media.ids(in: studio), together = selected.count > 1 && selected.contains(clipID)
         Button(together ? "Remove \(selected.count) Selected" : "Remove", role: .destructive) {

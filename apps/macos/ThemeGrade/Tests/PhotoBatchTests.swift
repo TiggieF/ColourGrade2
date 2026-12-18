@@ -246,12 +246,13 @@ struct PhotoBatchTests {
 
         let graded = try #require(studio.applyToPhotos(all, mode: .sameGrade))
         await graded.finished()
-        #expect(graded.doneCount == 3 && graded.failedCount == 1 && graded.skippedCount == 1)
+        // The video gets the same grade too, for its whole length (N26).
+        #expect(graded.doneCount == 4 && graded.failedCount == 1 && graded.skippedCount == 0)
         let failure = try #require(graded.items.first { $0.id == corrupt.id })
         guard case .failed(let reason) = failure.status else { Issue.record("The corrupt photo did not fail"); return }
         #expect(reason.contains("original of Photo 3.png"))
-        #expect(graded.items.first { $0.id == videoClip.id }?.status
-                == .skipped("Videos aren't included. Grade and export videos one at a time."))
+        #expect(graded.items.first { $0.id == videoClip.id }?.status == .done("New version saved"))
+        #expect(graded.summary.contains("photos and videos"))
         #expect(try state.clip(id: corrupt.id).workingGradeID == corrupt.workingGradeID)
         for item in graded.items where item.status == .done("New version saved") {
             #expect(try state.recipe(gradeID: state.clip(id: item.id).workingGradeID).globalOps == source.globalOps)

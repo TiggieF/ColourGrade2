@@ -685,7 +685,7 @@
             ],
             "type": "object"
           },
-          "maxItems": 3,
+          "maxItems": 6,
           "minItems": 0,
           "type": "array"
         },

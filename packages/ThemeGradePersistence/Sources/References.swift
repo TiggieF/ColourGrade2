@@ -20,10 +20,13 @@ extension ProjectCoordinator {
         return (width, height)
     }
 
+    /// How many references a project keeps (N26). The first one drives the match.
+    public static let referenceLimit = 6
+
     public func setReferenceSelection(projectID: UUID, expectedRevision: Int64, references: [ReferenceInput],
                                       commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
-        guard references.count <= 3, Set(references.map(\.id)).count == references.count else {
-            throw PersistenceError.invalid("Choose up to three different reference frames.")
+        guard references.count <= Self.referenceLimit, Set(references.map(\.id)).count == references.count else {
+            throw PersistenceError.invalid("Choose up to six different reference frames.")
         }
         let items: [[String: WireValue]] = try references.map { item in
             try Self.validateID(item.id)

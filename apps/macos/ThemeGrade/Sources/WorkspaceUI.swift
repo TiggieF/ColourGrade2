@@ -41,6 +41,27 @@ final class WorkspaceUI {
     let media = MediaSelection()
     /// Small pictures for the media list.
     let thumbnails = MediaThumbnails()
+    /// The Overview of the whole project, and how it is shown (N24).
+    let tiles = GradedTiles()
+    var showsOverview = false
+    var overviewCompare = false
+    var overviewGroups = true
+    var overviewFilter: OverviewView.Mark?
+    var overviewTileWidth: CGFloat = 200
+    var overviewScrollTarget: UUID?
+    /// Even Out's proposal, shown on the tiles until Keep or Discard (N25).
+    var evenOut: EvenOutProposal?
+    var evenOutTask: Task<Void, Never>?
+    /// The odd ones found from matched pixels, and the pairs measured so far by tile, for the Overview's marks (N25).
+    var matchedOdd: MatchedOddOnes.Result?
+    @ObservationIgnored var oddPairs: [String: SIMD3<Double>?] = [:]
+    /// A change tried on every selected photo at once, shown on the tiles until Keep or Discard (N24).
+    var together: TogetherSession?
+
+    func endTogether() {
+        together = nil
+        tiles.proposals = [:]
+    }
 
     /// Hides the library when the window becomes narrower than about 1,200 points and shows it again when it widens.
     /// Opening the library by hand while narrow keeps it open until the next time the window crosses the width.

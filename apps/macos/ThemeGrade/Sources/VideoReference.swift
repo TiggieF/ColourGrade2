@@ -83,20 +83,22 @@ struct ReferenceControls<Actions: View>: View {
                 .background(Desk.raised, in: RoundedRectangle(cornerRadius: 8))
             }
             if let primary = studio.primaryReference, let picture = studio.referenceImage {
-                HStack(spacing: 7) {
+                // Up to six references, three to a row (N26).
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(72), spacing: 7, alignment: .leading), count: 3),
+                          alignment: .leading, spacing: 7) {
                     ForEach(studio.selectedReferences) { item in
                         ReferenceTile(studio: studio, reference: item, selectedImage: primary.id == item.id ? picture : nil)
                     }
-                    if studio.selectedReferences.count < 3 {
+                    if studio.selectedReferences.count < ProjectCoordinator.referenceLimit {
                         Menu {
                             Button("Add Photo…") { studio.pickStill(asReference: true, appendReference: true) }
                             Button("Add Video Frame…") { chooseVideo(appending: true) }
                         } label: { Image(systemName: "plus.circle").font(.title3) }
                             .menuStyle(.borderlessButton).fixedSize()
                             .accessibilityLabel("Add reference")
-                            .help("Add another reference (up to three)")
+                            .help("Add another reference (up to six)")
+                            .frame(width: 72, height: 54)
                     }
-                    Spacer(minLength: 0)
                 }
                 DeskHint(studio.selectedReferences.count > 1
                          ? "Matching the highlighted reference. Click another to switch. References stay with this project, so every photo and clip in it can use them."

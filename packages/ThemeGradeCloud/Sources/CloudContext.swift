@@ -219,7 +219,7 @@ public struct CloudPlanningSnapshot: Sendable {
               recipe.sourceAssetID == scope.sourceAssetID, recipe.clipInstanceID == scope.clipInstanceID,
               !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               (1...16_000).contains(instruction.utf8.count), (1...8).contains(representativeFrames.count),
-              selectedReferences.count <= 3, rankedExamples.count <= 3,
+              selectedReferences.count <= 6, rankedExamples.count <= 3,
               confirmedRules.count <= 64, confirmedRules.allSatisfy({ $0.utf8.count <= 2000 }),
               recentClipTurns.count <= 6, recentClipTurns.reduce(0, { $0 + $1.count }) <= 12_000,
               unresolvedAmbiguities.count <= 8, unresolvedAmbiguities.allSatisfy({ $0.utf8.count <= 1000 }),

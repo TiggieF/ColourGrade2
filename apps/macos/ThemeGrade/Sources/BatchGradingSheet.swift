@@ -15,6 +15,8 @@ final class MediaSelection {
     var sheet: Sheet?
     /// The style the apply sheet opens with, when it was opened from a style.
     var batchStyle: UUID?
+    /// The running batch's sheet was put away with Keep Working; its progress shows in the status bar (N26).
+    var batchHidden = false
 
     /// The open item and every marked item, in media order.
     func selected(in studio: Studio) -> [ClipRecord] {
@@ -27,9 +29,13 @@ final class MediaSelection {
         selected(in: studio).filter { studio.mediaLibrary[$0.sourceAssetID]?.mediaKind == .still }
     }
 
-    /// Several items are selected and at least one of them is a photo.
+    func videos(in studio: Studio) -> [ClipRecord] {
+        selected(in: studio).filter { studio.mediaLibrary[$0.sourceAssetID]?.mediaKind == .video }
+    }
+
+    /// Several photos or videos are selected (N26).
     func allowsBatch(in studio: Studio) -> Bool {
-        selected(in: studio).count > 1 && !photos(in: studio).isEmpty && studio.photoBatch?.isRunning != true
+        selected(in: studio).count > 1 && studio.photoBatch?.isRunning != true
     }
 
     /// ⌘-click adds or removes an item, ⇧-click selects a run of items, a plain click opens one.
@@ -77,7 +83,7 @@ final class MediaSelection {
 
 extension View {
     /// Presents the batch sheets for the selected photos.
-    func photoBatches(studio: Studio) -> some View { modifier(PhotoBatchHost(studio: studio)) }
+    func photoBatches(studio: Studio, video: VideoStudio) -> some View { modifier(PhotoBatchHost(studio: studio, video: video)) }
 
     /// Shows that a library row is part of the selection without being the open item.
     func mediaMark(_ marked: Bool, name: String, toggle: @escaping () -> Void) -> some View {
@@ -92,17 +98,18 @@ extension View {
 
 private struct PhotoBatchHost: ViewModifier {
     let studio: Studio
+    let video: VideoStudio
     @Environment(WorkspaceUI.self) private var ui
 
     func body(content: Content) -> some View {
         content
-            .sheet(isPresented: Binding(get: { ui.media.sheet != nil || studio.photoBatch != nil },
+            .sheet(isPresented: Binding(get: { ui.media.sheet != nil || (studio.photoBatch != nil && !ui.media.batchHidden) },
                                         set: { if !$0 { close() } })) {
                 Group {
-                    if let batch = studio.photoBatch {
-                        PhotoBatchProgressSheet(batch: batch, close: close)
+                    if let batch = studio.photoBatch, ui.media.sheet == nil {
+                        PhotoBatchProgressSheet(batch: batch, close: close, keepWorking: { ui.media.batchHidden = true })
                     } else if ui.media.sheet == .export {
-                        PhotoBatchExportSheet(studio: studio, media: ui.media, capabilities: ui.capabilities)
+                        PhotoBatchExportSheet(studio: studio, video: video, media: ui.media, capabilities: ui.capabilities)
                     } else {
                         PhotoBatchApplySheet(studio: studio, media: ui.media)
                     }
@@ -117,6 +124,26 @@ private struct PhotoBatchHost: ViewModifier {
     private func close() {
         ui.media.sheet = nil
         if studio.photoBatch?.isRunning == false { studio.photoBatch = nil }
+    }
+}
+
+/// The status bar line for a batch whose sheet was put away: progress, Pause or Resume, and Show (N26).
+struct HiddenBatchStatus: View {
+    let studio: Studio
+    let media: MediaSelection
+
+    var body: some View {
+        if media.batchHidden, let batch = studio.photoBatch {
+            if batch.isRunning {
+                Text("\(batch.title)\(batch.paused ? ", paused" : "…") \(batch.photoCount - batch.remainingCount) of \(batch.photoCount)")
+                    .lineLimit(1).monospacedDigit()
+                Button(batch.paused ? "Resume" : "Pause") { batch.paused ? batch.resume() : batch.pause() }
+                    .disabled(batch.stopping)
+            } else {
+                Text(batch.summary).lineLimit(1)
+            }
+            Button("Show") { media.batchHidden = false }
+        }
     }
 }
 
@@ -149,7 +176,7 @@ private struct BatchNote: View {
     }
 }
 
-/// Lists videos in the selection that the batch leaves out.
+/// Lists videos in the selection that a match or a mood leaves out; each video is matched on its own.
 private struct SkippedVideos: View {
     let studio: Studio
     let selection: [ClipRecord]
@@ -157,10 +184,18 @@ private struct SkippedVideos: View {
     var body: some View {
         let videos = selection.filter { studio.mediaLibrary[$0.sourceAssetID]?.mediaKind == .video }.map(studio.clipName)
         if !videos.isEmpty {
-            BatchNote(text: "Skipped: \(videos.joined(separator: ", ")). Videos are graded and exported one at a time.",
+            BatchNote(text: "Skipped: \(videos.joined(separator: ", ")). Match each video on its own in Match.",
                       symbol: "film")
         }
     }
+}
+
+/// "1 Photo", "3 Photos and 2 Videos".
+private func itemCount(photos: Int, videos: Int) -> String {
+    func part(_ n: Int, _ one: String) -> String { "\(n) \(one)\(n == 1 ? "" : "s")" }
+    if videos == 0 { return part(photos, "Photo") }
+    if photos == 0 { return part(videos, "Video") }
+    return part(photos, "Photo") + " and " + part(videos, "Video")
 }
 
 struct PhotoBatchApplySheet: View {
@@ -178,12 +213,14 @@ struct PhotoBatchApplySheet: View {
     var body: some View {
         let selection = media.selected(in: studio)
         let photos = media.photos(in: studio)
+        let videos = mode.takesVideos ? media.videos(in: studio) : []
         let source = studio.asset?.mediaKind == .still ? studio.clip : nil
-        let targets = mode == .sameGrade ? photos.filter { $0.id != source?.id } : photos
+        let targets = (mode == .sameGrade ? photos.filter { $0.id != source?.id } : photos) + videos
+        let videoCount = videos.count
         let spatial = studio.photosWithSpatialEdits(photos)
         let blocker = reason(targets: targets, source: source)
-        BatchSheetFrame(title: "Apply to Selected Photos", symbol: "square.stack.3d.down.right") {
-            DeskHint("Each photo gets a new version, so Undo works photo by photo. Nothing is approved or taught to the theme.")
+        BatchSheetFrame(title: "Apply to Selected", symbol: "square.stack.3d.down.right") {
+            DeskHint("Each photo or video gets a new version, so Undo works one by one. Nothing is approved or taught to the theme.")
             Picker("Mode", selection: $mode) {
                 ForEach(PhotoBatchMode.allCases) { Text($0.rawValue).tag($0) }
             }
@@ -210,7 +247,7 @@ struct PhotoBatchApplySheet: View {
                         }.fixedSize()
                         amount("Style strength", $styleStrength)
                         Toggle("Adapt to each photo", isOn: $adapts).toggleStyle(DeskToggle()).fixedSize()
-                        DeskHint("Adjusts exposure, contrast and saturation to how each photo starts. The style replaces any LUT a photo has.")
+                        DeskHint("Adjusts exposure, contrast and saturation to how each photo starts. Videos use the style as it was learned. The style replaces any LUT.")
                     }
                 }
             }
@@ -218,13 +255,14 @@ struct PhotoBatchApplySheet: View {
                 BatchNote(text: "Regions and protected areas are not copied. Each photo keeps its own.",
                           symbol: "shield.lefthalf.filled")
             }
-            SkippedVideos(studio: studio, selection: selection)
+            if !mode.takesVideos { SkippedVideos(studio: studio, selection: selection) }
             if let blocker { BatchNote(text: blocker, symbol: "exclamationmark.circle") }
         } buttons: {
             Spacer()
             Button("Cancel") { media.sheet = nil }
                 .buttonStyle(DeskButton()).keyboardShortcut(.cancelAction)
-            Button(targets.count == 1 ? "Apply to 1 Photo" : "Apply to \(targets.count) Photos") {
+            Button("Apply to " + itemCount(photos: targets.count - videoCount, videos: videoCount)) {
+                media.batchHidden = false
                 if studio.applyToPhotos(Set(targets.map(\.id)), mode: mode,
                                         strength: chosenStrength,
                                         style: mode == .useStyle ? style.map { BatchStyle(style: $0, adapts: adapts) } : nil) != nil {
@@ -268,16 +306,22 @@ struct PhotoBatchApplySheet: View {
         case .useStyle where style == nil: return studio.styles.isEmpty ? "Make a style first." : "Choose a style."
         default: break
         }
-        return targets.isEmpty ? (mode == .sameGrade ? "Select at least one other photo." : "Select at least one photo.") : nil
+        if targets.isEmpty {
+            if mode == .sameGrade { return "Select at least one other photo or video." }
+            return mode.takesVideos ? "Select at least one photo or video." : "Select at least one photo."
+        }
+        return nil
     }
 }
 
 struct PhotoBatchExportSheet: View {
     let studio: Studio
+    let video: VideoStudio
     let media: MediaSelection
     let capabilities: CapabilityManifest?
     @AppStorage("photoBatchExportFolder") private var folderPath = ""
     @AppStorage("photoBatchExportFormat") private var format = PhotoBatchFormat.png
+    @AppStorage("photoBatchExportVideoPreset") private var videoPreset = VideoEncodePreset.reviewH264
     @AppStorage("photoBatchExportNaming") private var naming = PhotoBatchNaming.defaultPattern
 
     private var folder: URL? {
@@ -288,15 +332,16 @@ struct PhotoBatchExportSheet: View {
     }
 
     var body: some View {
-        let selection = media.selected(in: studio)
         let photos = media.photos(in: studio)
-        let supported = capabilities?.supports(preset: format.preset.rawValue) == true
-        let blocker = studio.photoBatchBlocker ?? (photos.isEmpty ? "Select at least one photo." : nil)
+        let videos = media.videos(in: studio)
+        let supported = (photos.isEmpty || capabilities?.supports(preset: format.preset.rawValue) == true)
+            && (videos.isEmpty || capabilities?.supports(preset: videoPreset.rawValue) == true)
+        let blocker = studio.photoBatchBlocker ?? (photos.isEmpty && videos.isEmpty ? "Select at least one photo or video." : nil)
             ?? (folder == nil ? "Choose a folder for the files." : nil)
             ?? (supported ? nil : "This format isn't available on this Mac.")
             ?? (naming.trimmingCharacters(in: .whitespaces).isEmpty ? "Enter a name pattern." : nil)
-        BatchSheetFrame(title: "Export Selected Photos", symbol: "square.and.arrow.up.on.square") {
-            DeskHint("Each file uses the photo’s current version. Exporting doesn’t approve a grade or teach the theme.")
+        BatchSheetFrame(title: "Export Selected", symbol: "square.and.arrow.up.on.square") {
+            DeskHint("Each file uses the current version. Videos follow the photos, each opening while it is written, with its chosen range. Exporting doesn’t approve a grade or teach the theme.")
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
                 GridRow {
                     DeskCaption("Folder")
@@ -309,11 +354,22 @@ struct PhotoBatchExportSheet: View {
                         Button("Choose…") { chooseFolder() }.buttonStyle(DeskButton())
                     }
                 }
-                GridRow {
-                    DeskCaption("Format")
-                    Picker("Format", selection: $format) {
-                        ForEach(PhotoBatchFormat.allCases) { Text($0.rawValue).tag($0) }
-                    }.labelsHidden().fixedSize()
+                if !photos.isEmpty {
+                    GridRow {
+                        DeskCaption("Photos")
+                        Picker("Photo format", selection: $format) {
+                            ForEach(PhotoBatchFormat.allCases) { Text($0.rawValue).tag($0) }
+                        }.labelsHidden().fixedSize()
+                    }
+                }
+                if !videos.isEmpty {
+                    GridRow {
+                        DeskCaption("Videos")
+                        Picker("Video format", selection: $videoPreset) {
+                            Text("H.264 (MP4), to share").tag(VideoEncodePreset.reviewH264)
+                            Text("ProRes 422 HQ (MOV), to edit").tag(VideoEncodePreset.masterProRes422HQ)
+                        }.labelsHidden().fixedSize()
+                    }
                 }
                 GridRow {
                     DeskCaption("Name")
@@ -321,24 +377,26 @@ struct PhotoBatchExportSheet: View {
                         TextField(PhotoBatchNaming.defaultPattern, text: $naming)
                             .textFieldStyle(.roundedBorder).accessibilityLabel("Name pattern")
                         DeskHint("{name} is the photo’s name and {number} its place in the list.")
-                        if let first = photos.first.flatMap({ studio.mediaLibrary[$0.sourceAssetID] }) {
+                        if let first = (photos + videos).first.flatMap({ studio.mediaLibrary[$0.sourceAssetID] }) {
                             Text("Example: " + PhotoBatchNaming.stem(pattern: naming, photoName: first.name, number: 1,
-                                                                    count: photos.count) + "." + format.preset.fileExtension)
+                                                                    count: photos.count + videos.count) + "."
+                                 + (photos.isEmpty ? videoPreset.fileExtension : format.preset.fileExtension))
                                 .font(Desk.mono).foregroundStyle(Desk.accent).lineLimit(1).truncationMode(.middle)
                         }
                     }
                 }
             }
             BatchNote(text: "Existing files are never replaced. If a name is taken, a number is added.")
-            SkippedVideos(studio: studio, selection: selection)
             if let blocker { BatchNote(text: blocker, symbol: "exclamationmark.circle") }
         } buttons: {
             Spacer()
             Button("Cancel") { media.sheet = nil }
                 .buttonStyle(DeskButton()).keyboardShortcut(.cancelAction)
-            Button(photos.count == 1 ? "Export 1 Photo" : "Export \(photos.count) Photos") {
+            Button("Export " + itemCount(photos: photos.count, videos: videos.count)) {
                 guard let folder else { return }
-                if studio.exportPhotos(Set(photos.map(\.id)), to: folder, format: format, naming: naming) != nil {
+                media.batchHidden = false
+                if studio.exportPhotos(Set((photos + videos).map(\.id)), to: folder, format: format, naming: naming,
+                                       video: video, videoPreset: videoPreset) != nil {
                     media.sheet = nil
                 }
             }
@@ -363,6 +421,7 @@ struct PhotoBatchExportSheet: View {
 struct PhotoBatchProgressSheet: View {
     let batch: PhotoBatch
     let close: () -> Void
+    var keepWorking: () -> Void = {}
 
     var body: some View {
         BatchSheetFrame(title: batch.title, symbol: symbol) {
@@ -386,6 +445,10 @@ struct PhotoBatchProgressSheet: View {
             .frame(minHeight: CGFloat(min(batch.items.count, 6)) * 44, maxHeight: 300)
             if batch.isRunning && batch.stopping {
                 DeskHint("Stopping after the current photo. Finished photos keep their results.")
+            } else if batch.paused {
+                DeskHint("Paused. The one in progress finishes; the rest wait until you resume.")
+            } else if batch.isRunning {
+                DeskHint("Keep Working puts this away. You can open and grade other photos while it runs; its progress stays in the status bar.")
             }
         } buttons: {
             if case .export(let folder) = batch.kind, !batch.isRunning {
@@ -400,6 +463,12 @@ struct PhotoBatchProgressSheet: View {
                 Button(batch.stopping ? "Stopping…" : "Cancel") { batch.cancel() }
                     .buttonStyle(DeskButton()).disabled(batch.stopping)
                     .help("Stop after the photo in progress")
+                Button(batch.paused ? "Resume" : "Pause") { batch.paused ? batch.resume() : batch.pause() }
+                    .buttonStyle(DeskButton()).disabled(batch.stopping)
+                    .help(batch.paused ? "Go on with the rest" : "Wait after the one in progress")
+                Button("Keep Working", action: keepWorking)
+                    .buttonStyle(DeskButton(primary: true)).keyboardShortcut(.defaultAction)
+                    .help("Put this away and go on working; progress stays in the status bar")
             } else {
                 Button("Done", action: close)
                     .buttonStyle(DeskButton(primary: true)).keyboardShortcut(.defaultAction)
@@ -480,16 +549,16 @@ struct MediaSelectionBar: View {
                         Button("Clear") { ui.media.clear() }.buttonStyle(.plain).font(.caption).foregroundStyle(Desk.muted)
                             .accessibilityLabel("Clear selection")
                     } else {
-                        Text("⌘-click or ⇧-click to select photos").font(.system(size: 11)).foregroundStyle(Desk.muted)
+                        Text("⌘-click or ⇧-click to select several").font(.system(size: 11)).foregroundStyle(Desk.muted)
                             .lineLimit(1).minimumScaleFactor(0.85)
                         Spacer(minLength: 0)
                     }
                 }.frame(height: 16)
                 HStack(spacing: 6) {
                     Button("Apply…") { ui.media.sheet = .apply }
-                        .help("Apply to Selected Photos…").accessibilityLabel("Apply to Selected Photos")
+                        .help("Apply to Selected…").accessibilityLabel("Apply to Selected")
                     Button("Export…") { ui.media.sheet = .export }
-                        .help("Export Selected Photos…").accessibilityLabel("Export Selected Photos")
+                        .help("Export Selected…").accessibilityLabel("Export Selected")
                 }
                 .buttonStyle(DeskButton()).disabled(!ui.media.allowsBatch(in: studio))
             }
@@ -498,24 +567,24 @@ struct MediaSelectionBar: View {
     }
 }
 
-/// Grade → Apply to Selected Photos…
+/// Grade → Apply to Selected…
 struct ApplyToSelectedPhotosItem: View {
     let studio: Studio
     let ui: WorkspaceUI
 
     var body: some View {
-        Button("Apply to Selected Photos…") { ui.media.sheet = .apply }
+        Button("Apply to Selected…") { ui.media.sheet = .apply }
             .disabled(!ui.media.allowsBatch(in: studio))
     }
 }
 
-/// File → Export Selected Photos…
+/// File → Export Selected…
 struct ExportSelectedPhotosItem: View {
     let studio: Studio
     let ui: WorkspaceUI
 
     var body: some View {
-        Button("Export Selected Photos…") { ui.media.sheet = .export }
+        Button("Export Selected…") { ui.media.sheet = .export }
             .disabled(!ui.media.allowsBatch(in: studio))
     }
 }

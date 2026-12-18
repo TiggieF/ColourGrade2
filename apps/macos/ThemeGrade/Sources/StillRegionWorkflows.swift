@@ -64,7 +64,7 @@ extension Studio {
     func setStillReferenceRegion(_ rect: StillReferenceRectangle?, for target: StillReferenceRegionTarget) {
         guard let project, let clip, let asset, asset.mediaKind == .still,
               rect?.isValid != false else { return }
-        cancelAnalysis()
+        stopAnalysis()
         discardStillRegionFit()
         switch target {
         case .source:

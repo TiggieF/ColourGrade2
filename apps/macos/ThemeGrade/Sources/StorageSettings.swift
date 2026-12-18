@@ -187,16 +187,17 @@ struct StorageSettings: View {
 
     private var previews: some View {
         Section("Previews") {
-            LabeledContent("In memory now", value: Int64(video.previewCacheBufferBytes + ui.thumbnails.byteCount).formatted(.byteCount(style: .memory)))
+            LabeledContent("In memory now", value: Int64(video.previewCacheBufferBytes + ui.thumbnails.byteCount + ui.tiles.byteCount).formatted(.byteCount(style: .memory)))
             HStack {
                 Button("Clear Previews") {
                     video.clearPreviewCache()
                     ui.thumbnails.clear()
+                    ui.tiles.clear()
                     studio.versionThumbnails = [:]
                 }
                 Spacer()
             }
-            hint("Small pictures are kept only in memory, up to \(Int64(MediaThumbnails.byteLimit).formatted(.byteCount(style: .memory))), and made again when needed.")
+            hint("Small pictures, and the Overview’s tiles, are kept only in memory, up to \(Int64(MediaThumbnails.byteLimit + GradedTiles.byteLimit).formatted(.byteCount(style: .memory))) together, and made again when needed.")
         }
     }
 

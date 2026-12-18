@@ -1,5 +1,6 @@
 import Accessibility
 import SwiftUI
+import ThemeGradeContracts
 import ThemeGradePersistence
 
 struct VideoWorkspaceSpokenContext: Equatable {
@@ -73,6 +74,10 @@ struct VideoWorkspace: View {
     @Environment(WorkspaceUI.self) private var ui
     @AppStorage(Preference.experimental) private var experimental = false
     @AppStorage(Preference.technical) private var technical = false
+    @AppStorage(Preference.toneCurveOpen) private var toneCurveOpen = false
+    @AppStorage(Preference.splitToneOpen) private var splitToneOpen = false
+    @State private var shadowHue = 210.0
+    @State private var highlightHue = 40.0
 
     private var showScopes: Bool {
         get { ui.videoScopes }
@@ -322,6 +327,7 @@ struct VideoWorkspace: View {
                         if section == .match {
                             ReferenceControls(studio: video.studio, targetScope: "Current shot", video: video)
                                 .disabled(video.hasDraftControls || video.operation != nil)
+                            VideoStyleSection(video: video)
                         }
                         // Keep review and direction drafts alive when inspecting another tab.
                         VStack(alignment: .leading, spacing: 14) {
@@ -401,30 +407,74 @@ struct VideoWorkspace: View {
         }
     }
 
+    private func previewShape(_ video: VideoStudio, _ change: (inout VideoStudio.ClipShape) -> Void) {
+        var shape = video.shapePreview ?? video.shape
+        change(&shape)
+        video.shapePreview = shape
+        video.seek(video.sample)
+    }
+
     @ViewBuilder private var adjustmentSliders: some View {
         let video = model
-        // The same controls as photos (N13). A video change is kept with Save Adjustment, so release saves nothing.
+        // The same controls as photos (N13), and the same habit (N26): letting go saves a version for the chosen range.
         AdjustmentSlider(label: "Exposure", value: video.exposure, scale: .exposure,
-                         set: { video.previewDraft(exposure: $0) }, commit: {})
+                         set: { video.previewDraft(exposure: $0) }, commit: { _ = video.applyGrade() })
         AdjustmentSlider(label: "Warmth", value: video.warmth, scale: .warmth, track: .warmth,
-                         set: { video.previewDraft(warmth: $0) }, commit: {})
+                         set: { video.previewDraft(warmth: $0) }, commit: { _ = video.applyGrade() })
         AdjustmentSlider(label: "Tint", value: video.tint, scale: .tint, track: .tint,
-                         set: { video.previewDraft(tint: $0) }, commit: {})
+                         set: { video.previewDraft(tint: $0) }, commit: { _ = video.applyGrade() })
         AdjustmentSlider(label: "Contrast", value: video.contrast, scale: .contrast,
-                         set: { video.previewDraft(contrast: $0) }, commit: {})
+                         set: { video.previewDraft(contrast: $0) }, commit: { _ = video.applyGrade() })
         AdjustmentSlider(label: "Saturation", value: video.saturation, scale: .saturation,
-                         set: { video.previewDraft(saturation: $0) }, commit: {})
-        Button("Save Adjustment") { video.applyGrade() }.buttonStyle(DeskButton(primary: true))
-            .disabled(!video.hasDraftControls).help("Save these changes as a new version (⌘S)")
+                         set: { video.previewDraft(saturation: $0) }, commit: { _ = video.applyGrade() })
         if video.hasDraftControls {
-            Button("Discard Changes") { video.discardControlDraft() }
+            // Only a change brought back after the app stopped waits here; a slider saves when you let go.
+            DeskHint("This change wasn’t saved before ThemeGrade closed.")
+            HStack {
+                Button("Save Adjustment") { video.applyGrade() }.buttonStyle(DeskButton(primary: true))
+                    .help("Save this change as a new version (⌘S)")
+                Button("Discard Changes") { video.discardControlDraft() }
+            }
+        }
+        let busy = !video.canUseSource || video.operation != nil || video.hasDraftControls
+        // The curve and split tone shape the whole clip, so a shot or range change above keeps its own light.
+        DisclosureGroup("Tone Curve", isExpanded: $toneCurveOpen) {
+            CurveEditor(curve: video.shape.curve,
+                        set: { curve in previewShape(video) { $0.curve = curve } },
+                        commit: { video.studio.keepVideoShape(video, label: "Tone Curve") })
+                .padding(.top, 6)
+            Button("Reset Curve") {
+                previewShape(video) { $0.curve = OpsV1.identity.curve }
+                video.studio.keepVideoShape(video, label: "Tone Curve")
+            }.disabled(video.shape.curve == OpsV1.identity.curve)
+        }.disabled(busy)
+        DisclosureGroup("Split Tone", isExpanded: $splitToneOpen) {
+            VStack(alignment: .leading, spacing: 12) {
+                SplitToneControls(title: "Shadows", offsets: video.shape.shadowRGB, lastHue: $shadowHue,
+                                  set: { offsets in previewShape(video) { $0.shadowRGB = offsets } },
+                                  commit: { video.studio.keepVideoShape(video, label: "Split Tone") })
+                SplitToneControls(title: "Highlights", offsets: video.shape.highlightRGB, lastHue: $highlightHue,
+                                  set: { offsets in previewShape(video) { $0.highlightRGB = offsets } },
+                                  commit: { video.studio.keepVideoShape(video, label: "Split Tone") })
+            }.padding(.top, 6)
+        }.disabled(busy)
+        HStack {
+            Button("Apply a LUT File…") { video.studio.importLUT(video: video) }
+                .help("Apply a .cube 3D LUT made for Rec. 709 video to this clip")
+            if video.recipe?.globalLUT != nil { Button("Remove LUT") { video.studio.removeLUT(video: video) } }
+        }.disabled(busy)
+        if let lookup = video.recipe?.globalLUT {
+            AdjustmentSlider(label: "LUT Strength", value: video.lutStrengthPreview ?? lookup.strength, scale: .lutStrength,
+                             set: { video.lutStrengthPreview = $0; video.seek(video.sample) },
+                             commit: { video.studio.keepVideoLUTStrength(video) })
+                .disabled(busy)
         }
     }
 
     @ViewBuilder private var shotControls: some View {
         @Bindable var video = model
         DeskHeader("Shots and range", "film")
-        DeskHint("Detect Shots finds the cuts in this clip; Add Cut Here marks one by hand. Set In and Set Out choose the frames a This Shot change covers.")
+        DeskHint("Detect Shots finds the cuts in this clip; Add Cut Here marks one by hand. Set In and Set Out limit a This Clip change to a range.")
         HStack {
             Button("Detect Shots") { video.analyze() }
                 .disabled(!video.canUseSource || video.operation != nil || video.reducesPreviewForMemoryPressure)

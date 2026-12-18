@@ -36,21 +36,23 @@ struct MacHabitsTests {
         #expect(!studio.openFiles([notes], video: video))
         #expect(studio.error?.contains("can't open notes.txt") == true && studio.clips.isEmpty)
 
-        // Two photos and a video: the photos import, the video is named for a drop of its own.
+        // Two photos and a video: the photos import, then the video, into one project (N26).
         studio.error = nil
         let movie = try #require(Bundle.module.url(forResource: "portrait-reference-vfr", withExtension: "mov",
                                                    subdirectory: "Fixtures"))
         let photos = try [photo("One", red: 0.3, in: root), photo("Two", red: 0.6, in: root)]
         #expect(studio.openFiles(photos + [movie], video: video))
-        try await waitUntil { studio.status.hasSuffix("of 2 photos") }
-        #expect(studio.clips.count == 2 && studio.status == "Imported 2 of 2 photos")
-        #expect(studio.error?.contains("portrait-reference-vfr.mov wasn't imported") == true)
+        #expect(studio.isImporting)
+        await studio.mixedImport?.value
+        #expect(studio.clips.count == 3 && studio.status == "Imported 2 of 2 photos and 1 of 1 videos",
+                Comment(rawValue: studio.error ?? studio.status))
+        #expect(studio.error == nil && studio.asset?.mediaKind == .video)
 
         // A video on its own opens like Import Video.
         studio.error = nil
         #expect(studio.openFiles([movie], video: video))
         await video.operation?.value
-        #expect(studio.clips.count == 3, Comment(rawValue: video.issue ?? studio.error ?? ""))
+        #expect(studio.clips.count == 4, Comment(rawValue: video.issue ?? studio.error ?? ""))
         #expect(studio.asset?.mediaKind == .video)
         video.close()
 
@@ -250,7 +252,7 @@ struct MacHabitsTests {
         studio.selectClip(first.id)
         let source = try gradeOpenPhoto(studio)
 
-        #expect(studio.pasteGradeBlocker(second.id) == "Copy a photo's grade first (⇧⌘C).")
+        #expect(studio.pasteGradeBlocker(second.id) == "Copy a grade first (⇧⌘C).")
         studio.copyGrade()
         #expect(studio.copiedGrade?.ops == source.globalOps && studio.copiedGrade?.lut == source.globalLUT)
 
