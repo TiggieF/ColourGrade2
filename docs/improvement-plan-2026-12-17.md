@@ -313,7 +313,7 @@ Each gets a small trial first, and is built only if it helps. Best first.
 | N27-T06 | Pass. At a corner the mix is that style point for point; halfway between two it is their average within 10⁻⁶. A mix saves, renames and removes like any style. |
 | N27-T07 | Pass, just. 9 of 10 simulated people reached ΔE 2.5 within 8 picks, after 6 picks in the middle case; the tenth ended at 2.50. |
 
-**Found on the way:** since N33, an export from an iPhone photo copied the photo's 512-pixel tile size into the exported file's details, so the same picture exported from the original and from an old stored copy differed by a few hundred bytes. Exports now copy only the make, model, date, artist, copyright and description from that part of the details; the pixels were always the same.
+**Found on the way:** since N33, an export from an iPhone photo copied the photo's 512-pixel tile size into the exported file's details, so the same picture exported from the original and from an old stored copy differed by a few hundred bytes. Exports now copy only the make, model, date, artist, copyright and description from that part of the details; the pixels were always the same. Drawn offscreen at 798, 1,054 and 1,500 points wide, the Overview's toolbar wrapped "Group by scene", "Adjust Together", "Even Out" and "Compare" onto two or three lines once Tidy Up and Try a Style were added. It now keeps one line and moves the less-used controls into a **More** menu (⋯) as the window narrows.
 
 **What changes for you.**
 

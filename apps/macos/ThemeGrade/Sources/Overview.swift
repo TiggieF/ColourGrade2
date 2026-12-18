@@ -19,7 +19,7 @@ struct OverviewView: View {
     /// A mark a tile can carry, and a filter for it.
     enum Mark: String, CaseIterable, Identifiable {
         case ungraded = "Not graded", unsaved = "Unsaved changes", missing = "Original not found", odd = "Doesn’t fit its group"
-        case blurred = "Looks blurred", nearCopy = "Near copy of another photo"
+        case blurred = "Looks blurred", nearCopy = "Near copy"
         var id: String { rawValue }
         var symbol: String {
             switch self {
@@ -183,44 +183,25 @@ struct OverviewView: View {
         @Bindable var ui = ui
         let selected = ui.media.selected(in: studio).count
         return HStack(spacing: 10) {
-            Text("Overview").font(.system(size: 14, weight: .semibold))
-            Text("\(items.count) items").font(.callout).foregroundStyle(Desk.muted)
+            Text("Overview").font(.system(size: 14, weight: .semibold)).fixedSize()
+            Text("\(items.count) items").font(.callout).foregroundStyle(Desk.muted).fixedSize()
             if !odd.isEmpty {
-                Button("\(odd.count) don’t fit") { ui.overviewFilter = .odd }.buttonStyle(.plain).foregroundStyle(Desk.accent)
+                Button("\(odd.count) don’t fit") { ui.overviewFilter = .odd }.buttonStyle(.plain).foregroundStyle(Desk.accent).fixedSize()
                     .help("Show only the photos whose light or colour is far from the rest of their group")
             }
             Spacer()
             if ui.overviewCompare {
                 Button("Back to All") { ui.overviewCompare = false }.buttonStyle(DeskButton())
             } else {
-                Picker("Show", selection: $ui.overviewFilter) {
-                    Text("Everything").tag(Mark?.none)
-                    ForEach(Mark.allCases) { mark in Label(mark.rawValue, systemImage: mark.symbol).tag(Mark?.some(mark)) }
-                }.fixedSize().accessibilityLabel("Show")
-                Toggle("Group by scene", isOn: $ui.overviewGroups).toggleStyle(.checkbox)
-                    .help("Group photos of one scene: similar light, or the same things seen in neighbouring photos")
-                Slider(value: $ui.overviewTileWidth, in: 110...420).frame(width: 110).accessibilityLabel("Tile size")
-                    .help("Tile size. Pinch or ⌘-scroll also works.")
-                Button("Adjust Together") { ui.together = studio.startTogether(ui.media.ids(in: studio)) }
-                    .buttonStyle(DeskButton()).disabled(selected < 2 || busy)
-                    .help("Sliders that change every selected photo at once, each from its own grade")
-                Button("Even Out") { startEvenOut(groups: groups) }
-                    .buttonStyle(DeskButton()).disabled(selected < 1 || busy)
-                    .help("The selected photos look right: move the rest of their groups towards them in exposure, warmth and tint")
-                Button("Tidy Up") { startTidy() }
-                    .buttonStyle(DeskButton()).disabled(ui.tidyTask != nil || items.isEmpty)
-                    .help("Find photos that look blurred and near copies of another photo. It only suggests; nothing is removed.")
-                Menu("Try a Style") {
-                    ForEach(studio.styles) { style in Button(style.name) { tryStyle(style) } }
+                // Everything when there is room; the less-used controls move into More as the window narrows.
+                ViewThatFits(in: .horizontal) {
+                    controls(.wide, selected: selected, groups: groups)
+                    controls(.medium, selected: selected, groups: groups)
+                    controls(.narrow, selected: selected, groups: groups)
                 }
-                .fixedSize().disabled(studio.styles.isEmpty || (busy && ui.triedStyle == nil))
-                .help(studio.styles.isEmpty ? "Save or learn a style first, under Style."
-                      : "Show a style on every photo here, to choose a look by its effect on the whole set. Nothing is saved.")
-                Button("Compare \(min(selected, 4))") { ui.overviewCompare = true }
-                    .buttonStyle(DeskButton()).disabled(selected < 2)
-                    .help("Show two to four selected items large, side by side (⌘-click to select)")
+                .layoutPriority(1)
             }
-            Toggle(ui.tiles.proposals.isEmpty ? "Originals" : "As Now", isOn: $ui.holdingOriginal).toggleStyle(.button)
+            Toggle(ui.tiles.proposals.isEmpty ? "Originals" : "As Now", isOn: $ui.holdingOriginal).toggleStyle(.button).fixedSize()
                 .help(ui.tiles.proposals.isEmpty ? "Show the originals. Holding \\ does the same."
                       : "Show the photos as they are now, without the proposed change. Holding \\ does the same.")
             Menu("Export") {
@@ -231,6 +212,81 @@ struct OverviewView: View {
                 .buttonStyle(.plain).help("Close the Overview (G)").accessibilityLabel("Close Overview")
         }
         .padding(.horizontal, 14).padding(.vertical, 9)
+    }
+
+    private enum ToolbarWidth { case wide, medium, narrow }
+
+    private func controls(_ width: ToolbarWidth, selected: Int, groups: [[UUID]]) -> some View {
+        @Bindable var ui = ui
+        return HStack(spacing: 10) {
+            if width == .wide {
+                filterPicker
+            } else {
+                filterPicker.labelsHidden().help("Show")
+            }
+            if width == .wide {
+                Toggle("Group by scene", isOn: $ui.overviewGroups).toggleStyle(.checkbox).fixedSize()
+                    .help("Group photos of one scene: similar light, or the same things seen in neighbouring photos")
+            }
+            Slider(value: $ui.overviewTileWidth, in: 110...420).frame(width: width == .wide ? 110 : 80)
+                .accessibilityLabel("Tile size").help("Tile size. Pinch or ⌘-scroll also works.")
+            if width != .narrow {
+                Button("Adjust Together") { adjustTogether() }
+                    .buttonStyle(DeskButton()).fixedSize().disabled(selected < 2 || busy)
+                    .help("Sliders that change every selected photo at once, each from its own grade")
+                Button("Even Out") { startEvenOut(groups: groups) }
+                    .buttonStyle(DeskButton()).fixedSize().disabled(selected < 1 || busy)
+                    .help("The selected photos look right: move the rest of their groups towards them in exposure, warmth and tint")
+            }
+            if width == .wide {
+                Button("Tidy Up") { startTidy() }
+                    .buttonStyle(DeskButton()).fixedSize().disabled(ui.tidyTask != nil || items.isEmpty)
+                    .help("Find photos that look blurred and near copies of another photo. It only suggests; nothing is removed.")
+                styleMenu.fixedSize()
+                    .help(studio.styles.isEmpty ? "Save or learn a style first, under Style."
+                          : "Show a style on every photo here, to choose a look by its effect on the whole set. Nothing is saved.")
+            }
+            if width != .narrow {
+                Button("Compare \(min(selected, 4))") { ui.overviewCompare = true }
+                    .buttonStyle(DeskButton()).fixedSize().disabled(selected < 2)
+                    .help("Show two to four selected items large, side by side (⌘-click to select)")
+            }
+            if width != .wide {
+                Menu {
+                    if width == .narrow {
+                        Button("Adjust Together") { adjustTogether() }.disabled(selected < 2 || busy)
+                        Button("Even Out") { startEvenOut(groups: groups) }.disabled(selected < 1 || busy)
+                        Button("Compare \(min(selected, 4))") { ui.overviewCompare = true }.disabled(selected < 2)
+                        Divider()
+                    }
+                    Toggle("Group by Scene", isOn: $ui.overviewGroups)
+                    Button("Tidy Up") { startTidy() }.disabled(ui.tidyTask != nil || items.isEmpty)
+                    styleMenu
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .menuIndicator(.hidden).fixedSize().accessibilityLabel("More").help("More")
+            }
+        }
+    }
+
+    private var filterPicker: some View {
+        @Bindable var ui = ui
+        return Picker("Show", selection: $ui.overviewFilter) {
+            Text("Everything").tag(Mark?.none)
+            ForEach(Mark.allCases) { mark in Label(mark.rawValue, systemImage: mark.symbol).tag(Mark?.some(mark)) }
+        }.fixedSize().accessibilityLabel("Show")
+    }
+
+    private var styleMenu: some View {
+        Menu("Try a Style") {
+            ForEach(studio.styles) { style in Button(style.name) { tryStyle(style) } }
+        }
+        .disabled(studio.styles.isEmpty || (busy && ui.triedStyle == nil))
+    }
+
+    private func adjustTogether() {
+        ui.together = studio.startTogether(ui.media.ids(in: studio))
     }
 
     private var evenOutBar: some View {

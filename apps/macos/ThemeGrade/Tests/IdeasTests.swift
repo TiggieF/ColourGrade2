@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import SwiftUI
 import Testing
 @testable import ThemeGrade
 import ThemeGradeContracts
@@ -302,6 +303,72 @@ struct IdeasTests {
         // The soft photo is also a near copy of the one it was made from.
         #expect(result.copies == [byName["Copy.png"]!: byName["Photo 1.png"]!, byName["Soft.png"]!: byName["Photo 0.png"]!])
         #expect(studio.clips.map(\.workingGradeID) == before && studio.clips.count == 6)
+    }
+}
+
+/// Pictures of the N27 screens drawn offscreen, for a look at their layout. Runs when THEMEGRADE_SNAPSHOTS names
+/// a folder for them and THEMEGRADE_FREE_PHOTOS the free photos.
+@MainActor
+@Suite(.serialized)
+struct IdeasSnapshots {
+    private let env = ProcessInfo.processInfo.environment
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["THEMEGRADE_SNAPSHOTS"] != nil
+                   && ProcessInfo.processInfo.environment["THEMEGRADE_FREE_PHOTOS"] != nil))
+    func drawTheScreens() async throws {
+        let out = URL(fileURLWithPath: env["THEMEGRADE_SNAPSHOTS"]!), photos = URL(fileURLWithPath: env["THEMEGRADE_FREE_PHOTOS"]!)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let studio = Studio(root: root.appending(path: "Library"), acquireMetalRenderer: { try ColorRenderer(backend: .metal) })
+        let files = try FileManager.default.contentsOfDirectory(at: photos, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension.lowercased() == "jpg" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        for file in stride(from: 0, to: min(files.count, 60), by: 10).map({ files[$0] }) { studio.importStill(file) }
+        // A soft copy of the first, so Tidy Up has something to mark.
+        let first = try #require(files.lazy.compactMap { try? StillMedia.open($0) }.first)
+        let soft = root.appending(path: "Soft copy.png")
+        try StillMedia.encode(TidyBlur.gaussian(first.rgba, first.width, first.height, sigma: 4), width: first.width,
+                              height: first.height, preset: .png).write(to: soft)
+        studio.importStill(soft)
+        try #require(studio.clips.count >= 6, Comment(rawValue: studio.error ?? ""))
+        let video = VideoStudio(studio: studio), ui = WorkspaceUI()
+        ui.capabilities = try await NativeCapabilities.current()
+
+        func save<V: View>(_ view: V, _ name: String, width: CGFloat, height: CGFloat? = nil) throws {
+            let framed = view.frame(width: width, height: height).background(Desk.base)
+                .environment(ui).environment(\.colorScheme, .dark)
+            let renderer = ImageRenderer(content: framed)
+            renderer.scale = 2
+            let image = try #require(renderer.cgImage, "\(name) did not draw")
+            let destination = try #require(CGImageDestinationCreateWithURL(out.appending(path: name + ".png") as CFURL,
+                                                                            "public.png" as CFString, 1, nil))
+            CGImageDestinationAddImage(destination, image, nil)
+            #expect(CGImageDestinationFinalize(destination))
+        }
+
+        // Four Choices on the open photo, once its four pictures are drawn.
+        let session = try #require(studio.startFourChoices(), Comment(rawValue: studio.error ?? ""))
+        for _ in 0..<200 where session.working || session.pictures.count < 4 { try await Task.sleep(for: .milliseconds(50)) }
+        try save(FourChoicesSheet(studio: studio, session: session), "four-choices", width: 760)
+
+        try save(CommandSearchSheet(catalogue: CommandCatalogue(studio: studio, video: video, ui: ui, photoFormat: .jpeg)),
+                 "command-search", width: 520)
+
+        let warm = try CubeLUT.parse(Data("LUT_3D_SIZE 2\n0.1 0 0\n1 0 0\n0.1 1 0\n1 1 0\n0.1 0 0.9\n1 0 0.9\n0.1 1 0.9\n1 1 0.9\n".utf8),
+                                     inputProfile: .sRGB, outputProfile: .sRGB)
+        _ = try studio.addStyle(named: "Warm", cube: warm, thumbnail: Data([0xFF, 0xD8, 0xFF, 0xD9]),
+                                details: .init(origin: "grade", start: [], startVersion: ""))
+        try save(StyleMixerSheet(studio: studio), "style-mixer", width: 760)
+
+        let items = studio.clips.map { (clip: $0, asset: studio.mediaLibrary[$0.sourceAssetID]!) }
+        ui.tidy = try await TidyMeasure.look(items, library: Studio.SourceLibrary(try #require(studio.coordinator))) { _ in }
+        ui.showsOverview = true
+        // The widest window, a 1,280-point window beside the sidebar, and the smallest window beside it.
+        for width: CGFloat in [1500, 1054, 798] {
+            try save(OverviewView(studio: studio, video: video), "overview-\(Int(width))", width: width, height: 300)
+        }
+        print("N27 snapshots written to the folder in THEMEGRADE_SNAPSHOTS; Tidy Up: \(TidyMeasure.summary(ui.tidy!))")
     }
 }
 
