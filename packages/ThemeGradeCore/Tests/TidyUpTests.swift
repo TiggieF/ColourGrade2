@@ -32,6 +32,8 @@ struct TidyUpTests {
         let cropped = Self.crop(pictures[4], width, height, by: 0.05, shift: 0.3)
         prints.append(TidyUp.fingerprint(cropped.rgba, width: cropped.width, height: cropped.height))
         #expect(TidyUp.nearCopies(prints) == [6: 2, 7: 4])
+        // When the later one is the better photo, it is kept and the earlier one is the copy.
+        #expect(TidyUp.nearCopies(prints, better: { $0 > $1 }) == [2: 6, 4: 7])
     }
 
     static func crop(_ rgba: [Float], _ width: Int, _ height: Int, by fraction: Double, shift: Double)

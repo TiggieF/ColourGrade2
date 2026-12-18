@@ -26,7 +26,7 @@ struct StyleSection: View {
             Button { ui.learnStyle() } label: {
                 Label("Learn from a Before and After…", systemImage: "square.split.2x1").frame(maxWidth: .infinity)
             }.buttonStyle(DeskButton()).help("Choose or drop a picture that shows both halves")
-            Button { ui.styleName = .init(action: .saveGrade, name: studio.unusedStyleName(studio.clip.map(studio.clipName) ?? "")) } label: {
+            Button { ui.styleName = .init(action: .saveGrade, name: studio.suggestedStyleName) } label: {
                 Label("Save This Grade as a Style…", systemImage: "plus.square.on.square").frame(maxWidth: .infinity)
             }
             .buttonStyle(DeskButton()).disabled(studio.saveStyleUnavailableReason != nil)

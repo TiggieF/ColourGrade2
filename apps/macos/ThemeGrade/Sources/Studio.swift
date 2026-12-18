@@ -585,10 +585,18 @@ final class Studio {
             try Task.checkCancellation()
             let preview = try convert(file) { try $0.preview(maxEdge: maxEdge, named: asset.sha256) }
                 ?? StillMedia.openPreview(file.data, declareSRGB: true, maxEdge: maxEdge, reduced: reduced)
-            guard preview.sourceDigest == asset.sha256, (preview.width < preview.height) == (asset.width < asset.height) else {
+            guard preview.sourceDigest == asset.sha256, Self.sameShape(preview, asset) else {
                 throw ContractError.invalid("The source file has changed.")
             }
             return preview
+        }
+
+        /// Whether a smaller picture keeps the photo's shape rather than turning it on its side. A nearly square photo
+        /// such as 1,824 × 1,825 can come out exactly square when made smaller, so its shape is compared with the
+        /// photo's and with the photo turned, and the closer one wins.
+        nonisolated static func sameShape(_ preview: StillImage, _ asset: AssetRecord) -> Bool {
+            let shape = log(Double(preview.width) / Double(preview.height)), photo = log(Double(asset.width) / Double(asset.height))
+            return abs(shape - photo) <= abs(shape + photo)
         }
 
         /// Nil for a photo that can be read as it is. The converted pixels are compared with the ones at import.

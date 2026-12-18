@@ -32,7 +32,8 @@ enum BeforeAfterCard {
         context.draw(before, in: CGRect(x: 0, y: band, width: half.width, height: half.height))
         context.draw(after, in: CGRect(x: half.width, y: band, width: half.width, height: half.height))
         let size = CGFloat(band) * 0.36
-        func draw(_ text: String, x: CGFloat, weight: NSFont.Weight, grey: CGFloat, limit: CGFloat) {
+        /// Draws one line from `x`, or ending at `x` when `fromRight`, cut short with … past `limit`.
+        func draw(_ text: String, x: CGFloat, weight: NSFont.Weight, grey: CGFloat, limit: CGFloat, fromRight: Bool = false) {
             let attributed = NSAttributedString(string: text, attributes: [
                 .font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: NSColor(white: grey, alpha: 1),
             ])
@@ -42,13 +43,15 @@ enum BeforeAfterCard {
                     .font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: NSColor(white: grey, alpha: 1),
                 ]))) ?? line
                 : line
-            context.textPosition = CGPoint(x: x, y: (CGFloat(band) - size) / 2 + size * 0.18)
+            let shownWidth = CGFloat(CTLineGetTypographicBounds(shown, nil, nil, nil))
+            context.textPosition = CGPoint(x: fromRight ? x - shownWidth : x, y: (CGFloat(band) - size) / 2 + size * 0.18)
             CTLineDraw(shown, context)
         }
         let margin = CGFloat(band) * 0.4, halfWidth = CGFloat(half.width)
         draw("Before", x: margin, weight: .regular, grey: 0.65, limit: halfWidth * 0.3)
         draw("After", x: halfWidth + margin, weight: .regular, grey: 0.65, limit: halfWidth * 0.3)
-        draw(title, x: halfWidth * 0.32 + margin, weight: .semibold, grey: 0.95, limit: halfWidth * 0.62 - margin)
+        // The photo's name ends at the right edge, under the graded half, clear of the After label.
+        draw(title, x: halfWidth * 2 - margin, weight: .semibold, grey: 0.95, limit: halfWidth * 0.62 - margin, fromRight: true)
         guard let image = context.makeImage() else { throw ContractError.invalid("The card couldn't be drawn.") }
         return image
     }

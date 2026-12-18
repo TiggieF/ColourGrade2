@@ -25,7 +25,7 @@ struct StyleMixerSheet: View {
             HStack(alignment: .top, spacing: 16) {
                 VStack(spacing: 6) {
                     HStack { cornerPicker(0); Spacer(); cornerPicker(1) }
-                    pad
+                    pad.frame(width: 280, height: 280)
                     HStack { cornerPicker(2); Spacer(); cornerPicker(3) }
                 }
                 .frame(width: 280)
@@ -49,6 +49,9 @@ struct StyleMixerSheet: View {
             }
         }
         .padding(20)
+        // Every part has a fixed size, so the sheet never grows past the window.
+        .frame(width: 760)
+        .fixedSize(horizontal: false, vertical: true)
         .onAppear {
             corners = Array(studio.styles.prefix(4).map(\.id)) + Array(repeating: nil, count: max(0, 4 - studio.styles.count))
             picture = Self.picture(studio.resultImage)
@@ -88,7 +91,6 @@ struct StyleMixerSheet: View {
                 remix()
             }
         }
-        .aspectRatio(1, contentMode: .fit)
     }
 
     private func remix() {

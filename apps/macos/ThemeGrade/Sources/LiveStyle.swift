@@ -226,6 +226,11 @@ extension Studio {
         return style
     }
 
+    /// The name offered for a new style from the open photo: its file name without the extension, made unique.
+    var suggestedStyleName: String {
+        unusedStyleName(clip.map { (clipName($0) as NSString).deletingPathExtension } ?? "")
+    }
+
     /// A name no other style has, so a suggested name can be saved as it is.
     func unusedStyleName(_ wanted: String) -> String {
         let wanted = String(wanted.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))

@@ -105,6 +105,14 @@ struct AppCommand: Identifiable {
             },
             AppCommand(id: "overview", title: ui.showsOverview ? "Close Overview" : "Overview", keywords: ["all", "grid", "tiles", "everything"],
                        shortcut: "⇧⌘G", enabled: studio.project != nil && !studio.clips.isEmpty) { ui.showsOverview.toggle() },
+            AppCommand(id: "tidyUp", title: "Tidy Up", keywords: ["blurred", "blurry", "sharp", "duplicates", "copies", "similar", "overview"],
+                       enabled: studio.project != nil && !studio.clips.isEmpty && ui.tidyTask == nil) {
+                ui.showsOverview = true; ui.startTidy(studio)
+            },
+            AppCommand(id: "adjustTogether", title: "Adjust Together", keywords: ["selected", "batch", "sliders", "overview"],
+                       enabled: ui.media.selected(in: studio).count >= 2 && !ui.overviewBusy) {
+                ui.showsOverview = true; ui.together = studio.startTogether(ui.media.ids(in: studio))
+            },
             AppCommand(id: "library", title: ui.showsLibrary ? "Hide Library" : "Show Library", keywords: ["sidebar", "media", "list"],
                        shortcut: "⌥⌘1", enabled: true) { ui.showsLibrary.toggle() },
             AppCommand(id: "inspector", title: ui.showsInspector ? "Hide Inspector" : "Show Inspector", keywords: ["panel", "sidebar"],
@@ -142,7 +150,7 @@ struct AppCommand: Identifiable {
                        enabled: studio.coordinator != nil && !video.drawingMask) { ui.learnStyle() },
             AppCommand(id: "saveStyle", title: "Save Grade as Style…", keywords: ["style", "preset", "look"],
                        enabled: isStill && studio.saveStyleUnavailableReason == nil) {
-                ui.styleName = .init(action: .saveGrade, name: studio.unusedStyleName(studio.clip.map(studio.clipName) ?? ""))
+                ui.styleName = .init(action: .saveGrade, name: studio.suggestedStyleName)
             },
             AppCommand(id: "mixStyles", title: "Mix Styles…", keywords: ["style", "blend", "combine"],
                        enabled: studio.styles.count >= 2) { ui.showsInspector = true; ui.mixingStyles = true },
@@ -185,6 +193,14 @@ struct AppCommand: Identifiable {
         ]
         for (id, title, keywords, key, step) in nudges {
             list.append(AppCommand(id: id, title: title, keywords: keywords, enabled: canNudge) { studio.nudge(key, by: step, label: title) })
+        }
+        // Each style on every tile of the Overview, as its menu does.
+        for style in studio.styles {
+            list.append(AppCommand(id: "try-\(style.id)", title: "Try \u{201C}\(style.name)\u{201D} on Everything",
+                                   keywords: ["style", "look", "preview", "overview", "try"],
+                                   enabled: studio.project != nil && !studio.clips.isEmpty && (!ui.overviewBusy || ui.triedStyle != nil)) {
+                ui.showsOverview = true; ui.tryStyle(style, studio: studio)
+            })
         }
         for vision in ColourVision.allCases {
             list.append(AppCommand(id: "vision-\(vision.rawValue)",
