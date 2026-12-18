@@ -37,16 +37,24 @@ public enum TidyUp {
         return best
     }
 
-    /// For each photo that is a near copy of an earlier one in the list, the earlier one's index.
-    public static func nearCopies(_ prints: [Fingerprint]) -> [Int: Int] {
-        var copies: [Int: Int] = [:]
+    /// Photos that are near copies of each other form a set. In each set the one `better` puts first is kept, and every
+    /// other one is returned with the index of the one kept. Without `better`, the earliest in the list is kept.
+    public static func nearCopies(_ prints: [Fingerprint], better: ((Int, Int) -> Bool)? = nil) -> [Int: Int] {
+        var parent = Array(prints.indices)
+        func root(_ i: Int) -> Int {
+            var i = i
+            while parent[i] != i { parent[i] = parent[parent[i]]; i = parent[i] }
+            return i
+        }
         for later in prints.indices {
-            var best: (index: Int, score: Double)?
-            for earlier in 0..<later where copies[earlier] == nil {
-                let score = likeness(prints[earlier], prints[later])
-                if score >= copyLimit, score > (best?.score ?? -2) { best = (earlier, score) }
+            for earlier in 0..<later where likeness(prints[earlier], prints[later]) >= copyLimit {
+                parent[root(later)] = root(earlier)
             }
-            if let best { copies[later] = best.index }
+        }
+        var copies: [Int: Int] = [:]
+        for members in Dictionary(grouping: prints.indices, by: root).values where members.count > 1 {
+            let kept = members.sorted { better?($0, $1) ?? ($0 < $1) }[0]
+            for member in members where member != kept { copies[member] = kept }
         }
         return copies
     }

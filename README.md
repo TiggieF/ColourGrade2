@@ -125,7 +125,7 @@ It isn't perfect. A match from a different scene can look too subtle, the sky fi
 The numbers in each picture match the numbers below it.
 
 **Start here:** [1 Open](#1--open-your-photos-or-video) · [2 Pick a look](#2--pick-the-look-you-want) · [3 Match](#3--match-and-keep-it) · [4 Fine-tune](#4--fine-tune) · [5 Export](#5--export)
-<br>**Go further:** [6 One area](#6--grade-one-area) · [7 Protect](#7--protect-colours) · [8 Learn a style](#8--learn-a-style) · [9 Use a style](#9--use-a-style) · [10 Many photos](#10--grade-many-photos-at-once) · [11 Clearer](#11--make-a-photo-clearer) · [12 Flat video](#12--restore-flat-video) · [13 Shots](#13--grade-video-shot-by-shot) · [14 Go back](#14--go-back-to-any-version)
+<br>**Go further:** [6 One area](#6--grade-one-area) · [7 Protect](#7--protect-colours) · [8 Learn a style](#8--learn-a-style) · [9 Use a style](#9--use-a-style) · [10 Many photos](#10--grade-many-photos-at-once) · [11 Clearer](#11--make-a-photo-clearer) · [12 Flat video](#12--restore-flat-video) · [13 Shots](#13--grade-video-shot-by-shot) · [14 Go back](#14--go-back-to-any-version) · [15 Whole shoot](#15--see-and-tidy-the-whole-shoot) · [16 Four Choices](#16--find-a-grade-by-picking) · [17 Mix styles](#17--mix-styles)
 
 ### 1 · Open your photos or video
 
@@ -254,6 +254,37 @@ Labelled clips, such as iPhone HDR and Apple Log, are restored by themselves. Fo
 1. Every change is kept in **History**. Click a version to preview it, then use it.
 2. **Approve** marks a version as final. ThemeGrade never does that for you.
 
+### 15 · See and tidy the whole shoot
+
+<img src="docs/images/manual/15-overview.jpg" width="920" alt="The Overview of a summer trip, with Golden Hour tried on every photo and Tidy Up's result, with More, Show Blurred, a photo's marks and the tried style numbered 1 to 4">
+
+Press **G** to see every photo as a tile, grouped by scene.
+
+1. **More** (⋯) holds **Tidy Up** and **Try a Style** when the window is narrow.
+2. **Tidy Up** finds blurred photos and near copies. **Show Blurred** or **Show Near Copies** shows only those. Nothing is removed unless you remove it.
+3. The marks under a tile say why it was picked out.
+4. **Try a Style** shows one style on every photo. **Use on Selected…** applies it; **Stop** brings back your grades.
+
+### 16 · Find a grade by picking
+
+<img src="docs/images/manual/16-four-choices.jpg" width="920" alt="Four Choices on a photo of a bridge over a bay, with a version, Your pick and Keep Your Pick numbered 1 to 3">
+
+Choose **Four Choices…** under the sliders in **Adjust**.
+
+1. Click the version you like best. Four closer ones appear.
+2. **Your pick** shows the last one you chose. A few picks are usually enough.
+3. Choose **Keep Your Pick** to save it as a new version.
+
+### 17 · Mix styles
+
+<img src="docs/images/manual/17-mix.jpg" width="920" alt="Mix Styles, with the corner menus, the dot and Save as Style numbered 1 to 3">
+
+Choose **Mix Styles…** under the styles in **Match**.
+
+1. Put a style in each corner, or leave one empty for a lighter mix.
+2. Drag the dot between them. The picture shows the mix.
+3. Name it and choose **Save as Style**. It is an ordinary style you can rename or remove.
+
 ### Handy keys
 
 | | | | |
@@ -273,7 +304,7 @@ Need more? The [full user guide](docs/user-guide.md) covers every tool in detail
 
 **ThemeGrade** · an early development build · [User guide](docs/user-guide.md) · [How it works](docs/how-it-works.md) · [Build it yourself](docs/development.md)
 
-<sub>The photographs are by [Ganapathy Kumar](https://commons.wikimedia.org/wiki/File:Shoreline_at_sunset_(Unsplash).jpg), [Breanna Galley](https://commons.wikimedia.org/wiki/File:Desert_Dunes_in_New_Mexico_(Unsplash).jpg), [s w](https://commons.wikimedia.org/wiki/File:Misty_mountains_along_the_lake_(Unsplash).jpg), [Thomas Griesbeck](https://commons.wikimedia.org/wiki/File:Heavy_fog_above_a_forest_(Unsplash).jpg), [Zoltan Kovacs](https://commons.wikimedia.org/wiki/File:City_from_docks_at_night_(Unsplash).jpg), [Nicolai Berntsen](https://commons.wikimedia.org/wiki/File:New_York_city_center_street_at_night-time_(Unsplash).jpg) and [Logan Troxell](https://commons.wikimedia.org/wiki/File:Moraine_Lake_by_surrounded_by_trees_and_mountains_(Unsplash).jpg), all CC0. We made the finished beach picture, the before-and-after pairs, the soft mountain photo and the flat clip from them, to show what the app does. Every result is real output from ThemeGrade. The landscape at the top was drawn by computer. The sample project uses NASA's public-domain images [*The Blue Marble*](https://science.nasa.gov/earth/earth-observatory/the-blue-marble-from-apollo-17-1133/) and [*Blue Marble 2002*](https://science.nasa.gov/resource/blue-marble-2002/).</sub>
+<sub>The photographs are by [Ganapathy Kumar](https://commons.wikimedia.org/wiki/File:Shoreline_at_sunset_(Unsplash).jpg), [Breanna Galley](https://commons.wikimedia.org/wiki/File:Desert_Dunes_in_New_Mexico_(Unsplash).jpg), [s w](https://commons.wikimedia.org/wiki/File:Misty_mountains_along_the_lake_(Unsplash).jpg), [Thomas Griesbeck](https://commons.wikimedia.org/wiki/File:Heavy_fog_above_a_forest_(Unsplash).jpg), [Zoltan Kovacs](https://commons.wikimedia.org/wiki/File:City_from_docks_at_night_(Unsplash).jpg), [Nicolai Berntsen](https://commons.wikimedia.org/wiki/File:New_York_city_center_street_at_night-time_(Unsplash).jpg), [Logan Troxell](https://commons.wikimedia.org/wiki/File:Moraine_Lake_by_surrounded_by_trees_and_mountains_(Unsplash).jpg), [Annie Spratt](https://commons.wikimedia.org/wiki/File:A_beach_in_Sydney,_Australia.jpg), [Chris Leipelt](https://commons.wikimedia.org/wiki/File:(NOT_A)_Drone_view_of_golden_gate_bridge_(Unsplash).jpg), [Justin Bisson Beck](https://commons.wikimedia.org/wiki/File:4th_of_July_Maine_sunset_(Unsplash).jpg), [ben o'bro](https://commons.wikimedia.org/wiki/File:53rd_St_Sunrise_(Unsplash).jpg), [Issara Willenskomer](https://commons.wikimedia.org/wiki/File:98116,_Seattle,_United_States_(Unsplash).jpg), [Nicolas Picard](https://commons.wikimedia.org/wiki/File:A_black_forest_walk_(Unsplash).jpg), [Mehmet Kürşat Değer](https://commons.wikimedia.org/wiki/File:A_mountain_under_the_stars_(Unsplash).jpg) and [Joshua Ness](https://commons.wikimedia.org/wiki/File:A_Night_on_Natchez_Trace_Bridge_(Unsplash).jpg), all CC0. We made the finished beach picture, the before-and-after pairs, the soft mountain photo, the shaky and second shots of the Sydney beach and the flat clip from them, to show what the app does. Every result is real output from ThemeGrade. The landscape at the top was drawn by computer. The sample project uses NASA's public-domain images [*The Blue Marble*](https://science.nasa.gov/earth/earth-observatory/the-blue-marble-from-apollo-17-1133/) and [*Blue Marble 2002*](https://science.nasa.gov/resource/blue-marble-2002/).</sub>
 
 <sub>ThemeGrade is free to use, change and share under the [MIT licence](LICENSE). The photographs keep their own terms, given above.</sub>
 

@@ -228,6 +228,43 @@ struct OverviewTests {
         #expect(tiles.tile(for: last, asset) == nil && tiles.failure(for: last, asset) == "Original not found")
     }
 
+    /// A tile that moves while it is being made, as when groups change, still gets its picture.
+    @Test func aTileThatMovesStillAppears() async throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let studio = try await studio(root, photos: 3, width: 1600, height: 1067)
+        let library = studio.coordinator.map(Studio.SourceLibrary.init)
+        for clip in studio.clips {
+            let tiles = GradedTiles(), asset = try #require(studio.mediaLibrary[clip.sourceAssetID])
+            let first = Task { await tiles.load(clip, asset, from: library) }
+            await Task.yield()
+            let second = Task { await tiles.load(clip, asset, from: library) }
+            await Task.yield()
+            first.cancel()
+            await second.value
+            #expect(tiles.tile(for: clip, asset) != nil)
+        }
+    }
+
+    /// A nearly square photo comes out exactly square at tile size. Its tile is still drawn, not called missing.
+    @Test func nearlySquarePhotosHaveTiles() async throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let studio = Studio(root: root.appending(path: "Library"), acquireMetalRenderer: { try ColorRenderer(backend: .cpu) })
+        for (number, size) in [(1001, 1000), (1000, 1001), (1825, 1824), (1824, 1825)].enumerated() {
+            studio.importStill(try photo(number, width: size.0, height: size.1, in: root))
+        }
+        try #require(studio.clips.count == 4, Comment(rawValue: studio.error ?? ""))
+        let tiles = GradedTiles(), library = studio.coordinator.map(Studio.SourceLibrary.init)
+        for clip in studio.clips {
+            let asset = try #require(studio.mediaLibrary[clip.sourceAssetID])
+            await tiles.load(clip, asset, from: library)
+            #expect(tiles.tile(for: clip, asset) != nil, "\(asset.width) × \(asset.height): \(tiles.failure(for: clip, asset) ?? "")")
+        }
+        #expect(GradedTiles.reason(ContractError.invalid("The source file has changed.")) == "Can’t show this")
+        #expect(GradedTiles.reason(PersistenceError.missing("Can’t find the original of A.jpg")) == "Original not found")
+    }
+
     /// N24-T05: saving a slider stays quick in a project of 2,000 items. Set THEMEGRADE_TEST_LARGE_PROJECT to run it.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["THEMEGRADE_TEST_LARGE_PROJECT"] != nil))
     func savingStaysQuickInABigProject() async throws {

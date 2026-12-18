@@ -43,16 +43,29 @@ struct OverviewView: View {
         studio.clips.compactMap { clip in studio.mediaLibrary[clip.sourceAssetID].map { Item(clip: clip, asset: $0) } }
     }
 
+    /// Each item's average colour as its tile shows it now, for the colour strip.
     private var colours: [UUID: SIMD3<Double>] {
         var result: [UUID: SIMD3<Double>] = [:]
         for item in items { if let tile = ui.tiles.tile(for: item.clip, item.asset) { result[item.id] = tile.average } }
         return result
     }
 
+    /// The same with the saved grades, so groups and marks stay where they are while a style is tried or a change
+    /// is previewed.
+    private var savedColours: [UUID: SIMD3<Double>] {
+        var result: [UUID: SIMD3<Double>] = [:]
+        for item in items {
+            if let tile = ui.tiles.savedTile(for: item.clip, item.asset) ?? ui.tiles.tile(for: item.clip, item.asset) {
+                result[item.id] = tile.average
+            }
+        }
+        return result
+    }
+
     /// Groups by colour alone, before matched pixels join them.
     private var colourGroups: [[UUID]] {
         let order = items.map(\.id)
-        return ui.overviewGroups ? OverviewGroups.groups(order, colours: colours) : [order]
+        return ui.overviewGroups ? OverviewGroups.groups(order, colours: savedColours) : [order]
     }
 
     private var groups: [[UUID]] {
@@ -72,7 +85,7 @@ struct OverviewView: View {
 
     var body: some View {
         let groups = self.groups, colours = self.colours
-        let odd = MatchedOddOnes.marks(groups: groups, colours: colours, matched: ui.matchedOdd)
+        let odd = MatchedOddOnes.marks(groups: groups, colours: savedColours, matched: ui.matchedOdd)
         let byID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
         VStack(spacing: 0) {
             toolbar(odd: odd, groups: groups)
@@ -171,8 +184,7 @@ struct OverviewView: View {
         ui.matchedOdd = result
     }
 
-    /// Even Out or Adjust Together is being tried; only one change is shown on the tiles at a time.
-    private var busy: Bool { ui.evenOutTask != nil || ui.evenOut != nil || ui.together != nil || ui.triedStyle != nil }
+    private var busy: Bool { ui.overviewBusy }
 
     private var comparing: [Item] {
         let ids = ui.media.ids(in: studio)
@@ -380,9 +392,14 @@ struct OverviewView: View {
                 Image(systemName: "sparkles").foregroundStyle(Desk.accent)
                 Text(TidyMeasure.summary(tidy)).font(.callout)
                 Spacer()
-                if !tidy.marked.isEmpty {
-                    Button("Show Them") { ui.overviewFilter = tidy.blurred.isEmpty ? .nearCopy : tidy.copies.isEmpty ? .blurred : nil }
+                if !tidy.blurred.isEmpty && !tidy.copies.isEmpty {
+                    Button("Show Blurred") { ui.overviewFilter = .blurred }.buttonStyle(DeskButton())
+                    Button("Show Near Copies") { ui.overviewFilter = .nearCopy }.buttonStyle(DeskButton())
+                } else if !tidy.marked.isEmpty {
+                    Button("Show Them") { ui.overviewFilter = tidy.blurred.isEmpty ? .nearCopy : .blurred }
                         .buttonStyle(DeskButton())
+                }
+                if !tidy.marked.isEmpty {
                     Button("Select Them") { selectTidy(tidy) }.buttonStyle(DeskButton())
                         .help("Selects them, so you can look closer, compare or remove them (⌘⌫)")
                 }
@@ -398,30 +415,9 @@ struct OverviewView: View {
         .background(Desk.raised)
     }
 
-    private func startTidy() {
-        guard let library = studio.coordinator.map(Studio.SourceLibrary.init) else { return }
-        let chosen = items.map { (clip: $0.clip, asset: $0.asset) }
-        ui.tidy = nil
-        ui.tidyProgress = 0
-        ui.tidyTask = Task { [ui, studio] in
-            do {
-                let result = try await TidyMeasure.look(chosen, library: library) { ui.tidyProgress = $0 }
-                try Task.checkCancellation()
-                ui.tidy = result
-            } catch is CancellationError {
-            } catch {
-                studio.error = error.localizedDescription
-            }
-            ui.tidyTask = nil
-        }
-    }
+    private func startTidy() { ui.startTidy(studio) }
 
-    private func stopTidy() {
-        ui.tidyTask?.cancel()
-        ui.tidyTask = nil
-        ui.tidy = nil
-        if ui.overviewFilter == .blurred || ui.overviewFilter == .nearCopy { ui.overviewFilter = nil }
-    }
+    private func stopTidy() { ui.stopTidy() }
 
     private func selectTidy(_ tidy: TidyResult) {
         let order = items.map(\.id).filter(tidy.marked.contains)
@@ -430,19 +426,9 @@ struct OverviewView: View {
         for id in order.dropFirst() { ui.media.click(id, in: studio, order: items.map(\.id), modifiers: .command) }
     }
 
-    private func tryStyle(_ style: StyleRecord) {
-        do {
-            ui.tiles.proposals = try studio.styleProposals(style, for: items.map(\.clip))
-            ui.triedStyle = style
-        } catch {
-            studio.error = error.localizedDescription
-        }
-    }
+    private func tryStyle(_ style: StyleRecord) { ui.tryStyle(style, studio: studio) }
 
-    private func stopTryingStyle() {
-        ui.triedStyle = nil
-        ui.tiles.proposals = [:]
-    }
+    private func stopTryingStyle() { ui.stopTryingStyle() }
 
     private func discardEvenOut() {
         ui.evenOutTask?.cancel()
@@ -629,5 +615,25 @@ enum ContactSheet {
         CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { throw ContractError.invalid("The sheet couldn't be saved.") }
         try (data as Data).write(to: url, options: .atomic)
+    }
+}
+
+extension WorkspaceUI {
+    /// Even Out, Adjust Together or a style is being tried; only one change is shown on the tiles at a time.
+    var overviewBusy: Bool { evenOutTask != nil || evenOut != nil || together != nil || triedStyle != nil }
+
+    /// Shows a style on every tile, as it was learned. Nothing is saved.
+    func tryStyle(_ style: StyleRecord, studio: Studio) {
+        do {
+            tiles.proposals = try studio.styleProposals(style, for: studio.clips.filter { studio.mediaLibrary[$0.sourceAssetID] != nil })
+            triedStyle = style
+        } catch {
+            studio.error = error.localizedDescription
+        }
+    }
+
+    func stopTryingStyle() {
+        triedStyle = nil
+        tiles.proposals = [:]
     }
 }

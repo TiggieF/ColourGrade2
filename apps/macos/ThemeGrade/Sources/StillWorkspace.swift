@@ -348,16 +348,16 @@ struct StillWorkspace: View {
                 Button("Reset") { studio.reset() }
                     .help(studio.selectedAreaID == nil ? "Remove all adjustments. Undo brings them back."
                           : "Remove this area’s adjustments. Undo brings them back.")
-                if studio.selectedAreaID == nil {
-                    Button("Four Choices…") { ui.fourChoices = studio.startFourChoices() }
-                        .help("Pick the best of four versions a few times to find a grade without the sliders")
-                }
                 HelpLink(.adjust)
             }
             DeskHint("Each change is saved as a new version when you let go. Click a number to type one; double-click a name to reset it.")
             if let grade = studio.workingVersion { Text("Current: \(grade.label)").font(.caption).foregroundStyle(Desk.muted) }
             sliders.disabled(studio.areaTouchesProtection)
             if studio.selectedAreaID == nil {
+                Button { ui.fourChoices = studio.startFourChoices() } label: {
+                    Label("Four Choices…", systemImage: "square.grid.2x2").frame(maxWidth: .infinity)
+                }
+                .help("Pick the best of four versions a few times to find a grade without the sliders")
                 Divider()
                 ClaritySection(studio: studio)
                 Divider()

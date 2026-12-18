@@ -100,6 +100,11 @@ struct IdeasTests {
         print("N27-T02 halves: before \(left) levels, after \(right) levels from the pictures drawn at \(half.width) × \(half.height)")
         #expect(left <= 2 && right <= 2)
 
+        // The photo's name, the brightest text in the band, sits under the graded half and ends before the edge.
+        let strip = rgba(try #require(card.cropping(to: CGRect(x: 0, y: half.height, width: card.width, height: band))))
+        let bright = stride(from: 0, to: strip.count, by: 4).filter { strip[$0] > 220 }.map { ($0 / 4) % card.width }
+        #expect(!bright.isEmpty && bright.allSatisfy { $0 > half.width + half.width / 4 && $0 < card.width - band / 3 })
+
         // Saved as JPEG and opened again, Learn Style reads two copies side by side and learns the grade.
         let saved = root.appending(path: "Card.jpg")
         try BeforeAfterCard.jpeg(card).write(to: saved)
@@ -217,6 +222,28 @@ struct IdeasTests {
         catalogue["vision-deuteranopia"].run()
         #expect(ui.colourVision == .deuteranopia)
         ui.colourVision = .typical
+
+        // A new style is offered the photo's name without its extension.
+        #expect(studio.suggestedStyleName == "Field")
+
+        // The Overview's own actions are found too: Tidy Up, and each style to try on every tile.
+        #expect(CommandCatalogue.search("blurred", in: catalogue.all).first?.id == "tidyUp")
+        ui.showsOverview = false
+        catalogue["tidyUp"].run()
+        #expect(ui.showsOverview && ui.tidyTask != nil)
+        await ui.tidyTask?.value
+        #expect(ui.tidy?.looked == 1 && ui.tidy?.marked.isEmpty == true)
+        let cube = try CubeLUT.parse(Data("LUT_3D_SIZE 2\n0.1 0 0\n1 0 0\n0.1 1 0\n1 1 0\n0.1 0 0.9\n1 0 0.9\n0.1 1 0.9\n1 1 0.9\n".utf8),
+                                     inputProfile: .sRGB, outputProfile: .sRGB)
+        let style = try studio.addStyle(named: "Warm", cube: cube, thumbnail: Data([0xFF, 0xD8, 0xFF, 0xD9]),
+                                        details: .init(origin: "grade", start: [], startVersion: ""))
+        let withStyle = CommandCatalogue(studio: studio, video: video, ui: ui, photoFormat: .jpeg)
+        let tried = try #require(CommandCatalogue.search("try warm", in: withStyle.all).first)
+        #expect(tried.title == "Try \u{201C}Warm\u{201D} on Everything" && tried.enabled)
+        tried.run()
+        #expect(ui.triedStyle?.id == style.id && ui.tiles.proposals.count == studio.clips.count)
+        ui.stopTryingStyle()
+        #expect(ui.triedStyle == nil && ui.tiles.proposals.isEmpty)
     }
 
     /// N27-T06 in the app: a mix is saved as an ordinary style that can be renamed and removed.
@@ -290,8 +317,9 @@ struct IdeasTests {
         } } }
         let copy = root.appending(path: "Copy.png")
         try StillMedia.encode(cropped, width: w, height: h, preset: .png).write(to: copy)
-        files += [soft, copy]
-        for file in files { studio.importStill(file) }
+        // The copies come first in the list, as when a second shot is imported before the first: the sharp, full-size
+        // originals are still the ones kept.
+        for file in [soft, copy] + files { studio.importStill(file) }
         try #require(studio.clips.count == 6, Comment(rawValue: studio.error ?? ""))
         let state = try #require(studio.coordinator)
         let before = studio.clips.map(\.workingGradeID)

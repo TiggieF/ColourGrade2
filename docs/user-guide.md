@@ -54,7 +54,11 @@ Press **G**, or choose **View → Overview** (⇧⌘G), to see every photo and v
 * **Adjust Together** changes every selected photo at once, with sliders for exposure, warmth, tint, contrast and saturation. Each photo keeps its own grade and the change is added to it, so a set gets brighter together and keeps its differences. The tiles change as you drag. **Keep** saves a version of each photo named *Adjusted Together*; **Discard** forgets the change.
 * **Even Out** makes a set match. Select the photos that already look right and choose **Even Out**. The other photos in their groups move towards them in exposure, warmth and tint, and the tiles show the result before anything is saved. Hold **\\** to see them as they are now, then choose **Keep** or **Discard**.
 * **Try a Style** shows one of your styles on every photo, as it was learned, so you choose a look by how the whole set takes it. Nothing is saved. **Use on Selected…** opens **Apply to Selected** with that style; **Stop** brings back the saved grades.
-* **Tidy Up** marks photos that look blurred and photos that are near copies of another, such as a brighter or slightly cropped second shot. **Select Them** selects the marked photos so you can compare them or remove them (⌘⌫). It only suggests: nothing is removed for you, and a soft photo of a dark night or with a blurred background isn't marked.
+* **Tidy Up** marks photos that look blurred and photos that are near copies of another, such as a brighter or slightly cropped second shot. Of each set of near copies, a sharp one is left unmarked, then the largest. **Show Blurred** and **Show Near Copies** show only those; **Select Them** selects the marked photos so you can compare them or remove them (⌘⌫). It only suggests: nothing is removed for you, and a soft photo of a dark night or with a blurred background isn't marked.
+
+<img src="images/manual/15-overview.jpg" width="920" alt="The Overview of a summer trip, with Golden Hour tried on every photo and Tidy Up's result: one blurred photo and two near copies">
+
+<sub>1 More: Tidy Up and Try a Style. 2 Show only the blurred photos. 3 A photo's marks: here, blurred and a near copy. 4 The style tried on every photo; Stop brings back the saved grades.</sub>
 
 Even Out compares the parts that two photos both show, so a red coat in one photo doesn't make it look too warm. Light that changes slowly, such as a day from morning to evening, keeps its order; only the photos that jump out of it move. A photo that shares nothing visible with its neighbours is left as it is and named. **Keep** gives each changed photo a new version named *Even Out*, so **Undo** works photo by photo, and a photo you changed in the meantime is left alone and named. Videos are left out.
 
@@ -183,11 +187,15 @@ It uses no generative AI: it only sharpens what the photo recorded. If an edge g
 
 ## Find a grade by picking
 
-**Adjust → Four Choices…** shows four versions of the open photo. Click the one you like best (or press 1 to 4), and four closer ones appear. After a few picks they differ only a little; choose **Keep Your Pick** to save the last one you picked as a new version. It changes exposure, warmth, contrast and saturation from where the photo is now, and each pick rules out about three quarters of what was left. **Start Over** begins again, and **Cancel** saves nothing.
+**Four Choices…**, under the sliders in **Adjust** or in the **Grade** menu, shows four versions of the open photo. Click the one you like best (or press 1 to 4), and four closer ones appear. After a few picks they differ only a little; choose **Keep Your Pick** to save the last one you picked as a new version. It changes exposure, warmth, contrast and saturation from where the photo is now, and each pick rules out about three quarters of what was left. **Start Over** begins again, and **Cancel** saves nothing.
+
+<img src="images/manual/16-four-choices.jpg" width="920" alt="Four Choices on a photo of a bridge over a bay, after two picks">
+
+<sub>1 Click the version you like best. 2 Your last pick. 3 Keep Your Pick.</sub>
 
 ## Search for a command
 
-Press **⌘K** and type what you want to do, such as *warmer*, *export*, *crop* or *scopes*, then press Return. Every menu command is there, plus small steps on the open photo: **Warmer**, **Cooler**, **Brighter**, **Darker**, **More Contrast**, **Less Contrast**, **More Colour** and **Less Colour**, each saved as a version like a slider. Commands that can't run now are greyed.
+Press **⌘K** and type what you want to do, such as *warmer*, *export*, *crop* or *scopes*, then press Return. Every menu command is there, plus small steps on the open photo: **Warmer**, **Cooler**, **Brighter**, **Darker**, **More Contrast**, **Less Contrast**, **More Colour** and **Less Colour**, each saved as a version like a slider. The Overview's **Tidy Up**, **Adjust Together** and each style's **Try “…” on Everything** are there too, and open the Overview. Commands that can't run now are greyed.
 
 ## Check for colour blindness
 
@@ -238,6 +246,10 @@ A **style** is a look with a name. It belongs to the library, so you can use it 
 
 <sub>1 Click a style. 2 Strength. 3 Keep Style.</sub>
 
+<img src="images/manual/17-mix.jpg" width="920" alt="Mix Styles, with Golden Hour, Teal Evening and Faded Film in three corners and a sunset coast as the preview">
+
+<sub>1 A style for each corner. 2 Drag the dot between them. 3 Save as Style.</sub>
+
 **Adapting.** Pasting the same numbers onto every photo goes too far on some and not far enough on others. **Adapt to this photo** first moves exposure, contrast and saturation part of the way towards the picture the style was learned from, and the line under **Strength** says by how much. These are the ordinary **Adjust** sliders, so you can change them after keeping the style. On a dark photo it also lifts the shadows just enough to keep their detail, and the line then shows **blacks**. Untick it to use the style exactly as learned.
 
 **Your own grades.** **Save This Grade as a Style…** keeps the open photo's adjustments and LUT under a name. Protected areas, regions and local contrast stay with the photo.
@@ -279,3 +291,5 @@ To send a theme to someone, open **Themes** in the library, choose the theme's *
 ## Sample images
 
 The sample photo is NASA's Apollo 17 "Blue Marble" and the reference is NASA's "Blue Marble 2002". Both are NASA public-domain images; their use does not imply endorsement by NASA.
+
+The photographs in this guide's pictures are CC0 photos from Wikimedia Commons. Their photographers are named at the end of the [README](../README.md).

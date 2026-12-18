@@ -39,7 +39,8 @@ final class GradedTiles {
     private(set) var generation = 0
     @ObservationIgnored private var lastShown: [String: Int] = [:]
     @ObservationIgnored private var clock = 0
-    @ObservationIgnored private var loading: Set<String> = []
+    /// Tiles being made, so a second request waits for the first instead of making it twice.
+    @ObservationIgnored private var loading: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private let queue = TileQueue(width: max(1, ProcessInfo.processInfo.activeProcessorCount - 2))
     @ObservationIgnored private var videoQueue: Task<Void, Never>?
 
@@ -64,6 +65,12 @@ final class GradedTiles {
         clock += 1
         lastShown[key] = clock
         return tile
+    }
+
+    /// The tile with the saved grade, even while a proposal is shown. Groups are made from it, so they stay where they
+    /// are while a style is tried or a change is previewed.
+    func savedTile(for clip: ClipRecord, _ asset: AssetRecord, edge: Int = gridEdge) -> Tile? {
+        tiles[Self.key(clip, asset, edge: edge)]
     }
 
     /// What holding \\ shows: the saved grade while a proposal is shown in its place, otherwise the original.
@@ -99,12 +106,27 @@ final class GradedTiles {
     }
 
     /// Makes the tile if it isn't known yet. Photos are made several at a time; videos one at a time.
+    /// A tile that moves, for example when groups change, asks again while its first request is being cancelled: the
+    /// second request waits for the first and starts again if the first ended without a tile.
     func load(_ clip: ClipRecord, _ asset: AssetRecord, from library: Studio.SourceLibrary?, edge: Int = gridEdge) async {
         let proposal = proposals[clip.id]
         let key = Self.key(clip, asset, edge: edge, proposal: proposal)
-        guard let library, tiles[key] == nil, failures[key] == nil, !loading.contains(key) else { return }
-        loading.insert(key)
-        defer { loading.remove(key) }
+        while !Task.isCancelled {
+            guard let library, tiles[key] == nil, failures[key] == nil else { return }
+            if let running = loading[key] {
+                await running.value
+                continue
+            }
+            let work = Task { await make(clip, asset, library: library, edge: edge, proposal: proposal, key: key) }
+            loading[key] = work
+            await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+            return
+        }
+    }
+
+    private func make(_ clip: ClipRecord, _ asset: AssetRecord, library: Studio.SourceLibrary, edge: Int,
+                      proposal: RecipeV1?, key: String) async {
+        defer { loading[key] = nil }
         do {
             let tile: Tile
             switch asset.mediaKind {
@@ -141,9 +163,12 @@ final class GradedTiles {
         }
     }
 
-    nonisolated private static func reason(_ error: Error) -> String {
+    /// Only an original the library can't find is called missing; any other reason, such as a file that changed,
+    /// is not, so the tile doesn't send people looking for a file that is where it was.
+    nonisolated static func reason(_ error: Error) -> String {
+        if case PersistenceError.missing = error { return "Original not found" }
         let text = error.localizedDescription
-        if text.localizedCaseInsensitiveContains("original") || text.localizedCaseInsensitiveContains("source") {
+        if text.localizedCaseInsensitiveContains("can’t find the original") || text.localizedCaseInsensitiveContains("not found") {
             return "Original not found"
         }
         return "Can’t show this"
