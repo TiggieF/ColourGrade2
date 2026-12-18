@@ -367,6 +367,7 @@ struct PhotoBatchExportSheet: View {
                         DeskCaption("Videos")
                         Picker("Video format", selection: $videoPreset) {
                             Text("H.264 (MP4), to share").tag(VideoEncodePreset.reviewH264)
+                            Text("HEVC (MP4), smaller").tag(VideoEncodePreset.reviewHEVC)
                             Text("ProRes 422 HQ (MOV), to edit").tag(VideoEncodePreset.masterProRes422HQ)
                         }.labelsHidden().fixedSize()
                     }

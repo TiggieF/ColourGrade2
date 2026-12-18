@@ -40,6 +40,9 @@ struct VideoExportItems: View {
             .disabled(!supports(VideoEncodePreset.masterProRes422HQ.rawValue))
         Button("H.264 Review Copy…") { video.exportVideo(.reviewH264) }
             .disabled(!supports(VideoEncodePreset.reviewH264.rawValue))
+        Button("HEVC Copy, Smaller…") { video.exportVideo(.reviewHEVC) }
+            .disabled(!supports(VideoEncodePreset.reviewHEVC.rawValue))
+            .help("10-bit HEVC (MP4): smaller than H.264 for the same picture. Plays on recent Macs, iPhones and most sites.")
         Divider()
         Button("Colours as a LUT (.cube)…") { video.exportLUT() }
             .disabled(!supports("lut_cube_global"))

@@ -72,6 +72,8 @@ final class Studio {
     var primaryReference: SelectedReferenceRecord? { selectedReferences.first }
     var fullResolution = false
     var bypass = false
+    /// The viewer shows what noise reduction takes away instead of the photo (N33).
+    var showsRemovedNoise = false
     var comparisonPosition = 0.5
     var viewerMode: ViewerMode = .result
     var status = ""
@@ -561,7 +563,13 @@ final class Studio {
 
         func readStill(_ asset: AssetRecord) throws -> StillImage {
             try Task.checkCancellation()
-            let file = try coordinator.stillSource(assetID: asset.id)
+            return try readStill(asset, from: coordinator.stillSource(assetID: asset.id))
+        }
+
+        /// The checked original's bytes, for reading its pixels and its details from one read (N33).
+        func stillFile(_ asset: AssetRecord) throws -> StillSource { try coordinator.stillSource(assetID: asset.id) }
+
+        func readStill(_ asset: AssetRecord, from file: StillSource) throws -> StillImage {
             try Task.checkCancellation()
             let source = try convert(file) { try $0.image(named: asset.sha256) } ?? StillMedia.open(file.data, declareSRGB: true)
             guard source.sourceDigest == asset.sha256, source.width == asset.width, source.height == asset.height else {
@@ -976,9 +984,11 @@ final class Studio {
         var planned = chosen
         if liveLayers != nil, let recipe { planned.localLayers = recipe.localLayers }
         let localPlan = isBypassed ? nil : try selectedGrade.flatMap { try stillPreviewPlan(for: planned, gradeID: $0) }
+        let removedNoise = showsRemovedNoise && !isBypassed ? chosen.finish?.noise : nil
         if synchronousVerification {
             let display = try PreviewRenderer.draw(sample, recipe: chosen, lut: lookup, renderer: renderer, needOriginal: needOriginal,
-                                                   bypass: isBypassed, localPlan: localPlan, liveLayers: liveLayers)
+                                                   bypass: isBypassed, localPlan: localPlan, liveLayers: liveLayers,
+                                                   removedNoise: removedNoise)
             updatePreview(display, sample: sample)
             displayedGradeID = reviewID
             return
@@ -991,7 +1001,7 @@ final class Studio {
             do {
                 let display = try await previewRenderer.draw(sample, recipe: chosen, lut: lookup, renderer: renderer,
                                                              needOriginal: needOriginal, bypass: isBypassed, localPlan: localPlan,
-                                                             liveLayers: liveLayers)
+                                                             liveLayers: liveLayers, removedNoise: removedNoise)
                 guard let self, self.previewGeneration == generation, !Task.isCancelled else { return }
                 self.updatePreview(display, sample: sample)
                 self.displayedGradeID = reviewID
@@ -1135,19 +1145,27 @@ private actor PreviewRenderer {
 
     func draw(
         _ image: StillImage, recipe: RecipeV1, lut: CubeLUT?, renderer: ColorRenderer,
-        needOriginal: Bool, bypass: Bool, localPlan: StillGradeFramePlan?, liveLayers: [ResolvedLocalColorLayer]?
+        needOriginal: Bool, bypass: Bool, localPlan: StillGradeFramePlan?, liveLayers: [ResolvedLocalColorLayer]?,
+        removedNoise: Double? = nil
     ) throws -> Result {
         try Self.draw(image, recipe: recipe, lut: lut, renderer: renderer, needOriginal: needOriginal,
-                      bypass: bypass, localPlan: localPlan, liveLayers: liveLayers)
+                      bypass: bypass, localPlan: localPlan, liveLayers: liveLayers, removedNoise: removedNoise)
     }
 
     static func draw(
         _ image: StillImage, recipe: RecipeV1, lut: CubeLUT?, renderer: ColorRenderer,
-        needOriginal: Bool, bypass: Bool, localPlan: StillGradeFramePlan?, liveLayers: [ResolvedLocalColorLayer]?
+        needOriginal: Bool, bypass: Bool, localPlan: StillGradeFramePlan?, liveLayers: [ResolvedLocalColorLayer]?,
+        removedNoise: Double? = nil
     ) throws -> Result {
         try Task.checkCancellation()
         let original = needOriginal ? try StillMedia.displayImage(image.rgba, width: image.width, height: image.height) : nil
         if bypass { return Result(original: original, graded: nil) }
+        if let strength = removedNoise, strength > 0 {
+            // Grey where nothing changed; faces or fabric showing here means it is too strong (N33).
+            let after = PhotoFinish.reduceNoise(image.rgba, width: image.width, height: image.height, strength: strength)
+            return try Result(original: original, graded: StillMedia.displayImage(PhotoFinish.removed(before: image.rgba, after: after),
+                                                                                  width: image.width, height: image.height))
+        }
         let frame = try StillGradeFramePlan.render(image, recipe: recipe, lut: lut, renderer: renderer, plan: localPlan,
                                                    liveLayers: liveLayers)
         try Task.checkCancellation()

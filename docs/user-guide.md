@@ -30,7 +30,7 @@ HDR clips become normal video, because ThemeGrade doesn't export HDR. DJI D-Log 
 
 1. In the library, ⌘-click photos and videos to add or remove them, or ⇧-click to select a run. A plain click opens one and clears the rest. The open one always counts as selected.
 2. Choose **Grade → Apply to Selected…** (or **Apply…** above the media list). **Apply the same grade** copies the open photo's saved adjustments — exposure, white balance, contrast, curve, colour and any LUT — to every other selected photo. **Match each to the reference** runs **Match to Reference** on each photo separately at the strength you set, using the current match settings and theme rules. **Copy the reference's mood** runs [Copy the Mood](#copy-the-mood) on each photo, and replaces any LUT or style a photo has. **Use a style** adapts one saved [style](#use-a-style) to each photo at the strength you set. The same grade and a style go onto selected videos too, for their whole length; a video uses a style as it was learned. Matching and the mood skip videos, which you match one at a time in **Match**.
-3. Choose **File → Export Selected…** (or **Export…** above the media list). Pick a folder, a format for photos (**PNG, 16-bit**, **JPEG**, or JPEG on black or white), one for videos (**H.264** to share or **ProRes 422 HQ** to edit) and a name pattern. Photos are written first, then each video in turn, which opens while it is written and uses its chosen range. A file that fails is named at the end, and the rest are still written. `{name}` is the photo's name and `{number}` its place in the list, so `{name}-graded` turns `Beach.jpg` into `Beach-graded.png`. Each file uses that photo's current version and is published with its own export receipt, exactly as a single export. Existing files are never replaced; a number is added instead.
+3. Choose **File → Export Selected…** (or **Export…** above the media list). Pick a folder, a format for photos (**PNG, 16-bit**, **JPEG**, or JPEG on black or white), one for videos (**H.264** to share, **HEVC**, which is smaller, or **ProRes 422 HQ** to edit) and a name pattern. Photos are written first, then each video in turn, which opens while it is written and uses its chosen range. A file that fails is named at the end, and the rest are still written. `{name}` is the photo's name and `{number}` its place in the list, so `{name}-graded` turns `Beach.jpg` into `Beach-graded.png`. Each file uses that photo's current version and is published with its own export receipt, exactly as a single export. Existing files are never replaced; a number is added instead.
 
 <img src="images/manual/10-many.jpg" width="920" alt="Six selected photos and the Apply sheet">
 
@@ -57,11 +57,15 @@ Even Out compares the parts that two photos both show, so a red coat in one phot
 
 Tiles are made from your originals with the current grade, the same way export makes them, and kept only in memory. **Settings → Storage → Clear Previews** empties them.
 
-A progress sheet shows what is done, what failed and why, and what remains. A photo that fails, for example because its original is missing, doesn't stop the others. **Cancel** stops after the photo in progress: finished photos keep their new versions or files, and no partial file is left behind.
+A progress sheet shows what is done, what failed and why, and what remains. A photo that fails, for example because its original is missing, doesn't stop the others. **Cancel** stops after the photo in progress: finished photos keep their new versions or files, and no partial file is left behind. **Pause** lets the photo in progress finish and holds the rest until **Resume**. **Keep Working** puts the sheet away so you can open and grade other photos while it runs; the status bar shows its progress, with **Pause** and **Show**.
 
-Every photo gets a new version, so **Undo** works photo by photo. Regions and protected areas belong to their own photo's pixels, so they are never copied; each photo keeps its own. Videos in the selection are skipped and listed. A batch never approves a grade, never teaches a theme and never counts as a choice the theme learns from.
+Every photo gets a new version, so **Undo** works photo by photo. Regions and protected areas belong to their own photo's pixels, so they are never copied; each photo keeps its own. Videos that a choice can't use are skipped and listed. A batch never approves a grade, never teaches a theme and never counts as a choice the theme learns from.
 
-**One photo.** **File → Export** (⌘E) saves the open photo in the format set in **Settings → Export**, where you can also set the JPEG quality (95% to start; each export records the quality it used). **File → Export Again** (⇧⌘E) saves the open photo in the format and folder you last chose this session, under a new name such as `Beach-graded 2.jpg`, and never replaces a file. Exports keep the photo's full size.
+**One photo.** **File → Export** (⌘E) saves the open photo in the format set in **Settings → Export**, where you can also set the JPEG quality (95% to start; each export records the quality it used). **File → Export Again** (⇧⌘E) saves the open photo in the format and folder you last chose this session, under a new name such as `Beach-graded 2.jpg`, and never replaces a file.
+
+**Size, crop and details.** Exports keep the photo's full size unless you choose a **Size** in **Settings → Export**: web (2048 pixels on the long side), Instagram (1080 wide), a YouTube thumbnail (1280 wide) or 4K. A smaller size is lightly sharpened after resizing so it stays crisp, and a photo is never made larger. A crop set in **Adjust → Crop and Straighten** is always kept. Exported photos keep the original's date, camera, lens, artist and copyright; the place it was taken is left out unless **Include Location** is on.
+
+**A video.** **File → Export** offers **ProRes 422 HQ Master** to keep editing, **H.264 Review Copy** to share, and **HEVC Copy, Smaller**: 10-bit HEVC that is smaller than H.264 for the same picture and plays on recent Macs, iPhones and most sites.
 
 **The colours as a LUT.** A LUT is a small `.cube` file that puts the same colours on pictures in other apps, such as DaVinci Resolve and Final Cut Pro. You can make one from four places:
 
@@ -173,6 +177,28 @@ In **Adjust**, choose **Make Clearer** under **Clarity**. ThemeGrade measures ho
 Zoom to 100% (⌥⌘0) to judge the result. It changes only brightness, so colours keep their hue, and it leaves grain and protected places as they are.
 
 It uses no generative AI: it only sharpens what the photo recorded. If an edge gets a faint halo, lower Sharpness. A photo that is slightly soft comes out clearly sharper. One that is badly out of focus, or shaken so that edges look double, gets better but can't be repaired. It works on photos, not video. It stays with its own photo, so copying a grade, styles and .cube files leave it out.
+
+## Noise, finish and crop
+
+In **Adjust**, under the sliders:
+
+* **Noise Reduction** smooths grain and colour speckles while keeping edges. It measures how noisy the photo is, so the same setting suits a clean photo and a noisy one. **Show What It Removes** shows the part it takes away, grey where nothing changed. If faces, hair or fabric show up there, it is too strong.
+* **Glow** spreads light from the brightest parts into their surroundings. Parts that aren't bright give off no glow.
+* **Soft Highlights** rounds off near-white so it stops looking harsh. Nothing darker than light grey changes.
+* **Grain** adds fine texture, strongest in the mid-tones. It is the same every time for one photo, and the viewer shows what the export will look like at that size. **Grain Size** makes it finer or coarser.
+
+These are effects added to the photo, not a copy of any film. They stay with their own photo, so copying a grade, styles and .cube files leave them out. They work on photos, not video.
+
+**Crop and Straighten** sets a **Shape** (1:1, 4:5, 9:16, 16:9, 3:2 or 2:3), **Straighten** by up to 45°, the **Crop Size**, and where the crop sits (**Across** and **Down**). A frame on the photo shows what is kept; the rest is dimmed. Straightening crops in just enough to leave no empty corners. The export and the tiles in the Overview use the crop; the original file never changes, and **Reset** shows the whole photo again.
+
+## Scopes
+
+Choose **View → Show Scopes** (⌥⌘3) to show them under the photo or video, then pick one:
+
+* **Summary**: the histogram and the colours from dark to light.
+* **Waveform**: brightness across the picture, from 0 (black) to 100 (white), left to right as in the picture.
+* **Parade**: the same for red, green and blue side by side, so a cast shows as one channel higher than the others.
+* **Vectorscope**: hue as the angle and saturation as the distance from the centre. The small boxes mark pure colours, and the dashed line marks where skin tones usually fall. Real skin covers a curved range around it, so treat it as a rough guide.
 
 ## Use a style
 

@@ -106,7 +106,7 @@ struct FrozenVideoRetry {
               let video = settings["video_settings"], let rate = video["expected_frame_rate"] else { throw Self.bad }
         let n = try Self.int32(rate["numerator"]), d = try Self.int32(rate["denominator"])
         let geometry = try VideoOutputGeometry(sourceWidth: source.orientedWidth, sourceHeight: source.orientedHeight,
-                                               review: preset == .reviewH264)
+                                               review: preset.isDelivery)
         guard geometry.width == (try Self.integer(settings["encoded_width"])),
               geometry.height == (try Self.integer(settings["encoded_height"])),
               geometry.contentWidth == (try Self.integer(settings["content_width"])),

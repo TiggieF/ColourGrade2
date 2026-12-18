@@ -483,13 +483,23 @@ extension Studio {
         // Freeze the immutable recipe, source binding, dimensions and encoder choices at enqueue.
         // The JPEG quality is read from Settings once here and recorded in the receipt (N13).
         let quality = preset == .jpeg ? jpegExportQuality : nil
+        let includeLocation = exportIncludesLocation
+        let size = exportPhotoSize
         let library = SourceLibrary(state)
+        // Crop, then size for posting (N33): the file's dimensions are known before anything is rendered.
+        let frame = recipe.frame.flatMap { $0.isWhole ? nil : $0 }
+        let crop = frame.map { PhotoFrame.crop(width: asset.width, height: asset.height, frame: $0) }
+        let croppedWidth = crop.map { max(1, Int($0.width.rounded())) } ?? asset.width
+        let croppedHeight = crop.map { max(1, Int($0.height.rounded())) } ?? asset.height
+        let (outputWidth, outputHeight) = size.dimensions(width: croppedWidth, height: croppedHeight) ?? (croppedWidth, croppedHeight)
         let lookup = try lut(for: recipe)
         var outputBinding = OutputBinding(preset: preset.rawValue, outputProfile: .sRGB, mediaKind: "still",
-            container: preset == .png ? "png" : "jpeg", contentWidth: asset.width, contentHeight: asset.height,
-            encodedWidth: asset.width, encodedHeight: asset.height, alphaPolicy: preset == .png ? "preserve" : "opaque",
+            container: preset == .png ? "png" : "jpeg", contentWidth: outputWidth, contentHeight: outputHeight,
+            encodedWidth: outputWidth, encodedHeight: outputHeight, alphaPolicy: preset == .png ? "preserve" : "opaque",
             background: background, imageQuality: quality, video: .null, audio: .null, frameRate: .null,
-            platform: .object(["bit_depth": .number(preset == .png ? 16 : 8)]))
+            platform: .object(["bit_depth": .number(preset == .png ? 16 : 8),
+                               "details": .string(includeLocation ? "kept_with_location" : "kept_without_location"),
+                               "photo_size": .string(size.rawValue)]))
         let token = UUIDv7.make()
         if recipe.hasSpatialEdits { outputBinding.sourceRange = try state.clipSourceRange(clipID: clip.id) }
         let export = try NativeExportSnapshot.prepare(state: state, project: project, clip: clip, asset: asset,
@@ -507,14 +517,23 @@ extension Studio {
             throw error
         }
         return PreparedStillExport(ticket: job, staged: staged) { staged in
-            let source = try library.readStill(asset)
+            let file = try library.stillFile(asset)
+            let source = try library.readStill(asset, from: file)
             try Task.checkCancellation()
-            let output = try StillGradeFramePlan.render(source, recipe: recipe, lut: lookup, renderer: renderer,
-                                                        plan: localPlan)
+            let rendered = try StillGradeFramePlan.render(source, recipe: recipe, lut: lookup, renderer: renderer,
+                                                          plan: localPlan)
             try Task.checkCancellation()
-            let bytes = try StillMedia.encode(output.rgba, width: source.width, height: source.height,
+            var output = (rgba: rendered.rgba, width: source.width, height: source.height)
+            if let frame { output = PhotoFrame.apply(output.rgba, width: output.width, height: output.height, frame: frame) }
+            output = PhotoFrame.resize(output.rgba, width: output.width, height: output.height, to: size)
+            guard output.width == outputWidth, output.height == outputHeight else {
+                throw StillMediaError.exportFailed("The cropped photo isn't the size the export expected.")
+            }
+            try Task.checkCancellation()
+            let bytes = try StillMedia.encode(output.rgba, width: output.width, height: output.height,
                                               preset: preset, background: background,
-                                              quality: quality ?? StillMedia.defaultJPEGQuality)
+                                              quality: quality ?? StillMedia.defaultJPEGQuality,
+                                              details: StillMedia.details(of: file.data, includeLocation: includeLocation))
             try Task.checkCancellation()
             // The staging lease owns this private file. The coordinator verifies and flushes it before rename.
             try bytes.write(to: staged, options: .withoutOverwriting)

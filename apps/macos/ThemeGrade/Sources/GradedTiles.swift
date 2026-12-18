@@ -176,8 +176,13 @@ final class GradedTiles {
                                              viewProfile: .sRGB).rgba
             original = [try StillMedia.displayImage(pixels, width: image.width, height: image.height)]
         }
-        return (Tile(graded: [try StillMedia.displayImage(graded, width: image.width, height: image.height)],
-                     original: original, average: averageLab(graded), note: nil), image)
+        // The tile shows the crop the export writes (N33); Originals show the whole photo.
+        var shown = (rgba: graded, width: image.width, height: image.height)
+        if let frame = grade.recipe.frame, !frame.isWhole {
+            shown = PhotoFrame.apply(graded, width: image.width, height: image.height, frame: frame)
+        }
+        return (Tile(graded: [try StillMedia.displayImage(shown.rgba, width: shown.width, height: shown.height)],
+                     original: original, average: averageLab(shown.rgba), note: nil), image)
     }
 
     nonisolated static func video(_ clip: ClipRecord, _ asset: AssetRecord, library: Studio.SourceLibrary, edge: Int) async throws -> Tile {

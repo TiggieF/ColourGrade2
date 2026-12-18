@@ -442,9 +442,47 @@ public enum StillMedia {
         try image(rgba, width: width, height: height, depth: 8, background: nil, opaque: false)
     }
 
+    /// The details worth keeping from a photo's file: date, camera, lens, exposure, artist and copyright (N33).
+    /// The exported pixels are already upright and in sRGB, so orientation, size, colour space and maker notes
+    /// aren't copied. The location (GPS and the IPTC place names) is copied only when `includeLocation` is set.
+    public static func details(of data: Data, includeLocation: Bool) -> [String: Any] {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let all = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any] else { return [:] }
+        var kept: [String: Any] = [kCGImagePropertyOrientation as String: 1]
+        if var exif = all[kCGImagePropertyExifDictionary as String] as? [String: Any] {
+            for key in [kCGImagePropertyExifPixelXDimension, kCGImagePropertyExifPixelYDimension, kCGImagePropertyExifColorSpace,
+                        kCGImagePropertyExifMakerNote, kCGImagePropertyExifComponentsConfiguration, kCGImagePropertyExifSubjectArea] {
+                exif[key as String] = nil
+            }
+            kept[kCGImagePropertyExifDictionary as String] = exif
+        }
+        if let aux = all[kCGImagePropertyExifAuxDictionary as String] { kept[kCGImagePropertyExifAuxDictionary as String] = aux }
+        if var tiff = all[kCGImagePropertyTIFFDictionary as String] as? [String: Any] {
+            tiff[kCGImagePropertyTIFFOrientation as String] = nil
+            tiff[kCGImagePropertyTIFFPhotometricInterpretation as String] = nil
+            tiff[kCGImagePropertyTIFFCompression as String] = nil
+            kept[kCGImagePropertyTIFFDictionary as String] = tiff
+        }
+        if var iptc = all[kCGImagePropertyIPTCDictionary as String] as? [String: Any] {
+            iptc[kCGImagePropertyIPTCImageOrientation as String] = nil
+            if !includeLocation {
+                for key in [kCGImagePropertyIPTCCity, kCGImagePropertyIPTCSubLocation, kCGImagePropertyIPTCProvinceState,
+                            kCGImagePropertyIPTCCountryPrimaryLocationCode, kCGImagePropertyIPTCCountryPrimaryLocationName,
+                            kCGImagePropertyIPTCContentLocationCode, kCGImagePropertyIPTCContentLocationName] {
+                    iptc[key as String] = nil
+                }
+            }
+            kept[kCGImagePropertyIPTCDictionary as String] = iptc
+        }
+        if includeLocation, let gps = all[kCGImagePropertyGPSDictionary as String] {
+            kept[kCGImagePropertyGPSDictionary as String] = gps
+        }
+        return kept
+    }
+
     public static func encode(
         _ rgba: [Float], width: Int, height: Int, preset: StillExportPreset, background: [Double]? = nil,
-        quality: Double = StillMedia.defaultJPEGQuality
+        quality: Double = StillMedia.defaultJPEGQuality, details: [String: Any] = [:]
     ) throws -> Data {
         let image = try image(
             rgba, width: width, height: height, depth: preset == .png ? 16 : 8,
@@ -454,7 +492,8 @@ public enum StillMedia {
         guard let destination = CGImageDestinationCreateWithData(
             bytes, preset.type.identifier as CFString, 1, nil
         ) else { throw StillMediaError.exportFailed("The image encoder is unavailable.") }
-        let options = preset == .jpeg ? [kCGImageDestinationLossyCompressionQuality: Self.jpegQuality(quality)] : [:]
+        var options = details
+        if preset == .jpeg { options[kCGImageDestinationLossyCompressionQuality as String] = Self.jpegQuality(quality) }
         CGImageDestinationAddImage(destination, image, options as CFDictionary)
         guard CGImageDestinationFinalize(destination),
               let check = CGImageSourceCreateWithData(bytes as CFData, nil),

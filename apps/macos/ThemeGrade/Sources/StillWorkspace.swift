@@ -1,5 +1,6 @@
 import SwiftUI
 import ThemeGradeContracts
+import ThemeGradeMasks
 import ThemeGradePersistence
 import ThemeGradePlanning
 
@@ -137,7 +138,7 @@ struct StillWorkspace: View {
                 Spacer(minLength: 0)
                 Button { ui.stillScopes.toggle() } label: { Image(systemName: "chart.bar.xaxis") }
                     .buttonStyle(DeskButton(selected: ui.stillScopes))
-                    .help("Show or hide the colour readout").accessibilityLabel("Colour readout")
+                    .help("Show or hide the scopes").accessibilityLabel("Scopes")
                     .accessibilityValue(ui.stillScopes ? "Shown" : "Hidden")
                 Menu(ViewerZoom.label(studio.fullResolution ? ui.zoom : nil)) {
                     Button("Zoom In") { ui.zoom(in: true, studio: studio) }
@@ -233,6 +234,19 @@ struct StillWorkspace: View {
                        studio.viewerMode == .result, let shown = studio.resultImage, let chosen = studio.shownArea {
                         AreaOnPhoto(studio: studio, area: chosen.area, plane: chosen.plane,
                                     imageWidth: shown.width, imageHeight: shown.height).id(studio.selectedAreaID)
+                    }
+                    if ui.stillPage == .adjust, !studio.fullResolution, !studio.bypass, studio.viewerMode == .result,
+                       let shown = studio.resultImage, !studio.visibleFrame.isWhole {
+                        // The crop the export keeps (N33), over the whole photo.
+                        GeometryReader { layout in
+                            let viewport = MaskViewRect(x: 0, y: 0, width: layout.size.width, height: layout.size.height)
+                            if let mapping = try? MaskPreviewMapping(aspectFitIn: viewport, orientedSourceWidth: shown.width,
+                                                                     orientedSourceHeight: shown.height) {
+                                let bounds = mapping.displayBounds
+                                CropOverlay(frame: studio.visibleFrame, photoWidth: shown.width, photoHeight: shown.height,
+                                            placed: CGRect(x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height))
+                            }
+                        }
                     }
                     if studio.preparingStillPreview {
                         VStack {
@@ -337,6 +351,10 @@ struct StillWorkspace: View {
             if studio.selectedAreaID == nil {
                 Divider()
                 ClaritySection(studio: studio)
+                Divider()
+                FinishSection(studio: studio)
+                Divider()
+                CropSection(studio: studio)
                 Divider()
                 lookupTable
             }

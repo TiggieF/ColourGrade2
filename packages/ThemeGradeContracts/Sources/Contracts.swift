@@ -303,6 +303,110 @@ public struct DetailV1: Codable, Equatable, Sendable {
     }
 }
 
+/// Noise reduction and added effects for a photo (N33). Noise reduction works on the photo before its colours;
+/// glow, soft highlights and grain are added after them. Each is off at 0.
+public struct FinishV1: Codable, Equatable, Sendable {
+    public var noise: Double
+    public var glow: Double
+    public var soft: Double
+    public var grain: Double
+    /// From fine (0) to coarse (1).
+    public var grainSize: Double
+
+    public init(noise: Double = 0, glow: Double = 0, soft: Double = 0, grain: Double = 0, grainSize: Double = 0.3) {
+        self.noise = noise
+        self.glow = glow
+        self.soft = soft
+        self.grain = grain
+        self.grainSize = grainSize
+    }
+
+    public var isEmpty: Bool { noise == 0 && glow == 0 && soft == 0 && grain == 0 }
+    /// Glow, soft highlights or grain: the parts added after the colours.
+    public var addsEffects: Bool { glow > 0 || soft > 0 || grain > 0 }
+
+    public func validated() throws {
+        guard [noise, glow, soft, grain, grainSize].allSatisfy({ $0.isFinite && (0...1).contains($0) }) else {
+            throw ContractError.invalid("The finishing settings are outside the supported range.")
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.strictContainer(["noise", "glow", "soft", "grain", "grain_size"])
+        try self.init(noise: fields.decode(Double.self, forKey: Field("noise")), glow: fields.decode(Double.self, forKey: Field("glow")),
+                      soft: fields.decode(Double.self, forKey: Field("soft")), grain: fields.decode(Double.self, forKey: Field("grain")),
+                      grainSize: fields.decode(Double.self, forKey: Field("grain_size")))
+        try validated()
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        try validated()
+        var fields = encoder.container(keyedBy: Field.self)
+        try fields.encode(noise, forKey: Field("noise"))
+        try fields.encode(glow, forKey: Field("glow"))
+        try fields.encode(soft, forKey: Field("soft"))
+        try fields.encode(grain, forKey: Field("grain"))
+        try fields.encode(grainSize, forKey: Field("grain_size"))
+    }
+}
+
+/// How a photo is framed (N33): a shape, a turn and a place. The colours never depend on it.
+public struct FrameV1: Codable, Equatable, Sendable {
+    /// The shape as width:height, such as 9:16. 0:0 keeps the photo's own shape.
+    public var aspectWidth: Int
+    public var aspectHeight: Int
+    /// Degrees anticlockwise, from −45 to 45.
+    public var angle: Double
+    /// The middle of the crop, from 0 to 1 across and down the photo.
+    public var centreX: Double
+    public var centreY: Double
+    /// The crop's size as a share of the largest that fits, from 0.1 to 1.
+    public var scale: Double
+
+    public init(aspectWidth: Int = 0, aspectHeight: Int = 0, angle: Double = 0, centreX: Double = 0.5, centreY: Double = 0.5,
+                scale: Double = 1) {
+        self.aspectWidth = aspectWidth
+        self.aspectHeight = aspectHeight
+        self.angle = angle
+        self.centreX = centreX
+        self.centreY = centreY
+        self.scale = scale
+    }
+
+    /// Nothing to crop or turn.
+    public var isWhole: Bool { aspectWidth == 0 && angle == 0 && scale == 1 }
+
+    public func validated() throws {
+        let shape = (aspectWidth == 0 && aspectHeight == 0) || ((1...100).contains(aspectWidth) && (1...100).contains(aspectHeight))
+        guard shape, angle.isFinite, (-45...45).contains(angle), (0...1).contains(centreX), (0...1).contains(centreY),
+              scale.isFinite, (0.1...1).contains(scale) else {
+            throw ContractError.invalid("The crop settings are outside the supported range.")
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.strictContainer(["aspect_width", "aspect_height", "angle", "centre_x", "centre_y", "scale"])
+        try self.init(aspectWidth: fields.decode(Int.self, forKey: Field("aspect_width")),
+                      aspectHeight: fields.decode(Int.self, forKey: Field("aspect_height")),
+                      angle: fields.decode(Double.self, forKey: Field("angle")),
+                      centreX: fields.decode(Double.self, forKey: Field("centre_x")),
+                      centreY: fields.decode(Double.self, forKey: Field("centre_y")),
+                      scale: fields.decode(Double.self, forKey: Field("scale")))
+        try validated()
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        try validated()
+        var fields = encoder.container(keyedBy: Field.self)
+        try fields.encode(aspectWidth, forKey: Field("aspect_width"))
+        try fields.encode(aspectHeight, forKey: Field("aspect_height"))
+        try fields.encode(angle, forKey: Field("angle"))
+        try fields.encode(centreX, forKey: Field("centre_x"))
+        try fields.encode(centreY, forKey: Field("centre_y"))
+        try fields.encode(scale, forKey: Field("scale"))
+    }
+}
+
 public struct RecipeV1: Codable, Equatable, Sendable {
     public let sourceAssetID: UUID
     public let clipInstanceID: UUID
@@ -314,6 +418,10 @@ public struct RecipeV1: Codable, Equatable, Sendable {
     public var localLayers: [LocalLayerV1] = []
     public var appearanceLocks: [AppearanceLockV1] = []
     public var detail: DetailV1?
+    /// Noise reduction and added effects (N33). Nil when all are off, so older recipes keep their digests.
+    public var finish: FinishV1?
+    /// Crop and straighten (N33). Nil for the whole photo.
+    public var frame: FrameV1?
 
     public static let schemaVersion = "1.0.0"
     public static let engineVersion = "tg-color-1"
@@ -348,13 +456,17 @@ public struct RecipeV1: Codable, Equatable, Sendable {
         try globalOps.validated()
         try globalLUT?.validated()
         try detail?.validated()
+        try finish?.validated()
+        try frame?.validated()
     }
 
     public init(from decoder: Decoder) throws {
-        // Optional extension. A recipe without it keeps its original document and digest.
+        // Optional extensions. A recipe without them keeps its original document and digest.
         let names = CodingKeys.allCases.map(\.rawValue)
-        let extended = try decoder.container(keyedBy: Field.self).contains(Field(CodingKeys.detail.rawValue))
-        let fields = try decoder.strictContainer(Set(extended ? names : names.filter { $0 != CodingKeys.detail.rawValue }))
+        let optional = Set([CodingKeys.detail, .finish, .frame].map(\.rawValue))
+        let container = try decoder.container(keyedBy: Field.self)
+        let present = optional.filter { container.contains(Field($0)) }
+        let fields = try decoder.strictContainer(Set(names).subtracting(optional).union(present))
         func decode<T: Decodable>(_ type: T.Type, _ key: CodingKeys) throws -> T {
             try fields.decode(type, forKey: Field(key.rawValue))
         }
@@ -374,7 +486,9 @@ public struct RecipeV1: Codable, Equatable, Sendable {
         globalKeyframes = try decode([GradeKeyframe].self, .keyframes)
         localLayers = try decode([LocalLayerV1].self, .layers)
         appearanceLocks = try decode([AppearanceLockV1].self, .locks)
-        if extended { detail = try decode(DetailV1.self, .detail) }
+        if present.contains(CodingKeys.detail.rawValue) { detail = try decode(DetailV1.self, .detail) }
+        if present.contains(CodingKeys.finish.rawValue) { finish = try decode(FinishV1.self, .finish) }
+        if present.contains(CodingKeys.frame.rawValue) { frame = try decode(FrameV1.self, .frame) }
         try validated()
     }
 
@@ -394,6 +508,8 @@ public struct RecipeV1: Codable, Equatable, Sendable {
         try fields.encode(localLayers, forKey: .layers)
         try fields.encode(appearanceLocks, forKey: .locks)
         try fields.encodeIfPresent(detail, forKey: .detail)
+        try fields.encodeIfPresent(finish, forKey: .finish)
+        try fields.encodeIfPresent(frame, forKey: .frame)
     }
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
@@ -401,7 +517,7 @@ public struct RecipeV1: Codable, Equatable, Sendable {
         case source = "source_asset_id", clip = "clip_instance_id"
         case input = "input_profile_id", output = "output_profile_id", workingSpace = "working_space_id"
         case ops = "global_ops", lut = "global_lut", keyframes = "global_keyframes"
-        case layers = "local_layers", locks = "appearance_locks", detail
+        case layers = "local_layers", locks = "appearance_locks", detail, finish, frame
     }
 }
 

@@ -150,7 +150,7 @@ struct VideoWorkspace: View {
                         Spacer(minLength: 0)
                         Button { showScopes.toggle() } label: { Image(systemName: "chart.bar.xaxis") }
                             .buttonStyle(DeskButton(selected: showScopes)).disabled(video.playing)
-                            .help("Show the colour readout while paused").accessibilityLabel("Colour readout")
+                            .help("Show the scopes while paused").accessibilityLabel("Scopes")
                             .accessibilityValue(showScopes ? "Shown" : "Hidden")
                         Menu(video.inspectSourcePixels ? "100%" : "Fit") {
                             Button("Fit to Window") { video.setSourceInspection(false) }

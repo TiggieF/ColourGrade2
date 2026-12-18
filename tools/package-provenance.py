@@ -726,7 +726,8 @@ def verify_native_capabilities(app, manifest, info):
               "prores422hq": "master_prores422hq_709", "h264": "review_h264_709", "hevc": "hevc_main_main10",
               "prores422proxy": "prores_family_video_import", "prores422lt": "prores_family_video_import",
               "prores4444": "prores_family_video_import", "prores4444xq": "prores_family_video_import"}
-    presets = ["still_png16_srgb", "still_jpeg_srgb", "master_prores422hq_709", "review_h264_709", "lut_cube_global"]
+    presets = ["still_png16_srgb", "still_jpeg_srgb", "master_prores422hq_709", "review_h264_709", "review_hevc_709",
+               "lut_cube_global"]
     unverified = {"anthropic_messages_v1": "installed_unvalidated",
                   "fcpxml_editor_replacements": "unavailable"}
     probe_ids = set(codecs.values()) | set(presets) | set(unverified) | {"render_cpu", "render_metal"}

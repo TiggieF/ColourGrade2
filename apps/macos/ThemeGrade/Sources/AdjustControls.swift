@@ -26,6 +26,9 @@ struct AdjustmentScale: Sendable {
     /// Where something sits across or down the photo, or how far it reaches, as a share of the photo.
     static let place = AdjustmentScale(kind: .percent, bounds: 0...1, neutral: 0.5)
     static let angle = AdjustmentScale(kind: .degrees, bounds: -180...180, neutral: 0)
+    /// Crop and straighten (N33).
+    static let straighten = AdjustmentScale(kind: .degrees, bounds: -45...45, neutral: 0)
+    static let cropSize = AdjustmentScale(kind: .percent, bounds: 0.1...1, neutral: 1)
 
     static func centered(neutral: Double, span: Double) -> AdjustmentScale {
         AdjustmentScale(kind: .centered(span: span), bounds: (neutral - span)...(neutral + span), neutral: neutral)

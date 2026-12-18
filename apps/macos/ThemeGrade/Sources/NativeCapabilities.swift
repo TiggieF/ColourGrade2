@@ -123,7 +123,7 @@ enum NativeCapabilities {
         }
     }
 
-    private static let probeVersion = "tg-native-media-probe-2"
+    private static let probeVersion = "tg-native-media-probe-4"
     private static let registry = CapabilityCache()
     private static let liveRecord = OSAllocatedUnfairLock<CapabilityManifest?>(initialState: nil)
 
@@ -581,7 +581,8 @@ private extension NativeCapabilities {
 
     static func video(_ preset: VideoEncodePreset, seed: URL, directory: URL) async throws -> CapabilityProbe {
         let source = try await VideoMedia.inspect(seed)
-        let destination = directory.appendingPathComponent("capability." + preset.fileExtension)
+        // One file per preset: H.264 and HEVC share the .mp4 extension.
+        let destination = directory.appendingPathComponent("capability-" + preset.rawValue + "." + preset.fileExtension)
         let range = source.frameIndex.coverage
         let geometry = try VideoOutputGeometry(sourceWidth: width, sourceHeight: height, review: false)
         let options = VideoEncodeOptions(width: width, height: height, range: range, preset: preset,
@@ -598,8 +599,9 @@ private extension NativeCapabilities {
         }
         let reopened = try await VideoMedia.inspect(destination)
         let master = preset == .masterProRes422HQ
-        guard reopened.codec == (master ? "prores422hq" : "h264"),
-              reopened.bitDepth == (master ? 10 : 8), result.frameCount == frameCount,
+        let codec = switch preset { case .masterProRes422HQ: "prores422hq"; case .reviewH264: "h264"; case .reviewHEVC: "hevc" }
+        guard reopened.codec == codec,
+              reopened.bitDepth == preset.bitDepth, result.frameCount == frameCount,
               let audio = result.audio, audio.sampleRate == sampleRate, audio.channels == 1,
               audio.samplesAppended == Int64(audioSamples) else {
             throw ContractError.invalid("Encoded video or audio did not match its frozen SDR preset.")

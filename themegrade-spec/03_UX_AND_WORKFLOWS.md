@@ -77,6 +77,15 @@ The December development workspace opens on Match. Toggle the library and inspec
 - **Background work.** A batch keeps running while other photos are opened and graded; opening or editing one stops only a running analysis (`Studio.stopAnalysis`). **Keep Working** puts the progress sheet away, its progress and **Pause**/**Resume** move to the status bar, and **Show** brings the sheet back. Pause lets the item in progress finish.
 - **References.** A project keeps up to six references (`ProjectCoordinator.referenceLimit`), three to a row; the selected one drives the match.
 
+**Finishing (N33).**
+
+- **Scopes.** The strip under the viewer offers Summary (histogram and bands), Waveform, Parade and Vectorscope, measured from the displayed sRGB picture with Rec. 709 luma and chroma on 256 levels and a 129 × 129 chroma grid (`ScopeReading`). The vectorscope marks 75% bar targets and a dashed skin line at 123°, labelled a rough guide. Display only: nothing is fitted to a scope.
+- **Recipe extensions.** `finish` holds noise reduction, glow, soft highlights, grain and grain size, each 0–1; `frame` holds a shape (width:height, or 0:0 for the photo's own), an angle of ±45°, a centre and a scale of 0.1–1. Both are absent when off, so older recipes keep their digests, and the colour engine never sees them. Copy and Paste Grade, styles and batches leave them with their own photo.
+- **Order.** Noise reduction runs before Clarity's sharpening and before the colours, as an edge-keeping average set from the measured noise (`PhotoFinish.reduceNoise`). Soft highlights, glow and grain run after the colours on the shown and exported picture, never in an analysis. Grain is seeded from the photo's checksum and scaled to the picture's size, so a preview shows the export's grain at that size. **Show What It Removes** shows four times the removed part around mid-grey.
+- **Crop and size.** The viewer keeps the whole photo and draws the crop over it, dimming the rest. Export crops (bilinear, every corner inside the photo), then sizes for posting (`PhotoSize`: full, web 2048, Instagram 1080 wide, YouTube thumbnail 1280 wide, 4K 3840) by area averaging and a light unsharp mask, never enlarging. Overview tiles use the crop; Originals show the whole photo. The receipt records the size and the encoded dimensions.
+- **Details.** Exports copy EXIF, TIFF, IPTC and ExifAux details without orientation, size, colour space or maker notes, and set orientation 1. GPS and IPTC place names are copied only with **Include Location** (off to start). The receipt records which.
+- **HEVC.** `review_hevc_709`: 10-bit 4:2:0 HEVC Main 10 in MP4, Rec. 709 tagged, at about 0.07 bits per pixel per frame with a 2.5 Mbit/s floor, padded and frame-rate converted like H.264.
+
 See [stage evidence](27_STAGE_PLANS.md#reference-workspace) for release checks and the distinction between implemented controls and target behaviour.
 
 ### 2.3 Theme editor

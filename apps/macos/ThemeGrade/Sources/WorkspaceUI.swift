@@ -91,6 +91,9 @@ enum Preference {
     static let splitToneOpen = "showsSplitTone"
     /// JPEG quality for photo exports, 0.5 to 1 (N13).
     static let jpegQuality = "jpegExportQuality"
+    static let includeLocation = "exportIncludesLocation"
+    static let scopeKind = "scopeKind"
+    static let photoSize = "exportPhotoSize"
     /// The photo format ⌘E and the batch export start with. Shared with the batch sheet.
     static let photoFormat = "photoBatchExportFormat"
     /// Make a copy of the library every week. On unless it was turned off (N23).

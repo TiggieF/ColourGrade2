@@ -81,6 +81,7 @@ extension Studio {
     /// Called whenever another photo is opened.
     func retireClarity() {
         clarityNotice = nil
+        showsRemovedNoise = false
         clarityRun?.task.cancel()
         clarityRun = nil
         ClearerPhotos.shared.forget()

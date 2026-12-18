@@ -174,8 +174,26 @@ struct ScopeStrip: View {
     /// Photos show the closeness score only after a match (N10).
     var showsScore = true
     @AppStorage(Preference.technical) private var technical = false
+    @AppStorage(Preference.scopeKind) private var kind = ScopeKind.summary
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Picker("Scope", selection: $kind) {
+                ForEach(ScopeKind.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented).labelsHidden().controlSize(.small).frame(maxWidth: 380)
+            .help("Summary: histogram and colour bands. Waveform: brightness across the picture. Parade: red, green and blue apart. Vectorscope: hue and saturation.")
+            if kind == .summary {
+                summary.frame(height: 68)
+            } else {
+                ScopeGraph(image: image, kind: kind).frame(height: 180).frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.horizontal, 15).padding(.vertical, 10)
+        .background(Desk.base)
+    }
+
+    private var summary: some View {
         PreviewSample(image: image, region: sourceRegion) { sample in
             HStack(spacing: 16) {
                 VStack(alignment: .leading, spacing: 7) {
@@ -191,9 +209,8 @@ struct ScopeStrip: View {
                     palette(sample, target: nil)
                 }
             }
-        }.frame(height: 68).padding(.horizontal, 15).padding(.vertical, 12)
-            .background(Desk.base)
-            .help("Approximate sampled preview. Swatches show six brightness bands from dark to light. A crop symbol marks a selected rectangle.")
+        }
+        .help("Approximate sampled preview. Swatches show six brightness bands from dark to light. A crop symbol marks a selected rectangle.")
     }
 
     private func palette(_ sample: ColourScope?, target: ColourScope?) -> some View {

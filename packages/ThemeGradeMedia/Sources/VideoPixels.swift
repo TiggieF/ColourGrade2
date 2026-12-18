@@ -57,7 +57,7 @@ public enum VideoOutputPixels {
         _ linear: [Float], sourceWidth: Int, sourceHeight: Int, geometry: VideoOutputGeometry, format: OSType
     ) throws -> CVPixelBuffer {
         guard linear.count == sourceWidth * sourceHeight * 4,
-              [kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange,
+              [kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange, kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
                kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange].contains(format) else {
             throw VideoMediaError.unsupported("Invalid packed video output format.")
         }
@@ -75,8 +75,9 @@ public enum VideoOutputPixels {
         let w = geometry.width, h = geometry.height
         let lumaStride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0)
         let chromaStride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 1)
-        let high = format == kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange
-        let vertical = high ? 1 : 2
+        // 10-bit codes for ProRes and HEVC; chroma on every row for 4:2:2, every other row for 4:2:0.
+        let high = format != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        let vertical = format == kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange ? 1 : 2
         let factor = high ? 4.0 : 1.0
         let xScale = Double(sourceWidth) / Double(geometry.contentWidth)
         let yScale = Double(sourceHeight) / Double(geometry.contentHeight)
@@ -113,7 +114,7 @@ public enum VideoOutputPixels {
                 plane.storeBytes(of: UInt8(clamping: Int(code.rounded())), toByteOffset: y * stride + x, as: UInt8.self)
             }
         }
-        if high, w == sourceWidth, h == sourceHeight, xScale == 1, yScale == 1, w.isMultiple(of: 2) {
+        if vertical == 1, w == sourceWidth, h == sourceHeight, xScale == 1, yScale == 1, w.isMultiple(of: 2) {
             try linear.withUnsafeBufferPointer { pixels in
                 guard let source = pixels.baseAddress else { throw VideoMediaError.read("The rendered video frame is empty.") }
                 let output = ProResRows(source: source, luma: luma, chroma: chroma, width: w,

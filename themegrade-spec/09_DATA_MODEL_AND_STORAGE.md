@@ -668,6 +668,7 @@ Document 10 owns media semantics and resolved encoding settings; 13 owns Enqueue
         "still_jpeg_srgb",
         "master_prores422hq_709",
         "review_h264_709",
+        "review_hevc_709",
         "lut_cube_global",
         "editor_prores_replacements"
       ]

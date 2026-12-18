@@ -89,8 +89,8 @@ enum GuideContent {
                   text: "References belong to the project. Import more photos into the same project and match each one to the same reference without choosing it again."),
             .init(heading: "Grade and export many photos",
                   text: "In the library, ⌘-click or ⇧-click to select several photos and videos. Grade → Apply to Selected… applies the same grade, copying the open photo's adjustments and LUT, uses a style, or matches each photo to the reference on its own. A grade or a style goes onto videos too, for their whole length; matching skips videos, which are matched one at a time in Match. Each gets a new version, so Undo works one by one. Regions and protected areas are not copied. File → Export Selected… writes photos first, then each video. Nothing is approved or taught to the theme."),
-            .init(heading: "Colour readout",
-                  text: "The strip under the viewer shows a histogram, colour swatches and how close the result is to the reference. A high score can't check faces, logos or every frame of a video, so always look for yourself.")
+            .init(heading: "Scopes",
+                  text: "The strip under the viewer shows a histogram, colour swatches and how close the result is to the reference. Switch it to Waveform for brightness across the picture, Parade for red, green and blue apart, or Vectorscope for hue and saturation; its dashed line is a rough guide to where skin tones fall. A high score can't check faces, logos or every frame of a video, so always look for yourself.")
         ]
         case .styles: [
             .init(heading: "What a style is",
@@ -217,7 +217,7 @@ enum ShortcutList {
         ("⌘O", "Import photo"), ("⇧⌘O", "Import video"), ("⌘S", "Save version"), ("⌘E", "Export the photo or a ProRes master"), ("⇧⌘E", "Export the photo again"),
         ("⌘Z / ⇧⌘Z", "Undo / redo"), ("⇧⌘M", "Match to reference"), ("⇧⌘R", "Choose or add a reference photo"),
         ("⌘1 – ⌘5", "Original, Before / After, Result, Reference, Side by Side"),
-        ("⌥⌘1 / ⌥⌘2", "Show or hide the library / inspector"), ("⌥⌘3", "Show or hide the colour readout"),
+        ("⌥⌘1 / ⌥⌘2", "Show or hide the library / inspector"), ("⌥⌘3", "Show or hide the scopes"),
         ("⌘+ / ⌘−", "Zoom the photo in / out (or pinch)"), ("⌘0 / ⌥⌘0", "Fit to window / actual pixels"),
         ("Hold \\", "Show the original while held"), ("G or ⇧⌘G", "Overview of every photo and video, and back"), ("⇧⌘C / ⇧⌘V", "Copy / paste a photo's grade"),
         ("⌘⌫", "Remove the selected photos and videos"),
@@ -317,7 +317,7 @@ struct WorkspaceMediaCapabilities: View {
         let titles: [(id: String, title: String)] = [
             (StillExportPreset.png.rawValue, "16-bit sRGB PNG"), (StillExportPreset.jpeg.rawValue, "sRGB JPEG"),
             (VideoEncodePreset.masterProRes422HQ.rawValue, "ProRes 422 HQ Master"),
-            (VideoEncodePreset.reviewH264.rawValue, "H.264 Review Copy"), ("lut_cube_global", "Colours as a LUT")
+            (VideoEncodePreset.reviewH264.rawValue, "H.264 Review Copy"), (VideoEncodePreset.reviewHEVC.rawValue, "HEVC Copy"), ("lut_cube_global", "Colours as a LUT")
         ]
         let available = titles.filter { manifest.supports(preset: $0.id) }.map(\.title)
         return available.isEmpty ? "Unavailable" : available.joined(separator: ", ")

@@ -287,6 +287,20 @@ Each gets a small trial first, and is built only if it helps. Best first.
 
 **Left out on purpose.** Models that generate pictures, because they make up detail. Cloud processing of whole shoots, because photos would leave the Mac. More panels, because the app has enough.
 
+**Trials, 18 December 2026.** Each idea gets its pass marks before it is built. One that misses them is removed again.
+
+| ID | Idea | Pass mark |
+|---|---|---|
+| N27-T01 | Try looks on everything | Choosing a style in the Overview shows it on every photo tile within 2 levels of what **Use a style** without adapting gives. Nothing is saved. None brings back the saved grades. 50 tiles show it in under 5 s in a release build. |
+| N27-T02 | Before-and-after card | One JPEG with the original and the graded photo side by side and a title. Each half is within 2 levels of the original and the export at that size. **Learn Style** reads the card as side-by-side copies, sure of it, and learns a style within ΔE 3 of the grade. |
+| N27-T03 | Colour checks | **See as Colour-Blind** shows the viewer as people with protanopia, deuteranopia or tritanopia see it (Machado, Oliveira and Fernandes, 2009, full strength, in linear light). Greys stay within 1 level. A red and green that differ by ΔE 30 or more come out within ΔE 10 for deuteranopia. Exports, scopes and analyses never change. A skin-tone warning is left out: skin varies too much between people to warn without being wrong for some. |
+| N27-T04 | Search for a command | ⌘K opens a search. "warmer", "export", "crop", "scopes", "undo", "overview" and "noise" each find the right command first. Every result runs the same action as its menu or button, and is greyed where that is. It works without a mouse; Esc closes it. |
+| N27-T05 | Tidy up | Suggests blurred photos and near copies in the Overview, and changes nothing. On 40 free photos plus 10 blurred copies (Gaussian σ = 3 px at 1,600 px) and 10 near copies (cropped 5%, ±0.3 EV): at least 9 of 10 of each found, and at most 2 of the 40 originals marked. |
+| N27-T06 | Style mixer | Two to four styles at the corners of a square, and a dot between them. At a corner the mix equals that style exactly. Between them it is the weighted average of the tables, and an empty corner counts as no change. **Save as Style** makes an ordinary style that can be renamed and removed. |
+| N27-T07 | Four choices | Four versions of the open photo; picking one shows four closer ones. A simulated person who always picks the version nearest a hidden grade gets from ΔE 10 or more to within ΔE 2.5 in 8 picks or fewer, in 9 of 10 trials. Nothing is saved until **Keep**. |
+
+Not tried in this round, with reasons: **Learns your taste** needs many kept and discarded grades before it can be tested fairly. **Look from a film frame** is already one step with **Copy the Mood** and **Save This Grade as a Style…**. **Map of looks** only helps with many styles; **Tidy up** shows near copies. **Story strip** needs the video timeline work in N28 first.
+
 ### N28 · Original colour first
 
 **The question.** Should the app recognise how a photo or video stores its colours, undo that first, and only then grade?
@@ -493,6 +507,38 @@ Only after the parts above. In order:
 6. **Film finish.** Glow, soft highlights and grain, labelled as added effects. No film brand is named unless it was measured.
 
 Each gets its own pass marks before it is built.
+
+| ID | Check | Pass mark |
+|---|---|---|
+| N33-T01 | Details kept. | A photo with a capture date, camera, lens, artist, copyright and location exports as JPEG and PNG with the same date, camera, lens, artist and copyright. The location is gone unless **Include Location** is on. The exported file reads as upright. |
+| N33-T02 | Scopes read true. | On colour bars, each bar's waveform level is within 1% of its luma, the parade within 1% per channel, and the vectorscope within 2% of the bar's chroma and 2° of its angle. A 1,400-pixel picture is measured in under 20 ms in a release build. |
+| N33-T03 | Crop and sizes. | A crop of 9:16, 4:5, 1:1 or 16:9 exports at exactly that shape, within one pixel. Straightening by up to 45° leaves no empty corners. A size preset gives the stated long edge. Sharpening is applied after resizing, so a 1080-pixel export is as sharp as the full-size one shrunk. The crop is shown in the viewer before export. |
+| N33-T04 | HEVC. | An HEVC export reopens as 10-bit HEVC, Rec. 709 tagged, at the same size and frame times as the H.264 one, within 2 levels of 255 of the ProRes export on average. At the same quality it is smaller than H.264. |
+| N33-T05 | Noise reduction. | On a photo with added noise of 3% of white, the default strength removes at least half the noise power and keeps edges at least 90% as sharp. **Show What It Removes** shows the removed part, grey where nothing changed. Off restores the original exactly. |
+| N33-T06 | Film finish. | Glow, soft highlights and grain change nothing at 0. Grain is the same in the viewer and in the export, and the same each time for one photo. Glow raises only what is brighter than its threshold. Each is named as an added effect, and no film brand is named. |
+
+**Results, 18 December 2026.** Built for photos. Measured on an M2 Pro with macOS 27.
+
+| ID | Result |
+|---|---|
+| N33-T01 | Pass. JPEG and PNG exports keep the date, camera, lens, artist and copyright, and read as upright. The location is left out unless **Include Location** is on, and then it is exact. |
+| N33-T02 | Pass. On 75% colour bars every bar is within 1% on the waveform and parade, and within 2% and 2° on the vectorscope. A 1,400 × 800 picture is measured in 6 ms in a release build. |
+| N33-T03 | Pass. 9:16, 4:5, 1:1 and 16:9 crops export at that shape within one pixel, turned by up to 45° with every corner inside the photo. Instagram gives 1080 wide. At 1080 pixels the export measured 55 against 38 for the full-size export shrunk (mean step between neighbours, in levels). The crop shows on the photo and on Overview tiles. |
+| N33-T04 | Pass. 10-bit HEVC, Rec. 709 tagged, at the same size and frame times as H.264. 1.02 levels from the ProRes export on average, against 1.15 for H.264, in 45% of H.264's size. |
+| N33-T05 | Pass. With noise of 3% of white, the middle strength left 7% of the noise power and kept the edges' steps at 100%. Off returns the photo exactly; **Show What It Removes** is grey where nothing changed. |
+| N33-T06 | Pass. At 0 nothing changes. Grain repeats exactly from one export to the next. Its spread was 3.7 levels in the viewer and 3.5 in the export shrunk to the same size. Glow leaves a photo with nothing above its threshold untouched and never darkens. The controls sit under **Added effects**, and no film is named. |
+
+**What changes for you.**
+
+* **Scopes.** The strip under the viewer switches between Summary, Waveform, Parade and Vectorscope, on photos and paused video. **View → Show Scopes** (⌥⌘3).
+* **Crop and Straighten**, with shapes for posting and a frame on the photo. **Settings → Export → Size** makes web, Instagram, YouTube thumbnail or 4K copies, sharpened after resizing.
+* **Noise and Finish**: Noise Reduction with Show What It Removes, then Glow, Soft Highlights and Grain.
+* **HEVC Copy, Smaller** for video, in the Export menu and in Export Selected.
+* Exported photos keep their details; **Include Location** decides the place.
+
+**Found on the way:** the start-up self-test wrote every video format to one file name, so a second MP4 format would have been marked unavailable. Each now has its own file.
+
+**Not done:** crop, noise reduction and the added effects on video; Apple's own video noise filter; details kept on exported video. A LUT leaves the finish and crop out and says so.
 
 ## What the outside review changed
 

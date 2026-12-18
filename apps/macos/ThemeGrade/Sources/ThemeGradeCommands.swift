@@ -107,7 +107,7 @@ struct ThemeGradeCommands: Commands {
                 .keyboardShortcut("1", modifiers: [.command, .option])
             Button(ui.showsInspector ? "Hide Inspector" : "Show Inspector") { ui.showsInspector.toggle() }
                 .keyboardShortcut("2", modifiers: [.command, .option])
-            Button(scopesShown ? "Hide Colour Readout" : "Show Colour Readout") {
+            Button(scopesShown ? "Hide Scopes" : "Show Scopes") {
                 if isVideo { ui.videoScopes.toggle() } else { ui.stillScopes.toggle() }
             }.keyboardShortcut("3", modifiers: [.command, .option]).disabled(studio.asset == nil)
             Divider()

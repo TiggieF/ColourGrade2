@@ -18,10 +18,23 @@ struct StillGradeFramePlan: Sendable {
 
     static func render(
         _ image: StillImage, recipe: RecipeV1, lut: CubeLUT?, renderer: ColorRenderer,
-        plan: StillGradeFramePlan?, preClampWorkingLinear: Bool = false, liveLayers: [ResolvedLocalColorLayer]? = nil
+        plan: StillGradeFramePlan?, preClampWorkingLinear: Bool = false, liveLayers: [ResolvedLocalColorLayer]? = nil,
+        effects: Bool = true
     ) throws -> RenderedFrame {
         let view: ColorProfile? = preClampWorkingLinear ? nil : .sRGB
-        let pixels = try ClearerPhotos.shared.pixels(of: image, recipe.detail)
+        let frame = try colours(image, recipe: recipe, lut: lut, renderer: renderer, plan: plan,
+                                preClampWorkingLinear: preClampWorkingLinear, liveLayers: liveLayers, view: view)
+        // Glow, soft highlights and grain go on the shown and exported picture, never into an analysis (N33).
+        guard effects, view != nil, let finish = recipe.finish, finish.addsEffects else { return frame }
+        return frame.replacing(rgba: PhotoFinish.addEffects(frame.rgba, width: image.width, height: image.height, finish: finish,
+                                                            seed: PhotoFinish.seed(image.sourceDigest)))
+    }
+
+    private static func colours(
+        _ image: StillImage, recipe: RecipeV1, lut: CubeLUT?, renderer: ColorRenderer, plan: StillGradeFramePlan?,
+        preClampWorkingLinear: Bool, liveLayers: [ResolvedLocalColorLayer]?, view: ColorProfile?
+    ) throws -> RenderedFrame {
+        let pixels = try ClearerPhotos.shared.pixels(of: image, recipe)
         if let liveLayers {
             // Unsaved area edits (N18): the same renderer and order, with the layers given instead of read.
             var base = recipe
@@ -56,18 +69,21 @@ struct StillGradeFramePlan: Sendable {
 final class ClearerPhotos: @unchecked Sendable {
     static let shared = ClearerPhotos()
     private struct Key: Equatable {
-        let digest: String, width: Int, height: Int, detail: DetailV1
+        let digest: String, width: Int, height: Int, detail: DetailV1?, noise: Double
     }
     private let lock = NSLock()
     private var kept: [(key: Key, rgba: [Float])] = []
     /// Enough for one 24-megapixel photo beside its preview. Larger ones are made again when needed.
     private let limit = 32_000_000
 
-    func pixels(of image: StillImage, _ detail: DetailV1?) throws -> [Float] {
-        guard let detail else { return image.rgba }
-        let key = Key(digest: image.sourceDigest, width: image.width, height: image.height, detail: detail)
+    /// The photo with its noise reduced, then made clearer, as `recipe` asks (N33: noise before sharpening).
+    func pixels(of image: StillImage, _ recipe: RecipeV1) throws -> [Float] {
+        let noise = recipe.finish?.noise ?? 0
+        guard recipe.detail != nil || noise > 0 else { return image.rgba }
+        let key = Key(digest: image.sourceDigest, width: image.width, height: image.height, detail: recipe.detail, noise: noise)
         if let found = lock.withLock({ kept.first { $0.key == key }?.rgba }) { return found }
-        let rgba = try PhotoDetail.apply(detail, to: image.rgba, width: image.width, height: image.height)
+        var rgba = PhotoFinish.reduceNoise(image.rgba, width: image.width, height: image.height, strength: noise)
+        if let detail = recipe.detail { rgba = try PhotoDetail.apply(detail, to: rgba, width: image.width, height: image.height) }
         guard rgba.count / 4 <= limit else { return rgba }
         lock.withLock {
             kept.removeAll { $0.key == key }

@@ -31,6 +31,9 @@ struct LUTFile: Sendable {
         if !recipe.localLayers.isEmpty { leavesOut.append("the areas") }
         if !recipe.appearanceLocks.isEmpty { leavesOut.append("the protected places") }
         if recipe.detail != nil { leavesOut.append("Clarity") }
+        if (recipe.finish?.noise ?? 0) > 0 { leavesOut.append("noise reduction") }
+        if recipe.finish?.addsEffects == true { leavesOut.append("glow, soft highlights and grain") }
+        if recipe.frame != nil { leavesOut.append("the crop") }
         if lut?.localContrast != nil && recipe.globalLUT?.strength != 0 { leavesOut.append("local contrast") }
         guard recipe.globalOps != .identity || (recipe.globalLUT?.strength ?? 0) > 0 else {
             throw ContractError.unsupported(leavesOut.isEmpty ? "There is no grade to save yet."

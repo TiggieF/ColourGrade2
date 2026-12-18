@@ -82,7 +82,7 @@ private enum NativeFileExportKind {
 
     init?(preset: String) {
         switch preset {
-        case "master_prores422hq_709", "review_h264_709": self = .video
+        case "master_prores422hq_709", "review_h264_709", "review_hevc_709": self = .video
         default:
             guard StillExportPreset(rawValue: preset) != nil else { return nil }
             self = .still

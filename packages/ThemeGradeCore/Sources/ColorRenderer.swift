@@ -67,6 +67,9 @@ public struct RenderDiagnostics: Sendable, Equatable {
 public struct RenderedFrame: Sendable, Equatable {
     public let rgba: [Float]
     public let diagnostics: RenderDiagnostics
+
+    /// The same frame with other pixels, such as effects added after the colours (N33).
+    public func replacing(rgba: [Float]) -> RenderedFrame { RenderedFrame(rgba: rgba, diagnostics: diagnostics) }
 }
 
 /// An active layer evaluated at a single source time, with its selected mask plane.
@@ -436,9 +439,12 @@ public final class ColorRenderer: @unchecked Sendable {
     private func compile(_ recipe: RecipeV1, lut: CubeLUT?) throws -> OpaquePointer {
         var error = Self.errorStorage()
         var compiled: OpaquePointer?
-        // The colour engine works on single pixels. PhotoDetail has already changed the photo it is given.
+        // The colour engine works on single pixels. PhotoDetail and noise reduction have already changed the photo it is
+        // given; effects and the crop come after it (N33).
         var colour = recipe
         colour.detail = nil
+        colour.finish = nil
+        colour.frame = nil
         let bytes = try CanonicalJSON.encode(colour)
         let status = bytes.withUnsafeBytes { raw in
             let input = raw.bindMemory(to: UInt8.self)
