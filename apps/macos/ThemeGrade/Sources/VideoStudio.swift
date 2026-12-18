@@ -28,6 +28,60 @@ final class VideoStudio {
     @ObservationIgnored private var localPreview: (gradeID: UUID, plan: FrozenLocalGrade)?
 
     var sample = 0
+    /// LUT strength shown while its slider moves; saved when the slider is let go (N26).
+    var lutStrengthPreview: Double?
+    /// The tone curve and split tone of a whole clip, as shown while their controls move (N26).
+    struct ClipShape: Equatable, Sendable {
+        var curve = OpsV1.identity.curve
+        var shadowRGB = OpsV1.identity.shadowRGB
+        var highlightRGB = OpsV1.identity.highlightRGB
+
+        /// The recipe with this curve and split tone everywhere, so changes over time keep their own light.
+        func applied(to recipe: RecipeV1) -> RecipeV1 {
+            func shaped(_ ops: OpsV1) -> OpsV1 {
+                var ops = ops
+                ops.curve = curve
+                ops.shadowRGB = shadowRGB
+                ops.highlightRGB = highlightRGB
+                return ops
+            }
+            var next = recipe
+            next.globalOps = shaped(recipe.globalOps)
+            next.globalKeyframes = recipe.globalKeyframes.map {
+                GradeKeyframe(sourceTime: $0.sourceTime, ops: shaped($0.ops), interpolation: $0.interpolation)
+            }
+            return next
+        }
+    }
+    var shapePreview: ClipShape?
+    /// The tone curve and split tone of the frame shown.
+    private(set) var shape = ClipShape()
+    /// A style shown on the clip until Keep Style or Discard (N26). On video it is used as it was learned.
+    struct StylePreview: Equatable, Sendable {
+        let style: StyleRecord
+        let lut: LUTReference
+        var strength = 1.0
+    }
+    var stylePreview: StylePreview?
+
+    /// Ends every preview that hasn't been saved: a LUT strength, a curve or split tone, a style.
+    func clearLookPreviews() {
+        lutStrengthPreview = nil
+        shapePreview = nil
+        stylePreview = nil
+    }
+
+    /// The saved grade with what the controls show while they move or before Keep.
+    func previewed(_ recipe: RecipeV1) -> RecipeV1 {
+        var shown = recipe
+        if let stylePreview {
+            shown.globalLUT = stylePreview.lut
+            shown.globalLUT?.strength = stylePreview.strength
+        } else if let lutStrengthPreview, shown.globalLUT != nil {
+            shown.globalLUT?.strength = lutStrengthPreview
+        }
+        return shapePreview?.applied(to: shown) ?? shown
+    }
     var image: CGImage?
     var sourcePreview: StillImage?
     var sourceFrameImage: CGImage?
@@ -159,13 +213,15 @@ final class VideoStudio {
         return VideoTimecode.label(at: sample, in: source.frameIndex, rate: timecodeRate) ?? "—"
     }
 
+    /// Chooses one or more videos, and photos with them if wanted, to grade in this project (N26).
     func pick() {
         let picker = NSOpenPanel()
-        picker.allowedContentTypes = [.movie, .mpeg4Movie, .quickTimeMovie]
-        picker.allowsMultipleSelection = false
-        picker.message = "Choose a video to grade. It shares this project's reference."
-        picker.chooseWorkspaceURL { [weak self] url in
-            self?.open(url)
+        picker.allowedContentTypes = [.movie, .mpeg4Movie, .quickTimeMovie] + StillMedia.importTypes
+        picker.allowsMultipleSelection = true
+        picker.message = "Choose videos to grade, and photos with them if you like. They share this project's reference."
+        picker.chooseWorkspaceURLs { [weak self] urls in
+            guard let self else { return }
+            if urls.count == 1 { self.open(urls[0]) } else { self.studio.openFiles(urls, video: self) }
         }
     }
 
@@ -221,6 +277,7 @@ final class VideoStudio {
 
     func synchronizeSelection() {
         guard studio.clip?.id != clip?.id else { return }
+        clearLookPreviews()
         reopenSelected()
     }
 
@@ -230,6 +287,7 @@ final class VideoStudio {
     func synchronizeGrade() {
         guard selectionMatches, let current = studio.clip, let recipe = studio.recipe,
               clip?.workingGradeID != current.workingGradeID else { return }
+        clearLookPreviews()
         clip = current
         self.recipe = recipe
         seek(sample)
@@ -237,6 +295,7 @@ final class VideoStudio {
 
     func close() {
         stop()
+        clearLookPreviews()
         invalidatePreview()
         selectionLoad?.task.cancel()
         selectionLoad = nil
@@ -369,10 +428,11 @@ final class VideoStudio {
         let frame = source.frameIndex.samples[target]
         guard canUseSource else {
             // Refreshing saved controls at the current frame only needs the saved index and recipe.
-            if target == sample, let recipe { updateControls(frame, recipe: recipe) }
+            if target == sample, let recipe { updateControls(frame, recipe: previewed(recipe)) }
             return
         }
-        guard let sourceFrameIndexDigest, let recipe, let renderer = studio.renderer else { return }
+        guard let sourceFrameIndexDigest, let saved = recipe, let renderer = studio.renderer else { return }
+        let recipe = previewed(saved)
         let previousPlayback = playTask
         stop()
         let generation = UUID()
@@ -481,7 +541,8 @@ final class VideoStudio {
             else { stop() }
             return
         }
-        guard canUseSource, let source, let recipe, let renderer = studio.renderer else { return }
+        guard canUseSource, let source, let saved = recipe, let renderer = studio.renderer else { return }
+        let recipe = previewed(saved)
         let previousPreview = frameTask
         let previousPlayback = playTask
         invalidatePreview()
@@ -729,6 +790,8 @@ final class VideoStudio {
     private func updateControls(_ frame: VideoFrameSample, recipe: RecipeV1) -> RecipeV1 {
         let saved = recipe.resolved(at: frame.pts)
         let adjusted = activeDraft?.preview(saved, at: frame) ?? saved
+        shape = ClipShape(curve: adjusted.globalOps.curve, shadowRGB: adjusted.globalOps.shadowRGB,
+                          highlightRGB: adjusted.globalOps.highlightRGB)
         exposure = adjusted.globalOps.exposureEV
         saturation = adjusted.globalOps.saturation
         warmth = adjusted.globalOps.warmth

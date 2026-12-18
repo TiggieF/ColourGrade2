@@ -86,8 +86,10 @@ extension ProjectCoordinator {
 
     public func pendingRemember(projectID: UUID) throws -> [RememberResult] {
         try locked {
-            try db.query("SELECT id FROM workflow_macros WHERE project_id=? AND state<>'succeeded' ORDER BY created_at,id",
-                         [.uuid(projectID)]).map { try rememberStatus(macroID: $0.id("id")) }
+            try db.query("""
+                SELECT w.id FROM workflow_macros w LEFT JOIN grade_versions g ON g.id=w.source_grade_version_id
+                WHERE w.project_id=? AND w.state<>'succeeded' AND \(Self.notRemoved(.clip, "g.clip_instance_id")) ORDER BY w.created_at,w.id
+                """, [.uuid(projectID)]).map { try rememberStatus(macroID: $0.id("id")) }
         }
     }
 

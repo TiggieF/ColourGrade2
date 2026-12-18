@@ -86,6 +86,16 @@ final class ViewerKeys {
                     return true
                 }
                 let editing = NSApp.keyWindow?.firstResponder is NSText
+                // G steps back to the Overview and in again (N24).
+                if !editing, !isRepeat, characters == "g", modifiers.intersection([.command, .option, .control, .shift]).isEmpty,
+                   studio.project != nil, !studio.clips.isEmpty {
+                    ui.showsOverview.toggle()
+                    return true
+                }
+                if ui.showsOverview, !editing, characters == "\\" {
+                    if !isRepeat { ui.holdingOriginal = true }
+                    return true
+                }
                 guard studio.asset?.mediaKind == .still, !editing else { return false }
                 if HoldToCompare.isZoomIn(characters: characters, modifiers: modifiers) {
                     ui.zoom(in: true, studio: studio)

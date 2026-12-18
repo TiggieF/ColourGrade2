@@ -408,6 +408,88 @@
         "engine_version": {
           "const": "tg-color-1"
         },
+        "finish": {
+          "additionalProperties": false,
+          "properties": {
+            "glow": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "grain": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "grain_size": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "noise": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "soft": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "noise",
+            "glow",
+            "soft",
+            "grain",
+            "grain_size"
+          ],
+          "type": "object"
+        },
+        "frame": {
+          "additionalProperties": false,
+          "properties": {
+            "angle": {
+              "maximum": 45,
+              "minimum": -45,
+              "type": "number"
+            },
+            "aspect_height": {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "aspect_width": {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "centre_x": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "centre_y": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "scale": {
+              "maximum": 1,
+              "minimum": 0.1,
+              "type": "number"
+            }
+          },
+          "required": [
+            "aspect_width",
+            "aspect_height",
+            "angle",
+            "centre_x",
+            "centre_y",
+            "scale"
+          ],
+          "type": "object"
+        },
         "global_keyframes": {
           "items": {
             "$ref": "#/$defs/GradeAnchor"

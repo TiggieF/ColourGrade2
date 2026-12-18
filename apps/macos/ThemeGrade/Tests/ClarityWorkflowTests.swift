@@ -189,11 +189,9 @@ import ThemeGradePersistence
             await studio.exportPhotos([first], to: folder, format: .png)?.finished()
             #expect(try close(StillMedia.open(folder.appending(path: "Photo-graded.png")).rgba, clear))
 
-            // A .cube can't hold it, and the message says how to go on.
-            let cube = root.appending(path: "Look.cube")
-            studio.exportLUT(to: cube)
-            #expect(studio.error?.contains("Clarity") == true && !FileManager.default.fileExists(atPath: cube.path))
-            studio.error = nil
+            // A .cube can't hold it, and this photo has no colour change to save without it.
+            let make = try studio.lutFile()
+            #expect { try make() } throws: { $0.localizedDescription.contains("This grade changes only Clarity") }
 
             // A match changes the colours and leaves the clearer photo as it is.
             studio.facets = [.exposure]

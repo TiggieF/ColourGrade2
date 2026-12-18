@@ -1,5 +1,6 @@
 import SwiftUI
 import ThemeGradeContracts
+import ThemeGradeMasks
 import ThemeGradePersistence
 import ThemeGradePlanning
 
@@ -31,6 +32,11 @@ struct StillWorkspace: View {
     private var comparisonTarget: CGImage? { activeExample ?? studio.referenceImage }
 
     var body: some View {
+        @Bindable var ui = ui
+        return content.sheet(item: $ui.fourChoices) { FourChoicesSheet(studio: studio, session: $0) }
+    }
+
+    private var content: some View {
         HSplitView {
             VStack(spacing: 0) {
                 if studio.asset != nil {
@@ -39,6 +45,12 @@ struct StillWorkspace: View {
                     viewerControls
                 }
                 viewer
+                if studio.preview?.isConvertedDifferently == true {
+                    Label("macOS now reads this photo slightly differently than when you added it, so its colours may have moved a little. Your grades are unchanged.",
+                          systemImage: "info.circle")
+                        .font(.callout).foregroundStyle(Desk.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 8)
+                }
                 if let live = studio.liveStyle {
                     StyleTray(studio: studio, live: live)
                 } else if studio.liveLook != nil || (studio.liveMatchGradeID != nil && !studio.candidates.isEmpty) {
@@ -108,7 +120,8 @@ struct StillWorkspace: View {
         if let live = studio.liveStyle { return live.label + " · preview" }
         if let live = studio.liveLook { return live.title + " · preview" }
         if studio.isPreviewingLiveMatch, let live = studio.liveMatch {
-            return LiveMatch.label(live.label, strength: studio.strength) + " · preview"
+            let title = LiveMatch.label(live.label, strength: studio.strength, colour: studio.colourStrength)
+            return title + (live.reading.map { " · \($0.title)" } ?? "") + " · preview"
         }
         if let id = studio.activeCandidate {
             let title = studio.candidates.first { $0.gradeID == id }?.label ?? studio.versions.first { $0.id == id }?.label
@@ -130,7 +143,7 @@ struct StillWorkspace: View {
                 Spacer(minLength: 0)
                 Button { ui.stillScopes.toggle() } label: { Image(systemName: "chart.bar.xaxis") }
                     .buttonStyle(DeskButton(selected: ui.stillScopes))
-                    .help("Show or hide the colour readout").accessibilityLabel("Colour readout")
+                    .help("Show or hide the scopes").accessibilityLabel("Scopes")
                     .accessibilityValue(ui.stillScopes ? "Shown" : "Hidden")
                 Menu(ViewerZoom.label(studio.fullResolution ? ui.zoom : nil)) {
                     Button("Zoom In") { ui.zoom(in: true, studio: studio) }
@@ -227,6 +240,19 @@ struct StillWorkspace: View {
                         AreaOnPhoto(studio: studio, area: chosen.area, plane: chosen.plane,
                                     imageWidth: shown.width, imageHeight: shown.height).id(studio.selectedAreaID)
                     }
+                    if ui.stillPage == .adjust, !studio.fullResolution, !studio.bypass, studio.viewerMode == .result,
+                       let shown = studio.resultImage, !studio.visibleFrame.isWhole {
+                        // The crop the export keeps (N33), over the whole photo.
+                        GeometryReader { layout in
+                            let viewport = MaskViewRect(x: 0, y: 0, width: layout.size.width, height: layout.size.height)
+                            if let mapping = try? MaskPreviewMapping(aspectFitIn: viewport, orientedSourceWidth: shown.width,
+                                                                     orientedSourceHeight: shown.height) {
+                                let bounds = mapping.displayBounds
+                                CropOverlay(frame: studio.visibleFrame, photoWidth: shown.width, photoHeight: shown.height,
+                                            placed: CGRect(x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height))
+                            }
+                        }
+                    }
                     if studio.preparingStillPreview {
                         VStack {
                             HStack {
@@ -244,7 +270,7 @@ struct StillWorkspace: View {
                     }
                 } else if studio.preparingStillPreview {
                     ProgressView("Preparing preview…")
-                } else if studio.photo != nil {
+                } else if studio.preview != nil {
                     Button("Retry preview") { studio.perform { _ in try studio.renderViewer() } }
                 } else {
                     VStack(spacing: 14) {
@@ -255,10 +281,10 @@ struct StillWorkspace: View {
                 }
             }
             .onChange(of: canvas.size, initial: true) { measureFit(canvas.size) }
-            .onChange(of: studio.photo?.width) { measureFit(canvas.size) }
+            .onChange(of: studio.asset?.id) { measureFit(canvas.size) }
             .simultaneousGesture(MagnifyGesture()
                 .onChanged { pinch in
-                    guard studio.photo != nil, studio.asset?.mediaKind == .still else { return }
+                    guard studio.preview != nil, studio.asset?.mediaKind == .still else { return }
                     let start = pinchStart ?? (studio.fullResolution ? ui.zoom : ui.fitScale)
                     pinchStart = start
                     ui.setZoom(ViewerZoom.pinch(start * pinch.magnification, fit: ui.fitScale), studio: studio)
@@ -269,7 +295,7 @@ struct StillWorkspace: View {
 
     /// The zoom at which the full photo fits, which sets where Zoom Out returns to Fit.
     private func measureFit(_ size: CGSize) {
-        guard let photo = studio.photo else { return }
+        guard studio.preview != nil, let photo = studio.asset else { return }
         ui.fitScale = ViewerZoom.fitScale(width: photo.width, height: photo.height, in: size, displayScale: displayScale)
     }
 
@@ -322,6 +348,10 @@ struct StillWorkspace: View {
                 Button("Reset") { studio.reset() }
                     .help(studio.selectedAreaID == nil ? "Remove all adjustments. Undo brings them back."
                           : "Remove this area’s adjustments. Undo brings them back.")
+                if studio.selectedAreaID == nil {
+                    Button("Four Choices…") { ui.fourChoices = studio.startFourChoices() }
+                        .help("Pick the best of four versions a few times to find a grade without the sliders")
+                }
                 HelpLink(.adjust)
             }
             DeskHint("Each change is saved as a new version when you let go. Click a number to type one; double-click a name to reset it.")
@@ -331,9 +361,13 @@ struct StillWorkspace: View {
                 Divider()
                 ClaritySection(studio: studio)
                 Divider()
+                FinishSection(studio: studio)
+                Divider()
+                CropSection(studio: studio)
+                Divider()
                 lookupTable
             }
-        }.disabled(studio.recipe == nil || studio.photo == nil)
+        }.disabled(studio.recipe == nil || studio.preview == nil)
     }
 
     private var sliders: some View {
@@ -395,7 +429,7 @@ struct StillWorkspace: View {
                 } isTargeted: { referenceDrop = $0 }
                 .modifier(DropHighlight(active: referenceDrop, label: "Drop to use as the reference"))
             ReferenceOptions(studio: studio) {
-                if studio.photo != nil {
+                if studio.preview != nil {
                     Divider()
                     StillReferenceRegionControls(studio: studio)
                 }
@@ -458,6 +492,8 @@ struct StillWorkspace: View {
                 }
                 Button("Adapt") { studio.fitApprovedExample(outcome.example) }
                     .disabled(!resultAvailable || !studio.canFitStillReference)
+                Button("Withdraw") { studio.withdraw(outcome.example) }.disabled(studio.isBusy)
+                    .help("The theme forgets this example. You can put it back.")
             }
         }
     }
@@ -479,8 +515,12 @@ struct StillWorkspace: View {
                 .disabled(studio.isBusy || !studio.canReviewStillGrade)
             DeskHint("Approves this version and adds the photo and its result to \(studio.currentTheme?.name ?? "the current theme") as an example for future matches.")
             Divider()
-            DeskHeader("Versions", "clock.arrow.circlepath")
-            DeskHint("Every change is kept. Click a version to preview it.")
+            HStack {
+                DeskHeader("Versions", "clock.arrow.circlepath")
+                Spacer()
+                VersionHistory.Cleaning(studio: studio)
+            }
+            DeskHint("Every change is kept. Click a version to preview it, or right-click to delete it.")
             VersionHistory(studio: studio)
             Divider()
             if studio.approvedOutcomes.isEmpty {
@@ -490,7 +530,7 @@ struct StillWorkspace: View {
                 HStack {
                     DeskHeader("Theme examples", "bookmark")
                     Spacer()
-                    Button("Find Similar") { studio.suggestExamples() }.disabled(studio.photo == nil || studio.isBusy)
+                    Button("Find Similar") { studio.suggestExamples() }.disabled(studio.preview == nil || studio.isBusy)
                         .help("Show the examples closest to this photo first")
                 }
                 DeskHint("Photos you taught \(studio.currentTheme?.name ?? "this theme"). Adapt one to give this photo the same look.")
@@ -509,25 +549,45 @@ struct StillWorkspace: View {
         }
     }
 
-    /// One decision for a match: the strength to keep it at, Discard or Keep Match (N11).
+    /// One decision for a match: how strong its light and colour are, which reading, then Discard or Keep Match (N11, N31).
     private var matchTray: some View {
         let percent = studio.shownStrength.formatted(.percent.precision(.fractionLength(0)))
+        let colour = studio.shownColour.formatted(.percent.precision(.fractionLength(0)))
+        let separate = studio.hasColourStrength
         return VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 10) {
-                Text("Strength").fontWeight(.medium)
-                Slider(value: Binding(get: { studio.shownStrength }, set: { studio.setMatchStrength($0) }), in: 0...1)
-                    .accessibilityLabel("Match strength").accessibilityValue(percent)
-                    .disabled(studio.bypass)
-                Text(percent).font(Desk.mono).foregroundStyle(Desk.accent).frame(width: 44, alignment: .trailing)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 10) {
+                        Text(separate ? "Light" : "Strength").fontWeight(.medium).frame(width: 58, alignment: .leading)
+                        Slider(value: Binding(get: { studio.shownStrength }, set: { studio.setMatchStrength($0) }), in: 0...1)
+                            .accessibilityLabel(separate ? "Light strength" : "Match strength").accessibilityValue(percent)
+                            .disabled(studio.bypass)
+                            .help(separate ? "How far brightness, contrast and the curve follow the reference" : "How strong the match is")
+                        Text(percent).font(Desk.mono).foregroundStyle(Desk.accent).frame(width: 44, alignment: .trailing)
+                    }
+                    if separate {
+                        HStack(spacing: 10) {
+                            Text("Colour").fontWeight(.medium).frame(width: 58, alignment: .leading)
+                            Slider(value: Binding(get: { studio.shownColour }, set: { studio.setColourStrength($0) }), in: 0...1)
+                                .accessibilityLabel("Colour strength").accessibilityValue(colour)
+                                .disabled(studio.bypass)
+                                .help("How far warmth, tint and colour strength follow the reference")
+                            Text(colour).font(Desk.mono).foregroundStyle(Desk.accent).frame(width: 44, alignment: .trailing)
+                        }
+                    }
+                }
                 Button("Discard") { studio.discardMatch() }
                     .buttonStyle(DeskButton())
                     .help("Close the preview. Nothing is saved.")
                 Button("Keep Match") { studio.keepMatch() }
                     .buttonStyle(DeskButton(primary: true))
                     .keyboardShortcut(.return, modifiers: [.command])
-                    .disabled(studio.bypass || studio.draft != nil || studio.isBusy)
+                    .disabled(studio.bypass || studio.draft != nil || studio.isBusy || studio.liveLook?.isCurrent == false)
                     .help(studio.bypass ? "Show the grade again to keep the match."
-                          : "Save the match at \(percent) as a new version (⌘Return). Approving stays a separate step.")
+                          : "Save the match at \(LiveMatch.amounts(strength: studio.shownStrength, colour: separate ? studio.shownColour : nil)) as a new version (⌘Return). Approving stays a separate step.")
+            }
+            if studio.isPreviewingLiveMatch, let live = studio.liveMatch, !live.readings.isEmpty {
+                readingChoices(live)
             }
             if studio.liveLook != nil {
                 HStack(spacing: 10) {
@@ -536,12 +596,29 @@ struct StillWorkspace: View {
                     if studio.liveLook?.isMood == false { adjustableMatch }
                 }
             } else if studio.comparisonPair != nil {
-                comparisonButtons.disabled(studio.strength != studio.liveMatch?.storedStrength)
-                if studio.strength != studio.liveMatch?.storedStrength {
-                    DeskHint("A and B compare the match at the strength it was made at. Move Strength back to compare them.")
+                comparisonButtons.disabled(!studio.showsStoredMatch)
+                if !studio.showsStoredMatch {
+                    DeskHint("A and B compare the first answer at the strength it was made at. Choose it again and move Light back to compare them.")
                 }
             }
         }.padding(12).background(Desk.panel)
+    }
+
+    /// Other readings of a reference of another scene, when one photo can't decide (N31).
+    private func readingChoices(_ live: LiveMatch) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let reason = live.choiceReason { Text(reason).font(.system(size: 12)).foregroundStyle(Desk.muted) }
+            HStack(spacing: 6) {
+                Button("First Answer") { studio.chooseReading(nil) }
+                    .buttonStyle(DeskButton(selected: live.reading == nil))
+                    .help("The match as it was made")
+                ForEach(live.readings) { reading in
+                    Button(reading.kind.title) { studio.chooseReading(reading.kind) }
+                        .buttonStyle(DeskButton(selected: live.reading == reading.kind))
+                        .help(reading.kind.help)
+                }
+            }.controlSize(.small)
+        }
     }
 
     @ViewBuilder private var comparisonButtons: some View {

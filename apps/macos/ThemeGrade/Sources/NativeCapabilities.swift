@@ -123,7 +123,7 @@ enum NativeCapabilities {
         }
     }
 
-    private static let probeVersion = "tg-native-media-probe-2"
+    private static let probeVersion = "tg-native-media-probe-4"
     private static let registry = CapabilityCache()
     private static let liveRecord = OSAllocatedUnfairLock<CapabilityManifest?>(initialState: nil)
 
@@ -136,14 +136,10 @@ enum NativeCapabilities {
         return localRecord(for: environment)
     }
 
-    static func openStillForImport(_ url: URL, declareSRGB: Bool, manifest: CapabilityManifest? = localRecord()) throws -> StillImage {
-        let accessed = url.startAccessingSecurityScopedResource()
-        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-        return try openStillForImport(Data(contentsOf: url, options: .mappedIfSafe), declareSRGB: declareSRGB, manifest: manifest)
-    }
-
-    static func openStillForImport(_ data: Data, declareSRGB: Bool, manifest: CapabilityManifest? = localRecord()) throws -> StillImage {
-        try StillMedia.open(data, declareSRGB: declareSRGB) { codec in
+    /// A photo at screen size with its full size, for a file type this Mac was checked to read.
+    static func readStillForImport(_ data: Data, declareSRGB: Bool, manifest: CapabilityManifest? = localRecord()) throws
+        -> (preview: StillImage, width: Int, height: Int) {
+        try StillMedia.readPreview(data, declareSRGB: declareSRGB) { codec in
             guard let manifest else {
                 throw ContractError.unsupported("Wait for the local media capability check before importing.")
             }
@@ -506,13 +502,13 @@ enum NativeCapabilities {
         let renderer = try ColorRenderer(backend: .cpu)
         let recipe = RecipeV1(sourceAssetID: UUIDv7.make(), clipInstanceID: UUIDv7.make(), inputProfileID: .sRGB)
         let cube = try renderer.exportCube(recipe: recipe)
-        try cube.validateWrittenCube(cube.cube)
+        _ = try CubeLUT.parse(cube.cube, inputProfile: .sRGB, outputProfile: .sRGB)
         return CapabilityProbe(id: "lut_cube_global", status: .validatedExperimental, encoder: "tg-color-1",
             decoder: "ThemeGrade 3D LUT", hardwarePath: "CPU reference", testedBitDepth: nil,
             preservesAlpha: nil, colorProfile: ColorProfile.sRGB.rawValue, evidence: [
                 "output_sha256": ContentDigest.sha256(cube.cube), "size": String(cube.size),
-                "maximum_channel_error": String(cube.maximumError), "p99_channel_error": String(cube.p99Error)
-            ], explanation: "The emitted cube reparsed and passed the direct-render approximation gate.")
+                "channel_error_9999": String(cube.error)
+            ], explanation: "The written table was read back and its distance from the grade was measured.")
     }
 
     private static func rendererProbe(_ reference: ColorRenderer, target: ColorRenderer) throws -> CapabilityProbe {
@@ -585,7 +581,8 @@ private extension NativeCapabilities {
 
     static func video(_ preset: VideoEncodePreset, seed: URL, directory: URL) async throws -> CapabilityProbe {
         let source = try await VideoMedia.inspect(seed)
-        let destination = directory.appendingPathComponent("capability." + preset.fileExtension)
+        // One file per preset: H.264 and HEVC share the .mp4 extension.
+        let destination = directory.appendingPathComponent("capability-" + preset.rawValue + "." + preset.fileExtension)
         let range = source.frameIndex.coverage
         let geometry = try VideoOutputGeometry(sourceWidth: width, sourceHeight: height, review: false)
         let options = VideoEncodeOptions(width: width, height: height, range: range, preset: preset,
@@ -602,8 +599,9 @@ private extension NativeCapabilities {
         }
         let reopened = try await VideoMedia.inspect(destination)
         let master = preset == .masterProRes422HQ
-        guard reopened.codec == (master ? "prores422hq" : "h264"),
-              reopened.bitDepth == (master ? 10 : 8), result.frameCount == frameCount,
+        let codec = switch preset { case .masterProRes422HQ: "prores422hq"; case .reviewH264: "h264"; case .reviewHEVC: "hevc" }
+        guard reopened.codec == codec,
+              reopened.bitDepth == preset.bitDepth, result.frameCount == frameCount,
               let audio = result.audio, audio.sampleRate == sampleRate, audio.channels == 1,
               audio.samplesAppended == Int64(audioSamples) else {
             throw ContractError.invalid("Encoded video or audio did not match its frozen SDR preset.")

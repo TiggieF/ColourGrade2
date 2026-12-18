@@ -98,7 +98,7 @@ extension Studio {
 
     /// Why an area can't be added or reshaped now, or nil.
     var areaUnavailableReason: String? {
-        if photo == nil || preview == nil || recipe == nil { return "Open a photo first." }
+        if preview == nil || recipe == nil { return "Open a photo first." }
         if pendingStillRegionFit != nil || isPreviewing { return "Keep or discard the version you’re previewing first." }
         if isBusy { return "Wait for the current task to finish, or cancel it in the status bar." }
         return nil

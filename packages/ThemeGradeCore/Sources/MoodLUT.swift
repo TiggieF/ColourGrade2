@@ -24,11 +24,26 @@ public enum MoodLUT {
     /// A 33³ .cube with encoded-sRGB input and output, at full strength. Nil when either picture has too little to measure.
     public static func fit(source: [Float], width: Int, height: Int,
                            reference: [Float], referenceWidth: Int, referenceHeight: Int) throws -> Data? {
+        try mood(source: source, width: width, height: height, reference: reference, referenceWidth: referenceWidth,
+                 referenceHeight: referenceHeight)?.table()
+    }
+
+    /// The change measured once, so its light and its colour can be given any strength without measuring again (N31).
+    public static func mood(source: [Float], width: Int, height: Int,
+                            reference: [Float], referenceWidth: Int, referenceHeight: Int) throws -> Mood? {
         let photo = try measured(source, width, height), target = try measured(reference, referenceWidth, referenceHeight)
         guard photo.count >= 256, target.count >= 256 else { return nil }
-        let move = try Move(from: photo, to: target)
-        let vertices = CalibratedLUT.grid.map { rgb in move.apply(to: rgb) }
-        return try CalibratedLUT.encode(vertices)
+        return Mood(move: try Move(from: photo, to: target))
+    }
+
+    public struct Mood: Sendable {
+        let move: Move
+
+        /// The .cube with `light` of the change in light and dark and `colour` of the change in colour, each from 0 to 1.
+        public func table(light: Double = 1, colour: Double = 1) throws -> Data {
+            let light = min(1, max(0, light)), colour = min(1, max(0, colour))
+            return try CalibratedLUT.encode(CalibratedLUT.grid.map { move.apply(to: $0, light: light, colour: colour) })
+        }
     }
 
     private static func measured(_ rgba: [Float], _ width: Int, _ height: Int) throws -> [Lab] {
@@ -37,7 +52,7 @@ public enum MoodLUT {
     }
 
     /// The change at each of 41 lightness levels.
-    struct Move {
+    struct Move: Sendable {
         private var light: [Double] = []
         private var typical: [SIMD2<Double>] = []
         private var offset: [SIMD2<Double>] = []
@@ -60,14 +75,19 @@ public enum MoodLUT {
             }
         }
 
-        func apply(to rgb: SIMD3<Double>) -> SIMD3<Double> {
+        func apply(to rgb: SIMD3<Double>, light share: Double = 1, colour amount: Double = 1) -> SIMD3<Double> {
             let colour = lab(rgb), ab = SIMD2(colour.y, colour.z)
-            let position = min(1, max(0, colour.x)) * Double(steps), low = min(steps - 1, Int(position)), part = position - Double(low)
+            let x = min(1, max(0, colour.x))
+            let position = x * Double(steps), low = min(steps - 1, Int(position)), part = position - Double(low)
             func at(_ values: [Double]) -> Double { values[low] + part * (values[low + 1] - values[low]) }
             func at(_ values: [SIMD2<Double>]) -> SIMD2<Double> { values[low] + part * (values[low + 1] - values[low]) }
             let rest = ab - at(typical), spared = 1 - skinKept * skin(ab)
-            let moved = ab + at(offset) * (spared / (1 + simd_length_squared(rest) / (unusual * unusual))) + rest * ((at(gain) - 1) * spared)
-            return MoodLUT.rgb(Lab(at(light), moved.x, moved.y))
+            let shift = at(offset) * (spared / (1 + simd_length_squared(rest) / (unusual * unusual)))
+            let spread = rest * ((at(gain) - 1) * spared)
+            let moved = amount == 1 ? ab + shift + spread : ab + (shift + spread) * amount
+            // At full strength exactly the table it was before light and colour were separate.
+            let lightness = share == 1 ? at(light) : x + share * (at(light) - x)
+            return MoodLUT.rgb(Lab(lightness, moved.x, moved.y))
         }
 
         /// Part of the way from the photo's spread of tones to the reference's, always rising and never too steep.

@@ -107,7 +107,10 @@ extension ProjectCoordinator {
         var objectDigests = Set(artifacts.map(\.digest))
         var externalCopies: [PortableOriginal] = []
         if mediaPolicy == .includeSources {
+            let own = try projectID.map(projectAssets) ?? []
             for original in originals {
+                // The original of a photo that a theme was taught from may have been deleted for good since.
+                if try !own.contains(original.id) && sourceLocations(original.id).isEmpty { continue }
                 if objectDigests.insert(original.digest).inserted { externalCopies.append(original) }
             }
         }
@@ -119,6 +122,14 @@ extension ProjectCoordinator {
         let packageStore = try ContentStore(root: staging)
         for artifact in artifacts { try store.copyObject(artifact.digest, length: artifact.length, to: packageStore) }
         for original in externalCopies {
+            if try sourceLocations(original.id).isEmpty, try convertedOriginal(original.id) != nil {
+                // Its copy was replaced by the original it was made from. The bundle still carries the copy.
+                let copy = try rebuildConversion?(stillSource(assetID: original.id))
+                guard let copy, try packageStore.put(copy) == original.digest else {
+                    throw PersistenceError.conflict("macOS now converts \(try asset(id: original.id).name) differently, so its original can’t be included. Save the project with linked originals instead.")
+                }
+                continue
+            }
             let url = try sourceURL(assetID: original.id)
             try packageStore.copyExternalFile(url, digest: original.digest, length: original.length)
         }
@@ -159,6 +170,11 @@ extension ProjectCoordinator {
         // All selections and pointers are frozen in one read transaction. Large objects are immutable.
         try db.script("BEGIN")
         do {
+            var hidden: Set<UUID> = [], shown: Set<UUID> = []
+            if let projectID {
+                shown = Set(try clips(projectID: projectID).map(\.id))
+                hidden = Set(try db.query("SELECT id FROM clip_instances WHERE project_id=?", [.uuid(projectID)]).map { try $0.id("id") }).subtracting(shown)
+            }
             var rows = try BundleRows(db: db, mediaPolicy: mediaPolicy, projectID: projectID,
                                      supportingTheme: (themeID, versionID))
             if let projectID {
@@ -173,6 +189,10 @@ extension ProjectCoordinator {
                 return (masks, unlockEvent)
             }, maskReviewEvent: { row in
                 try maskBundle(row).samples.first?.provenance.reviewEventID
+            }, parentVersion: { id in
+                try joinedParent(of: id) { try isRemoved(.version, $0) }
+            }, concernsRemoved: { event in
+                try !hidden.isEmpty && concernsOnly(hidden, others: shown, digest: event.text("payload_sha256"))
             })
             let originals = try rows.rows("source_assets").map { item in
                 guard let id = item["id"]?.uuidValue else { throw PersistenceError.corrupt("Invalid source row identity") }
@@ -184,6 +204,13 @@ extension ProjectCoordinator {
             try? db.script("ROLLBACK")
             throw error
         }
+    }
+
+    private func projectAssets(_ projectID: UUID) throws -> Set<UUID> {
+        Set(try db.query("""
+            SELECT source_asset_id FROM clip_instances WHERE project_id=?1 AND \(Self.notRemoved(.clip, "clip_instances.id"))
+            UNION SELECT source_asset_id FROM reference_asset_members WHERE project_id=?1
+            """, [.uuid(projectID)]).map { try $0.id("source_asset_id") })
     }
 
     private static func validateBundleObjectCount(_ count: Int) throws {
@@ -363,8 +390,13 @@ extension ProjectCoordinator {
                     throw PersistenceError.invalid("Invalid or duplicate blob record in bundle")
                 }
             }
+            let left = Set(records["removals", default: []].compactMap { $0["item_id"]?.uuidValue })
+            let ownAssets = Set((records["clip_instances", default: []].filter { $0["id"]?.uuidValue.map(left.contains) != true } + records["reference_asset_members", default: []]).compactMap { row in
+                row["project_id"]?.uuidValue == projectID && projectID != nil ? row["source_asset_id"]?.uuidValue : nil
+            })
+            let carried = originals.filter { ownAssets.contains($0.id) || digests.contains($0.digest) }
             if policy == .includeSources {
-                for original in originals {
+                for original in carried {
                     if let existing = expectedObjects[original.digest], existing != original.length {
                         throw PersistenceError.invalid("Included media length differs from the blob record")
                     }
@@ -387,7 +419,7 @@ extension ProjectCoordinator {
                     for row in records[table, default: []] { try importer.insert(row, into: table) }
                 }
                 if policy == .includeSources {
-                    for item in originals {
+                    for item in carried {
                         let now = Self.timestamp()
                         try db.execute("""
                             INSERT OR IGNORE INTO blob_records(sha256,byte_length,media_type,role,created_at)

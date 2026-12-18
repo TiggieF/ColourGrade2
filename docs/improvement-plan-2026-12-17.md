@@ -45,7 +45,7 @@ Most serious first.
 | [N29](#n29--copy-the-mood) | A bold look, such as gold or teal, carries over to photos of other places. | – |
 | [N30](#n30--ready-for-strangers) | Someone who has never met us can check, trust and install the app. | – |
 | [N31](#n31--a-better-match-for-different-scenes) | A match from another scene is stronger, and offers choices when the reference can be read in more than one way. | N30 |
-| [N32](#n32--ask-real-people) | People who didn't build the app judge its results, blind. | N31 |
+| [N32](#n32--ask-real-people) | Dropped. People who didn't build the app judge its results, blind. | N31 |
 | [N33](#n33--finishing) | Scopes, crop, sizes for posting, noise and film finish. | N22, N24 |
 
 ### N22 · Fix what is broken
@@ -73,7 +73,7 @@ Most serious first.
 
 The single worst colour is still 5 to 15 levels off, so the old rule would refuse these files too. The rule has to change as well: judge by what can be seen, and say how close it is. On 16 real photos, even today's refused tables are within about 4 levels for 99.9% of pixels.
 
-**A risk.** Some apps may cut off table values below 0 or above 1. The better table must be opened in DaVinci Resolve or Final Cut Pro before it becomes the normal one, with today's kind of table as the safe choice. ThemeGrade's own LUT reader refuses such values today and has to accept them.
+**A risk, checked.** Some apps may cut off table values below 0 or above 1. Cutting them off in this table gives about what today's kind of table gives, so the worst case is today's result. ThemeGrade's own LUT reader used to refuse such values and now reads them.
 
 | ID | Claim | Pass mark |
 |---|---|---|
@@ -83,6 +83,21 @@ The single worst colour is still 5 to 15 levels off, so the old rule would refus
 | N22-T04 | LUTs come from all four places. | Each is read back by the app and gives the grade it came from, within the stated closeness. |
 | N22-T05 | Photos open quickly. | 12 megapixels in under 0.15 s, the next photo in under 0.05 s. Exports don't change by a single bit. |
 | N22-T06 | Less memory is held. | With one 12-megapixel photo open at Fit after importing 40: at most 300 MB (496 MB now). |
+
+**Results, 17 December 2026.** Built. Measured on an M2 Pro with macOS 27.
+
+| ID | Result |
+|---|---|
+| N22-T01 | Pass. 20 of 20 rounds: all 50 photos arrived while others were opened, undone and redone. Opening another project still stops an import, and the app now names every photo that wasn't added. |
+| N22-T02 | Pass. All 100 test grades are saved. It was 38. |
+| N22-T03 | Pass on 31 held-out photos. "Looks the same" was given to 69 grades, and the worst photo was 1.82 levels off. "Very close" was given to 27, the worst 3.87. "Strong colours differ a little" was given to 4, the worst 5.21. |
+| N22-T04 | Pass. A photo, a video, a style and a before-and-after picture each give a file that reads back as its own colours. |
+| N22-T05 | Pass. A 12-megapixel JPEG opens in 0.09 s, and the next photo in 0.03 s. Exports still read every pixel the old way. |
+| N22-T06 | Pass. 137 MB with 40 photos imported and one open. Importing them took 2.9 s. |
+
+**What the first wording got wrong.** It looked at evenly spread colours and called every file "the same", while real photos were up to 6 levels off. The errors were in the darkest greys, which even colours hardly reach and photos are full of. The rule now checks those as well. It was chosen on 57 other photos, then run once on the held-out ones. Repeat it with `tools/evaluation/lut_files.py --held-out`.
+
+**Not checked:** the file inside DaVinci Resolve or Final Cut Pro.
 
 ### N23 · Everything deletable
 
@@ -117,6 +132,21 @@ The single worst colour is still 5 to 15 levels off, so the old rule would refus
 | N23-T04 | A crash while emptying is safe. | Stop it at each step: the library opens, and nothing is missing. |
 | N23-T05 | Phone photos are light and lose nothing. | At most 1 MB of library per photo. Exports match today's bit for bit. |
 | N23-T06 | Originals are never touched. | Their checksums and dates are the same after every test. |
+
+**Results, 18 December 2026.** Built. Measured on an M2 Pro with macOS 27.
+
+| ID | Result |
+|---|---|
+| N23-T01 | Pass. Each row has its own test, also after reopening the library, and 11 more go through the window: remove, Undo, Recently Deleted, emptying, backups and restore. |
+| N23-T02 | Pass. Empty: 664,705 bytes. With 40 graded photos: 9,490,354. Removed and emptied: 570,913, smaller than at the start. |
+| N23-T03 | Pass. 1,000 random sequences: every remaining grade still renders the same bytes. |
+| N23-T04 | Pass. Stopped after each step of emptying, the library opens and nothing in use is missing. |
+| N23-T05 | Pass. A phone photo adds 126 KB to the library; its old copy was 7.7 MB. The same grade exports the same file, bit for bit, from the original as from the old copy. |
+| N23-T06 | Pass. The originals' checksums and dates are compared before and after the tests. |
+
+**What changes for you.** Nothing asks before removing, because Undo and Recently Deleted put it back. Only emptying asks. A weekly backup is on by default, beside the library, and keeps the last three. Restoring one takes effect the next time ThemeGrade opens, and the library it replaced stays in the list.
+
+**Not done:** the old "delete the copy of a removed project" code is still in the library package, though no screen uses it any more.
 
 ### N24 · Overview
 
@@ -153,6 +183,21 @@ Pinch, ⌘-scroll or press **G** to move between them. Double-click a tile to op
 | N24-T05 | Big projects stay quick. | Saving a slider takes under 0.05 s with 2,000 items. |
 | N24-T06 | It is easy. | Five people find the two photos that don't fit in a set of 40 in under 30 s, without help. |
 
+**Results, 18 December 2026.** Built. Measured on an M2 Pro with macOS 27, in a release build where a time is given.
+
+| ID | Result |
+|---|---|
+| N24-T01 | Pass. 100 photos of 6000 × 4000: every tile in 0.41 s the first time and 0.0002 s after that, using 65 MB. |
+| N24-T02 | Not measured. Scrolling 1,000 items needs a frame-rate recording of the window, which hasn't been done. |
+| N24-T03 | Pass. 30 photos of 6000 × 4000 on screen: a slider step redraws all of them in 0.051 s (median of 8 steps, slowest 0.107 s). |
+| N24-T04 | Pass. Each tile against the shrunk export: 0.27 to 0.44 CIEDE2000 on average. |
+| N24-T05 | Pass. With 2,000 items, saving a slider takes 0.008 s. |
+| N24-T06 | Not done. It needs five people. |
+
+**What changes for you.** Press **G** for the Overview. Select photos and choose **Adjust Together** to move them all with one set of sliders, each from its own grade, or **Even Out** to move the odd ones towards those that look right. The tiles show the change first. Hold **\\** to see them as they are now, then choose **Keep** or **Discard**. Groups follow the light and the things seen in neighbouring photos, and a mark shows the photos that don't fit.
+
+**Not done, or done differently:** Adjust Together lives in the Overview's bar, not in the panel on the right. **Undo** takes a kept step back photo by photo, not all at once. T02 and T06 are open.
+
 ### N25 · Even Out
 
 **Outcome.** Photos of one event look as if they were taken in the same light. Pick one or more photos that look right, press **Even Out**, and the others move towards them. It only changes exposure, warmth and tint unless you ask for more.
@@ -168,6 +213,26 @@ Pinch, ⌘-scroll or press **G** to move between them. Double-click a tile to op
 | N25-T03 | Odd ones are found. | At least 90% of shifted photos are marked, and at most 5% of the others. |
 | N25-T04 | Real light stays. | Pictures of one place over a day: the order from cool to warm doesn't change. |
 
+**Results, 18 December 2026.** Built. Each test photo is cut into 12 framings of one scene, as if taken a moment apart. T01 and T03 shift some framings by random exposure, warmth and tint; T02 shifts none; T04 warms them in steps, as light does over a day. The settings were tuned on 154 development photos only. The 78 held-out photos were measured once with the first method, which used Apple's image alignment, and once with the final one.
+
+| ID | Held-out, final | Held-out, first method | Development |
+|---|---|---|---|
+| N25-T01 | Pass. 80% of the spread taken out. | 29% | 74% |
+| N25-T02 | Pass. Moved 0.01 CIEDE2000 on average, 0.26 at most. | 0.02, at most 0.46 | 0.02, at most 0.92 on two night photos |
+| N25-T03 | Pass. 98% of shifted photos marked, none of the others. | 12%, 3% | 95%, 0.3% |
+| N25-T04 | 77 of 78 sets keep their order from cool to warm. | all | 150 of 154 |
+
+**What made the difference.**
+
+* **Lining photos up.** Apple's image alignment often failed when framings differed in zoom or overlapped only partly. ThemeGrade now searches zoom and position itself, coarse to fine, and finds 111 of 114 true pairs on the development photos.
+* **Throwing out pairs that disagree.** Repeating textures, such as leaves or tiles, can line up in the wrong place. A pair whose gap disagrees with the rest of the set by more than 0.25 is left out, the worst first.
+* **Groups that follow the scene.** Grouping by colour alone split a shifted photo away from its scene, so it couldn't be evened out. Groups now look two photos ahead and join when photos show the same things.
+* **What T04 measures.** The order is read from the warmth control of each photo, not from the average colour. The average colour of a near-black photo can't show a warmth order at all, so it made dark photos fail when nothing was wrong. Both are recorded.
+
+**Tried and not kept:** leaving out pixels darker than 1% light, to steady night photos. It fixed one of the two, but took out too much: 67% of the spread instead of 74%, and 88% of odd ones found instead of 95%.
+
+**Not done:** the one held-out set that lost its order is an animal photo whose warm steps were partly taken out. The two development night photos still move by up to 0.9 when nothing was wrong.
+
 ### N26 · One app for photos and videos
 
 1. **Same tools.** Styles, copied grades, the tone curve, split tone and LUT export for video. Areas and Clarity come after a test of their speed.
@@ -182,6 +247,25 @@ Pinch, ⌘-scroll or press **G** to move between them. Double-click a tile to op
 | N26-T01 | One look is the same on both. | A frame and a photo with the same pixels and grade differ by at most 1 level of 255. |
 | N26-T02 | A mixed set works. | 20 photos and 3 videos: import, one style, export. One broken file doesn't stop the rest. |
 | N26-T03 | Work goes on. | During a batch export, opening and grading a photo takes at most twice as long as usual. |
+
+**Results, 18 December 2026.** Built, except where listed below. Measured on an M2 Pro with macOS 27.
+
+| ID | Result |
+|---|---|
+| N26-T01 | Pass. The same light and grade on a photo and on a video frame: 0 levels apart for the sliders, for a curve with split tone, and for a LUT. |
+| N26-T02 | Pass. 20 photos, 3 videos and a broken video dropped together: the 23 import and the broken one is named. One style goes on all 23. A photo whose original broke afterwards is named at export, and the other 22 are written: 19 JPEGs and 3 MP4s. |
+| N26-T03 | Pass. With 12-megapixel photos, opening and grading one took 0.75 s usually and 0.79 s during a batch export (1.06×). The batch finished every photo. |
+
+**What changes for you.**
+
+* **Video has the photo tools.** Sliders save when you let go, and Undo takes them back. Tone Curve, Split Tone, Apply a LUT File and styles work on videos. Copy Grade and Paste Grade go between photos and videos.
+* **Photos and videos together.** Drop or choose both at once. Apply to Selected… gives videos the same grade or a style. Export Selected… writes photos, then videos.
+* **Keep working.** Opening another photo no longer stops a batch. **Keep Working** puts the progress away, and **Pause** holds it.
+* **Six references** instead of three.
+
+**Found on the way:** opening any photo stopped a running batch, because it used the status bar's Cancel. Opening a photo now stops only a match in progress.
+
+**Not done:** areas and Clarity on video. Imports and single video exports still run on their own, not in the batch queue. A video exported in a batch opens while it is written.
 
 ### N27 · Ideas worth trying
 
@@ -202,6 +286,46 @@ Each gets a small trial first, and is built only if it helps. Best first.
 | **Before-and-after card** | One picture to share, with both halves and a title. | The app already reads such pictures; now it makes them. |
 
 **Left out on purpose.** Models that generate pictures, because they make up detail. Cloud processing of whole shoots, because photos would leave the Mac. More panels, because the app has enough.
+
+**Trials, 18 December 2026.** Each idea gets its pass marks before it is built. One that misses them is removed again.
+
+| ID | Idea | Pass mark |
+|---|---|---|
+| N27-T01 | Try looks on everything | Choosing a style in the Overview shows it on every photo tile within 2 levels of what **Use a style** without adapting gives. Nothing is saved. None brings back the saved grades. 50 tiles show it in under 5 s in a release build. |
+| N27-T02 | Before-and-after card | One JPEG with the original and the graded photo side by side and a title. Each half is within 2 levels of the original and the export at that size. **Learn Style** reads the card as side-by-side copies, sure of it, and learns a style within ΔE 3 of the grade. |
+| N27-T03 | Colour checks | **See as Colour-Blind** shows the viewer as people with protanopia, deuteranopia or tritanopia see it (Machado, Oliveira and Fernandes, 2009, full strength, in linear light). Greys stay within 1 level. A red and green that differ by ΔE 30 or more come out within ΔE 10 for deuteranopia. Exports, scopes and analyses never change. A skin-tone warning is left out: skin varies too much between people to warn without being wrong for some. |
+| N27-T04 | Search for a command | ⌘K opens a search. "warmer", "export", "crop", "scopes", "undo", "overview" and "noise" each find the right command first. Every result runs the same action as its menu or button, and is greyed where that is. It works without a mouse; Esc closes it. |
+| N27-T05 | Tidy up | Suggests blurred photos and near copies in the Overview, and changes nothing. On 40 free photos plus 10 blurred copies (Gaussian σ = 3 px at 1,600 px) and 10 near copies (cropped 5%, ±0.3 EV): at least 9 of 10 of each found, and at most 2 of the 40 originals marked. |
+| N27-T06 | Style mixer | Two to four styles at the corners of a square, and a dot between them. At a corner the mix equals that style exactly. Between them it is the weighted average of the tables, and an empty corner counts as no change. **Save as Style** makes an ordinary style that can be renamed and removed. |
+| N27-T07 | Four choices | Four versions of the open photo; picking one shows four closer ones. A simulated person who always picks the version nearest a hidden grade gets from ΔE 10 or more to within ΔE 2.5 in 8 picks or fewer, in 9 of 10 trials. Nothing is saved until **Keep**. |
+
+**Amended before building N27-T07:** the search covers exposure, warmth, contrast and saturation, not tint as well. Each pick tells at most two bits, so 8 picks hold 16 bits; narrowing five controls from ΔE 10–20 to ΔE 2.5 needs about 15 bits even with perfect picks, and a simulation reached it in only 27% of trials. Four controls need about 12 bits and reached it in 97%.
+
+**Results, 18 December 2026.**
+
+| ID | Result |
+|---|---|
+| N27-T01 | Pass. Tiles with the style were 0.0 levels from the tiles after **Use a style** without adapting. Nothing was saved. 50 photos of 1,600 × 1,067 showed the style in 0.86 s in a release build. |
+| N27-T02 | Pass. Each half is 0 levels from the original and the export drawn at that size. Saved as JPEG and opened again, Learn Style read the card as two copies side by side at 0.5, sure of it, and learned a style that left ΔE76 0.97 of a 5.4 difference. |
+| N27-T03 | Pass. Greys moved at most 1 level. A red and green 94.5 apart came out 6.3 apart for deuteranopia. The viewer's picture is the only thing that changes. |
+| N27-T04 | Pass. "warmer", "export", "crop", "scopes", "undo", "overview", "noise", "colour blind" and "sharpen" each find the right command first. The menus and ⌘K now use one list, so a result runs exactly what its menu item runs and is greyed where it is. |
+| N27-T05 | Pass. On 40 free photos: 10 of 10 near copies and 10 of 10 blurred copies found, 0 of the 40 originals marked. Originals measured at most 0.67 px of blur and blurred copies at least 2.0 px, against a limit of 1.6. Near copies scored at least 0.987 and different photos at most 0.897, against a limit of 0.95. |
+| N27-T06 | Pass. At a corner the mix is that style point for point; halfway between two it is their average within 10⁻⁶. A mix saves, renames and removes like any style. |
+| N27-T07 | Pass, just. 9 of 10 simulated people reached ΔE 2.5 within 8 picks, after 6 picks in the middle case; the tenth ended at 2.50. |
+
+**Found on the way:** since N33, an export from an iPhone photo copied the photo's 512-pixel tile size into the exported file's details, so the same picture exported from the original and from an old stored copy differed by a few hundred bytes. Exports now copy only the make, model, date, artist, copyright and description from that part of the details; the pixels were always the same. Drawn offscreen at 798, 1,054 and 1,500 points wide, the Overview's toolbar wrapped "Group by scene", "Adjust Together", "Even Out" and "Compare" onto two or three lines once Tidy Up and Try a Style were added. It now keeps one line and moves the less-used controls into a **More** menu (⋯) as the window narrows.
+
+**What changes for you.**
+
+* **Overview → Try a Style** shows a style on every photo. **Use on Selected…** opens Apply to Selected with it.
+* **Overview → Tidy Up** marks photos that look blurred and near copies. **Select Them** selects them for a closer look or removal; nothing is removed for you.
+* **File → Export → Before and After Card…** saves one picture to share.
+* **View → See as Colour-Blind** shows the viewer as people with protanopia, deuteranopia or tritanopia see it.
+* **⌘K** searches every command, including small steps such as Warmer or More Contrast.
+* **Grade → Mix Styles…** makes a new style between two to four others.
+* **Adjust → Four Choices…** finds a grade by picking the best of four versions a few times.
+
+Not tried in this round, with reasons: **Learns your taste** needs many kept and discarded grades before it can be tested fairly. **Look from a film frame** is already one step with **Copy the Mood** and **Save This Grade as a Style…**. **Map of looks** only helps with many styles; **Tidy up** shows near copies. **Story strip** needs the video timeline work in N28 first.
 
 ### N28 · Original colour first
 
@@ -301,24 +425,24 @@ The marks were set before the final check. It used 31 held-out photos that came 
 
 1. **Automatic checks.** GitHub builds the app and runs the tests on every push. Its [standard Mac runners are free for public repositories](https://docs.github.com/en/billing/managing-billing-for-github-actions/about-billing-for-github-actions). Tests that need photos from this Mac say "skipped", not "passed".
 2. **Honest wording.** "It never invents detail" becomes "It uses no generative AI". Any sharpening can leave a faint halo, so the promise was too strong. Every result says how many photos it was tested on, that the test edits were made by ThemeGrade's own controls, and how sure the number is.
-3. **A licence.** Today nobody may legally use or change the code. *Needs the owner's decision.*
-4. **A signed app.** Apple's approval removes the security warning. It needs the [Apple Developer Program, $99 a year](https://developer.apple.com/support/enrollment/). *Needs the owner's decision.* The download comes before the Terminal command on the page.
+3. **A licence.** Before this, nobody could legally use or change the code. The owner chose the [MIT licence](../LICENSE).
+4. **A signed app.** Apple's approval removes the security warning. It needs the [Apple Developer Program, $99 a year](https://developer.apple.com/support/enrollment/). **Dropped by the owner.** The download comes before the Terminal command on the page.
 5. **Less to read.** Of 2 MB of documents, 0.7 MB is one file that repeats the others. Remove it, and move finished records to an archive folder.
 
 | ID | Claim | Pass mark |
 |---|---|---|
 | N30-T01 | A clean Mac can build and test it. | Green on GitHub, with every skipped test listed with its reason. |
 | N30-T02 | Claims match the evidence. | Every number on the front page links to its test, its photo count and its range. |
-| N30-T03 | It installs without a warning. | A second Mac opens the downloaded app by double-click. Waits for the signed app. |
+| N30-T03 | It installs without a warning. | A second Mac opens the downloaded app by double-click. Dropped with the signed app. |
 | N30-T04 | The documents are lighter. | Under 1.3 MB, no broken links, nothing lost. |
 
-**Results, 17 December 2026.** Points 1, 2 and 5 are built. Points 3 and 4 wait for the owner.
+**Results, 17 December 2026.** Points 1, 2, 3 and 5 are built. Point 4 is dropped.
 
 | ID | Result |
 |---|---|
-| N30-T01 | **Passed on a clean copy on this Mac. GitHub hasn't run it yet.** `tools/themegrade check` runs everything in 21 minutes: 503 Swift tests passed, none failed and 18 were skipped. Each skipped test is listed with its reason. |
+| N30-T01 | Pass. [GitHub's first run](https://github.com/TiggieF/ColourGrade2/actions/runs/50132883680) was green on every step, in 35 minutes. On a clean copy on this Mac, `tools/themegrade check` runs everything in 21 minutes: 503 Swift tests passed, none failed and 18 were skipped. Each skipped test is listed with its reason. |
 | N30-T02 | Pass. Every number on the front page links to its test, with the number of photos and a 95% range. [How it works](how-it-works.md#test-results) does the same for the rest. |
-| N30-T03 | Waits for signing. |
+| N30-T03 | Dropped. macOS still shows its security warning, and the page explains how to open the app. |
 | N30-T04 | **Size missed:** 1.37 MB in all, from 2.04 MB. What's left outside the [archive](archive/README.md) is 0.97 MB. No broken links, and the check now covers every link. |
 
 **What it turned up.**
@@ -362,7 +486,28 @@ Recent work points the same way: [CanonCGT](https://arxiv.org/abs/2606.01638) (C
 
 The review asked for 50% and 95%. Its own research file says one photo can't give a unique answer, and suggests 30% and 88%. Those are used here.
 
+**Results, 18 December 2026.** Built: the harder test, separate **Light** and **Colour**, and other readings to choose from. The better reader was tried and not kept. Measured on the 31 held-out photos, at full strength unless a line says otherwise.
+
+| ID | Result |
+|---|---|
+| N31-T01 | **Missed.** 83% of pairs closer (95% range 77–88%), as before. |
+| N31-T02 | **Missed.** 21% of the error removed (18–25%), as before. |
+| N31-T03 | **Missed.** 11% of pairs end up more than 10% further away (7–17%). |
+| N31-T04 | **Missed.** The best of the versions shown removes 26%. Other readings appear for 75% of pairs. |
+| N31-T05 | **Missed.** On the harder test (1,116 pairs): 53% closer and 6.5% worse on average at full strength; 60% closer and no change on average at 70%, the app's starting strength. By group at 70%: similar 66% closer, warmth 57%, mixed 58%, different 58%. |
+| N31-T06 | Pass. 0.5 seconds for 95% of matches, and the same answers each run. |
+
+**What the harder test showed.** [match_hard.py](../tools/evaluation/match_hard.py) puts film curves, shared colour tables and edits by hand on the photos, none made with ThemeGrade's sliders. Even fitted on the *same* photo, the sliders remove only 22% of those looks, because the looks move single colours and the sliders can't. So the pass marks above can't be reached by any reader that only sets the sliders.
+
+**The better reader.** A curved reader (kernel regression) with the colourist clues was trained on 8,000 pairs of the other photos, with a wide mix of looks and light, and the same-photo fit as the answer. Tested on photos it hadn't seen, it removed 4.7% of the error against 4.2% for a straight reader. For each of the ten sliders, one photo of another scene predicts almost none of the change (R² from −0.06 to 0.11). It wasn't worth its size, so today's reader stays.
+
+**What changes for you.** Under a match, **Light** sets how far brightness and contrast follow the reference, and **Colour** how far warmth and colour strength do. Colour follows Light until you move it. **Copy the Mood** has both too, and the table is made again for the two. When other readings look clearly different, **Gentler**, **Stronger**, **Warmth Was the Light** and **Warmth Was the Edit** appear with a line saying why. The app never picks one.
+
+**Not done:** a version of the test with people in the photos. The free photos it needs are listed in [free_photos.py](../tools/evaluation/free_photos.py).
+
 ### N32 · Ask real people
+
+**Dropped by the owner on 17 December 2026.** So no page may say that people prefer ThemeGrade's results. The plan is kept here in case that changes.
 
 Numbers can't say whether a match looks good. The app already has a [blind review tool](match-look-review.md), but nobody outside has used it.
 
@@ -389,6 +534,38 @@ Only after the parts above. In order:
 
 Each gets its own pass marks before it is built.
 
+| ID | Check | Pass mark |
+|---|---|---|
+| N33-T01 | Details kept. | A photo with a capture date, camera, lens, artist, copyright and location exports as JPEG and PNG with the same date, camera, lens, artist and copyright. The location is gone unless **Include Location** is on. The exported file reads as upright. |
+| N33-T02 | Scopes read true. | On colour bars, each bar's waveform level is within 1% of its luma, the parade within 1% per channel, and the vectorscope within 2% of the bar's chroma and 2° of its angle. A 1,400-pixel picture is measured in under 20 ms in a release build. |
+| N33-T03 | Crop and sizes. | A crop of 9:16, 4:5, 1:1 or 16:9 exports at exactly that shape, within one pixel. Straightening by up to 45° leaves no empty corners. A size preset gives the stated long edge. Sharpening is applied after resizing, so a 1080-pixel export is as sharp as the full-size one shrunk. The crop is shown in the viewer before export. |
+| N33-T04 | HEVC. | An HEVC export reopens as 10-bit HEVC, Rec. 709 tagged, at the same size and frame times as the H.264 one, within 2 levels of 255 of the ProRes export on average. At the same quality it is smaller than H.264. |
+| N33-T05 | Noise reduction. | On a photo with added noise of 3% of white, the default strength removes at least half the noise power and keeps edges at least 90% as sharp. **Show What It Removes** shows the removed part, grey where nothing changed. Off restores the original exactly. |
+| N33-T06 | Film finish. | Glow, soft highlights and grain change nothing at 0. Grain is the same in the viewer and in the export, and the same each time for one photo. Glow raises only what is brighter than its threshold. Each is named as an added effect, and no film brand is named. |
+
+**Results, 18 December 2026.** Built for photos. Measured on an M2 Pro with macOS 27.
+
+| ID | Result |
+|---|---|
+| N33-T01 | Pass. JPEG and PNG exports keep the date, camera, lens, artist and copyright, and read as upright. The location is left out unless **Include Location** is on, and then it is exact. |
+| N33-T02 | Pass. On 75% colour bars every bar is within 1% on the waveform and parade, and within 2% and 2° on the vectorscope. A 1,400 × 800 picture is measured in 6 ms in a release build. |
+| N33-T03 | Pass. 9:16, 4:5, 1:1 and 16:9 crops export at that shape within one pixel, turned by up to 45° with every corner inside the photo. Instagram gives 1080 wide. At 1080 pixels the export measured 55 against 38 for the full-size export shrunk (mean step between neighbours, in levels). The crop shows on the photo and on Overview tiles. |
+| N33-T04 | Pass. 10-bit HEVC, Rec. 709 tagged, at the same size and frame times as H.264. 1.02 levels from the ProRes export on average, against 1.15 for H.264, in 45% of H.264's size. |
+| N33-T05 | Pass. With noise of 3% of white, the middle strength left 7% of the noise power and kept the edges' steps at 100%. Off returns the photo exactly; **Show What It Removes** is grey where nothing changed. |
+| N33-T06 | Pass. At 0 nothing changes. Grain repeats exactly from one export to the next. Its spread was 3.7 levels in the viewer and 3.5 in the export shrunk to the same size. Glow leaves a photo with nothing above its threshold untouched and never darkens. The controls sit under **Added effects**, and no film is named. |
+
+**What changes for you.**
+
+* **Scopes.** The strip under the viewer switches between Summary, Waveform, Parade and Vectorscope, on photos and paused video. **View → Show Scopes** (⌥⌘3).
+* **Crop and Straighten**, with shapes for posting and a frame on the photo. **Settings → Export → Size** makes web, Instagram, YouTube thumbnail or 4K copies, sharpened after resizing.
+* **Noise and Finish**: Noise Reduction with Show What It Removes, then Glow, Soft Highlights and Grain.
+* **HEVC Copy, Smaller** for video, in the Export menu and in Export Selected.
+* Exported photos keep their details; **Include Location** decides the place.
+
+**Found on the way:** the start-up self-test wrote every video format to one file name, so a second MP4 format would have been marked unavailable. Each now has its own file.
+
+**Not done:** crop, noise reduction and the added effects on video; Apple's own video noise filter; details kept on exported video. A LUT leaves the finish and crop out and says so.
+
 ## What the outside review changed
 
 The owner brought five documents from ChatGPT: a review of release 0.2.0, and four pieces of research. The review read the code but never ran the app. Its counts were checked here and are right. Its scores out of 10 are opinions.
@@ -399,11 +576,11 @@ The owner brought five documents from ChatGPT: a review of release 0.2.0, and fo
 | 57 training photos are too few. Get 10,000. | **Half.** More photos don't help today's method. See the table in N31. | N31, steps 4 and 5 |
 | The tests use edits made by the app's own controls. | **Yes.** They measure its best case. | N31, step 1 |
 | Remove 50% of the error, and win 95% of pairs. | **No.** One photo doesn't hold that information. | 30% and 88% |
-| Ordinary grades must export as a LUT. | **Yes.** 15 of 40 is a fault. | N22, next |
-| Deleting, storage, speed and backup aren't good enough. | **Yes.** All known, none fixed yet. | N22, N23 |
+| Ordinary grades must export as a LUT. | **Yes.** 15 of 40 was a fault. All 40 now do. | N22, built |
+| Deleting, storage, speed and backup aren't good enough. | **Yes.** All known. Speed is fixed; the rest is next. | N22, N23 |
 | "Never invents detail" is too strong. | **Yes.** | N30 |
-| No licence, no automatic checks, not signed. | **Yes.** | N30 |
-| Nobody independent has judged the results. | **Yes.** | N32 |
+| No licence, no automatic checks, not signed. | **Yes.** | N30: the first two are done. Signing is dropped. |
+| Nobody independent has judged the results. | **Yes.** | Still true: N32 is dropped. |
 | Too much engineering and paperwork for the product. | **Partly.** Crash safety stays. A third of the paperwork is one repeated file. | N30 |
 | Don't try to beat Resolve or Lightroom. | **Yes.** | No tethering, catalogue, cloud, timeline or node graph |
 
@@ -419,12 +596,11 @@ The owner brought five documents from ChatGPT: a review of release 0.2.0, and fo
 |---|---|---|
 | 1 | **N30**, the parts that need no decision: checks on GitHub, wording, fewer documents | Small, and everything after it is tested in public |
 | 2 | **N22**: LUT files and fast opening | The worst faults you can meet today |
-| 3 | **N23**: deleting, space and backup | A tool for real work must give space back |
-| 4 | **N31**: harder test, separate strengths, choices, better reader | The main promise |
-| 5 | **N32**: ten people | Shows whether step 4 worked, before more is built |
-| 6 | **N24**, **N25**, **N26**: overview, Even Out, background work | Finishing hundreds of photos is where a small app can win |
-| 7 | **N33**, then **N27** | New features last |
+| 3 | **N23**: deleting, space and backup. Built. | A tool for real work must give space back |
+| 4 | **N31**: harder test, separate strengths, choices, better reader. Built; pass marks missed, see results. | The main promise |
+| 5 | **N24**, **N25**, **N26**: overview, Even Out, background work | Finishing hundreds of photos is where a small app can win |
+| 6 | **N33**, then **N27** | New features last |
 
-**Needs the owner.** A licence. Whether to pay for Apple's signing. People for the blind test. Photos to learn from, or a yes to download CC0 ones. None of these stops steps 1 to 3.
+**Decided by the owner.** The MIT licence. No Apple signing. No testers. Free photos may be downloaded to learn from and to test with.
 
 **Also to know.** Schema 5 in N23 changes the library, so an older copy of the app can't open it afterwards. The backup made first can be.

@@ -15,11 +15,44 @@ public struct CubeLUT: Sendable {
     }
 
     public static func parse(_ data: Data, inputProfile: ColorProfile, outputProfile: ColorProfile) throws -> Self {
-        guard inputProfile == .sRGB, outputProfile == .sRGB else {
-            throw ContractError.unsupported("A grading LUT needs explicit sRGB input and output domain declarations.")
+        guard inputProfile == outputProfile else {
+            throw ContractError.unsupported("A grading LUT needs the same encoding on both sides.")
         }
-        let table = try CubeTable.parse(data)
+        var table = try CubeTable.parse(data)
+        if inputProfile != .sRGB {
+            // The engine reads every table in sRGB steps. A video's LUT is made for the video's own.
+            let read = table
+            table = try CubeFit.table(size: 65) { grid, _, _ in
+                let light = grid.map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+                let code = CubeFit.encoded(light, as: inputProfile)
+                @Sendable func light709(_ value: Double) -> Float { Float(copysign(pow(abs(value), 2.4), value)) }
+                let rows = 64, count = code.count / 4
+                let out = [Float](unsafeUninitializedCapacity: code.count) { output, filled in
+                    nonisolated(unsafe) let out = output
+                    DispatchQueue.concurrentPerform(iterations: rows) { row in
+                        code.withUnsafeBufferPointer { code in
+                            read.vertices.withUnsafeBufferPointer { vertices in
+                                for i in (row * count / rows)..<((row + 1) * count / rows) {
+                                    let colour = CubeTable.trilinear(vertices, size: read.size, code[4 * i], code[4 * i + 1], code[4 * i + 2])
+                                    out[4 * i] = light709(colour.0)
+                                    out[4 * i + 1] = light709(colour.1)
+                                    out[4 * i + 2] = light709(colour.2)
+                                    out[4 * i + 3] = 1
+                                }
+                            }
+                        }
+                    }
+                    filled = code.count
+                }
+                return CubeFit.encoded(out, as: .sRGB)
+            }
+        }
         return try make(table, sourceDigest: ContentDigest.sha256(data))
+    }
+
+    /// The table as an ordinary .cube file, with nothing lost.
+    public func file(title: String, notes: [String] = []) -> Data {
+        CubeTable(size: size, vertices: vertices).serialized(title: title, notes: notes)
     }
 
     static func make(_ table: CubeTable, sourceDigest: String? = nil,
@@ -52,7 +85,7 @@ public struct CubeLUT: Sendable {
             for offset in stride(from: 0, to: bytes.count, by: MemoryLayout<Float>.stride) {
                 let bitPattern = UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: offset, as: UInt32.self))
                 let value = Float(bitPattern: bitPattern)
-                guard (0...1).contains(value) else {
+                guard CubeFit.range.contains(value) else {
                     throw ContractError.invalid("The LUT contains an invalid vertex.")
                 }
                 values.append(value)
@@ -126,56 +159,56 @@ struct CubeTable {
     let size: Int
     let vertices: [Float]
 
+    /// Reads a .cube of 2 to 65 points a side. The format lets a file leave the domain out and go past black and white.
     static func parse(_ data: Data) throws -> Self {
         guard data.count <= 16 * 1024 * 1024, let source = String(data: data, encoding: .utf8) else {
-            throw ContractError.unsupported("The cube must be a bounded UTF-8 .cube file.")
+            throw ContractError.unsupported("This isn’t a .cube file ThemeGrade can read. It must be plain text of up to 16 MB.")
         }
         var size: Int?
-        var hasMinimum = false
-        var hasMaximum = false
-        var hasTitle = false
         var values = [Float]()
         for rawLine in source.split(whereSeparator: \.isNewline) {
-            let line = stripComment(rawLine)
-            let fields = line.split(whereSeparator: \.isWhitespace)
+            let fields = stripComment(rawLine).split(whereSeparator: \.isWhitespace)
             guard let first = fields.first else { continue }
+            func numbers() -> [Double] { fields.dropFirst().compactMap { Double($0) } }
             switch first {
-            case "TITLE":
-                let title = line.drop(while: \.isWhitespace).dropFirst(5).trimmingCharacters(in: .whitespaces)
-                guard values.isEmpty, !hasTitle, title.count >= 2,
-                      title.first == "\"", title.last == "\"",
-                      !title.dropFirst().dropLast().contains("\"") else {
-                    throw invalidLine()
-                }
-                hasTitle = true
+            case "TITLE": continue
+            case "LUT_1D_SIZE", "LUT_1D_INPUT_RANGE":
+                throw ContractError.unsupported("This is a 1D LUT, or has one inside. ThemeGrade reads 3D LUTs.")
             case "LUT_3D_SIZE":
-                guard size == nil, values.isEmpty, fields.count == 2,
-                      let parsed = Int(fields[1]), [17, 33, 65].contains(parsed) else {
-                    throw invalidLine()
+                guard size == nil, values.isEmpty, fields.count == 2, let parsed = Int(fields[1]), (2...65).contains(parsed) else {
+                    throw ContractError.unsupported("ThemeGrade reads 3D LUTs of 2 to 65 points a side.")
                 }
                 size = parsed
                 values.reserveCapacity(parsed * parsed * parsed * 3)
-            case "DOMAIN_MIN":
-                guard values.isEmpty, !hasMinimum, fields.count == 4,
-                      fields.dropFirst().allSatisfy({ Double($0) == 0 }) else { throw invalidLine() }
-                hasMinimum = true
-            case "DOMAIN_MAX":
-                guard values.isEmpty, !hasMaximum, fields.count == 4,
-                      fields.dropFirst().allSatisfy({ Double($0) == 1 }) else { throw invalidLine() }
-                hasMaximum = true
+            case "DOMAIN_MIN", "DOMAIN_MAX", "LUT_3D_INPUT_RANGE":
+                let expected = first == "DOMAIN_MIN" ? [0.0, 0, 0] : first == "DOMAIN_MAX" ? [1, 1, 1] : [0, 1]
+                guard values.isEmpty, fields.count == expected.count + 1, numbers() == expected else {
+                    throw ContractError.unsupported("This LUT expects colours outside the usual 0 to 1, as some camera LUTs do. ThemeGrade can’t use it.")
+                }
             default:
-                guard let size, fields.count == 3, values.count < size * size * size * 3,
-                      hasMinimum, hasMaximum else { throw invalidLine() }
+                guard let size, fields.count == 3, values.count < size * size * size * 3 else { throw invalidLine() }
                 for field in fields {
-                    guard let value = Double(field), (0...1).contains(value) else { throw invalidLine() }
-                    values.append(Float(value))
+                    guard let value = Double(field), value.isFinite else { throw invalidLine() }
+                    values.append(Float(min(Double(CubeFit.range.upperBound), max(Double(CubeFit.range.lowerBound), value))))
                 }
             }
         }
         guard let size, values.count == size * size * size * 3 else {
-            throw ContractError.unsupported("The 3D LUT has an incorrect vertex count.")
+            throw ContractError.unsupported("This LUT is incomplete: it doesn’t have as many colours as it says.")
         }
-        return Self(size: size, vertices: values)
+        let table = Self(size: size, vertices: values)
+        return [17, 33, 65].contains(size) ? table : table.resized(to: size < 17 ? 33 : 65)
+    }
+
+    /// The engine keeps tables of 17, 33 or 65 points a side.
+    private func resized(to side: Int) -> Self {
+        var read = [Float]()
+        read.reserveCapacity(side * side * side * 3)
+        for i in 0..<(side * side * side) {
+            let place = [Float(i % side), Float(i / side % side), Float(i / side / side)].map { $0 / Float(side - 1) }
+            read += trilinear(place[...]).map { Float($0) }
+        }
+        return Self(size: side, vertices: read)
     }
 
     private static func stripComment(_ line: Substring) -> Substring {
@@ -188,7 +221,7 @@ struct CubeTable {
     }
 
     private static func invalidLine() -> ContractError {
-        .unsupported("Unsupported .cube directive, domain or vertex.")
+        .unsupported("This .cube file has a line ThemeGrade can’t read.")
     }
 
     var canonicalBytes: Data {
@@ -197,26 +230,36 @@ struct CubeTable {
     }
 
     func trilinear(_ sample: ArraySlice<Float>) -> [Double] {
-        let position = sample.prefix(3).map { Double($0) * Double(size - 1) }
-        let base = position.map { min(Int($0), size - 2) }
-        let fraction = zip(position, base).map { $0 - Double($1) }
-        var result = [Double](repeating: 0, count: 3)
-        for blue in 0...1 {
-            for green in 0...1 {
-                for red in 0...1 {
-                    let index = (base[0] + red + size * (base[1] + green + size * (base[2] + blue))) * 3
-                    let weight = (red == 0 ? 1 - fraction[0] : fraction[0])
-                        * (green == 0 ? 1 - fraction[1] : fraction[1])
-                        * (blue == 0 ? 1 - fraction[2] : fraction[2])
-                    for channel in 0..<3 { result[channel] += weight * Double(vertices[index + channel]) }
-                }
-            }
-        }
-        return result
+        let i = sample.startIndex
+        let colour = vertices.withUnsafeBufferPointer { Self.trilinear($0, size: size, sample[i], sample[i + 1], sample[i + 2]) }
+        return [colour.0, colour.1, colour.2]
     }
 
-    func serialized() -> Data {
-        var text = "TITLE \"ThemeGrade\"\nLUT_3D_SIZE \(size)\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\n"
+    /// Plain numbers only: fitting a table asks for millions of colours.
+    static func trilinear(_ vertices: UnsafeBufferPointer<Float>, size: Int, _ r: Float, _ g: Float, _ b: Float)
+        -> (Double, Double, Double) {
+        let last = Double(size - 1)
+        let x = Double(r) * last, y = Double(g) * last, z = Double(b) * last
+        let i = min(Int(x), size - 2), j = min(Int(y), size - 2), k = min(Int(z), size - 2)
+        let fx = x - Double(i), fy = y - Double(j), fz = z - Double(k)
+        var red = 0.0, green = 0.0, blue = 0.0
+        for corner in 0..<8 {
+            let dx = corner & 1, dy = corner >> 1 & 1, dz = corner >> 2
+            let weight = (dx == 0 ? 1 - fx : fx) * (dy == 0 ? 1 - fy : fy) * (dz == 0 ? 1 - fz : fz)
+            let at = (i + dx + size * (j + dy + size * (k + dz))) * 3
+            red += weight * Double(vertices[at])
+            green += weight * Double(vertices[at + 1])
+            blue += weight * Double(vertices[at + 2])
+        }
+        return (red, green, blue)
+    }
+
+    /// `notes` go in as comments, which every reader skips.
+    func serialized(title: String = "ThemeGrade", notes: [String] = []) -> Data {
+        // The format has no way to write a quote inside a title.
+        let title = title.filter { $0 != "\"" && !$0.isNewline }
+        var text = "TITLE \"\(title)\"\n" + notes.map { "# " + $0.filter { !$0.isNewline } + "\n" }.joined()
+        text += "LUT_3D_SIZE \(size)\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\n"
         text.reserveCapacity(vertices.count * 12)
         for index in stride(from: 0, to: vertices.count, by: 3) {
             let values = vertices[index..<(index + 3)].map { String(format: "%.9g", Double($0)) }

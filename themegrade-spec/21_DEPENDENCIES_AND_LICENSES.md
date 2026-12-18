@@ -142,7 +142,7 @@ FFmpeg's obligations depend on its enabled components and linkage; GPL/nonfree o
 
 Apple platform frameworks and SDKs are used under their platform terms, not reclassified as permissively licensed libraries. A local development build can use the normal development signing route. Public distribution needs the actual app/worker/plugin packaging and signing process tested; no code-signing secret is required to design or test the portable core.
 
-The project's own source-code licence is a repository-owner release decision. Until it is recorded, do not represent all project code as already MIT/Apache-licensed. This does not prevent implementation, internal testing or preserving provenance. It prevents publishing an inaccurate licence statement.
+ThemeGrade's own code is under the [MIT licence](../LICENSE), chosen by the owner on 17 December 2026. Parts made by others keep their own terms.
 
 ## 9. Updates and compatibility
 

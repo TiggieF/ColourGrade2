@@ -10,12 +10,13 @@ public enum PersistenceCheckpoint: Sendable, Equatable {
     case beforeVideoPublication
     case afterVideoPublication
     case beforeStillPublication
-    case beforeLUTPublication
-    case afterLUTPublication
     case afterEditorPublication
     case afterTrackingCapture
     case afterManagedCopyRetirementIntent
     case afterManagedCopyUnlink
+    case beforePurgeCommit
+    case afterPurgeCommit
+    case afterSweptFile
 }
 
 struct Mutation {
@@ -34,6 +35,10 @@ public final class ProjectCoordinator {
     let faultInjector: ((PersistenceCheckpoint) throws -> Void)?
     let maintenance: LibraryMaintenance
     private(set) var recoveringLanes: Set<JobLane> = []
+    /// Asset probe manifests by digest. A digest names its content, so a manifest never changes (N24).
+    var probeManifests: [String: WireValue] = [:]
+    /// Makes the 16-bit copy that ThemeGrade 0.2 kept of a phone photo again, for a project bundle.
+    public var rebuildConversion: ((StillSource) throws -> Data)?
 
     public static var databaseSchemaVersion: Int64 { PersistenceSchema.version }
     public static var sqliteVersion: String { String(cString: sqlite3_libversion()) }
@@ -64,6 +69,7 @@ public final class ProjectCoordinator {
                 try recoverFCPXMLReturns()
             }
             try recoverInterruptedJobs(excluding: live)
+            try finishSweeps()
         }
     }
 
@@ -71,10 +77,10 @@ public final class ProjectCoordinator {
         try maintenance.withLock(work)
     }
 
-    static func timestamp() -> String {
+    static func timestamp(_ date: Date = Date()) -> String {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter.string(from: Date())
+        return formatter.string(from: date)
     }
 
     static func validateID(_ id: UUID) throws {
@@ -230,11 +236,11 @@ public final class ProjectCoordinator {
                 if change.removesProject {
                     guard let projectID, let afterRevision, change.semantic,
                           try db.execute("""
-                              UPDATE projects SET deleted_at=?,active_reference_selection_version_id=NULL
-                              WHERE id=? AND project_revision=? AND deleted_at IS NULL
+                              UPDATE projects SET deleted_at=? WHERE id=? AND project_revision=? AND deleted_at IS NULL
                               """, [.text(now), .uuid(projectID), .int(afterRevision)]) == 1 else {
                         throw PersistenceError.conflict("The project is no longer available for removal")
                     }
+                    try markRemoved(.project, projectID, at: now)
                 }
                 let ids = Set(change.bindings.values).union(change.candidates.values)
                 let receipt = CommandReceipt(commandID: commandID, commandDigest: commandDigest, projectID: projectID,
@@ -284,7 +290,7 @@ public final class ProjectCoordinator {
         try locked { try db.query("SELECT * FROM projects WHERE deleted_at IS NULL ORDER BY updated_at DESC,id").map(decodeProject) }
     }
 
-    /// Removes the project from the live library and preserves its historical evidence and source files.
+    /// Moves the project to Recently Deleted. Nothing in it changes until it is deleted for good.
     public func removeProject(projectID: UUID, expectedRevision: Int64,
                               commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
         try mutation(commandID: commandID, type: "RemoveProject", projectID: projectID, expectedRevision: expectedRevision,
@@ -334,8 +340,8 @@ public final class ProjectCoordinator {
 
     public func themes(includeArchived: Bool = false) throws -> [ThemeRecord] {
         try locked {
-            let whereClause = includeArchived ? "" : "WHERE archived_at IS NULL"
-            return try db.query("SELECT * FROM themes \(whereClause) ORDER BY name COLLATE NOCASE,id").map(decodeTheme)
+            let archive = includeArchived ? "" : "AND archived_at IS NULL"
+            return try db.query("SELECT * FROM themes WHERE \(Self.notRemoved(.theme, "themes.id")) \(archive) ORDER BY name COLLATE NOCASE,id").map(decodeTheme)
         }
     }
 
@@ -348,7 +354,7 @@ public final class ProjectCoordinator {
                          payload: ["name": .string(name), "theme_id": .uuid(themeID),
                                    "theme_version_id": .uuid(themeVersionID)]) { _, now in
             let theme = try self.theme(id: themeID)
-            guard !theme.archived else { throw PersistenceError.invalid("Choose a theme that isn’t archived for the new project.") }
+            guard try !theme.archived && !isRemoved(.theme, themeID) else { throw PersistenceError.invalid("Choose a theme that isn’t archived for the new project.") }
             let target = themeVersionID ?? theme.currentVersionID
             _ = try requireThemeVersion(target, themeID: themeID)
             try db.execute("""
@@ -404,10 +410,35 @@ public final class ProjectCoordinator {
         guard invalidExamples.isEmpty else { throw PersistenceError.corrupt("Unsigned or cross-theme example evidence") }
     }
 
+    /// Writes a complete copy of the library to a new folder. The library is only held for a moment, while a first copy is
+    /// taken next to it. Checking that copy and moving it to another disk happens without holding anything up.
     public func makeBackup(to destination: URL) throws {
+        guard destination.isFileURL, !FileManager.default.fileExists(atPath: destination.path) else {
+            throw PersistenceError.invalid("A folder with that name is already there. Choose another name or folder on this Mac.")
+        }
+        let first = root.appending(path: LibraryBackup.firstCopyPrefix + UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: first) }
         try locked {
             try recoverManagedCopyRetirements()
-            try LibraryBackup.publish(from: db, store: store, to: destination)
+            try LibraryBackup.publish(from: db, store: store, to: first, checked: false)
         }
+        try LibraryBackup.publish(from: SQLiteConnection(url: first.appending(path: LibraryMigration.databaseName), readOnly: true),
+                                  store: ContentStore(root: first, create: false), to: destination)
     }
+
+    /// Checks a backup and copies it next to the library at `root`. It replaces the library the next time ThemeGrade opens.
+    public static func prepareRestoring(_ backup: URL, to root: URL) throws { try LibraryBackup.stage(backup, for: root) }
+
+    public static func isRestoringPrepared(to root: URL) -> Bool {
+        FileManager.default.fileExists(atPath: LibraryBackup.staged(for: root).path)
+    }
+
+    public static func cancelRestoring(to root: URL) throws {
+        guard isRestoringPrepared(to: root) else { return }
+        try FileManager.default.removeItem(at: LibraryBackup.staged(for: root))
+    }
+
+    /// Call before opening the library at `root`. The library that a backup replaces is moved to `aside`, not deleted.
+    @discardableResult
+    public static func finishRestoring(_ root: URL, aside: URL) throws -> Bool { try LibraryBackup.finishRestoring(root, aside: aside) }
 }

@@ -112,6 +112,64 @@ struct LiveMatchTests {
         try state.verifyIntegrity()
     }
 
+    /// N31: light and colour blend apart, and their label says both only when they differ.
+    @Test func lightAndColourBlendApart() {
+        let base = OpsV1(exposureEV: 0, warmth: 0, contrast: 1, saturation: 1)
+        let full = OpsV1(exposureEV: 1, warmth: 0.4, contrast: 1.2, curve: [0, 0.2, 0.5, 0.8, 1], shadowRGB: [0.02, 0, 0],
+                         saturation: 1.4)
+        let mixed = LiveMatch.blend(base: base, full: full, light: 1, colour: 0.5)
+        #expect(mixed.exposureEV == 1 && mixed.contrast == 1.2 && mixed.curve == full.curve)
+        #expect(mixed.warmth == 0.2 && mixed.saturation == 1.2 && mixed.shadowRGB == [0.01, 0, 0])
+        #expect(LiveMatch.blend(base: base, full: full, light: 0.4, colour: 0.4) == LiveMatch.blend(base: base, full: full, strength: 0.4))
+        #expect(LiveMatch.label("Reference match", strength: 0.7, colour: 0.7) == "Reference match 70%")
+        #expect(LiveMatch.label("Reference match", strength: 0.7, colour: 0.4) == "Reference match, light 70%, colour 40%")
+    }
+
+    /// N31: when one photo of another scene can't decide, other readings are offered; the one chosen is kept at the
+    /// light and colour on screen.
+    @Test func readingsCanBeChosenAndKeptWithTheirOwnColour() async throws {
+        _ = try await NativeCapabilities.current()
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let studio = Studio(root: root.appending(path: "Library"), acquireMetalRenderer: { try ColorRenderer(backend: .cpu) })
+        let state = try #require(studio.coordinator)
+        studio.importStill(try photo("Source", red: 0.3, in: root))
+        studio.facets = [.exposure, .palette]
+        studio.importStill(try photo("Target", red: 0.65, in: root), asReference: true)
+        let runner: AnalysisRunner = { _, _, _ in
+            guard case var .object(reply) = try matchReply(OpsV1(exposureEV: 0.5, warmth: 0.1), sameScene: 0.1) else { return .null }
+            reply["fit_alternatives"] = .array([
+                .object(["kind": .string("careful"), "candidate_ops": try CanonicalJSON.value(OpsV1(exposureEV: 0.25, warmth: 0.05))]),
+                .object(["kind": .string("warmth_is_edit"), "candidate_ops": try CanonicalJSON.value(OpsV1(exposureEV: 0.5, warmth: 0.4))]),
+                .object(["kind": .string("from_a_later_worker"), "candidate_ops": try CanonicalJSON.value(OpsV1())]),
+            ])
+            reply["fit_choice_reason"] = .string("warmth")
+            return .object(reply)
+        }
+        studio.fitSelectedReference(run: runner)
+        while let task = studio.analysis?.task { await task.value }
+        try #require(studio.error == nil, Comment(rawValue: studio.error ?? ""))
+        let live = try #require(studio.liveMatch)
+        #expect(live.readings.map(\.kind) == [.careful, .warmthIsEdit] && live.choiceReason?.contains("warmth") == true)
+        #expect(studio.showsStoredMatch && studio.hasColourStrength && studio.shownColour == 0.7)
+
+        let revision = studio.project?.revision
+        studio.chooseReading(.warmthIsEdit)
+        studio.setColourStrength(0.5)
+        #expect(studio.liveMatch?.reading == .warmthIsEdit && !studio.showsStoredMatch && studio.project?.revision == revision)
+        studio.chooseReading(nil)
+        #expect(studio.liveMatch?.full == OpsV1(exposureEV: 0.5, warmth: 0.1))
+        studio.chooseReading(.warmthIsEdit)
+        studio.keepMatch()
+        try #require(studio.error == nil, Comment(rawValue: studio.error ?? ""))
+        let kept = try #require(studio.workingVersion)
+        #expect(kept.label == "Reference match, light 70%, colour 50%" && kept.provenance == ReferenceFitVersion.scene.rawValue)
+        let ops = try #require(studio.recipe).globalOps
+        #expect(abs(ops.exposureEV - 0.35) < 1e-12 && abs(ops.warmth - 0.2) < 1e-12)
+        #expect(studio.colourStrength == nil && studio.liveMatch == nil && studio.primaryReference?.strength == 0.7)
+        try state.verifyIntegrity()
+    }
+
     /// N14: the look is read from the reference alone, so a second match has to replace the first one, not add to it.
     @Test func matchingAgainReplacesTheEarlierMatchAndKeepsHandChanges() async throws {
         _ = try await NativeCapabilities.current()

@@ -144,7 +144,7 @@ A project change after enqueue does not affect the snapshot. The UI can continue
 | still_jpeg_srgb | JPEG, quality 0.95 using the pinned ImageIO adapter | sRGB; opaque input or explicit background | None |
 | master_prores422hq_709 | MOV, ProRes 422 HQ | 10-bit 4:2:2 SDR709; original or declared output dimensions | 24-bit PCM, source rate/layout |
 | review_h264_709 | MP4, H.264 High, 8-bit 4:2:0 | SDR709; even dimensions; default landscape box 1920 by 1080 or portrait box 1080 by 1920 | AAC-LC 192 kbit/s stereo or 96 kbit/s mono |
-| lut_cube_global | .cube + manifest | Static global transform only, rules in 05 | None |
+| lut_cube_global | One .cube file | Static global transform only, rules in 05 | None |
 | editor_prores_replacements | MOV files + manifest / FCPXML | Per-occurrence graded ProRes 422 HQ with handles | Preserve supported embedded programme when requested |
 
 For review_h264_709, target video bitrate is max(4,000,000,round(width*height*fps*0.12)) bits/s, where fps is used only for encoder-rate configuration, not durable timing. The encoder may vary actual bitrate; record it. Review files are not archival colour references.

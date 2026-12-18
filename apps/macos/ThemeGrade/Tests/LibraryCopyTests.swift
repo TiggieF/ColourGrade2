@@ -102,7 +102,7 @@ struct LibraryCopyTests {
         } catch {
             let removed = try state.removedProjects().first { $0.id == Studio.bundleProjectID(at: bundle) }
             let shown = Studio.bundleOpenIssue(error, removedName: removed?.name)
-            #expect(shown.localizedDescription.hasPrefix("“Bundled” was removed from this library"))
+            #expect(shown.localizedDescription.hasPrefix("“Bundled” is in Recently Deleted"))
         }
 
         let plain = PersistenceError.invalid("Choose a .themegrade file on this Mac.")

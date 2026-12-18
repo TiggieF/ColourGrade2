@@ -59,16 +59,12 @@ The command records whether Apple ticket validation ran. Add `--validate-ticket`
 
 ## Open owner decisions
 
-**Project licence.** The owner has not chosen a licence. The public repository has no licence file, so all rights are reserved by default. The package manifest records the licence of each first-party component and the generated sample as `pending`. This record does not choose a licence.
+**Project licence.** The owner chose the [MIT licence](../LICENSE) on 17 December 2026. It covers the code and the generated sample. The app carries a copy, and the package manifest names it for each first-party component.
 
-**Component redistribution.** The package manifest records eight components whose redistribution status is `pending`. Each needs an owner decision before public distribution. Since 17 December 2026 the package no longer contains pip, setuptools, OpenBLAS, its compiler runtimes or OpenCV, so their terms no longer need a review; see [N19](next-stage-plans.md#n19--a-smaller-quicker-app).
+**Component redistribution.** The package manifest records four components whose redistribution status is `pending`. Each needs an owner decision before public distribution. Since 17 December 2026 the package no longer contains pip, setuptools, OpenBLAS, its compiler runtimes or OpenCV, so their terms no longer need a review; see [N19](next-stage-plans.md#n19--a-smaller-quicker-app).
 
 | Component | Upstream owner | Declared licence | Open review |
 |---|---|---|---|
-| `themegrade` | ThemeGrade | Pending | Project owner release terms. |
-| `analysis-host` | ThemeGrade | Pending | Project owner release terms. |
-| `themegrade-worker` | ThemeGrade | Pending | Project owner release terms. |
-| `tagged-srgb-sample` | ThemeGrade | Pending | Owner permission to redistribute the generated sample. |
 | `nasa-sample` | NASA | NASA public-domain imagery | NASA media guidelines for redistribution. |
 | `sqlite` | SQLite project | Public domain dedication | Release verification of the pinned SQLite build. |
 | `cpython` | Python Software Foundation / Astral | PSF-2.0 with additional component terms | Full runtime component terms. |

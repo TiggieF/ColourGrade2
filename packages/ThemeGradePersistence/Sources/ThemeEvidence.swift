@@ -230,6 +230,13 @@ extension ProjectCoordinator {
         }
     }
 
+    /// The approval that added an example to its theme. Withdrawing it takes the example out.
+    public func feedbackID(ofExample id: UUID) throws -> UUID {
+        try locked {
+            try required("SELECT approval_event_id FROM approved_examples WHERE id=?", [.uuid(id)], label: "Theme example").id("approval_event_id")
+        }
+    }
+
     public func revokeFeedback(themeID: UUID, expectedVersionID: UUID, feedbackID: UUID, reason: String,
                                commandID: UUID = UUIDv7.make()) throws -> CommandReceipt {
         let reason = reason.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
@@ -258,6 +265,7 @@ extension ProjectCoordinator {
                                               themeVersionID: expectedVersionID)
             try db.execute("INSERT INTO feedback_revocations(revocation_event_id,target_event_id) VALUES(?,?)",
                            [.uuid(evidence), .uuid(feedbackID)])
+            try markRemoved(.lesson, feedbackID, at: now)
             let removedExamples = Set(try db.query("SELECT id FROM approved_examples WHERE theme_id=? AND approval_event_id=?",
                                                    [.uuid(themeID), .uuid(feedbackID)]).map { try $0.id("id") })
             let removedRules = Set(try db.query("SELECT id FROM theme_rules WHERE theme_id=? AND confirmation_event_id=?",
@@ -290,6 +298,11 @@ extension ProjectCoordinator {
                 throw PersistenceError.invalid("Choose an earlier version from the same theme")
             }
             try setThemeDefault(themeID: themeID, expected: expectedVersionID, target: targetVersionID)
+            // Whatever the earlier version was taught is in use again, so it leaves Recently Deleted.
+            try db.execute("""
+                DELETE FROM removals WHERE kind='lesson' AND item_id IN (
+                    SELECT feedback_event_id FROM theme_feedback_members WHERE theme_version_id=?)
+                """, [.uuid(targetVersionID)])
             return Mutation(bindings: ["theme": themeID, "theme_version": targetVersionID])
         }
     }

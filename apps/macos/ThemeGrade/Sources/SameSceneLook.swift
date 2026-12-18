@@ -126,19 +126,27 @@ struct LiveLook {
     let base: RecipeV1
     /// The same without what earlier matches added.
     let start: RecipeV1
-    let cube: CubeLUT
-    let lut: LUTReference
+    var cube: CubeLUT
+    var lut: LUTReference
     let kind: Kind
     /// Full strength to begin with, because the reference is the answer here. The saved strength is the ordinary match's.
     var strength = 1.0
+    /// A copied mood, measured once so its light and colour can differ (N31).
+    var mood: MoodLUT.Mood?
+    /// The colour strength of a copied mood once it is moved apart from Light. Then the table is made for both.
+    var colour: Double?
+    /// The light and colour the table on screen was made for, once they differ.
+    var madeFor: SIMD2<Double>?
+    /// The table on screen is the one for the strengths on screen.
+    var isCurrent: Bool { colour.map { madeFor == SIMD2(strength, $0) } ?? true }
 
     var recipe: RecipeV1 { recipe(at: strength) }
 
     static let label = "Full look match", moodLabel = "Mood match"
     var gentle: Bool { kind == .wholeLook(gentle: true) }
     var isMood: Bool { if case .mood = kind { true } else { false } }
-    /// The name of the version that Keep Match saves at the strength on screen.
-    var title: String { LiveMatch.label(isMood ? Self.moodLabel : Self.label, strength: strength) }
+    /// The name of the version that Keep Match saves at the strengths on screen.
+    var title: String { LiveMatch.label(isMood ? Self.moodLabel : Self.label, strength: strength, colour: colour) }
     var note: String {
         switch kind {
         case .wholeLook(gentle: true):
@@ -150,10 +158,11 @@ struct LiveLook {
     }
 
     func recipe(at strength: Double) -> RecipeV1 {
-        guard strength > 0 else { return start }
+        guard strength > 0 || (colour ?? 0) > 0 else { return start }
         var next = start
         next.globalLUT = lut
-        next.globalLUT?.strength = min(1, strength)
+        // With its own colour strength the table already holds both strengths.
+        next.globalLUT?.strength = colour == nil ? min(1, strength) : 1
         return next
     }
 
@@ -198,6 +207,8 @@ extension Studio {
     }
 
     func preview(_ look: LiveLook) throws {
+        moodTask?.cancel()
+        colourStrength = nil
         resetComparison()
         activeCandidate = nil
         liveLook = look
@@ -209,8 +220,9 @@ extension Studio {
 
     /// Saves the previewed look as one new current version at the strength on screen. It never approves.
     func keepLook() {
-        guard let live = liveLook, let project, let clip, live.base == recipe, draft == nil, !bypass, !isBusy else { return }
-        let chosen = live.recipe, percent = live.strength.formatted(.percent.precision(.fractionLength(0)))
+        guard let live = liveLook, let project, let clip, live.base == recipe, draft == nil, !bypass, !isBusy,
+              live.isCurrent else { return }
+        let chosen = live.recipe, percent = LiveMatch.amounts(strength: live.strength, colour: live.colour)
         let label = live.title
         guard chosen != live.base else {
             discardLook()
@@ -238,7 +250,29 @@ extension Studio {
 
     /// Forgets an unsaved style or whole look. The viewer is drawn again by whatever comes next.
     func closeLookPreviews() {
+        moodTask?.cancel()
         liveStyle = nil
         liveLook = nil
+    }
+
+    /// Makes the copied mood's table again for the light and colour on screen, then shows it. The newest change wins.
+    func remakeMood() {
+        guard let look = liveLook, let mood = look.mood, let colour = look.colour else { return }
+        let light = look.strength
+        moodTask?.cancel()
+        moodTask = Task { [weak self] in
+            do {
+                let cube = try await Task.detached(priority: .userInitiated) {
+                    try CubeLUT.parse(mood.table(light: light, colour: colour), inputProfile: .sRGB, outputProfile: .sRGB)
+                }.value
+                guard let self, !Task.isCancelled, self.liveLook?.strength == light, self.liveLook?.colour == colour else { return }
+                self.liveLook?.cube = cube
+                self.liveLook?.lut = try cube.reference()
+                self.liveLook?.madeFor = SIMD2(light, colour)
+                try self.renderViewer()
+            } catch {
+                if !Task.isCancelled { self?.error = error.localizedDescription }
+            }
+        }
     }
 }

@@ -79,11 +79,28 @@ struct VersionHistory: View {
     @State private var expanded: Set<UUID> = []
     @State private var showsTried = false
 
+    /// What can be done with every version at once, for the menu in the header.
+    struct Cleaning: View {
+        let studio: Studio
+
+        var body: some View {
+            let others = studio.versionsBesidesCurrent.map(\.id), tried = studio.triedVersions.filter(studio.canRemoveVersion).map(\.id)
+            Menu {
+                Button("Keep Only the Current Version") { studio.removeVersions(others) }.disabled(others.isEmpty)
+                Button("Delete Previews You Didn’t Keep") { studio.removeVersions(tried) }.disabled(tried.isEmpty)
+            } label: { Image(systemName: "ellipsis.circle").accessibilityLabel("Tidy up versions") }
+                .menuStyle(.borderlessButton).fixedSize()
+                .disabled(others.isEmpty && tried.isEmpty || studio.isBusy)
+                .help("Delete versions you don’t need. The original always stays.")
+        }
+    }
+
     var body: some View {
         let groups = VersionGroup.group(studio.keptVersions)
         VStack(alignment: .leading, spacing: 4) {
             ForEach(groups) { group in
-                row(group.latest, foldedCount: group.isFolded ? group.versions.count : nil, groupID: group.id)
+                row(group.latest, foldedCount: group.isFolded ? group.versions.count : nil, groupID: group.id,
+                    removes: group.isFolded ? group.versions : nil)
                 if group.isFolded && expanded.contains(group.id) {
                     ForEach(group.versions.dropFirst(), id: \.id) { version in
                         row(version, foldedCount: nil, groupID: nil).padding(.leading, 18)
@@ -104,7 +121,8 @@ struct VersionHistory: View {
         }
     }
 
-    private func row(_ version: GradeRecord, foldedCount: Int?, groupID: UUID?) -> some View {
+    private func row(_ version: GradeRecord, foldedCount: Int?, groupID: UUID?, removes: [GradeRecord]? = nil) -> some View {
+        let removable = (removes ?? [version]).filter(studio.canRemoveVersion).map(\.id)
         let current = version.id == studio.clip?.workingGradeID
         let approved = version.id == studio.clip?.acceptedGradeID
         let previewing = studio.activeCandidate == version.id && studio.liveMatchGradeID != version.id
@@ -156,6 +174,10 @@ struct VersionHistory: View {
         .contextMenu {
             Button("Preview") { studio.viewerMode = .result; studio.previewVersion(version.id) }.disabled(current)
             Button("Use This Version") { studio.applyVersion(version.id) }.disabled(current)
+            Divider()
+            Button(removable.count > 1 ? "Delete \(removable.count) Steps" : "Delete Version", role: .destructive) {
+                studio.removeVersions(removable)
+            }.disabled(removable.isEmpty || studio.isBusy)
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)

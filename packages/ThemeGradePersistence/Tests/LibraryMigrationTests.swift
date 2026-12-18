@@ -27,10 +27,10 @@ final class LibraryMigrationTests: XCTestCase {
             let theme = try state.createTheme(name: "Saved theme")
             let project = try state.createProject(name: "Saved project", themeID: theme.id)
             let digest = try state.putArtifact(bytes, mediaType: "text/plain", role: "fixture")
-            try executeSQL(root, "DROP TABLE styles; DROP VIEW available_blob_records; DROP TABLE independently_retained_blobs; DROP TABLE managed_copy_retirements; DROP TABLE managed_copy_retirement_origin; DROP TABLE IF EXISTS fcpxml_return_publications; PRAGMA user_version=1;")
+            try executeSQL(root, "\(withoutVersionFive) DROP TABLE styles; DROP VIEW available_blob_records; DROP TABLE independently_retained_blobs; DROP TABLE managed_copy_retirements; DROP TABLE managed_copy_retirement_origin; DROP TABLE IF EXISTS fcpxml_return_publications; PRAGMA user_version=1;")
 
             let migrated = try ProjectCoordinator(root: root)
-            XCTAssertEqual(try schemaVersion(root), 4)
+            XCTAssertEqual(try schemaVersion(root), 5)
             XCTAssertEqual(try migrated.project(id: project.id), project)
             XCTAssertEqual(try migrated.artifact(digest: digest), bytes)
             try migrated.verifyIntegrity()
@@ -57,14 +57,14 @@ final class LibraryMigrationTests: XCTestCase {
             let payload = Data("version two object".utf8)
             let digest = try state.putArtifact(payload, mediaType: "text/plain", role: "fixture")
             try executeSQL(root, """
-                DROP TABLE styles; DROP VIEW available_blob_records;
+                \(withoutVersionFive) DROP TABLE styles; DROP VIEW available_blob_records;
                 DROP TABLE independently_retained_blobs;
                 DROP TABLE managed_copy_retirements;
                 DROP TABLE managed_copy_retirement_origin;
                 PRAGMA user_version=2;
                 """)
             let migrated = try ProjectCoordinator(root: root)
-            XCTAssertEqual(try schemaVersion(root), 4)
+            XCTAssertEqual(try schemaVersion(root), 5)
             XCTAssertEqual(try migrated.theme(id: theme.id), theme)
             XCTAssertEqual(try migrated.artifact(digest: digest), payload)
             let backups = try FileManager.default.contentsOfDirectory(at: root.appending(path: ".migration-backups"),
@@ -84,7 +84,7 @@ final class LibraryMigrationTests: XCTestCase {
         try withLibrary { root in
             let state = try ProjectCoordinator(root: root)
             let theme = try state.createTheme(name: "Theme before migration")
-            try executeSQL(root, "DROP TABLE styles; DROP VIEW available_blob_records; DROP TABLE independently_retained_blobs; DROP TABLE managed_copy_retirements; DROP TABLE managed_copy_retirement_origin; DROP TABLE fcpxml_return_publications; PRAGMA user_version=1;")
+            try executeSQL(root, "\(withoutVersionFive) DROP TABLE styles; DROP VIEW available_blob_records; DROP TABLE independently_retained_blobs; DROP TABLE managed_copy_retirements; DROP TABLE managed_copy_retirement_origin; DROP TABLE fcpxml_return_publications; PRAGMA user_version=1;")
 
             XCTAssertThrowsError(try ProjectCoordinator(root: root) { checkpoint in
                 if checkpoint == .beforeMigrationCommit { throw PersistenceError.diskFull }
@@ -99,7 +99,7 @@ final class LibraryMigrationTests: XCTestCase {
             XCTAssertEqual(try schemaValue(backup, "SELECT count(*) FROM themes"), 1)
 
             let reopened = try ProjectCoordinator(root: root)
-            XCTAssertEqual(try schemaVersion(root), 4)
+            XCTAssertEqual(try schemaVersion(root), 5)
             XCTAssertEqual(try reopened.theme(id: theme.id), theme)
         }
     }
@@ -112,7 +112,7 @@ final class LibraryMigrationTests: XCTestCase {
             let digest = try state.putArtifact(payload, mediaType: "text/plain", role: "fixture")
             let object = root.appending(path: "objects/sha256/\(digest.prefix(2))/\(digest.dropFirst(2).prefix(2))/\(digest)")
             try FileManager.default.removeItem(at: object)
-            try executeSQL(root, "DROP TABLE styles; DROP VIEW available_blob_records; DROP TABLE independently_retained_blobs; DROP TABLE managed_copy_retirements; DROP TABLE managed_copy_retirement_origin; DROP TABLE fcpxml_return_publications; PRAGMA user_version=1;")
+            try executeSQL(root, "\(withoutVersionFive) DROP TABLE styles; DROP VIEW available_blob_records; DROP TABLE independently_retained_blobs; DROP TABLE managed_copy_retirements; DROP TABLE managed_copy_retirement_origin; DROP TABLE fcpxml_return_publications; PRAGMA user_version=1;")
 
             XCTAssertThrowsError(try ProjectCoordinator(root: root)) {
                 XCTAssertEqual($0 as? PersistenceError, .missing("Artifact \(digest)"))

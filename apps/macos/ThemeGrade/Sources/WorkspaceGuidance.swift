@@ -33,7 +33,7 @@ extension Studio {
 
     /// Why Match to Reference is off, or nil when it is available.
     var matchUnavailableReason: String? {
-        if photo == nil { return "Open a photo first." }
+        if preview == nil { return "Open a photo first." }
         if primaryReference == nil || reference == nil { return "Choose a reference photo first." }
         if pendingStillRegionFit != nil { return "Keep or discard the area match first." }
         if liveStyle != nil { return "Keep or discard the style you’re previewing first." }
@@ -44,7 +44,7 @@ extension Studio {
 
     /// Why Export is off, or nil when it is available.
     var exportUnavailableReason: String? {
-        if photo == nil || recipe == nil { return "Open a photo first." }
+        if preview == nil || recipe == nil { return "Open a photo first." }
         if nativeExport != nil { return "An export is already running." }
         if isBusy { return "Wait for the current task to finish, or cancel it in the status bar." }
         if bypass { return "Show the grade again first. Export uses the saved grade." }

@@ -4,7 +4,7 @@ import ThemeGradeMedia
 extension Studio {
     /// Export uses the saved grade, so previews, drafts and busy states block it.
     var canExportStill: Bool {
-        recipe != nil && photo != nil && nativeExport == nil && !isBusy && !bypass
+        recipe != nil && preview != nil && nativeExport == nil && !isBusy && !bypass
             && !isPreviewing && draft == nil && pendingStillRegionFit == nil
     }
 }
@@ -23,9 +23,11 @@ struct StillExportItems: View {
             Button("On Black…") { studio.exportStill(.jpeg, background: [0, 0, 0]) }
             Button("On White…") { studio.exportStill(.jpeg, background: [1, 1, 1]) }
         }.disabled(!supports(StillExportPreset.jpeg.rawValue))
+        Button("Before and After Card…") { studio.exportBeforeAfter() }
+            .help("One picture to share: the original and the graded photo side by side, with its name")
         Divider()
-        Button("Look as 3D LUT (.cube)…") { studio.exportLUT() }
-            .disabled(!supports("lut_cube_global") || studio.recipe?.hasSpatialEdits == true)
+        Button("Colours as a LUT (.cube)…") { studio.exportLUT() }
+            .disabled(!supports("lut_cube_global"))
     }
 
     private func supports(_ preset: String) -> Bool { capabilities?.supports(preset: preset) == true }
@@ -40,8 +42,13 @@ struct VideoExportItems: View {
             .disabled(!supports(VideoEncodePreset.masterProRes422HQ.rawValue))
         Button("H.264 Review Copy…") { video.exportVideo(.reviewH264) }
             .disabled(!supports(VideoEncodePreset.reviewH264.rawValue))
+        Button("HEVC Copy, Smaller…") { video.exportVideo(.reviewHEVC) }
+            .disabled(!supports(VideoEncodePreset.reviewHEVC.rawValue))
+            .help("10-bit HEVC (MP4): smaller than H.264 for the same picture. Plays on recent Macs, iPhones and most sites.")
+        Divider()
+        Button("Colours as a LUT (.cube)…") { video.exportLUT() }
+            .disabled(!supports("lut_cube_global"))
         if video.studio.finalCutTimeline != nil {
-            Divider()
             Button("Return Graded Timeline to Final Cut…") { video.exportFinalCutTimeline() }
                 .disabled(video.projectHasDraft)
         }

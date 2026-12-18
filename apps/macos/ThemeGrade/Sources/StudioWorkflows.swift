@@ -14,12 +14,6 @@ enum LocalContrastRestriction {
     static let selectiveMatch = ContractError.unsupported(
         "Selective matching can’t evaluate local contrast. In Match, choose Remove local contrast, then try again."
     )
-    static let cubeExport = ContractError.unsupported(
-        "A .cube file can’t store local contrast. In Match, choose Remove local contrast, then export again."
-    )
-    static let clarityCubeExport = ContractError.unsupported(
-        "A .cube file can’t store sharpness or texture. In Adjust, choose Remove beside Clarity, then export again."
-    )
 }
 
 enum ReferenceFitVersion: String, Sendable {
@@ -128,7 +122,7 @@ extension Studio {
         }
     }
 
-    var canFitStillReference: Bool { photo != nil && draft == nil && pendingStillRegionFit == nil && liveStyle == nil && !isBusy }
+    var canFitStillReference: Bool { preview != nil && draft == nil && pendingStillRegionFit == nil && liveStyle == nil && !isBusy }
 
     /// Copies the whole look when the reference shows the same scene, and fits the sliders otherwise. `adjustable` always
     /// fits the sliders (N20).
@@ -253,8 +247,13 @@ extension Studio {
                 try self.prepareStillComparison([fit, current], provenance: version.rawValue, state: state,
                                                 referenceFacetsByCandidate: [fit.id: allowed], exampleImage: examplePreview)
                 // Recorded after preparing, which resets any earlier comparison and its live match.
+                let readings = try LiveMatch.Reading.all(in: output)
+                for reading in readings { try self.assertValidFacets(base: request.base, fit: reading.ops, allowed: allowed) }
                 self.liveMatch = LiveMatch(base: start, full: full, label: label, provenance: version.rawValue, facets: allowed,
-                                           candidateID: fit.id, storedStrength: shown, note: version.note(for: output, offersMood: true))
+                                           candidateID: fit.id, storedStrength: shown, note: version.note(for: output, offersMood: true),
+                                           first: full, readings: readings,
+                                           choiceReason: readings.isEmpty ? nil : LiveMatch.Reading.reason(in: output))
+                self.colourStrength = nil
                 if self.liveMatchGradeID == nil {
                     self.liveMatch = nil
                 } else if self.isPreviewingLiveMatch {
@@ -484,13 +483,23 @@ extension Studio {
         // Freeze the immutable recipe, source binding, dimensions and encoder choices at enqueue.
         // The JPEG quality is read from Settings once here and recorded in the receipt (N13).
         let quality = preset == .jpeg ? jpegExportQuality : nil
+        let includeLocation = exportIncludesLocation
+        let size = exportPhotoSize
         let library = SourceLibrary(state)
+        // Crop, then size for posting (N33): the file's dimensions are known before anything is rendered.
+        let frame = recipe.frame.flatMap { $0.isWhole ? nil : $0 }
+        let crop = frame.map { PhotoFrame.crop(width: asset.width, height: asset.height, frame: $0) }
+        let croppedWidth = crop.map { max(1, Int($0.width.rounded())) } ?? asset.width
+        let croppedHeight = crop.map { max(1, Int($0.height.rounded())) } ?? asset.height
+        let (outputWidth, outputHeight) = size.dimensions(width: croppedWidth, height: croppedHeight) ?? (croppedWidth, croppedHeight)
         let lookup = try lut(for: recipe)
         var outputBinding = OutputBinding(preset: preset.rawValue, outputProfile: .sRGB, mediaKind: "still",
-            container: preset == .png ? "png" : "jpeg", contentWidth: asset.width, contentHeight: asset.height,
-            encodedWidth: asset.width, encodedHeight: asset.height, alphaPolicy: preset == .png ? "preserve" : "opaque",
+            container: preset == .png ? "png" : "jpeg", contentWidth: outputWidth, contentHeight: outputHeight,
+            encodedWidth: outputWidth, encodedHeight: outputHeight, alphaPolicy: preset == .png ? "preserve" : "opaque",
             background: background, imageQuality: quality, video: .null, audio: .null, frameRate: .null,
-            platform: .object(["bit_depth": .number(preset == .png ? 16 : 8)]))
+            platform: .object(["bit_depth": .number(preset == .png ? 16 : 8),
+                               "details": .string(includeLocation ? "kept_with_location" : "kept_without_location"),
+                               "photo_size": .string(size.rawValue)]))
         let token = UUIDv7.make()
         if recipe.hasSpatialEdits { outputBinding.sourceRange = try state.clipSourceRange(clipID: clip.id) }
         let export = try NativeExportSnapshot.prepare(state: state, project: project, clip: clip, asset: asset,
@@ -508,62 +517,27 @@ extension Studio {
             throw error
         }
         return PreparedStillExport(ticket: job, staged: staged) { staged in
-            let source = try library.readStill(asset)
+            let file = try library.stillFile(asset)
+            let source = try library.readStill(asset, from: file)
             try Task.checkCancellation()
-            let output = try StillGradeFramePlan.render(source, recipe: recipe, lut: lookup, renderer: renderer,
-                                                        plan: localPlan)
+            let rendered = try StillGradeFramePlan.render(source, recipe: recipe, lut: lookup, renderer: renderer,
+                                                          plan: localPlan)
             try Task.checkCancellation()
-            let bytes = try StillMedia.encode(output.rgba, width: source.width, height: source.height,
+            var output = (rgba: rendered.rgba, width: source.width, height: source.height)
+            if let frame { output = PhotoFrame.apply(output.rgba, width: output.width, height: output.height, frame: frame) }
+            output = PhotoFrame.resize(output.rgba, width: output.width, height: output.height, to: size)
+            guard output.width == outputWidth, output.height == outputHeight else {
+                throw StillMediaError.exportFailed("The cropped photo isn't the size the export expected.")
+            }
+            try Task.checkCancellation()
+            let bytes = try StillMedia.encode(output.rgba, width: output.width, height: output.height,
                                               preset: preset, background: background,
-                                              quality: quality ?? StillMedia.defaultJPEGQuality)
+                                              quality: quality ?? StillMedia.defaultJPEGQuality,
+                                              details: StillMedia.details(of: file.data, includeLocation: includeLocation))
             try Task.checkCancellation()
             // The staging lease owns this private file. The coordinator verifies and flushes it before rename.
             try bytes.write(to: staged, options: .withoutOverwriting)
             return ContentDigest.sha256(bytes)
-        }
-    }
-
-    func exportLUT() {
-        guard let recipe, renderer != nil else { return }
-        do {
-            if hasLocalContrast && recipe.globalLUT?.strength != 0 { throw LocalContrastRestriction.cubeExport }
-            if recipe.detail != nil { throw LocalContrastRestriction.clarityCubeExport }
-            try NativeCapabilities.requireExport(preset: "lut_cube_global")
-        } catch {
-            self.error = error.localizedDescription
-            return
-        }
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = "ThemeGrade LUT"
-        panel.message = "Export a 3D .cube and colour profile manifest in a new folder."
-        panel.chooseWorkspaceURL { [weak self] url in
-            guard let self, self.clip?.id == recipe.clipInstanceID else { return }
-            guard self.recipe == recipe else {
-                self.error = ContractError.invalid("Export grade and source bindings disagree.").localizedDescription
-                return
-            }
-            self.exportLUT(to: url)
-        }
-    }
-
-    func exportLUT(to target: URL) {
-        guard let recipe, let renderer, let project, let clip, let asset else { return }
-        perform { state in
-            let binding = OutputBinding(preset: "lut_cube_global", outputProfile: recipe.outputProfileID,
-                mediaKind: "lut", container: "cube_bundle", contentWidth: nil, contentHeight: nil,
-                encodedWidth: nil, encodedHeight: nil, alphaPolicy: "opaque", background: nil,
-                imageQuality: nil, video: .null, audio: .null, frameRate: .null, platform: .object([:]))
-            let lookup = try lut(for: recipe)
-            if lookup?.localContrast != nil && recipe.globalLUT?.strength != 0 { throw LocalContrastRestriction.cubeExport }
-            if recipe.detail != nil { throw LocalContrastRestriction.clarityCubeExport }
-            let token = UUIDv7.make()
-            let snapshot = try NativeExportSnapshot.freeze(state: state, project: project, clip: clip, asset: asset,
-                                                           recipe: recipe, output: binding, destinationToken: token)
-            let job = try state.beginLUTExport(projectID: project.id, expectedRevision: project.revision, snapshot: snapshot,
-                                                destination: target, destinationToken: token)
-            try launchNativeLUTExport(state: state, ticket: job, target: target) {
-                try renderer.exportCube(recipe: recipe, lut: lookup)
-            }
         }
     }
 
@@ -576,24 +550,6 @@ extension Studio {
         guard errno == ENOENT else {
             throw StillMediaError.exportFailed("The export destination could not be inspected.")
         }
-    }
-
-    private func launchNativeLUTExport(
-        state: ProjectCoordinator, ticket: JobTicket, target: URL,
-        prepare: @escaping @Sendable () throws -> CubeExport
-    ) throws {
-        let staged: URL
-        do {
-            staged = try state.reserveLUTStage(ticket)
-        } catch {
-            _ = try? state.failLUTExport(ticket, reason: error.localizedDescription)
-            throw error
-        }
-        runNativeExport(ticket: ticket, target: target, staged: staged, prepare: { _ in try prepare() }, publish: { output in
-            try state.completeLUTExport(ticket, cube: output.cube, manifest: output.manifest)
-        }, fail: { issue in
-            try state.failLUTExport(ticket, reason: issue.localizedDescription)
-        })
     }
 
     private func runNativeExport<Prepared: Sendable>(
@@ -633,7 +589,7 @@ extension Studio {
         completion: @escaping @MainActor (JSONValue, ProjectCoordinator, WorkerScope) throws -> Void
     ) {
         guard let worker, let state = coordinator else { error = WorkerError.unavailable.localizedDescription; return }
-        cancelAnalysis()
+        stopAnalysis()
         do {
             let ticket = try state.beginJob(projectID: scope.projectID, expectedRevision: scope.revision,
                                             method: method, input: CanonicalJSON.encode(payload))

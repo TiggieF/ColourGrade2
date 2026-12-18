@@ -109,6 +109,28 @@ struct ContentStore: Sendable {
         }
     }
 
+    /// Removes a file that nothing uses any more, and its folders once they are empty. A file that is already gone is fine.
+    func discardObject(_ digest: String) throws {
+        let url = try objectURL(digest)
+        guard unlink(url.path) == 0 || errno == ENOENT else { throw Self.fileError("Remove unused file") }
+        let folder = url.deletingLastPathComponent()
+        if rmdir(folder.path) == 0 { rmdir(folder.deletingLastPathComponent().path) }
+    }
+
+    /// Removes files that the library has no record of, and returns their size.
+    func discardStrays(known: Set<String>, before date: Date) throws -> Int64 {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
+        var bytes: Int64 = 0
+        guard let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: Array(keys)) else { return 0 }
+        for case let file as URL in files {
+            let name = file.lastPathComponent, facts = try file.resourceValues(forKeys: keys)
+            guard facts.isRegularFile == true, !known.contains(name), Self.isDigest(name) || name.hasPrefix(".stage-"),
+                  let modified = facts.contentModificationDate, modified < date else { continue }
+            if unlink(file.path) == 0 { bytes += Int64(facts.fileSize ?? 0) }
+        }
+        return bytes
+    }
+
     private func withVerifiedObject<T>(_ digest: String, length: Int64,
                                        use: (Int32, stat) throws -> T) throws -> T {
         _ = try objectURL(digest)
@@ -215,7 +237,8 @@ struct ContentStore: Sendable {
         return digest
     }
 
-    func copyObject(_ digest: String, length: Int64, to destination: ContentStore) throws {
+    /// On the same disk the copy shares its space with the original, and takes no time. `checked` reads it back.
+    func copyObject(_ digest: String, length: Int64, to destination: ContentStore, checked: Bool = true) throws {
         _ = try objectURL(digest)
         let folder = try openBucket(digest, create: false)
         defer { close(folder) }
@@ -225,7 +248,18 @@ struct ContentStore: Sendable {
             throw Self.fileError("Open content object")
         }
         defer { close(fd) }
-        try destination.putDescriptor(fd, digest: digest, length: length)
+        if try destination.clone(fd, digest: digest) {
+            if checked { try destination.verifyObject(digest, length: length) }
+        } else {
+            try destination.putDescriptor(fd, digest: digest, length: length)
+        }
+    }
+
+    /// False when the disk can't share space between files, or the file is already there.
+    private func clone(_ input: Int32, digest: String) throws -> Bool {
+        let folder = try openBucket(digest, create: true)
+        defer { close(folder) }
+        return fclonefileat(input, folder, digest, 0) == 0
     }
 
     func verifyObject(_ digest: String, length: Int64) throws {

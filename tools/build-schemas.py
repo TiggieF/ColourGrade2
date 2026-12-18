@@ -88,6 +88,13 @@ definitions["Recipe"]["properties"]["detail"] = obj(
     sharpness=num(0, 1), texture=num(0, 1), blur=num(0, 3), edge=integer(1, 100000), grain=num(0, 1),
     noise=seq(num(0, 1), 8, 8),
 )
+definitions["Recipe"]["properties"]["finish"] = obj(
+    noise=num(0, 1), glow=num(0, 1), soft=num(0, 1), grain=num(0, 1), grain_size=num(0, 1),
+)
+definitions["Recipe"]["properties"]["frame"] = obj(
+    aspect_width=integer(0, 100), aspect_height=integer(0, 100), angle=num(-45, 45), centre_x=num(0, 1), centre_y=num(0, 1),
+    scale=num(0.1, 1),
+)
 definitions["Artifact"] = obj(
     sha256=digest, relative_path=text(4096), byte_length=revision, media_type=text(128),
     role={"enum": ["source", "preview", "reference", "mask", "descriptor", "manifest", "proposal", "metrics", "model"]},
@@ -157,7 +164,7 @@ definitions["PlanningContext"] = obj(schema_version=version, context_id=entity_i
     theme_id=entity_id, theme_version_id=entity_id, source_range=nullable(ref("TimeRange")), user_feedback_id=entity_id,
     instruction_text=text(16000), requested_scope={"enum": ["region", "shot", "project", "theme"]},
     allowed_targets=seq({"type": "object"}, 128), representative_frames=seq(representative, 8, 1),
-    reference_selection_version_id=nullable(entity_id), selected_references=seq(selected, 3),
+    reference_selection_version_id=nullable(entity_id), selected_references=seq(selected, 6),
     approved_examples=seq({"type": "object"}, 3), confirmed_rules=seq({"type": "object"}, 128),
     unresolved_inferences=seq({"type": "object"}, 8),
     current_recipe=ref("Recipe"), operation_schema_version={"const": "tg-color-1"},

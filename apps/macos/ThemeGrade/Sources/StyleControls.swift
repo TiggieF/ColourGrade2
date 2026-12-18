@@ -31,7 +31,13 @@ struct StyleSection: View {
             }
             .buttonStyle(DeskButton()).disabled(studio.saveStyleUnavailableReason != nil)
             .help(studio.saveStyleUnavailableReason ?? "Use this photo’s adjustments and LUT on other photos")
+            Button { ui.mixingStyles = true } label: {
+                Label("Mix Styles…", systemImage: "square.grid.2x2").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(DeskButton()).disabled(studio.styles.count < 2)
+            .help(studio.styles.count < 2 ? "Save or learn two styles first" : "Make a new look between two to four styles")
         }
+
         .dropDestination(for: URL.self) { urls, _ in
             ui.learnStyle(from: urls, studio: studio)
             return true
@@ -78,7 +84,7 @@ private struct StyleRow: View {
             Menu { actions } label: {
                 Image(systemName: "ellipsis.circle").accessibilityLabel("Actions for style \(style.name)")
             }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Use on many photos, rename or remove")
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Use on many photos, save as a LUT, rename or remove")
         }
         .contextMenu { actions }
         .task(id: style.thumbnailSHA256) {
@@ -87,13 +93,14 @@ private struct StyleRow: View {
     }
 
     @ViewBuilder private var actions: some View {
-        Button("Apply to Selected Photos…") {
+        Button("Apply to Selected…") {
             ui.media.batchStyle = style.id
             ui.media.sheet = .apply
         }.disabled(!ui.media.allowsBatch(in: studio))
+        Button("Save as a LUT (.cube)…") { studio.exportLUT(of: style) }
         Divider()
         Button("Rename…") { ui.styleName = .init(action: .rename(style), name: style.name) }
-        Button("Remove…", role: .destructive) { ui.removingStyle = style }
+        Button("Remove", role: .destructive) { studio.removeStyle(style) }
     }
 }
 
@@ -200,12 +207,6 @@ private struct StyleHost: ViewModifier {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: { Text($0.message) }
-            .confirmationDialog("Remove “\(ui.removingStyle?.name ?? "")”?", isPresented: Binding(
-                get: { ui.removingStyle != nil }, set: { if !$0 { ui.removingStyle = nil } }), titleVisibility: .visible,
-                presenting: ui.removingStyle) { style in
-                Button("Remove Style", role: .destructive) { studio.removeStyle(style) }
-                Button("Cancel", role: .cancel) {}
-            } message: { _ in Text("It leaves the list for every project. Photos that already use it keep their look.") }
     }
 }
 

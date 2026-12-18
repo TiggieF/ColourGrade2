@@ -455,7 +455,7 @@ class PackageProvenanceTests(unittest.TestCase):
             worker = {"protocol": "1.0.0", "implementation_sha256": worker_digest}
             statuses = dict.fromkeys(("still_png16_srgb", "still_jpeg_srgb", "png8_still_import", "tiff_still_import",
                                       "lut_cube_global", "render_cpu", "render_metal", "prores422_video_import",
-                                      "master_prores422hq_709", "review_h264_709", "hevc_main_main10",
+                                      "master_prores422hq_709", "review_h264_709", "review_hevc_709", "hevc_main_main10",
                                       "prores_family_video_import",
                                       "fcpxml_editor_replacements"), "unavailable")
             statuses.update(still_png16_srgb="validated_experimental", anthropic_messages_v1="installed_unvalidated")

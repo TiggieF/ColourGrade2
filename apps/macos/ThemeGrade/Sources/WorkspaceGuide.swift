@@ -60,7 +60,7 @@ enum GuideContent {
             .init(heading: "What ThemeGrade does",
                   text: "ThemeGrade gives your photo or video the colours of a reference you choose. Everything runs on this Mac."),
             .init(heading: "1. Import",
-                  text: "Choose File → Import Photo (⌘O) or Import Video (⇧⌘O). You can choose several photos at once, or drop photos or a video on the window. In Finder you can also choose Open With → ThemeGrade. JPEG, PNG, TIFF, HEIC, AVIF, WebP and other common formats work, and photos in Display P3, Adobe RGB, ProPhoto RGB and other profiles are converted to sRGB. To look around first, choose Try the sample on the start screen."),
+                  text: "Choose File → Import Photo (⌘O) or Import Videos (⇧⌘O). You can choose several at once, photos and videos together, or drop them on the window; they arrive one after another. In Finder you can also choose Open With → ThemeGrade. JPEG, PNG, TIFF, HEIC, AVIF, WebP and other common formats work, and photos in Display P3, Adobe RGB, ProPhoto RGB and other profiles are converted to sRGB. To look around first, choose Try the sample on the start screen."),
             .init(heading: "2. Choose a reference",
                   text: "In the Match panel, choose Photo… or Video Frame… and pick an image with the colours and light you want."),
             .init(heading: "3. Match",
@@ -84,17 +84,17 @@ enum GuideContent {
             .init(heading: "Match a region",
                   text: "Under More options, mark an area in your photo and the matching area in the reference. Only that part of the photo changes."),
             .init(heading: "Several references",
-                  text: "Keep up to three references. Click a thumbnail to choose which one drives the match. Each keeps its own strength and settings."),
+                  text: "Keep up to six references. Click a thumbnail to choose which one drives the match. Each keeps its own strength and settings."),
             .init(heading: "One reference for many photos",
                   text: "References belong to the project. Import more photos into the same project and match each one to the same reference without choosing it again."),
             .init(heading: "Grade and export many photos",
-                  text: "In the library, ⌘-click or ⇧-click to select several photos. Grade → Apply to Selected Photos… either applies the same grade, copying the open photo's adjustments and LUT, or matches each photo to the reference on its own. Every photo gets a new version, so Undo works photo by photo. Regions and protected areas are not copied; each photo keeps its own. Videos are skipped. Nothing is approved or taught to the theme."),
-            .init(heading: "Colour readout",
-                  text: "The strip under the viewer shows a histogram, colour swatches and how close the result is to the reference. A high score can't check faces, logos or every frame of a video, so always look for yourself.")
+                  text: "In the library, ⌘-click or ⇧-click to select several photos and videos. Grade → Apply to Selected… applies the same grade, copying the open photo's adjustments and LUT, uses a style, or matches each photo to the reference on its own. A grade or a style goes onto videos too, for their whole length; matching skips videos, which are matched one at a time in Match. Each gets a new version, so Undo works one by one. Regions and protected areas are not copied. File → Export Selected… writes photos first, then each video. Nothing is approved or taught to the theme."),
+            .init(heading: "Scopes",
+                  text: "The strip under the viewer shows a histogram, colour swatches and how close the result is to the reference. Switch it to Waveform for brightness across the picture, Parade for red, green and blue apart, or Vectorscope for hue and saturation; its dashed line is a rough guide to where skin tones fall. A high score can't check faces, logos or every frame of a video, so always look for yourself.")
         ]
         case .styles: [
             .init(heading: "What a style is",
-                  text: "A style is a look with a name. It belongs to the library, so you can use it on any photo in any project. Styles work on photos, not video."),
+                  text: "A style is a look with a name. It belongs to the library, so you can use it on any photo or video in any project. On a photo it adjusts to how the photo starts; on a video it is used as it was learned, for the whole clip."),
             .init(heading: "Learn one from a before and after",
                   text: "In the Match panel choose Learn from a Before and After…, or drop the picture on the Styles section. The picture can show two copies of a photo or one photo split by a straight line, side by side or one above the other. If the before and after are separate files, choose both. Diagonal and curved splits don't work."),
             .init(heading: "Check it before you save",
@@ -102,9 +102,11 @@ enum GuideContent {
             .init(heading: "Use it",
                   text: "Click a style to preview it on the open photo. Move Strength, then choose Keep Style (⌘Return) or Discard. Adapt to this photo first moves exposure, contrast and saturation part of the way towards the picture the style came from; after you keep it, you can change those sliders in Adjust and the style's own strength under LUT Strength."),
             .init(heading: "Many photos",
-                  text: "Select several photos in the library and choose Grade → Apply to Selected Photos… → Use a style. Each photo is adapted on its own and gets its own new version."),
+                  text: "Select several photos and videos in the library and choose Grade → Apply to Selected… → Use a style. Each photo is adapted on its own, each video uses the style as it was learned, and each gets its own new version."),
             .init(heading: "Save, rename and remove",
                   text: "Save This Grade as a Style keeps the open photo's adjustments and LUT under a name. Use the menu beside a style to rename or remove it. Photos that already use a removed style keep their look."),
+            .init(heading: "Mix styles",
+                  text: "Mix Styles… puts up to four styles at the corners of a square. Drag the dot between them to see the mix on the open photo; an empty corner means no change. Save as Style keeps the mix as a style of its own. In the Overview, Try a Style shows one style on every photo at once."),
             .init(heading: "What a style can't do",
                   text: "A style changes colour and tone across the whole picture. It can't copy a new sky, retouching, sharpening or light added to one area, and a split picture only shows it the colours beside the line.")
         ]
@@ -119,6 +121,14 @@ enum GuideContent {
                   text: "Make Clearer measures how soft and how grainy the photo is, removes that much blur and brings out fine texture. Sharpness and Texture change the amounts, and Remove takes both off. Zoom to 100% to judge it. If an edge gets a faint halo, lower Sharpness. It uses no generative AI, so a photo with strong blur gets clearer but not perfect. It leaves grain and protected places alone. Photos with a face start with less Texture. It stays with its own photo: copying a grade, styles and .cube files leave it out."),
             .init(heading: "Copy a grade to another photo",
                   text: "Edit → Copy Grade (⇧⌘C) copies the open photo's adjustments and LUT. Open another photo and choose Paste Grade (⇧⌘V) to save them as its new version. Its protected areas stay as they are, and nothing is approved. Right-click a photo in the library for the same actions."),
+            .init(heading: "Many photos at once",
+                  text: "Press G for the Overview: every photo and video with its grade. Select photos there (⌘-click) and choose Adjust Together to move them all with one set of sliders, each from its own grade. Or select the photos that look right and choose Even Out: the rest of their groups move towards them in exposure, warmth and tint. Both show on the tiles first; hold \\ to see them as they are now, then choose Keep or Discard. Tidy Up marks photos that look blurred and near copies, and removes nothing."),
+            .init(heading: "Four Choices",
+                  text: "Four Choices… shows four versions of the open photo. Click the one you like best, or press 1 to 4, and four closer ones appear. After a few picks, Keep Your Pick saves the last one as a new version. It changes exposure, warmth, contrast and saturation."),
+            .init(heading: "Noise, finish and crop",
+                  text: "Noise Reduction smooths grain while keeping edges; Show What It Removes shows what it takes away. Glow, Soft Highlights and Grain are added effects. Crop and Straighten sets a shape, an angle and where the crop sits; the export and the Overview use it. These stay with their own photo."),
+            .init(heading: "Search and check",
+                  text: "⌘K searches every command: type warmer, export or crop and press Return. View → See as Colour-Blind shows the viewer as people with protanopia, deuteranopia or tritanopia see it; exports never change."),
             .init(heading: "LUT files",
                   text: "Apply a LUT File applies a .cube 3D LUT. Use LUT Strength to blend it."),
             .init(heading: "Compare and undo",
@@ -160,7 +170,7 @@ enum GuideContent {
             .init(heading: "Match",
                   text: "Choose a reference, then Match to Reference. Review the match before you apply it. Other ways to match include Full Look Match for the whole clip, which gets closest when the reference shows the same scene, matching across several frames, and Check Colour Drift."),
             .init(heading: "Adjust",
-                  text: "Change exposure, warmth, tint, contrast and saturation for the shot, the clip or a range, then choose Save Adjustment. A video change covers a range of frames, so it waits for Save Adjustment instead of saving when you let go. Side by Side in the viewer picker shows the reference beside the result."),
+                  text: "Choose This Shot or This Clip (Set In and Set Out limit it to a range), then change exposure, warmth, tint, contrast and saturation. As with photos, letting go of a slider saves a version, and Undo takes it back. Side by Side in the viewer picker shows the reference beside the result."),
             .init(heading: "Final Cut Pro",
                   text: "Import a Final Cut timeline to grade its clips. Return Graded Timeline sends the result back.")
         ]
@@ -168,11 +178,27 @@ enum GuideContent {
             .init(heading: "Photos",
                   text: "PNG, 16-bit keeps every detail. JPEG makes a smaller file. JPEG with Background fills transparent areas. Look as 3D LUT saves the grade as a .cube for other apps when it uses no local edits. Settings → Export sets the format File → Export (⌘E) uses and the JPEG quality (95% to start). Export Again (⇧⌘E) saves the open photo in the last format and folder you chose this session, under a new name."),
             .init(heading: "Video",
-                  text: "ProRes 422 HQ Master keeps full quality for editing. H.264 Review Copy makes a smaller file for sharing."),
+                  text: "ProRes 422 HQ Master keeps full quality for editing. H.264 Review Copy makes a smaller file for sharing. HEVC Copy, Smaller is 10-bit and smaller still for the same picture."),
+            .init(heading: "Size, details and cards",
+                  text: "Settings → Export → Size makes copies for the web, Instagram, a YouTube thumbnail or 4K, sharpened after resizing. Exports keep the date, camera, lens, artist and copyright; the place only with Include Location. Before and After Card… saves the original and the graded photo side by side as one picture."),
             .init(heading: "Several photos",
-                  text: "Select several photos in the library, then choose File → Export Selected Photos…. Pick a folder, a format and a name such as {name}-graded. Each file uses that photo's current version and gets its own receipt. Existing files are never replaced. If one photo fails, the rest still export, and Cancel stops after the photo in progress."),
+                  text: "Select several photos and videos in the library, then choose File → Export Selected…. Pick a folder, a format for photos and one for videos, and a name such as {name}-graded. Photos come first, then each video, which opens while it is written. Each file uses the current version and gets its own receipt. Existing files are never replaced. If one fails, the rest still export, and Cancel stops after the one in progress."),
             .init(heading: "Before exporting",
                   text: "Export uses the current version. Finish or discard any preview, region match or unsaved change first.")
+        ]
+        case .storage: [
+            .init(heading: "Remove anything",
+                  text: "Right-click a photo, video, project, version or style, or use the ⋯ menu beside it. ⌘⌫ removes the open photo and any you selected. Nothing asks first, because Undo (⌘Z) puts it back. ThemeGrade never deletes your original files."),
+            .init(heading: "Recently Deleted",
+                  text: "What you remove stays here for 30 days: at the foot of the library, or File → Recently Deleted. Put things back, delete one for good, or choose Empty Now to free the space at once."),
+            .init(heading: "Versions",
+                  text: "The ⋯ menu beside Versions keeps only the current version, or deletes the previews you tried and didn't keep. The original always stays, and so does an approved version."),
+            .init(heading: "What takes up space",
+                  text: "Settings → Storage shows what each project, the records of exports and the previews take up, with a button beside each."),
+            .init(heading: "Backups",
+                  text: "ThemeGrade copies your library once a week and keeps the last three. Settings → Storage restores one. File → Back Up Library… saves a copy where you choose, such as another disk. A backup holds your grades, not your original photos and videos."),
+            .init(heading: "Moved originals",
+                  text: "If you moved a whole folder of photos or videos, choose File → Find Originals… and pick the new folder. ThemeGrade finds them by their content, also after renaming.")
         ]
         case .projects: [
             .init(heading: "Save a bundle",
@@ -180,7 +206,7 @@ enum GuideContent {
             .init(heading: "Open a bundle",
                   text: "File → Open ThemeGrade Bundle opens a bundle as a project on this Mac."),
             .init(heading: "Moved or changed originals",
-                  text: "ThemeGrade links to photos and videos where they are. If one is moved, renamed or edited elsewhere, the viewer says it can't find the original. Choose Locate Original… and pick the same file. The sample is copied into the library, so it always opens.")
+                  text: "ThemeGrade links to photos and videos where they are. If one is moved, renamed or edited elsewhere, the viewer says it can't find the original. Choose Locate Original… and pick the same file, or File → Find Originals… for a whole folder. The sample is copied into the library, so it always opens.")
         ]
         case .experimental: [
             .init(heading: "Turning them on",
@@ -198,12 +224,14 @@ enum GuideContent {
 
 enum ShortcutList {
     static let items: [(keys: String, action: String)] = [
+        ("⌘K", "Search for any command, for example warmer, export or crop"),
         ("⌘O", "Import photo"), ("⇧⌘O", "Import video"), ("⌘S", "Save version"), ("⌘E", "Export the photo or a ProRes master"), ("⇧⌘E", "Export the photo again"),
         ("⌘Z / ⇧⌘Z", "Undo / redo"), ("⇧⌘M", "Match to reference"), ("⇧⌘R", "Choose or add a reference photo"),
         ("⌘1 – ⌘5", "Original, Before / After, Result, Reference, Side by Side"),
-        ("⌥⌘1 / ⌥⌘2", "Show or hide the library / inspector"), ("⌥⌘3", "Show or hide the colour readout"),
+        ("⌥⌘1 / ⌥⌘2", "Show or hide the library / inspector"), ("⌥⌘3", "Show or hide the scopes"),
         ("⌘+ / ⌘−", "Zoom the photo in / out (or pinch)"), ("⌘0 / ⌥⌘0", "Fit to window / actual pixels"),
-        ("Hold \\", "Show the original while held"), ("⇧⌘C / ⇧⌘V", "Copy / paste a photo's grade"),
+        ("Hold \\", "Show the original while held"), ("G or ⇧⌘G", "Overview of every photo and video, and back"), ("⇧⌘C / ⇧⌘V", "Copy / paste a photo's grade"),
+        ("⌘⌫", "Remove the selected photos and videos"),
         ("⌃⌘1 – ⌃⌘4", "Match, Adjust, Protect, History panels"),
         ("⌘] / ⌘[", "Next / previous photo or clip"), ("⌘,", "Settings"), ("⌘?", "ThemeGrade Guide"),
         ("Esc", "Discard an unsaved photo change")
@@ -300,7 +328,7 @@ struct WorkspaceMediaCapabilities: View {
         let titles: [(id: String, title: String)] = [
             (StillExportPreset.png.rawValue, "16-bit sRGB PNG"), (StillExportPreset.jpeg.rawValue, "sRGB JPEG"),
             (VideoEncodePreset.masterProRes422HQ.rawValue, "ProRes 422 HQ Master"),
-            (VideoEncodePreset.reviewH264.rawValue, "H.264 Review Copy"), ("lut_cube_global", "3D LUT and Manifest")
+            (VideoEncodePreset.reviewH264.rawValue, "H.264 Review Copy"), (VideoEncodePreset.reviewHEVC.rawValue, "HEVC Copy"), ("lut_cube_global", "Colours as a LUT")
         ]
         let available = titles.filter { manifest.supports(preset: $0.id) }.map(\.title)
         return available.isEmpty ? "Unavailable" : available.joined(separator: ", ")

@@ -261,6 +261,8 @@ def score(job):
         if method == "v3":
             row["same_scene"] = answer.get("fit_same_scene")
             row["answer"] = canonical_digest(full)
+            row["choices"] = {alternative["kind"]: float(ciede2000(graded(photo, alternative["candidate_ops"]), wanted).mean())
+                              for alternative in answer.get("fit_alternatives", [])}
     return row
 
 
@@ -304,6 +306,16 @@ def summarise(rows):
         report[f"gain_over_{rival}"] = range_95(
             other, target, lambda kept: 1 - sum(row["v3"] for row in kept) / sum(row[rival] for row in kept))
     report["better_than_no_edit"] = range_95(other, target, lambda kept: np.mean([row["v3"] < row["no_edit"] for row in kept]))
+    report["harmed"] = range_95(other, target, lambda kept: np.mean([row["v3"] > 1.1 * row["no_edit"] for row in kept]))
+    best = [min([row["v3"], *row["choices"].values()]) for row in other]
+    report["best_of_choices_removed"] = round(1 - sum(best) / sum(row["no_edit"] for row in other), 4)
+    report["shown_with_choices"] = round(float(np.mean([bool(row["choices"]) for row in other])), 4)
+    for kind in ("careful", "stronger", "warmth_is_light", "warmth_is_edit"):
+        offered = [row for row in other if kind in row["choices"]]
+        if offered:
+            report[f"choice_{kind}"] = {"offered": len(offered), "removed": round(1 - sum(row["choices"][kind] for row in offered)
+                                        / sum(row["no_edit"] for row in offered), 4),
+                                        "v3_removed_there": round(1 - sum(row["v3"] for row in offered) / sum(row["no_edit"] for row in offered), 4)}
     report["v3_seconds_95"] = round(float(np.quantile([row["v3_seconds"] for row in rows], 0.95)), 3)
     report["answers"] = sha256("".join(row["answer"] for row in rows).encode()).hexdigest()
     return report

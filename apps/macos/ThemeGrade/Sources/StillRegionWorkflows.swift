@@ -64,7 +64,7 @@ extension Studio {
     func setStillReferenceRegion(_ rect: StillReferenceRectangle?, for target: StillReferenceRegionTarget) {
         guard let project, let clip, let asset, asset.mediaKind == .still,
               rect?.isValid != false else { return }
-        cancelAnalysis()
+        stopAnalysis()
         discardStillRegionFit()
         switch target {
         case .source:
@@ -79,7 +79,7 @@ extension Studio {
     }
 
     var canProtectStill: Bool {
-        photo != nil && resultImage != nil && !preparingStillPreview && !isBusy && !bypass &&
+        preview != nil && resultImage != nil && !preparingStillPreview && !isBusy && !bypass &&
         draft == nil && !isPreviewing && pendingStillRegionFit == nil &&
         (recipe?.appearanceLocks.count ?? 4) < 4
     }

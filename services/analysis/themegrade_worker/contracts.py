@@ -207,7 +207,7 @@ def recipe(value):
         "schema_version", "engine_version", "source_asset_id", "clip_instance_id",
         "input_profile_id", "working_space_id", "output_profile_id", "global_ops",
         "global_keyframes", "global_lut", "local_layers", "appearance_locks",
-    }, {"detail"})
+    }, {"detail", "finish", "frame"})
     version(value["schema_version"])
     require(value["engine_version"] == ENGINE, "Recipe engine is incompatible.", "E_VERSION")
     require(value["working_space_id"] == WORKING, "Recipe working space is incompatible.", "E_VERSION")
@@ -233,6 +233,20 @@ def recipe(value):
         lut_reference(value["global_lut"])
     if "detail" in value:
         detail(value["detail"])
+    if "finish" in value:
+        fields(value["finish"], {"noise", "glow", "soft", "grain", "grain_size"})
+        for key in ("noise", "glow", "soft", "grain", "grain_size"):
+            number(value["finish"][key], 0, 1)
+    if "frame" in value:
+        frame = value["frame"]
+        fields(frame, {"aspect_width", "aspect_height", "angle", "centre_x", "centre_y", "scale"})
+        for key in ("aspect_width", "aspect_height"):
+            require(type(frame[key]) is int and 0 <= frame[key] <= 100, "Invalid crop shape.")
+        require((frame["aspect_width"] == 0) == (frame["aspect_height"] == 0), "Invalid crop shape.")
+        number(frame["angle"], -45, 45)
+        number(frame["centre_x"], 0, 1)
+        number(frame["centre_y"], 0, 1)
+        number(frame["scale"], 0.1, 1)
     return value
 
 

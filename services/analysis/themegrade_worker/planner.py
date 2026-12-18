@@ -97,7 +97,7 @@ def _context(value, scope):
     require(canonical_digest(base) == value["base_recipe_sha256"], "Recorded planner base digest does not match.")
     require(base["source_asset_id"] == value["source_asset_id"] and base["clip_instance_id"] == value["clip_instance_id"],
             "Planner base recipe does not belong to the requested clip.", "E_OUT_OF_SCOPE")
-    arrays = {"allowed_targets": 128, "selected_references": 3, "approved_examples": 3, "confirmed_rules": 128,
+    arrays = {"allowed_targets": 128, "selected_references": 6, "approved_examples": 3, "confirmed_rules": 128,
               "unresolved_inferences": 8, "representative_frames": 8}
     for key, maximum in arrays.items():
         require(type(value[key]) is list and len(value[key]) <= maximum, "Planner context array exceeds its capacity.")

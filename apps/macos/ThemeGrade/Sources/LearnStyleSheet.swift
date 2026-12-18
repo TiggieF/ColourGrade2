@@ -179,6 +179,8 @@ struct LearnStyleSheet: View {
             }
             Spacer()
             Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).buttonStyle(DeskButton())
+            Button("Save as a LUT…") { saveLUT() }
+            .buttonStyle(DeskButton()).disabled(!lesson.canSave).help("Save the change between the two pictures as a .cube file for other apps.")
             Button("Save Style") { save(use: false) }
                 .buttonStyle(DeskButton(primary: blocked != nil)).disabled(!lesson.canSave)
                 .help("Add it to your styles. No photo changes.")
@@ -188,6 +190,12 @@ struct LearnStyleSheet: View {
                     .help("Add it to your styles and preview it on the open photo. You decide whether to keep it there.")
             }
         }
+    }
+
+    private func saveLUT() {
+        guard let table = lesson.learned?.cube else { return }
+        let name = lesson.name
+        studio.saveLUT { LUTFile.make(table, name: name) }
     }
 
     private func save(use: Bool) {

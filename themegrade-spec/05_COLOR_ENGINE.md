@@ -167,11 +167,11 @@ Amount zero is luminance-preserving monochrome. Amount one is identity. This is 
 
 ## 4. Optional global LUT and interpolation
 
-LutRefV1 contains sha256, size, strength and input_domain. Size MUST be 17, 33 or 65. Strength MUST be in [0,1]. Input domain MUST be srgb_encoded_v1. A LUT has N cubed RGB vertices, each finite and in [0,1]. The artifact digest is the SHA-256 of canonical manifest bytes; that manifest includes the SHA-256 of the canonical float32 vertex blob and its size/domain. The dependency is therefore bound transitively. Arbitrary parser-dependent ordering is forbidden.
+LutRefV1 contains sha256, size, strength and input_domain. Size MUST be 17, 33 or 65. Strength MUST be in [0,1]. Input domain MUST be srgb_encoded_v1. A LUT has N cubed RGB vertices, each finite and in [-0.5,1.5]. Values past black and white let a table bend where a colour clips; the final gamut clamp comes later. The artifact digest is the SHA-256 of canonical manifest bytes; that manifest includes the SHA-256 of the canonical float32 vertex blob and its size/domain. The dependency is therefore bound transitively. Arbitrary parser-dependent ordering is forbidden.
 
 LutManifestV1 has exactly schema_version="1.0.0", artifact_type="lut3d", size, input_domain="srgb_encoded_v1", output_domain="srgb_encoded_v1", vertex_order="r_fastest", vertex_format="rgb_float32le", vertex_blob_sha256 and source_file_sha256. The source-file digest is nullable for generated tables. The manifest's size must match the recipe reference and the vertex byte length must be size**3*3*4. Canonicalize its JSON using the pack's RFC8785 rules before hashing. The recipe's sha256 refers to this manifest digest, not to arbitrary original .cube file bytes.
 
-Vertex order is red-fastest: index = r + N*(g + N*b), followed by RGB output channels. Values are little-endian float32 in the canonical artifact. Importing a .cube file requires a supported size, a single 3D table, DOMAIN_MIN=(0,0,0), DOMAIN_MAX=(1,1,1), and an explicit declaration that both input and output use the required sRGB encoded domain. Unsupported shapers, 1D tables, extended domains or camera LUTs fail E_UNSUPPORTED_MEDIA.
+Vertex order is red-fastest: index = r + N*(g + N*b), followed by RGB output channels. Values are little-endian float32 in the canonical artifact. Importing a .cube file requires a single 3D table of 2 to 65 points a side. A missing domain means 0 to 1; any other domain, a 1D table or a shaper fails E_UNSUPPORTED_MEDIA. Other sizes are read trilinearly onto 33 points (below 17) or 65. Values are held to [-0.5,1.5]. The caller declares the encoding. A table made for Rec. 709 values is fitted again for sRGB steps before it is stored, because the engine reads every table in sRGB.
 
 For each channel u in [0,1], set f=u*(N-1), i=min(floor(f),N-2), t=f-i. Interpolate the eight vertices with the product weights (1-tR or tR), (1-tG or tG), and (1-tB or tB). At u=1, i=N-2 and t=1. Trilinear interpolation is normative; tetrahedral interpolation is not an interchangeable implementation.
 
@@ -315,7 +315,9 @@ The `fit_version` value `deterministic_reference_fit_v3` is the default of the m
 5. Move each selected control by t times the compared move plus 1 - t times the estimated look, within the control's radius and the request's bounds. Unselected facets keep the base value exactly.
 6. Scale the whole move down, by eight halvings, until at most 2% more of the photo than in the base goes above 1.15 in any channel, and at most 2% more goes below -0.03, both before the final clamp. This replaces the clipping rule of section 7.5 for v3.
 
-The result adds `fit_same_scene` (t) and `fit_reference_look` (the largest component of the reference's held-back estimate). The objective fields still report the section 7.5 distance for comparison, but do not decide whether a v3 result is kept. A v3 request must not contain `paired_regions`: chosen regions already say what corresponds and use v2. When t is low, the caller must say that the pictures show different scenes and that warmth may come from the light.
+7. When t is below 0.5, make four other readings in the same way: **careful**, half of each move; **stronger**, the reference's estimate without holding it back; **warmth_is_light**, with warmth and tint at the base; and **warmth_is_edit**, with warmth and tint from the compared candidate. The two warmth readings need a selected palette. Render the first answer and each reading on the source samples, and keep a reading only if its mean CIELAB distance from the first answer and from every reading kept before it is at least 3. Strength applies to each reading as to the first answer.
+
+The result adds `fit_same_scene` (t) and `fit_reference_look` (the largest component of the reference's held-back estimate). When readings were kept it also adds `fit_alternatives`, a list of `{kind, candidate_ops}` in the order above, and `fit_choice_reason`: `warmth` if a warmth reading was kept, otherwise `strength`. The caller shows them beside the first answer and says why, and MUST NOT pick one itself. The objective fields still report the section 7.5 distance for comparison, but do not decide whether a v3 result is kept. A v3 request must not contain `paired_regions`: chosen regions already say what corresponds and use v2. When t is low, the caller must say that the pictures show different scenes and that warmth may come from the light.
 
 ### 7.8 Copied mood
 
@@ -328,19 +330,26 @@ The `MoodLUT` fit serves an explicit request, Copy the Mood, to give a photo the
 5. For each table colour, apply the gain around the photo's mean and add the offset divided by 1 + (r/0.12)², where r is the colour's distance from that mean. Hold back 70% of both for skin: hues near 53° with a width of 17°, and a chroma from about 0.03 to 0.17.
 6. Bring a colour outside sRGB back by lowering (a, b) only.
 
+The light and colour of the change have separate strengths, each from 0 to 1. Light moves each lightness part of the way from where it was to where step 2 puts it. Colour scales the sum of step 5's two changes. At full strength the table is the one above, to the bit. While the two strengths are equal the caller may instead blend the full table with the table's strength.
+
 A photo used as its own reference MUST change by no more than rounding. The recipe's other adjustments stay, and any earlier table is replaced, which the caller must say before saving.
 
 ## 8. Exporting an ordinary .cube LUT
 
-A LUT export samples the complete static global transform, including decode and encode, over a selected encoded input profile and the recipe's output profile. The export manifest MUST state both profile IDs and engine version. The file alone cannot reliably communicate those assumptions.
+A LUT export is one .cube file with the static global transform, including decode and encode, between the recipe's own encodings. Comments in the file state the encoding and the measured closeness. Nothing else is written.
 
-Export is ineligible if local layers, appearance locks or nonempty global keyframes exist. The user may explicitly choose a separately labelled global-only export; it MUST create a distinct export job and MUST NOT be described as the complete grade.
+A table carries only colour. Local layers, appearance locks, photo detail and local contrast are left out, and a changing grade gives the colours of the frame on screen. The app MUST say what is left out before the file is saved.
 
-Generate grids of 17, then 33, then 65 as needed. Compare interpolated output with the direct renderer on 10,000 deterministic Halton points: coordinates are radical inverses of integers 1 through 10,000 in bases 2, 3 and 5. A point with integer n has radical inverse obtained by reversing its base-b digits across the radix point. Also test all cube corners and neutral samples j/1023 for j=0..1023.
+**Values.** Sample the transform on a grid of 2N-1 points a side, before the final clamp, and encode past 0 and 1 (below 0 the curve is mirrored). Writing these values down is worst where colours clip, because the bend falls inside a cell. So the N-point table is moved to lower the squared error at those 2N-1 points, with one exception: where the right answer is 0 or less, anything at or below 0 is right, and where it is 1 or more, anything at or above 1 is. The problem is convex. Twelve averaged-correction steps of size 4/3 start from the sampled values, with every value held to [-0.5,1.5]. An app that clips the table's own values first shows about what the sampled table would.
 
-A complete-grade LUT passes when maximum absolute encoded-channel error is <=0.005 and the 99th percentile absolute channel error is <=0.0015. Percentiles use the same order-statistic rule as section 7. Export the smallest passing size. If size 65 fails, fail with an actionable E_OUT_OF_SCOPE detail and offer rendered media. These are approximation gates, not claims of perceptual indistinguishability.
+**Size and closeness.** Compare the table, read trilinearly and clamped, with the direct renderer on two groups of 100,000 deterministic colours. A radical inverse h_b(n) reverses the base-b digits of n=1..100,000 across the radix point.
 
-Write decimal vertices with nine significant digits, LF newlines and red-fastest ordering. Reparse the written file and rerun validation before atomic publication. Include .cube and its JSON manifest in the export bundle.
+1. Even: (h_2, h_3, h_5).
+2. Near grey, and denser in the dark: each channel is h_2^2 + 0.6 h_3 (h_b - 0.5) for b = 5, 7 and 11, held to [0,1]. Tables are weakest near black, and even colours hardly reach it.
+
+A colour's error is its largest absolute encoded-channel error. A group's error is the one that all but 1 colour in 10,000 stay within, and the table's error is the larger of the two. Use 33 points a side when it is <=2/255, and 65 otherwise. Every grade gives a file. The app describes the closeness in words: "Looks the same" up to 2/255, "Very close" up to 5/255, and "Strong colours differ a little" above that. [The limits are checked on real photos](../docs/improvement-plan-2026-12-17.md#n22--fix-what-is-broken).
+
+Write decimal vertices with nine significant digits, LF newlines and red-fastest ordering.
 
 ## 9. Numerical and deterministic requirements
 

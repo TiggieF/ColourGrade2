@@ -5,6 +5,7 @@ import ImageIO
 import ThemeGradeContracts
 import ThemeGradeCore
 import ThemeGradeMedia
+import ThemeGradePersistence
 
 enum CameraRoute: String, CaseIterable, Codable, Sendable {
     case logPhoto, logVideo, rawPhoto, rawVideo, sdrPhoto, sdrVideo, phonePhoto
@@ -104,7 +105,7 @@ struct CameraDevelopment: Sendable {
         guard input.isFileURL, library.isFileURL else { throw ContractError.invalid("Choose local camera media.") }
         let scoped = input.startAccessingSecurityScopedResource()
         defer { if scoped { input.stopAccessingSecurityScopedResource() } }
-        let base = library.appending(path: "DevelopedMedia")
+        let base = library.appending(path: folderName)
         let files = FileManager.default
         try files.createDirectory(at: base, withIntermediateDirectories: true)
         guard !input.resolvingSymlinksInPath().path.hasPrefix(base.resolvingSymlinksInPath().path + "/") else {
@@ -273,6 +274,22 @@ struct CameraDevelopment: Sendable {
             throw ContractError.invalid("The original, development settings or rendition changed. Develop the media again.")
         }
         try Task.checkCancellation()
+    }
+
+    static let folderName = "DevelopedMedia"
+
+    /// Deletes developed media that no photo or video uses any more, such as after its project was deleted for good.
+    static func removeUnused(in library: URL, state: ProjectCoordinator, before date: Date) throws {
+        let files = FileManager.default, base = library.appending(path: folderName)
+        guard files.fileExists(atPath: base.path) else { return }
+        for folder in try files.contentsOfDirectory(at: base, includingPropertiesForKeys: [.creationDateKey]) {
+            guard UUID(uuidString: folder.lastPathComponent) != nil,
+                  let made = try folder.resourceValues(forKeys: [.creationDateKey]).creationDate, made < date else { continue }
+            let record = try? CanonicalJSON.decode(Record.self, from: Data(contentsOf: folder.appending(path: "Development.json")))
+            // Without a record it never finished.
+            if let record, try state.hasSource(digest: record.outputSHA256) { continue }
+            try files.removeItem(at: folder)
+        }
     }
 
     func discardPreview() {

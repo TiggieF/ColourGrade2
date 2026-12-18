@@ -99,7 +99,7 @@ extension Studio {
 
     /// Why a style can't be previewed now, or nil. A style preview never blocks trying another style.
     var styleUnavailableReason: String? {
-        if photo == nil || preview == nil || recipe == nil { return "Open a photo first." }
+        if preview == nil || recipe == nil { return "Open a photo first." }
         if pendingStillRegionFit != nil { return "Keep or discard the area match first." }
         if liveLook != nil { return "Keep or discard the match you’re previewing first." }
         if activeCandidate != nil { return "Keep or discard the version you’re previewing first." }
@@ -186,6 +186,19 @@ extension Studio {
         status = "Discarded the style. Your grade is unchanged."
     }
 
+    /// Every photo's saved grade with the style on top, as learned and at full strength, for the Overview's tiles (N27).
+    /// Videos keep their tiles. Nothing is saved.
+    func styleProposals(_ style: StyleRecord, for clips: [ClipRecord]) throws -> [UUID: RecipeV1] {
+        guard let coordinator else { throw ContractError.invalid("The library isn't open.") }
+        let lut = try styleCube(style).reference()
+        var proposals: [UUID: RecipeV1] = [:]
+        for clip in clips where mediaLibrary[clip.sourceAssetID]?.mediaKind == .still {
+            let base = try coordinator.recipe(gradeID: clip.workingGradeID)
+            proposals[clip.id] = LiveStyle.recipe(base: base, lut: lut, move: nil, strength: 1)
+        }
+        return proposals
+    }
+
     // MARK: - The saved styles
 
     func styleCube(_ style: StyleRecord) throws -> CubeLUT {
@@ -193,7 +206,7 @@ extension Studio {
         return try Self.cube(digest: style.lutSHA256, in: coordinator)
     }
 
-    static func cube(digest: String, in state: ProjectCoordinator) throws -> CubeLUT {
+    nonisolated static func cube(digest: String, in state: ProjectCoordinator) throws -> CubeLUT {
         let manifest = try state.artifact(digest: digest)
         let keys = try CanonicalJSON.decode(JSONValue.self, from: manifest)
         guard let vertexDigest = keys["vertex_blob_sha256"]?.stringValue else {
@@ -230,16 +243,6 @@ extension Studio {
         }
     }
 
-    /// Takes a style out of the list. Photos that use it keep it, and an open preview of it closes.
-    func removeStyle(_ style: StyleRecord) {
-        perform { state in
-            try state.removeStyle(id: style.id)
-            if liveStyle?.style.id == style.id { discardStyle() }
-            styles = try state.styles()
-            status = "Removed “\(style.name)”. Photos that use it keep it."
-        }
-    }
-
     /// Why the open photo's grade can't become a style now, or nil.
     var saveStyleUnavailableReason: String? {
         if let reason = styleUnavailableReason { return reason }
@@ -261,7 +264,7 @@ extension Studio {
             let work = Task { [weak self] in
                 do {
                     let made = try await Task.detached(priority: .userInitiated) {
-                        let table = try ColorRenderer(backend: .cpu).exportCube(recipe: recipe, lut: lookup, globalOnly: true, accuracy: .style)
+                        let table = try ColorRenderer(backend: .cpu).exportCube(recipe: recipe, lut: lookup, globalOnly: true)
                         let cube = try CubeLUT.parse(table.cube, inputProfile: .sRGB, outputProfile: .sRGB)
                         let picture = StylePicture(sample)
                         return (cube, try picture.thumbnail(with: cube), try picture.measure())

@@ -347,7 +347,8 @@ struct LookCalibration: Identifiable, Sendable {
             rgba = result.rgba
             diagnostics = result.diagnostics
         } else {
-            let result = try StillGradeFramePlan.render(sample, recipe: recipe, lut: lut, renderer: renderer, plan: stillPlan)
+            let result = try StillGradeFramePlan.render(sample, recipe: recipe, lut: lut, renderer: renderer, plan: stillPlan,
+                                                        effects: false)
             rgba = result.rgba
             diagnostics = result.diagnostics
         }

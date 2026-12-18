@@ -23,9 +23,9 @@ A LUT cannot express spatial masks or temporal tracking. XML interchange cannot 
 
 The first workflow is import original media → grade in ThemeGrade → export a ProRes master or per-clip copies → import into the editor. Original sources and ThemeGrade recipes remain available for revision. The grade is baked into these media copies; revising it requires rerendering from the original.
 
-The global LUT workflow exports the complete eligible static global transform under 05. Its manifest states input/output profiles, intended placement, engine version and approximation error. Final Cut's Custom LUT effect accepts .cube files and allows input/output colour-space selection [S33]. The user must choose the matching settings.
+The global LUT workflow exports the static global transform of a photo, a video, a style or a before-and-after picture as one 3D `.cube` file. The file's title and comment lines name its input and output (sRGB for photos, Rec. 709 for video), and before saving, the app states how close the file is on real photos and what it leaves out (areas, protected places, Clarity, local contrast). Final Cut's Custom LUT effect accepts .cube files and allows input/output colour-space selection [S33]. The user must choose the matching settings.
 
-A LUT must be applied exactly once. If it includes an input conversion, adding the same technical conversion before it is incorrect. ThemeGrade's initial export manifest explicitly declares that the sampled LUT includes conversion from its selected encoded input profile through the creative grade to its encoded output profile. It must not be advertised as an arbitrary camera LUT.
+A LUT must be applied exactly once. If it includes an input conversion, adding the same technical conversion before it is incorrect. ThemeGrade's file goes from encoded sRGB or Rec. 709 input through the creative grade to the same encoding, and says so in its comment lines. It must not be advertised as an arbitrary camera LUT.
 
 LUT export is not the route for a grade containing tracked faces, selective sky corrections, locks or animated controls. The app must explain which export route preserves those features and offer rendered media.
 

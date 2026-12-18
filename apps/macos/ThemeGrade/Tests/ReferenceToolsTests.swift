@@ -62,9 +62,16 @@ struct ReferenceToolsTests {
         let frame = try #require(studio.primaryReference)
         #expect(frame.strength == 1 && frame.sampleIndex == 2)
         #expect(frame.sourceTime == source.frameIndex.samples[2].pts)
-        studio.importStill(coolURL, asReference: true, appendReference: true)
-        #expect(studio.error != nil && studio.selectedReferences == [frame, cool, warm])
-        studio.error = nil
+        // A project keeps up to six references (N26): a seventh is refused and the set stays as it was.
+        let saved = try studio.savedReferenceInputs(project: try #require(studio.project), state: state)
+        let extra = (0..<4).map { _ in
+            ReferenceInput(sourceAssetID: saved[0].sourceAssetID, imagePNG: saved[0].imagePNG,
+                           width: saved[0].width, height: saved[0].height)
+        }
+        #expect(throws: (any Error).self) {
+            try studio.saveReferenceSelection(extra, appending: true, project: try #require(studio.project), state: state)
+        }
+        #expect(studio.selectedReferences == [frame, cool, warm])
         studio.selectReference(warm.id)
         #expect(studio.strength == 0.4 && studio.facets == [.contrast])
         studio = Studio(root: library, acquireMetalRenderer: { try ColorRenderer(backend: .cpu) })

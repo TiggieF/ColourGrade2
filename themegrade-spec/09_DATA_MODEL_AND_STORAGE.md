@@ -534,7 +534,11 @@ BEFORE DELETE ON grade_versions
 BEGIN SELECT RAISE(ABORT,'IMMUTABLE_ENTITY'); END;
 ~~~
 
-Generate the same two triggers using each literal table name listed above. This is a deterministic migration step, not a runtime string assembled from user input. Physical purge operates through a separate, exclusive maintenance migration after an explicit project deletion/export-retention decision; normal commands never disable these triggers.
+Generate the same two triggers using each literal table name listed above. This is a deterministic migration step, not a runtime string assembled from user input. Ordinary commands never disable these triggers. Removing marks a row in `removals` (schema 5), which hides the project, photo or video, version, style, theme or withdrawn example, and Restore deletes the mark. Deleting for good happens only in a purge: inside one exclusive transaction it writes the `purge_permit` row that the delete triggers accept, deletes the chosen rows and everything they own (only an explicit list of owning links passes deletion on; any other link protects what it points to), checks every foreign key, and lists the stored files that no remaining row or kept JSON reaches in `blob_sweeps`. The files are removed after the commit, and the next opening finishes a sweep that a crash interrupted. A purge refuses while a job is queued or running, and files written in the last day are kept, so work in progress is never lost. Original media outside the library is never deleted.
+
+Phone photos (HEIC, ProRAW and other files macOS converts) keep their original by bookmark, like JPEGs. The import manifest's `camera_development` record holds the original's digest and the SHA-256 of the converted 16-bit pixels; reading checks the original's bytes and reports when a newer macOS converts it differently. A 16-bit copy kept by ThemeGrade 0.2 may be replaced by its original only when converting that original gives the identical PNG; `converted_originals` records the replacement so that a bundle can make the copy again.
+
+**Backup and restore.** A backup is a folder with a standalone database, the stored files (cloned on the same disk) and a manifest of their digests. Restoring checks the manifest and every file, copies the backup beside the library, and swaps it in before the library is next opened; the replaced library is moved aside, not deleted. The app keeps the last three weekly backups beside the library.
 
 Query examples MUST join theme-version membership before ordering by distance. Loading all examples into Python then applying a theme predicate is prohibited. The worker receives only the approved example IDs/blobs in the frozen request.
 
@@ -664,6 +668,7 @@ Document 10 owns media semantics and resolved encoding settings; 13 owns Enqueue
         "still_jpeg_srgb",
         "master_prores422hq_709",
         "review_h264_709",
+        "review_hevc_709",
         "lut_cube_global",
         "editor_prores_replacements"
       ]

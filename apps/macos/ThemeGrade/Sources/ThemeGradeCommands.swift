@@ -1,6 +1,8 @@
 import SwiftUI
 import ThemeGradeContracts
+import ThemeGradeCore
 import ThemeGradeMedia
+import ThemeGradePersistence
 
 /// Menu bar commands. Every main action in the panels also has a menu item here.
 struct ThemeGradeCommands: Commands {
@@ -12,17 +14,21 @@ struct ThemeGradeCommands: Commands {
     private var isVideo: Bool { studio.asset?.mediaKind == .video }
     private var isStill: Bool { studio.asset?.mediaKind == .still }
 
+    /// The commands the menus and ⌘K search share (N27).
+    private var commands: CommandCatalogue {
+        CommandCatalogue(studio: studio, video: video, ui: ui, photoFormat: photoFormat)
+    }
+
     var body: some Commands {
+        let commands = commands
         CommandGroup(replacing: .newItem) {
-            Button("Import Photo…") { studio.pickStill() }.keyboardShortcut("o")
-                .disabled(video.drawingMask || studio.isImporting)
-            Button("Import Video…") { video.pick() }.keyboardShortcut("o", modifiers: [.command, .shift])
-                .disabled(video.operation != nil || video.drawingMask)
+            commands.button("importPhoto").keyboardShortcut("o")
+            commands.button("importVideos").keyboardShortcut("o", modifiers: [.command, .shift])
             Button("Import Final Cut Timeline…") { video.pickFinalCutTimeline() }
                 .disabled(video.operation != nil || video.drawingMask)
             ExperimentalImportItem(studio: studio, video: video, ui: ui)
             Divider()
-            Button("Open Sample") { studio.openSample() }.disabled(video.drawingMask || studio.isImporting)
+            commands.button("openSample")
             Button("Open ThemeGrade Bundle…") { studio.importProjectBundle() }.disabled(video.drawingMask)
             Button("Import Theme…") { studio.importTheme() }.disabled(video.drawingMask)
             Menu("Save Project Bundle") {
@@ -31,144 +37,89 @@ struct ThemeGradeCommands: Commands {
             }.disabled(studio.project == nil || video.projectHasDraft)
         }
         CommandGroup(after: .saveItem) {
-            Button("Save Version") {
-                if isVideo { video.applyGrade() } else { studio.commitDraft() }
-            }
-            .keyboardShortcut("s")
-            .disabled(studio.clip == nil || (isVideo && video.activeDraft == nil))
+            commands.button("saveVersion").keyboardShortcut("s")
             Divider()
             if isVideo {
-                Button("Export ProRes Master…") { video.exportVideo(.masterProRes422HQ) }
-                    .keyboardShortcut("e")
-                    .disabled(!video.canExportVideo || ui.capabilities?.supports(preset: VideoEncodePreset.masterProRes422HQ.rawValue) != true)
+                commands.button("export").keyboardShortcut("e")
                 Menu("Export") { VideoExportItems(video: video, capabilities: ui.capabilities) }
                     .disabled(!video.canExportVideo)
             } else {
                 // ⌘E uses the format chosen in Settings → Export (N13).
-                Button("Export \(photoFormat.rawValue)…") {
-                    studio.exportStill(photoFormat.preset, background: photoFormat.background)
-                }
-                    .keyboardShortcut("e")
-                    .disabled(!studio.canExportStill || ui.capabilities?.supports(preset: photoFormat.preset.rawValue) != true)
-                Button(studio.lastStillExport.map { "Export Again to “\($0.folder.lastPathComponent)”" } ?? "Export Again") {
-                    studio.exportAgain()
-                }
-                    .keyboardShortcut("e", modifiers: [.command, .shift])
-                    .disabled(!studio.canExportAgain)
+                commands.button("export").keyboardShortcut("e")
+                commands.button("exportAgain").keyboardShortcut("e", modifiers: [.command, .shift])
                 Menu("Export") { StillExportItems(studio: studio, capabilities: ui.capabilities) }
                     .disabled(!studio.canExportStill)
             }
-            ExportSelectedPhotosItem(studio: studio, ui: ui)
+            commands.button("exportSelected")
             Divider()
-            Button("Link External Original…") { studio.linkExternalStillOriginal() }
-                .disabled(!isStill || studio.isBusy || studio.linkingExternalOriginal)
+            commands.button("findOriginals")
+            commands.button("recentlyDeleted")
+            commands.button("backUp")
         }
         CommandGroup(replacing: .undoRedo) {
-            Button("Undo") { studio.history(redo: false) }.keyboardShortcut("z")
-                .disabled(studio.clip == nil || video.drawingMask || video.activeDraft != nil)
-            Button("Redo") { studio.history(redo: true) }.keyboardShortcut("z", modifiers: [.command, .shift])
-                .disabled(studio.clip == nil || video.drawingMask || video.activeDraft != nil)
+            commands.button("undo").keyboardShortcut("z")
+            commands.button("redo").keyboardShortcut("z", modifiers: [.command, .shift])
         }
         CommandGroup(after: .pasteboard) {
             Divider()
-            Button("Copy Grade") { studio.copyGrade() }
-                .keyboardShortcut("c", modifiers: [.command, .shift])
-                .disabled(!isStill || studio.copyGradeBlocker() != nil)
-            Button("Paste Grade") { studio.pasteGrade() }
-                .keyboardShortcut("v", modifiers: [.command, .shift])
-                .disabled(!isStill || studio.pasteGradeBlocker() != nil)
+            commands.button("copyGrade").keyboardShortcut("c", modifiers: [.command, .shift])
+            commands.button("pasteGrade").keyboardShortcut("v", modifiers: [.command, .shift])
+            Divider()
+            commands.button("remove").keyboardShortcut(.delete, modifiers: .command)
         }
         CommandGroup(before: .toolbar) {
-            viewerMode("Original", key: "1", still: .original, video: .original)
-            viewerMode("Before / After", key: "2", still: .split, video: .split)
-            viewerMode("Result", key: "3", still: .result, video: .result)
-            Button("Reference") { ui.sideBySide = false; studio.viewerMode = .reference }
-                .keyboardShortcut("4").disabled(!isStill || studio.referenceImage == nil)
-            Button("Side by Side") {
-                if isVideo { ui.videoPair = true; video.previewMode = .result }
-                else { studio.viewerMode = .result; ui.sideBySide = true }
-            }.keyboardShortcut("5").disabled(studio.referenceImage == nil || studio.asset == nil)
+            commands.button("viewOriginal").keyboardShortcut("1")
+            commands.button("viewSplit").keyboardShortcut("2")
+            commands.button("viewResult").keyboardShortcut("3")
+            commands.button("viewReference").keyboardShortcut("4")
+            commands.button("sideBySide").keyboardShortcut("5")
             Divider()
-            Button(ui.showsLibrary ? "Hide Library" : "Show Library") { ui.showsLibrary.toggle() }
-                .keyboardShortcut("1", modifiers: [.command, .option])
-            Button(ui.showsInspector ? "Hide Inspector" : "Show Inspector") { ui.showsInspector.toggle() }
-                .keyboardShortcut("2", modifiers: [.command, .option])
-            Button(scopesShown ? "Hide Colour Readout" : "Show Colour Readout") {
-                if isVideo { ui.videoScopes.toggle() } else { ui.stillScopes.toggle() }
-            }.keyboardShortcut("3", modifiers: [.command, .option]).disabled(studio.asset == nil)
+            // G alone opens it too, from the viewer's key handler (N24).
+            commands.button("overview").keyboardShortcut("g", modifiers: [.command, .shift])
+            commands.button("library").keyboardShortcut("1", modifiers: [.command, .option])
+            commands.button("inspector").keyboardShortcut("2", modifiers: [.command, .option])
+            commands.button("scopes").keyboardShortcut("3", modifiers: [.command, .option])
+            Picker("See as Colour-Blind", selection: Bindable(ui).colourVision) {
+                ForEach(ColourVision.allCases) { Text($0.title).tag($0) }
+            }
             Divider()
-            Button("Zoom In") { ui.zoom(in: true, studio: studio) }
-                .keyboardShortcut("+").disabled(!isStill || studio.photo == nil)
-            Button("Zoom Out") { ui.zoom(in: false, studio: studio) }
-                .keyboardShortcut("-").disabled(!isStill || !studio.fullResolution)
-            Button("Fit to Window") {
-                if isVideo { video.setSourceInspection(false) } else { studio.showPixels(false) }
-            }.keyboardShortcut("0").disabled(studio.asset == nil)
-            Button("Actual Pixels (100%)") {
-                if isVideo { video.setSourceInspection(true) }
-                else { ui.setZoom(1, studio: studio) }
-            }.keyboardShortcut("0", modifiers: [.command, .option]).disabled(studio.asset == nil || (isVideo && video.playing))
+            commands.button("zoomIn").keyboardShortcut("+")
+            commands.button("zoomOut").keyboardShortcut("-")
+            commands.button("fit").keyboardShortcut("0")
+            commands.button("actualPixels").keyboardShortcut("0", modifiers: [.command, .option])
             Divider()
         }
         CommandMenu("Grade") {
-            Button("Match to Reference") { ui.stillPage = .match; studio.fitSelectedReference() }
-                .keyboardShortcut("m", modifiers: [.command, .shift])
-                .disabled(!isStill || studio.reference == nil || !studio.canFitStillReference)
-            Button("Copy the Mood") { ui.stillPage = .match; studio.copyMood() }
-                .disabled(!isStill || studio.moodUnavailableReason != nil)
-            ApplyToSelectedPhotosItem(studio: studio, ui: ui)
-            Button(studio.primaryReference == nil ? "Choose Reference Photo…" : "Add Reference Photo…") {
-                studio.pickStill(asReference: true, appendReference: studio.primaryReference != nil)
-            }
-            .keyboardShortcut("r", modifiers: [.command, .shift])
-            .disabled(studio.project == nil || studio.isImporting || studio.selectedReferences.count >= 3)
+            commands.button("match").keyboardShortcut("m", modifiers: [.command, .shift])
+            commands.button("copyMood")
+            commands.button("applySelected")
+            commands.button("chooseReference").keyboardShortcut("r", modifiers: [.command, .shift])
             Divider()
-            Button("Learn a Style…") { ui.learnStyle() }.disabled(studio.coordinator == nil || video.drawingMask)
-            Button("Save Grade as Style…") {
-                ui.styleName = .init(action: .saveGrade, name: studio.unusedStyleName(studio.clip.map(studio.clipName) ?? ""))
-            }.disabled(!isStill || studio.saveStyleUnavailableReason != nil)
+            commands.button("learnStyle")
+            commands.button("saveStyle")
+            commands.button("mixStyles")
             Divider()
-            Button("Make Clearer") { ui.stillPage = .adjust; studio.makeClearer() }
-                .disabled(!isStill || studio.recipe?.detail != nil || studio.clarityUnavailableReason != nil)
-            Button("Reset Adjustments") { studio.reset() }.disabled(!isStill || studio.recipe == nil)
+            commands.button("fourChoices")
+            commands.button("makeClearer")
+            commands.button("reset")
             Divider()
-            Button("Approve") { studio.approveWorking() }
-                .disabled(!isStill || !studio.canReviewStillGrade)
-            Button("Teach This Theme…") { ui.stillPage = .history; ui.confirmTeach = true }
-                .disabled(!isStill || studio.isBusy || !studio.canReviewStillGrade)
+            commands.button("approve")
+            commands.button("teach")
             Divider()
-            panel("Match Panel", .match, key: "1")
-            panel("Adjust Panel", .adjust, key: "2")
-            panel("Protect Panel", .protect, key: "3")
-            panel("History Panel", .history, key: "4")
+            commands.button("matchPanel").keyboardShortcut("1", modifiers: [.command, .control])
+            commands.button("adjustPanel").keyboardShortcut("2", modifiers: [.command, .control])
+            commands.button("protectPanel").keyboardShortcut("3", modifiers: [.command, .control])
+            commands.button("historyPanel").keyboardShortcut("4", modifiers: [.command, .control])
         }
         CommandMenu("Go") {
-            Button("Next Photo or Clip") { move(1) }.keyboardShortcut("]")
-                .disabled(studio.adjacentClipID(1) == nil || video.drawingMask)
-            Button("Previous Photo or Clip") { move(-1) }.keyboardShortcut("[")
-                .disabled(studio.adjacentClipID(-1) == nil || video.drawingMask)
+            commands.button("next").keyboardShortcut("]")
+            commands.button("previous").keyboardShortcut("[")
+            Divider()
+            Button("Search Commands…") { ui.showsCommandSearch = true }.keyboardShortcut("k")
         }
         CommandGroup(replacing: .help) { HelpMenuItems(ui: ui) }
     }
 
-    private var scopesShown: Bool { isVideo ? ui.videoScopes : ui.stillScopes }
-
-    private func viewerMode(_ title: String, key: KeyEquivalent, still: Studio.ViewerMode,
-                            video mode: VideoStudio.PreviewMode) -> some View {
-        Button(title) {
-            if isVideo { ui.videoPair = false; video.previewMode = mode }
-            else { ui.sideBySide = false; studio.viewerMode = still }
-        }.keyboardShortcut(key).disabled(studio.asset == nil)
-    }
-
-    private func panel(_ title: String, _ page: ToolPage, key: KeyEquivalent) -> some View {
-        Button(title) { ui.showsInspector = true; ui.stillPage = page }
-            .keyboardShortcut(key, modifiers: [.command, .control]).disabled(!isStill)
-    }
-
-    private func move(_ offset: Int) {
-        if let id = studio.adjacentClipID(offset) { studio.selectClip(id) }
-    }
 }
 
 private struct ExperimentalImportItem: View {

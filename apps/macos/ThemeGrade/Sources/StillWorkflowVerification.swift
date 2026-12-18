@@ -148,12 +148,8 @@ enum StillWorkflowVerification {
                 throw ContractError.invalid("PNG16 coded pixels exceeded one integer code step: \(peak)")
             }
             let lut = try cpu.exportCube(recipe: updated)
-            let lutManifest = try CanonicalJSON.decode(JSONValue.self, from: lut.manifest)
-            guard lutManifest["sampled_recipe_sha256"] == .string(ContentDigest.sha256(recipeBytes)) else {
-                throw ContractError.invalid("The LUT and rendered still do not share the same frozen grade.")
-            }
-            try StillMedia.publishBundle(["grade.cube": lut.cube, "manifest.json": lut.manifest],
-                                         to: root.appendingPathComponent("LUT"))
+            try lut.cube.write(to: root.appendingPathComponent("Look.cube"))
+            _ = try CubeLUT.parse(Data(contentsOf: root.appendingPathComponent("Look.cube")), inputProfile: .sRGB, outputProfile: .sRGB)
             let hashAfter = ContentDigest.sha256(try Data(contentsOf: sourceURL))
             guard originalHash == hashAfter else { throw ContractError.invalid("The original source bytes changed.") }
             print("Verified original SHA-256 \(originalHash)")
@@ -303,3 +299,11 @@ enum StillWorkflowVerification {
     }
 }
 #endif
+
+extension Studio {
+    /// Every pixel of the open photo, read now. For checks only: the app shows `preview` and reads the rest when it needs it.
+    var photo: StillImage? {
+        guard preview != nil, let asset, let coordinator else { return nil }
+        return try? fullPixels ?? SourceLibrary(coordinator).readStill(asset)
+    }
+}

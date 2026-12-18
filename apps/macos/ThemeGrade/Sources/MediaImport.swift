@@ -5,11 +5,6 @@ import ThemeGradeMedia
 import ThemeGradePersistence
 import UniformTypeIdentifiers
 
-struct ImportedPixels: Sendable {
-    let photo: StillImage
-    let preview: StillImage
-}
-
 struct StillProfileRequest: Sendable {
     let url: URL
     let reference: Bool
@@ -60,7 +55,7 @@ struct StillIntake: Sendable {
 
     enum Result: Sendable {
         case profile(StillProfileRequest)
-        case source(PreparedStillImport, ImportedPixels)
+        case source(PreparedStillImport, StillImage)
         case reference(PreparedStillImport, Data, Int, Int)
     }
 
@@ -72,63 +67,53 @@ struct StillIntake: Sendable {
         if let expectedDigest, expectedDigest != ContentDigest.sha256(data) {
             throw ContractError.invalid("This file changed. Choose the original again before declaring a profile.")
         }
-        let photo: StillImage
+        let preview: StillImage
         let verified: PreparedStillImport
-        let converted: (photo: StillImage, input: String, treatment: String)?
+        let converted: ConvertedPhoto?
         do {
-            converted = development == nil ? try StillMedia.phoneRendition(data, declareSRGB: declareSRGB,
-                                                                                fileExtension: url.pathExtension) : nil
+            converted = development == nil ? try StillMedia.convert(data, declareSRGB: declareSRGB, fileExtension: url.pathExtension) : nil
         } catch StillMediaError.needsProfile {
             return .profile(StillProfileRequest(url: url, reference: asReference, appendReference: appendReference,
                 project: project, clipID: clipID, digest: ContentDigest.sha256(data)))
         }
-        if let phone = converted {
-            guard let manifest = NativeCapabilities.localRecord() else {
-                throw ContractError.unsupported("Wait for the local media capability check before importing.")
-            }
-            try manifest.requireImport(codec: "png16")
-            let bytes = try StillMedia.encode(phone.photo.rgba, width: phone.photo.width,
-                                              height: phone.photo.height, preset: .png)
-            try Task.checkCancellation()
-            photo = try StillMedia.open(bytes)
-            guard photo.width == phone.photo.width, photo.height == phone.photo.height,
-                  photo.orientation == 1, !photo.profileWasDeclared else {
-                throw ContractError.invalid("The converted SDR photo did not pass verification.")
-            }
+        if let photo = converted {
+            // The library keeps the original, and the checksum of what it was converted to now.
             let transform = CameraDevelopment.Transform(route: .phonePhoto,
                 system: ProcessInfo.processInfo.operatingSystemVersionString,
-                profile: phone.treatment, sourceEncoding: phone.input,
-                outputEncoding: "sRGB · PNG 16-bit", cubeSHA256: nil, sensor: nil, fps: nil,
+                profile: photo.treatment, sourceEncoding: photo.input,
+                outputEncoding: "sRGB · 16-bit", cubeSHA256: nil, sensor: nil, fps: nil,
                 decoderBuildSHA256: nil)
-            let record = CameraDevelopment.Record(version: 1, originalSHA256: phone.photo.sourceDigest,
+            let record = CameraDevelopment.Record(version: 1, originalSHA256: photo.sourceDigest,
                 transformSHA256: ContentDigest.sha256(try CanonicalJSON.encode(transform)), transform: transform,
-                outputSHA256: photo.sourceDigest, width: photo.width, height: photo.height, frames: 1,
+                outputSHA256: photo.pixelsSHA256, width: photo.width, height: photo.height, frames: 1,
                 frameIndexSHA256: nil, audioChannels: nil)
             var input = StillAssetInput(url: url, width: photo.width, height: photo.height, profile: .sRGB,
-                                       managed: true, typeIdentifier: UTType.png.identifier, bitDepth: 16,
-                                       expectedSourceDigest: photo.sourceDigest)
+                                        orientation: photo.orientation, managed: managed, expectedSourceDigest: photo.sourceDigest)
             input.development = try CanonicalJSON.encode(record)
-            verified = try library.prepare(input, rendition: bytes)
+            verified = try library.prepare(input)
+            preview = try photo.preview()
         } else {
+            let photo: (preview: StillImage, width: Int, height: Int)
             do {
-                photo = try NativeCapabilities.openStillForImport(data, declareSRGB: declareSRGB)
+                photo = try NativeCapabilities.readStillForImport(data, declareSRGB: declareSRGB)
             } catch StillMediaError.needsProfile {
                 return .profile(StillProfileRequest(url: url, reference: asReference, appendReference: appendReference,
                     project: project, clipID: clipID, digest: ContentDigest.sha256(data)))
             }
             var input = StillAssetInput(url: url, width: photo.width, height: photo.height, profile: .sRGB,
-                                       orientation: photo.orientation, managed: managed,
-                                       declaredProfile: photo.profileWasDeclared, expectedSourceDigest: photo.sourceDigest)
+                                       orientation: photo.preview.orientation, managed: managed,
+                                       declaredProfile: photo.preview.profileWasDeclared,
+                                       expectedSourceDigest: photo.preview.sourceDigest)
             input.development = development
             verified = try library.prepare(input)
+            preview = photo.preview
         }
         try Task.checkCancellation()
-        let preview = try photo.preview(checkCancellation: Task.checkCancellation)
         if asReference {
             let png = try StillMedia.encode(preview.rgba, width: preview.width, height: preview.height, preset: .png)
             return .reference(verified, png, preview.width, preview.height)
         }
-        return .source(verified, ImportedPixels(photo: photo, preview: preview))
+        return .source(verified, preview)
     }
 }
 
@@ -164,12 +149,17 @@ extension Studio {
         runImport(urls.map { ($0, nil) }, declareSRGB: false, note: note)
     }
 
-    private func runImport(_ files: [(url: URL, digest: String?)], declareSRGB: Bool, note: String?) {
+    func runImport(_ files: [(url: URL, digest: String?)], declareSRGB: Bool, note: String?) {
         cancelImport()
+        // Photos stay where they are, so the library needs only a little for each.
+        if let full = DiskSpace.issue(needed: Int64(files.count) * 1_000_000, at: root, free: freeSpace) {
+            error = full
+            return
+        }
         let run = ImportRun(total: files.count)
         importRun = run
         Task { [weak self] in
-            var imported = 0
+            var imported = 0, missing = files.map(\.url.lastPathComponent)
             var home = self?.project
             var failed: [(name: String, reason: String)] = []
             var unnamed: [StillProfileRequest] = []
@@ -182,6 +172,7 @@ extension Studio {
                 switch result.outcome {
                 case .imported(let project):
                     imported += 1
+                    missing[index] = ""
                     home = project
                 case .failed(let reason): failed.append((file.url.lastPathComponent, reason))
                 case .needsProfile(let request): unnamed.append(request)
@@ -192,9 +183,15 @@ extension Studio {
             let stopped = self.importRun?.id != run.id
             if !stopped { self.importRun = nil }
             let count = "\(imported) of \(files.count) photos"
-            let elsewhere = home.map { $0.id != self.project?.id ? " to “\($0.name)”" : "" } ?? ""
-            self.status = stopped ? "Import stopped. Added \(count)\(elsewhere)." : "Imported \(count)"
+            let left = home.flatMap { $0.id != self.project?.id ? $0.name : nil }
+            self.status = stopped ? "Import stopped. Added \(count)\(left.map { " to “\($0)”" } ?? "")." : "Imported \(count)"
             var problems: [String] = []
+            missing.removeAll { $0.isEmpty }
+            if stopped, let left, !missing.isEmpty {
+                // Cancel is a choice. Opening another project may not have been meant to stop anything.
+                let names = missing.prefix(50).joined(separator: ", ") + (missing.count > 50 ? " and \(missing.count - 50) more" : "")
+                problems.append("Opening another project stopped the import. \(count) are in “\(left)”. Not added: \(names).")
+            }
             if failed.count == 1 {
                 problems.append("Couldn't import \(failed[0].name). \(failed[0].reason)")
             } else if !failed.isEmpty {
@@ -329,7 +326,7 @@ extension Studio {
         switch result {
         case .profile: break
         case .reference(let verified, let png, let width, let height):
-            guard !request.appendReference || selectedReferences.count < 3 else {
+            guard !request.appendReference || selectedReferences.count < ProjectCoordinator.referenceLimit else {
                 throw ContractError.invalid("Remove a reference before adding another.")
             }
             let selection = ReferenceInput(sourceAssetID: verified.asset.id, imagePNG: png,

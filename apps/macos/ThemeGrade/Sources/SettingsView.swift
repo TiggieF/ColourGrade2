@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import ThemeGradeCore
 import ThemeGradeMedia
 
 /// The standard Settings window (⌘,). Technical checks live under Advanced.
@@ -20,7 +21,7 @@ struct SettingsView: View {
         TabView {
             general.tabItem { Label("General", systemImage: "gearshape") }
             ExportSettingsForm().tabItem { Label("Export", systemImage: "square.and.arrow.up") }
-            storage.tabItem { Label("Storage", systemImage: "internaldrive") }
+            StorageSettings(studio: studio, video: video).tabItem { Label("Storage", systemImage: "internaldrive") }
             #if THEMEGRADE_PROVIDER_UI
             Form { CloudSettings(model: cloud) }
                 .formStyle(.grouped)
@@ -57,22 +58,6 @@ struct SettingsView: View {
         }.formStyle(.grouped)
     }
 
-    private var storage: some View {
-        Form {
-            Section("Library") {
-                LabeledContent("Projects folder", value: studio.root.path).textSelection(.enabled)
-                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([studio.root]) }
-            }
-            ManagedCopySettings(studio: studio)
-            Section("Preview cache") {
-                LabeledContent("Cached video previews",
-                               value: video.previewCacheBufferBytes.formatted(.byteCount(style: .memory)))
-                Button("Clear Preview Cache") { video.clearPreviewCache() }
-                Text("Previews are kept in memory and rebuilt when needed.").font(.callout).foregroundStyle(Desk.muted)
-            }
-        }.formStyle(.grouped)
-    }
-
     private var advanced: some View {
         Form {
             Section("Colour pipeline") {
@@ -90,10 +75,12 @@ struct SettingsView: View {
     }
 }
 
-/// Settings → Export: set up photo export once (N13). Size isn't offered: exports keep the photo's full size.
+/// Settings → Export: set up photo export once (N13), with a size for posting (N33).
 struct ExportSettingsForm: View {
     @AppStorage(Preference.jpegQuality) private var jpegQuality = StillMedia.defaultJPEGQuality
     @AppStorage(Preference.photoFormat) private var photoFormat = PhotoBatchFormat.png
+    @AppStorage(Preference.includeLocation) private var includeLocation = false
+    @AppStorage(Preference.photoSize) private var photoSize = PhotoSize.full
 
     var body: some View {
         Form {
@@ -119,6 +106,14 @@ struct ExportSettingsForm: View {
                     Button("Reset to 95%") { jpegQuality = StillMedia.defaultJPEGQuality }
                         .disabled(StillMedia.jpegQuality(jpegQuality) == StillMedia.defaultJPEGQuality)
                 }
+                Picker("Size", selection: $photoSize) {
+                    ForEach(PhotoSize.allCases) { Text($0.title).tag($0) }
+                }
+                Text("A smaller size is lightly sharpened after resizing, so it stays crisp. A photo is never made larger, and a crop is kept.")
+                    .font(.callout).foregroundStyle(Desk.muted)
+                Toggle("Include Location", isOn: $includeLocation)
+                Text("Exported photos keep the original's date, camera, lens, artist and copyright. The place it was taken is left out unless this is on.")
+                    .font(.callout).foregroundStyle(Desk.muted)
             }
             Section("Export Again") {
                 Text("File → Export Again (⇧⌘E) saves the open photo in the format and folder you last chose this session, under a new name. It never replaces a file.")

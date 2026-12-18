@@ -88,7 +88,7 @@ enum BundleOpenIssue: LocalizedError {
         case .differentVersionHere:
             "A different version of this project is already in this library, so the bundle wasn’t opened. Your project is unchanged."
         case let .removedHere(name):
-            "“\(name)” was removed from this library, and a removed project can’t be opened here again. Nothing changed."
+            "“\(name)” is in Recently Deleted. Put it back from there, or delete it there for good and open this file again."
         case let .failedChecks(detail):
             "Nothing was opened. The project file didn’t pass ThemeGrade’s checks: it may be damaged, changed since it was saved, or need a newer ThemeGrade.\n\n\(detail)"
         }
@@ -105,8 +105,6 @@ struct ThemeEvidenceView: View {
     @State private var currentVersion: UUID?
     @State private var selectedVersion: UUID?
     @State private var revocableIDs: Set<UUID> = []
-    @State private var pending: PendingRevocation?
-    @State private var reason = ""
     @State private var preference = ""
     @State private var error: String?
     @State private var section = Section.evidence
@@ -114,11 +112,6 @@ struct ThemeEvidenceView: View {
     private enum Section: String, CaseIterable {
         case evidence = "What It Learned"
         case approved = "Approved Examples"
-    }
-
-    private struct PendingRevocation {
-        let id: UUID
-        let expectedVersion: UUID
     }
 
     private var canRollback: Bool {
@@ -145,6 +138,12 @@ struct ThemeEvidenceView: View {
             Text("New projects use the current version. Each project keeps the version it uses until you choose another with Use Version in Project.")
                 .font(.caption).foregroundStyle(Desk.muted)
             if let error { Text(error).font(.callout).foregroundStyle(.red) }
+            if let removal = studio.recentRemoval, removal.items.allSatisfy({ $0.kind == .lesson }) {
+                HStack {
+                    Text(removal.message)
+                    Button("Undo") { studio.undo(); selectedVersion = nil; load() }
+                }.font(.callout)
+            }
             Picker("Inspect", selection: $section) {
                 ForEach(Section.allCases, id: \.self) { item in
                     Text(item.rawValue).tag(item)
@@ -165,16 +164,6 @@ struct ThemeEvidenceView: View {
         .frame(width: 620, height: 500)
         .onAppear { load() }
         .onChange(of: selectedVersion) { loadEvidence() }
-        .alert("Revoke for future theme versions", isPresented: Binding(
-            get: { pending != nil }, set: { if !$0 { pending = nil } }
-        )) {
-            TextField("Reason", text: $reason)
-            Button("Revoke", role: .destructive) { revoke() }
-                .disabled(reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Revoking creates a successor theme version. Historical grades and versions remain available.")
-        }
     }
 
     private var evidenceContents: some View {
@@ -200,11 +189,9 @@ struct ThemeEvidenceView: View {
                     EvidenceDetailView(studio: studio, item: item,
                         rule: rules.first { $0.confirmationID == item.id },
                         versionOrdinal: versions.first { $0.id == item.eventThemeVersionID }?.ordinal)
-                    if let currentVersion, revocableIDs.contains(item.id), item.kind != "feedback_revoked" {
-                        Button("Revoke…") {
-                            reason = ""
-                            pending = PendingRevocation(id: item.id, expectedVersion: currentVersion)
-                        }
+                    if revocableIDs.contains(item.id), item.kind != "feedback_revoked" {
+                        Button("Withdraw") { withdraw(item.id) }
+                            .help("The theme forgets this from now on. You can put it back.")
                     }
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
@@ -274,13 +261,9 @@ struct ThemeEvidenceView: View {
         }
     }
 
-    private func revoke() {
-        guard let pending else { return }
+    private func withdraw(_ feedbackID: UUID) {
         withCoordinator {
-            let receipt = try $0.revokeFeedback(themeID: theme.id, expectedVersionID: pending.expectedVersion,
-                                               feedbackID: pending.id, reason: reason)
-            selectedVersion = receipt.themeVersionID
-            studio.refreshLibrary()
+            selectedVersion = try studio.withdraw(feedbackID, from: $0.theme(id: theme.id))
             load()
         }
     }

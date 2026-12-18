@@ -159,21 +159,13 @@ final class ColorTests: XCTestCase {
         }
     }
 
-    func testCubeExportChecksWrittenTableAndRejectsLocalOrTemporalTransforms() throws {
+    func testCubeExportCarriesOnlyTheColours() throws {
         let renderer = try ColorRenderer()
         var recipe = newStill()
-        let published = try renderer.exportCube(recipe: recipe)
-        XCTAssertEqual(published.size, 17)
-        XCTAssertLessThanOrEqual(published.maximumError, 0.005)
-        XCTAssertLessThanOrEqual(published.p99Error, 0.0015)
-        XCTAssertNotNil(try JSONSerialization.jsonObject(with: published.manifest))
-        try published.validateWrittenCube(published.cube)
-        XCTAssertThrowsError(try published.validateWrittenCube(published.cube.dropLast()))
+        let plain = try renderer.exportCube(recipe: recipe)
         recipe.globalKeyframes = [GradeKeyframe(sourceTime: try RationalTime(ticks: 0, timescale: 1), ops: .identity, interpolation: .hold)]
         XCTAssertThrowsError(try renderer.exportCube(recipe: recipe))
-        let projected = try renderer.exportCube(recipe: recipe, globalOnly: true)
-        let manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: projected.manifest) as? [String: Any])
-        XCTAssertEqual(manifest["grade_scope"] as? String, "global_only")
+        XCTAssertEqual(try renderer.exportCube(recipe: recipe, globalOnly: true).cube, plain.cube)
     }
 
     private func newStill(output: ColorProfile = .sRGB) -> RecipeV1 {

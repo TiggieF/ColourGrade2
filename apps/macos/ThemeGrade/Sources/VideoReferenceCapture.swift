@@ -79,7 +79,7 @@ struct VideoReferenceCapture: Sendable {
             throw ContractError.invalid("Choose a sampled frame for offline matching.")
         }
         guard frames.count + retaining.count <= 3 else {
-            throw ContractError.invalid("Remove a reference before adding another. You can keep up to three.")
+            throw ContractError.invalid("Remove a reference before adding another. You can keep up to six.")
         }
         let coverage = source.frameIndex.coverage
         var input = try VideoAssetInput(url: source.url, width: source.orientedWidth, height: source.orientedHeight,

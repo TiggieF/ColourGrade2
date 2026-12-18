@@ -4,16 +4,18 @@ import ThemeGradeContracts
 
 enum LibraryBackup {
     static let manifestName = "backup-manifest.json"
+    /// A first copy that a crash left behind goes with the other stray files.
+    static let firstCopyPrefix = ".backup-"
 
-    private struct Object: Encodable {
+    private struct Object: Codable {
         let sha256: String
         let byteLength: Int64
     }
 
     private static let format = "themegrade-library-backup-1"
 
-    private struct Manifest: Encodable {
-        let format = LibraryBackup.format
+    private struct Manifest: Codable {
+        var format = LibraryBackup.format
         let databaseSchemaVersion: Int64
         let databaseSHA256: String
         let objects: [Object]
@@ -33,7 +35,8 @@ enum LibraryBackup {
         return Set(pins.exportAttempts)
     }
 
-    static func publish(from source: SQLiteConnection, store: ContentStore, to destination: URL) throws {
+    /// A complete copy of the library in a new folder. `checked` reads every file back.
+    static func publish(from source: SQLiteConnection, store: ContentStore, to destination: URL, checked: Bool = true) throws {
         guard destination.isFileURL, !FileManager.default.fileExists(atPath: destination.path) else {
             throw PersistenceError.invalid("A folder with that name is already there. Choose another name or folder on this Mac.")
         }
@@ -47,7 +50,7 @@ enum LibraryBackup {
         defer { try? FileManager.default.removeItem(at: staging) }
         try requireSpace(for: source, at: staging)
         let database = staging.appending(path: LibraryMigration.databaseName)
-        let manifest = try CanonicalJSON.encode(copySnapshot(source, store: store, to: staging, database: database))
+        let manifest = try CanonicalJSON.encode(copySnapshot(source, store: store, to: staging, database: database, checked: checked))
         let manifestURL = staging.appending(path: manifestName)
         try manifest.write(to: manifestURL)
         try sync(manifestURL, directory: false)
@@ -76,7 +79,7 @@ enum LibraryBackup {
     }
 
     private static func copySnapshot(_ source: SQLiteConnection, store: ContentStore, to destination: URL,
-                                     database: URL) throws -> Manifest {
+                                     database: URL, checked: Bool) throws -> Manifest {
         let snapshot = try SQLiteConnection(url: database)
         try source.backup(to: snapshot)
         guard try snapshot.query("PRAGMA journal_mode=DELETE").first?["journal_mode"].string == "delete" else {
@@ -87,7 +90,7 @@ enum LibraryBackup {
         let objects = try rows.map { row in
             let digest = try row.text("sha256")
             let length = try row.int("byte_length")
-            try store.copyObject(digest, length: length, to: destinationStore)
+            try store.copyObject(digest, length: length, to: destinationStore, checked: checked)
             return Object(sha256: digest, byteLength: length)
         }
         let attempts = try snapshot.query("""
@@ -96,6 +99,54 @@ enum LibraryBackup {
         let databaseHash = ContentDigest.sha256(try Data(contentsOf: database, options: .alwaysMapped))
         return try Manifest(databaseSchemaVersion: snapshot.schemaVersion(), databaseSHA256: databaseHash,
                             objects: objects, exportAttempts: attempts)
+    }
+
+    // MARK: Restoring
+
+    /// Copies a backup next to the library. It takes the library's place the next time ThemeGrade opens.
+    static func stage(_ backup: URL, for library: URL) throws {
+        let access = backup.startAccessingSecurityScopedResource()
+        defer { if access { backup.stopAccessingSecurityScopedResource() } }
+        let database = backup.appending(path: LibraryMigration.databaseName), waiting = staged(for: library)
+        guard backup.standardizedFileURL.resolvingSymlinksInPath() != library.standardizedFileURL.resolvingSymlinksInPath() else {
+            throw PersistenceError.invalid("This is the library that is open now. Choose a backup of it.")
+        }
+        if !FileManager.default.fileExists(atPath: backup.appending(path: manifestName).path),
+           FileManager.default.fileExists(atPath: database.path) {
+            // A whole library, such as the one that a backup took the place of.
+            let whole = try ProjectCoordinator(root: backup)
+            try? FileManager.default.removeItem(at: waiting)
+            return try whole.makeBackup(to: waiting)
+        }
+        guard let saved = try? Data(contentsOf: backup.appending(path: manifestName)),
+              let manifest = try? JSONDecoder().decode(Manifest.self, from: saved), manifest.format == format else {
+            throw PersistenceError.invalid("This isn’t a ThemeGrade backup. Choose a folder that Back Up Library… made.")
+        }
+        guard manifest.databaseSchemaVersion <= PersistenceSchema.version else {
+            throw PersistenceError.invalid("This backup was made by a newer version of ThemeGrade. Update ThemeGrade first.")
+        }
+        guard try ContentDigest.sha256(Data(contentsOf: database, options: .alwaysMapped)) == manifest.databaseSHA256 else {
+            throw PersistenceError.corrupt("This backup is damaged, so your library stays as it is.")
+        }
+        try? FileManager.default.removeItem(at: waiting)
+        try publish(from: SQLiteConnection(url: database, readOnly: true), store: ContentStore(root: backup, create: false), to: waiting)
+    }
+
+    static func staged(for library: URL) -> URL {
+        library.deletingLastPathComponent().appending(path: library.lastPathComponent + " Restored", directoryHint: .isDirectory)
+    }
+
+    /// Puts a staged backup in the library's place, before the library is opened. The library it replaces is kept in `aside`.
+    /// Both steps are renames, so after a crash the next opening carries on.
+    static func finishRestoring(_ library: URL, aside: URL) throws -> Bool {
+        let files = FileManager.default, waiting = staged(for: library)
+        guard files.fileExists(atPath: waiting.path) else { return false }
+        if files.fileExists(atPath: library.path) {
+            try files.createDirectory(at: aside.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try files.moveItem(at: library, to: aside)
+        }
+        try files.moveItem(at: waiting, to: library)
+        return true
     }
 
     static func syncDirectory(_ url: URL) throws {

@@ -18,7 +18,7 @@ struct MatchInput {
         development = try CanonicalJSON.decode(Manifest.self, from: bytes).camera_development
         if let record = development {
             try record.transform.validateRecovery()
-            guard record.version == 1, record.outputSHA256 == asset.sha256,
+            guard record.version == 1, record.outputSHA256 == asset.convertedPixels ?? asset.sha256,
                   record.width == asset.width, record.height == asset.height,
                   record.transform.route.isMovie == (asset.mediaKind == .video),
                   record.frameIndexSHA256 == asset.frameIndexDigest,
@@ -46,7 +46,7 @@ struct MatchInputSheet: View {
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }
-            Text("How each picture was prepared for matching. The reference sets the look. Photos in another colour profile, and camera files developed here, are matched from a saved standard (SDR) version.")
+            Text("How each picture was prepared for matching. The reference sets the look. Photos in another colour profile, and camera files developed here, are matched from a standard (SDR) version.")
                 .foregroundStyle(Desk.muted).fixedSize(horizontal: false, vertical: true)
             if let pair {
                 ScrollView {
@@ -116,7 +116,11 @@ struct MatchInputSheet: View {
                     digest("Imported file", asset.sha256)
                     if let selection { digest("Saved match sample", selection.imageDigest) }
                     if let record = item.development {
-                        digest(record.transform.route == .phonePhoto ? "Original photo" : "Camera original", record.originalSHA256)
+                        if let pixels = item.asset.convertedPixels {
+                            digest("Converted pixels", pixels)
+                        } else {
+                            digest(record.transform.route == .phonePhoto ? "Original photo" : "Camera original", record.originalSHA256)
+                        }
                         digest("Development settings", record.transformSHA256)
                         if let build = record.transform.decoderBuildSHA256 { digest("Decoder build", build) }
                         if let cube = record.transform.cubeSHA256 { digest("Technical cube", cube) }

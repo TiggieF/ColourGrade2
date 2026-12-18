@@ -17,8 +17,8 @@ extension VideoStudio {
             try NativeCapabilities.requireExport(preset: preset.rawValue)
             stop()
             let geometry = try VideoOutputGeometry(sourceWidth: source.orientedWidth, sourceHeight: source.orientedHeight,
-                                                   review: preset == .reviewH264)
-            let conversion = preset == .reviewH264 && reviewCFR
+                                                   review: preset.isDelivery)
+            let conversion = preset.isDelivery && reviewCFR
             if audioTrack?.supported == false {
                 throw VideoMediaError.unsupported("This video’s sound can’t be read. Turn off Preserve source audio in Shots to export without it.")
             }
@@ -33,19 +33,24 @@ extension VideoStudio {
             let rate = Double(n) / Double(d)
             let duration = CMTimeGetSeconds(CMTimeSubtract(end, start))
             let pixelCount = Double(geometry.width * geometry.height)
-            let estimate: String
-            if preset == .reviewH264 {
-                let videoRate = max(4_000_000, (pixelCount * rate * 0.12).rounded())
+            let estimate: String, needed: Int64
+            if let bits = preset.averageBitRate(width: geometry.width, height: geometry.height, fps: rate) {
+                let videoRate = Double(bits)
                 let audioRate = audioTrack.map { $0.channels == 1 ? 96_000.0 : 192_000.0 } ?? 0
-                estimate = ByteCountFormatter.string(fromByteCount: Int64((videoRate + audioRate) * duration / 8 * 1.1),
-                                                      countStyle: .file)
+                needed = Int64((videoRate + audioRate) * duration / 8 * 1.1)
+                estimate = ByteCountFormatter.string(fromByteCount: needed, countStyle: .file)
             } else {
                 let pcm = audioTrack.map { Double($0.sampleRate * $0.channels * 3) } ?? 0
-                estimate = ByteCountFormatter.string(fromByteCount: Int64(pixelCount * 2.5 * Double(frames) + pcm * duration),
-                                                      countStyle: .file)
+                // ProRes 422 HQ needs about 3.5 bits for each pixel.
+                needed = Int64(pixelCount * 0.45 * Double(frames) + pcm * duration)
+                estimate = ByteCountFormatter.string(fromByteCount: needed, countStyle: .file)
             }
             let publish: @MainActor (URL) -> Void = { [weak self] target in
                 guard let self, self.canExportVideo, self.clip?.id == clip.id else { return }
+                if let full = DiskSpace.issue(needed: needed, at: target, free: self.studio.freeSpace) {
+                    self.issue = full
+                    return
+                }
                 do {
                     let options = VideoEncodeOptions(width: geometry.width, height: geometry.height,
                         range: CMTimeRange(start: start, end: end), preset: preset, preserveAudio: audioTrack != nil,
@@ -57,10 +62,10 @@ extension VideoStudio {
                     let master = preset == .masterProRes422HQ
                     let rateJSON: JSONValue = .object(["numerator": .number(Double(n)), "denominator": .number(Double(d))])
                     let videoSettings = JSONValue.object([
-                        "codec": .string(master ? "prores422hq" : "h264_high"), "bit_depth": .number(master ? 10 : 8),
+                        "codec": .string(preset.codecName), "bit_depth": .number(Double(preset.bitDepth)),
                         "chroma_subsampling": .string(master ? "422" : "420"),
-                        "average_bitrate_bps": master ? .null : .number(max(4_000_000,
-                            (Double(geometry.width * geometry.height) * Double(n) / Double(d) * 0.12).rounded())),
+                        "average_bitrate_bps": preset.averageBitRate(width: geometry.width, height: geometry.height,
+                            fps: Double(n) / Double(d)).map { .number(Double($0)) } ?? .null,
                         "expected_frame_rate": rateJSON, "gop_frames": .number(master ? 1 : ceil(2 * Double(n) / Double(d)))
                     ])
                     let audio: JSONValue = audioTrack.map { audio in
@@ -97,7 +102,7 @@ extension VideoStudio {
                 publish(destination)
             } else {
                 let panel = NSSavePanel()
-                panel.allowedContentTypes = [preset == .reviewH264 ? .mpeg4Movie : .quickTimeMovie]
+                panel.allowedContentTypes = [preset.isDelivery ? .mpeg4Movie : .quickTimeMovie]
                 let recipeDigest = ContentDigest.sha256(try CanonicalJSON.encode(recipe))
                 panel.nameFieldStringValue = source.url.deletingPathExtension().lastPathComponent + "-" +
                     clip.id.uuidString.suffix(8) + "-" + recipeDigest.prefix(8) + "." + preset.fileExtension
@@ -107,7 +112,7 @@ extension VideoStudio {
                 panel.message = "\(geometry.contentWidth) × \(geometry.contentHeight) · SDR Rec.709 · " +
                     (conversion ? "24 fps sample hold" : "Preserve source timing") + " · " +
                     audioSummary +
-                    (preset == .reviewH264 ? "\nEstimated output: " : "\nUncompressed planning size: ") + estimate
+                    "\nEstimated size: " + estimate
                 panel.chooseWorkspaceURL(publish)
             }
         } catch { issue = error.localizedDescription }

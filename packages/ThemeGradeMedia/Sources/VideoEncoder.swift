@@ -5,28 +5,67 @@ import CoreVideo
 import CryptoKit
 import Darwin
 import Foundation
+import VideoToolbox
 
 public enum VideoEncodePreset: String, CaseIterable, Identifiable, Sendable {
     case masterProRes422HQ = "master_prores422hq_709"
     case reviewH264 = "review_h264_709"
+    /// 10-bit HEVC: smaller than H.264 for the same picture, and smoother in skies (N33).
+    case reviewHEVC = "review_hevc_709"
 
     public var id: String { rawValue }
+
+    /// H.264 and HEVC are copies to share: an odd size is padded, and a variable rate can become 24 fps.
+    public var isDelivery: Bool { self != .masterProRes422HQ }
 
     public var fileExtension: String {
         self == .masterProRes422HQ ? "mov" : "mp4"
     }
 
     public var outputPixelFormat: OSType {
-        self == .masterProRes422HQ
-            ? kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange
-            : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        switch self {
+        case .masterProRes422HQ: kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange
+        case .reviewH264: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        case .reviewHEVC: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+        }
     }
 
-    var codec: AVVideoCodecType { self == .masterProRes422HQ ? .proRes422HQ : .h264 }
+    /// The codec as the export receipt and the reopened file name it.
+    public var codecName: String {
+        switch self {
+        case .masterProRes422HQ: "prores422hq"
+        case .reviewH264: "h264_high"
+        case .reviewHEVC: "hevc_main10"
+        }
+    }
+
+    public var bitDepth: Int { self == .reviewH264 ? 8 : 10 }
+
+    /// The average bits per second of a copy to share; ProRes has none.
+    public func averageBitRate(width: Int, height: Int, fps: Double) -> Int? {
+        switch self {
+        case .masterProRes422HQ: nil
+        case .reviewH264: max(4_000_000, Int((Double(width * height) * fps * 0.12).rounded()))
+        case .reviewHEVC: max(2_500_000, Int((Double(width * height) * fps * 0.07).rounded()))
+        }
+    }
+
+    var codec: AVVideoCodecType {
+        switch self {
+        case .masterProRes422HQ: .proRes422HQ
+        case .reviewH264: .h264
+        case .reviewHEVC: .hevc
+        }
+    }
+
     var fileType: AVFileType { self == .masterProRes422HQ ? .mov : .mp4 }
 
     var codecFourCC: FourCharCode {
-        self == .masterProRes422HQ ? kCMVideoCodecType_AppleProRes422HQ : kCMVideoCodecType_H264
+        switch self {
+        case .masterProRes422HQ: kCMVideoCodecType_AppleProRes422HQ
+        case .reviewH264: kCMVideoCodecType_H264
+        case .reviewHEVC: kCMVideoCodecType_HEVC
+        }
     }
 }
 
@@ -657,7 +696,7 @@ public enum VideoEncoder {
         guard options.contentWidth > 0, options.contentHeight > 0,
               [width, width - 1].contains(options.contentWidth),
               [height, height - 1].contains(options.contentHeight),
-              options.preset == .reviewH264 || (options.contentWidth == width && options.contentHeight == height) else {
+              options.preset.isDelivery || (options.contentWidth == width && options.contentHeight == height) else {
             throw VideoEncodingError.unsupported("Output content dimensions do not match the supported aperture and padding policy.")
         }
         let rate = Int64(options.expectedFrameRateNumerator)
@@ -689,11 +728,12 @@ public enum VideoEncoder {
                 AVVideoCleanApertureVerticalOffsetKey: Double(options.contentHeight - options.height) / 2
             ]
         }
-        if options.preset == .reviewH264 {
-            let fps = Double(options.expectedFrameRateNumerator) / Double(options.expectedFrameRateDenominator)
+        let fps = Double(options.expectedFrameRateNumerator) / Double(options.expectedFrameRateDenominator)
+        if let bitRate = options.preset.averageBitRate(width: options.width, height: options.height, fps: fps) {
             settings[AVVideoCompressionPropertiesKey] = [
-                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
-                AVVideoAverageBitRateKey: max(4_000_000, Int((Double(options.width * options.height) * fps * 0.12).rounded())),
+                AVVideoProfileLevelKey: options.preset == .reviewHEVC
+                    ? kVTProfileLevel_HEVC_Main10_AutoLevel as String : AVVideoProfileLevelH264HighAutoLevel,
+                AVVideoAverageBitRateKey: bitRate,
                 AVVideoExpectedSourceFrameRateKey: fps,
                 AVVideoMaxKeyFrameIntervalKey: Int(ceil(2 * fps)),
                 AVVideoAllowFrameReorderingKey: false

@@ -1,4 +1,5 @@
 import Foundation
+import ThemeGradeCore
 import ThemeGradeMedia
 
 /// Export settings and Export Again (N13).
@@ -14,6 +15,14 @@ extension Studio {
     var jpegExportQuality: Double {
         let stored = exportPreferences.object(forKey: Preference.jpegQuality) as? Double
         return StillMedia.jpegQuality(stored ?? StillMedia.defaultJPEGQuality)
+    }
+
+    /// Exported photos keep their date, camera, lens, artist and copyright; the location only when this is on (N33).
+    var exportIncludesLocation: Bool { exportPreferences.bool(forKey: Preference.includeLocation) }
+
+    /// The size exported photos are made for posting; full size unless chosen in Settings or the export sheet (N33).
+    var exportPhotoSize: PhotoSize {
+        exportPreferences.string(forKey: Preference.photoSize).flatMap(PhotoSize.init(rawValue:)) ?? .full
     }
 
     var canExportAgain: Bool {
